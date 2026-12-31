@@ -1,6 +1,6 @@
 mod:early;
 
-use "./door.npk".{KernelState, kernel_state};
+use "./door.npk".{KernelState, kernel_state, ACTIVE, RAM_BASE};
 use "./physical.npk".{summary, free_runs};
 use "../formats/pvh.npk".{MAPPED};
 use "../formats/reservations.npk".{Summary};
@@ -13,12 +13,18 @@ func:take = uint64?(Purpose:purpose) never fails {
     KernelState->:s = raw kernel_state();
     if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass NIL; }
     Summary:info = raw summary();
+    uint64:base = 0u64;
+    uint64:mapped = MAPPED =>! uint64;
+    if (s.table_stage.load() == ACTIVE) {
+        base = RAM_BASE;
+        mapped = info.ceiling;
+    }
     uint64?:granted = raw claim(raw free_runs(), s.grants[0i64...2048i64],
-        @s.early_count, info.ceiling, MAPPED =>! uint64, purpose);
+        @s.early_count, info.ceiling, mapped, purpose);
     if (granted != NIL) {
-        // Only the boot identity mapping is available. The physical
-        // address survives a later switch. No pointer into it escapes.
-        int64:at = (granted ?? 0u64) =>! int64;
+        // Activation holds early_busy too. No identity pointer can
+        // outlive the mapping while we clear this grant.
+        int64:at = (base + (granted ?? 0u64)) =>! int64;
         int64:bytes = (raw grant_size(purpose)) =>! int64;
         discard(memset(#wild_ptr<int8>(at), 0i64, bytes));
     }

@@ -27,11 +27,13 @@ A division by zero, an overflow and an error that nobody handled end the same wa
 
 At startup the kernel [copies the loader’s memory map, module descriptors and command lines](src/nucleus/boot.npk) into its own storage. It requires a PVH memory map. A [boot test](tests/kernel/boot_test.npk) removes the low mapping before checking the saved data, including the address of a module beyond the first GiB.
 
-The kernel [reserves the memory in use at boot](src/formats/reservations.npk) and lists whole frames available for allocation. In a 128 MiB guest a [test](tests/kernel/memory_test.npk) fills every free frame and checks that a module still contains every byte of the file QEMU loaded.
+The kernel [reserves the memory in use at boot](src/formats/reservations.npk) and lists the whole frames that were free before the first allocation. In a 128 MiB guest a [test](tests/kernel/memory_test.npk) fills every free frame and checks that a module still contains every byte of the file QEMU loaded.
 
-The [early allocator](src/nucleus/early.npk) supplies zeroed 4 KiB frames for page tables and aligned 2 MiB blocks for the frame table. A [test kernel](tests/kernel/early_test.npk) starts with dirty memory, checks every byte it receives and runs the allocator to exhaustion. The main kernel still uses the original boot tables.
+The [early allocator](src/nucleus/early.npk) supplies zeroed 4 KiB frames for page tables and aligned 2 MiB blocks for the frame table. A [test kernel](tests/kernel/early_test.npk) starts with dirty memory, checks every byte it receives and runs the allocator to exhaustion.
 
-A [second test kernel](tests/kernel/tables_test.npk) builds the next set of page tables without switching to them. It checks both mappings of the kernel image. Code is executable only at its linked address, and code and constants are read-only at both addresses. After QEMU exits, [a separate walker](scripts/tables.py) reads the tables from guest memory and checks every entry against the loaded image and the Q35 memory map.
+The main kernel [changes page tables](src/nucleus/tables.npk) after checking the boot processor and every page of the image. This removes the low mapping and gives the allocator access to RAM above 1 GiB. Code is executable only at its linked address, and code and constants are read-only at both addresses. [Seven fault tests](tests/kernel/faults.asm) exercise these protections and a null pointer on the processor.
+
+[A test kernel](tests/kernel/tables_test.npk) leaves the new tables inactive. After QEMU exits, [a separate walker](scripts/tables.py) reads the tables from guest memory and checks every entry against the loaded image and the Q35 memory map.
 
 The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and 24 named features.
 

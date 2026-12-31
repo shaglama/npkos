@@ -53,11 +53,11 @@ Read `count` regions and `run_count` runs. `Region.claimed` remembers a RAM, ACP
 
 **State** done (#28)
 
-**As built** [The nucleus](../../src/nucleus/early.npk) returns a physical byte address or `NIL`. Use `early_take()` for a 4 KiB page table and `early_run()` for 2 MiB of frame table records. The boot processor reserves and clears the whole allocation under one guard. A concurrent request fails without waiting. Only the identity mapping below 1 GiB is used today.
+**As built** [The nucleus](../../src/nucleus/early.npk) returns a physical byte address or `NIL`. Use `early_take()` for a 4 KiB page table and `early_run()` for 2 MiB of frame table records. The boot processor reserves and clears the whole allocation under one guard. A concurrent request fails without waiting. The address limit rises from 1 GiB to the RAM window's ceiling at activation.
 
 [The selection code](../../src/formats/early_frames.npk) walks the original free runs and sorted allocations together. It prefers the largest eligible gap, breaking ties by lower address. Up to 2,048 records fit. A full table can still extend a matching neighbour or join two of them. Between requests, `early_grant(i)` copies record `i` with an exclusive end and purpose. Indices can change on every allocation.
 
-[Host tests](../../tests/host/early_test.npk) compare choices with a page-by-page model and extend the mapping without changing earlier grants. [The boot test](../../tests/kernel/early_test.npk) checks every returned page, the untouched pages on failure and a guard page beyond `mem=13M`. A 6 GiB guest puts its largest run beyond the boot mapping. M2.3 still needs to repeat allocations through the window. M2.4 will close the allocator.
+[Host tests](../../tests/host/early_test.npk) compare choices with a page-by-page model and extend the mapping without changing earlier grants. [The boot test](../../tests/kernel/early_test.npk) checks every returned page, the untouched pages on failure and a guard page beyond `mem=13M`. A 6 GiB guest puts its largest run beyond the boot mapping. M2.3 repeats allocations through the window. M2.4 will close the allocator.
 
 ### M2.3 The final address space
 
@@ -75,7 +75,13 @@ Switch early allocations to the window. Discard all pointers into the old low ma
 
 **Must catch** leaving execution enabled on the window. Run a known return instruction from a test frame through that alias and require an instruction-fetch protection fault.
 
-**State** open
+**State** done (#30)
+
+**As built** [The floor](../../src/floor/x86_64/boot.asm) confirms the boot stack, GS, descriptor registers, write protection, NX and original root. [The nucleus](../../src/nucleus/tables.npk) checks every bootstrap entry, the empty lower half and the mappings of each image page before loading CR3. No identity pointer can cross the switch inside an allocation or walk. The three bootstrap frames remain part of the image reservation. There is no separate record that would allow them to be freed.
+
+[The live tests](../../tests/kernel/space.npk) remove the proposed image mapping and plant a global bootstrap leaf in separate attempts. Both must leave CR3 unchanged. Seven [fault probes](../../tests/kernel/faults.asm) check complete panic reports. With execution enabled on the high window in a temporary build, the return instruction ran and the expected page fault was missing at both levels.
+
+CI checks the ends of every free run in a 6 GiB guest. The [full sweep](../../research/2026-12-31-window.md) writes a distinct pattern to every free frame before reading any of them back. Both paths check the command line, every byte of the high module and the old and new allocation records.
 
 ### M2.4 The frame table
 
@@ -392,13 +398,13 @@ Give a boot case a reproducible `-initrd` file. Print the normalized ranges and 
 
 **State** done (#29)
 
-**As built** [The builder](../../src/nucleus/tables.npk) takes zeroed frames from M2.2 and maps the byte ranges from M2.17. The boot processor calls `build_root(@cpu)` after `prepare_memory`. It gets the physical address of the root or `NIL`. Failure keeps the early grants reserved and leaves no root visible. Repeated successful calls return the same address. Only the test kernel calls it today.
+**As built** [The builder](../../src/nucleus/tables.npk) takes zeroed frames from M2.2 and maps the byte ranges from M2.17. The boot processor calls `build_root(@cpu)` after `prepare_memory`. It gets the physical address of the root or `NIL`. Failure keeps the early grants reserved and leaves no root visible. Repeated successful calls return the same address. The main kernel and the live tests switch to the finished root in M2.3.
 
 `lookup(virtual)` returns the translated byte address, leaf size and effective write and execute permissions. It accepts only the flags the builder emits. [The linker](../../src/floor/x86_64/kernel.ld) provides three page-aligned section starts. [The image check](../../scripts/symbols.py) checks them against the load segments at both links.
 
 [The test](../../tests/kernel/tables_test.npk) keeps the old root active. [Its assembly](../../tests/kernel/tables_test.asm) reserves one byte inside an aligned extent and places the last page of constants at a 2 MiB boundary. [The host walker](../../scripts/tables.py) reads guest RAM through a temporary sparse file after QEMU exits. It checks all entries against the ELF segments and [Q35 layout](../../research/2026-12-31-pvh.md), including the high module. The failure cases exhaust table frames and cut off the last partial module page.
 
-M2.3 must change how the walker and allocator reach physical frames when the identity mapping disappears. The inactive tables have no hardware access or dirty bits yet.
+M2.3 keeps the inactive checks strict. Hardware can set accessed and dirty bits after activation.
 
 ### M2.19 Page table operations on an inactive root
 

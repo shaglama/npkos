@@ -27,6 +27,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/boot-test.py -O2 stack` | only the boots at `-O2` whose names contain "stack" |
 | `scripts/boot-test.py --cpu qemu64,-nx selectors` | check the setup of a processor without NX |
 | `scripts/boot-test.py --kvm --repeat 5 stack` | run each matching boot five times with the host CPU |
+| `scripts/boot-test.py --kvm --full-sweep` | check every free frame on a host with room for a 6 GiB guest |
 | `scripts/host-test.sh` | build and run the host tests at both levels |
 | `scripts/toolchain.sh` | build or verify the pinned compiler, assembler and linker in `.tools/` |
 
@@ -69,7 +70,7 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 - `=>` widens, `=>!` cuts off. It binds tighter than `<-`: write `(<-p) =>! int8`.
 - Both sides of a shift need the same type. Text in backquotes has no `\n`.
 - Import by name, `use "../nucleus/ports.npk".{read8};`. A wildcard makes the compiler slow ([N04](research/findings.md#n04-a-wildcard-import-costs-time-that-grows-with-the-square-of-the-names)), so a check refuses it.
-- A file starts with `mod:` and the file's own name. Many short words are taken, among them `buffer`, `end`, `fail`, `fd`, `give`, `Handle`, `hidden`, `in`, `limit`, `move`, `on`, `open`, `pid`, `raw`, `release`, `result`, `stack`, `thread`, `unit`, `use` and `where`.
+- A file starts with `mod:` and the file's own name. Many short words are taken, among them `buffer`, `end`, `fail`, `fd`, `give`, `Handle`, `hidden`, `in`, `limit`, `move`, `old`, `on`, `open`, `pid`, `raw`, `release`, `result`, `stack`, `thread`, `unit`, `use` and `where`.
 - The pinned compiler accepts `noinline` but omits it from LLVM IR ([N15](research/findings.md#n15-noinline-is-missing-from-the-llvm-output)). When the call itself matters, check the optimized assembly.
 - Keep large tables in caller-owned storage. Pass slices to the code that counts and fills them. Reading a count beside an inline array can load the entire table in LLVM IR ([N16](research/findings.md#n16-reading-a-field-can-load-the-whole-structure-in-llvm-ir)).
 - Registers of devices are read and written only by operations of the door. The compiler may drop or join ordinary loads ([N06](research/findings.md#n06-a-read-from-a-device-can-disappear)).

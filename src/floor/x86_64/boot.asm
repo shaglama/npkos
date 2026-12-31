@@ -254,6 +254,62 @@ high_start:
         call    floor_start
         ud2
 
+; Return the location of the three contiguous bootstrap tables only while
+; the live registers still name the objects installed by high_start. The
+; nucleus checks the mapping of the entire linked image before switching.
+        global  boot_root
+boot_root:
+        lea     rcx, [rel boot_stack + RESERVE]
+        cmp     rsp, rcx
+        jb      .bad
+        lea     rcx, [rel boot_stack_top - STACK_HEADER]
+        cmp     rsp, rcx
+        jae     .bad
+        pushfq
+        pop     rax
+        test    eax, 1 << 9                     ; IF must still be clear
+        jnz     .bad
+        mov     rax, cr0
+        test    eax, CR0_WP
+        jz      .bad
+        mov     ecx, MSR_EFER
+        rdmsr
+        test    eax, EFER_NXE
+        jz      .bad
+        mov     ecx, MSR_GS_BASE
+        rdmsr
+        shl     rdx, 32
+        or      rdx, rax
+        lea     rcx, [rel percpu]
+        cmp     rdx, rcx
+        jne     .bad
+        str     ax
+        cmp     ax, TSS
+        jne     .bad
+        sub     rsp, 16
+        sgdt    [rsp]
+        lea     rcx, [rel percpu + CPU_GDT]
+        cmp     [rsp + 2], rcx
+        jne     .wrong
+        cmp     word [rsp], GDT_BYTES - 1
+        jne     .wrong
+        sidt    [rsp]
+        lea     rcx, [rel idt]
+        cmp     [rsp + 2], rcx
+        jne     .wrong
+        cmp     word [rsp], 256 * 16 - 1
+        jne     .wrong
+        add     rsp, 16
+        mov     rax, cr3
+        lea     rcx, [rel pml4]
+        and     ecx, 0x7fffffff
+        cmp     rax, rcx
+        jne     .bad
+        ret
+.wrong: add     rsp, 16
+.bad:   xor     eax, eax
+        ret
+
 ; Half-open ranges for the panic unwinder. Exclude the headers, and keep
 ; separate bounds even for adjacent stacks in the same allocation.
         section .rodata progbits alloc noexec nowrite align=8
