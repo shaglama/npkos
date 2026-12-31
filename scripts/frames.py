@@ -15,7 +15,8 @@ NX = 1 << 63
 RECORD = struct.Struct("<IBBHQQII")
 
 
-def verify_frames(path, ram, size, blocks=False):
+def verify_frames(path, ram, size, kernel):
+    blocks = kernel in ("buddy_test", "table_test")
     image = Image(path)
     model = BlockModel() if blocks else None
     low = {"128M": 128 * MIB, "6G": 2 * GIB}[size]
@@ -26,7 +27,7 @@ def verify_frames(path, ram, size, blocks=False):
     chunks = {0}
     if size == "6G":
         # The two-zone stress guest uses mem=4 GiB + 32 MiB.
-        stop = 4 * GIB + 32 * MIB if blocks else 8 * GIB
+        stop = 4 * GIB + 32 * MIB if kernel == "buddy_test" else 8 * GIB
         usable.append((4 * GIB, stop))
         chunks = set(range(8)) | set(range(16, (stop + CHUNK - 1) // CHUNK))
 
@@ -38,7 +39,7 @@ def verify_frames(path, ram, size, blocks=False):
             raise ValueError(f"short read at {physical:#x}")
         return data
 
-    tables = set()
+    tables = {}
     backing = {}
 
     def claim(frame, length):
@@ -49,8 +50,9 @@ def verify_frames(path, ram, size, blocks=False):
         claim(table, PAGE)
         if table in tables:
             raise ValueError(f"page table used twice at {table:#x}")
-        tables.add(table)
-        for i, word in enumerate(struct.unpack("<512Q", read(table, PAGE))):
+        entries = struct.unpack("<512Q", read(table, PAGE))
+        tables[table] = sum(word & 1 for word in entries)
+        for i, word in enumerate(entries):
             if not word & 1:
                 continue
             address = base + (i << (12 + 9 * (level - 1)))
@@ -71,7 +73,7 @@ def verify_frames(path, ram, size, blocks=False):
         raise ValueError(f"unexpected frame table backing {backing}")
     if any((table & -LARGE) in backing.values() for table in tables):
         raise ValueError("a page table overlaps the frame table")
-    if size == "6G" and not blocks and max(tables) < 4 * GIB:
+    if size == "6G" and kernel != "buddy_test" and max(tables) < 4 * GIB:
         raise ValueError("expected the new directory in high RAM")
 
     # Compare whole records, including zeroed gaps, links, order and flags.
@@ -97,8 +99,10 @@ def verify_frames(path, ram, size, blocks=False):
         mark(module, after, 1)
         for a, b in usable:
             mark(a, b, 2)
-        for table in tables:
-            mark(table, table + PAGE, 3)
+        for table, count in tables.items():
+            if start <= table < start + CHUNK:
+                offset = (table - start) // PAGE * RECORD.size
+                expected[offset:offset + RECORD.size] = RECORD.pack(1, 3, 0, 0, count, 0, 0, 0)
         for address in backing.values():
             mark(address, address + LARGE, 4)
         actual = read(storage, LARGE)
@@ -115,7 +119,7 @@ def verify_frames(path, ram, size, blocks=False):
         if model:
             totals[2] += kinds.count(6)  # tails of free blocks after the drain
     if model:
-        model.check(image, read)
+        model.check(image, read, trace=kernel == "buddy_test")
     free = sum((b - a) // PAGE for a, b in usable)
     reserved = (0x9f000 + first - MIB + after - module) // PAGE
     if (totals[1] != reserved or sum(totals[2:]) != free or totals[3] != len(tables)

@@ -12,7 +12,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.5](steps/02-memory.md#m25-blocks-of-frames) seeds both zones and supplies blocks of 1 to 1,024 frames. The raw operations in [buddy.npk](../src/nucleus/buddy.npk) use frame numbers. They are private to the nucleus and leave the contents untouched.
 
-Start [M2.19](steps/02-memory.md#m219-page-table-operations-on-an-inactive-root) with inactive page-table edits. Zero new tables before use. Include the directories and leaves added by M2.4 when counting present entries. Keep the kernel's shared upper children permanent.
+[M2.19](steps/02-memory.md#m219-page-table-operations-on-an-inactive-root) counts every boot table and edits private inactive roots. Data pages stay with the caller. Only the test image currently lends them to the editor.
+
+Start [M2.6](steps/02-memory.md#m26-changing-page-tables) with live edits on one processor. Keep detached frames until invalidation completes, including global translations and page-size changes. Preserve hardware updates to accessed and dirty bits during an edit.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

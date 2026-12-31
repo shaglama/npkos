@@ -15,16 +15,22 @@ use "../formats/pvh.npk".{MAPPED, Module};
 
 pub fixed uint64:WINDOW = RAM_BASE;
 pub fixed uint64:KBASE = 0u64 -% 2147483648u64;
-fixed uint64:PAGE = 4096u64;
+pub fixed uint64:PAGE = 4096u64;
 fixed uint64:LARGE = 2097152u64;
 fixed uint64:HUGE = 1073741824u64;
-fixed uint64:WRITE = 2u64;
-fixed uint64:PS = 80hexu64;
+pub fixed uint64:WRITE = 2u64;
+pub fixed uint64:PS = 80hexu64;
 fixed uint64:LEAF = 101hexu64;                 // present, supervisor, global, PAT index zero
-fixed uint64:NX = 1u64 << 63u64;
-fixed uint64:ADDRESS = 000FFFFFFFFFF000hexu64;
+pub fixed uint64:NX = 1u64 << 63u64;
+pub fixed uint64:ADDRESS = 000FFFFFFFFFF000hexu64;
 
 pub struct:Mapping = { uint64:physical; uint64:size; bool:writable; bool:executable; };
+
+// Four-level paging uses nine bits per index, starting at bit 12.
+pub func:entry_index = uint64(uint64:virtual, uint64:shift) never fails {
+    if (shift >= 64u64) { pass 0u64; }
+    pass (virtual >> shift) & 511u64;
+};
 
 // The identity mapping stops at 1 GiB. Active tables can also live in
 // high RAM. All table frames came from the original whole-frame runs.
@@ -60,11 +66,11 @@ func:install = bool(Root:r, uint64:virtual, uint64:physical, uint64:shift,
     uint64:table = r.physical;
     uint64:level = 39u64;
     while (level > shift) decreases level {
-        table = raw child(r, table, (virtual >> level) & 511u64, base);
+        table = raw child(r, table, raw entry_index(virtual, level), base);
         if (table == 0u64) { pass false; }
         level -= 9u64;
     }
-    uint64:i = (virtual >> level) & 511u64;
+    uint64:i = raw entry_index(virtual, level);
     int64:slot = (base + table + i * 8u64) =>! int64;
     if (raw load64(slot) != 0u64) { pass false; }
     if (shift != 12u64) { flags = flags | PS; }
@@ -184,7 +190,7 @@ func:walk = Mapping?(Root:r, uint64:virtual, bool:active) never fails {
     uint64:shift = 39u64;
     while (shift >= 12u64) decreases shift {
         if (!(raw reachable(r, table, base))) { pass NIL; }
-        uint64:index = (virtual >> shift) & 511u64;
+        uint64:index = raw entry_index(virtual, shift);
         uint64:e = raw load64((base + table + index * 8u64) =>! int64);
         if (active) { e = e & (~20hexu64); }
         uint64:frame = e & ADDRESS;

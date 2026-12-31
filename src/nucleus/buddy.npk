@@ -11,8 +11,8 @@ use "../formats/memory_map.npk".{Span};
 pub enum:Zone = { Low; Any; };
 fixed int64:MAX_ORDER = 10i64;
 fixed uint64:HIGH = 1048576u64;                  // first frame at 4 GiB
-fixed uint8:ALLOCATED = 5u8;
-fixed uint8:TAIL = 6u8;
+pub fixed uint8:ALLOCATED = 5u8;
+pub fixed uint8:TAIL = 6u8;
 fixed uint64:STRIDE = 32u64;
 pub fixed uint8:UNAVAILABLE = 0u8;
 pub fixed uint8:RESERVED = 1u8;

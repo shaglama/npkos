@@ -1,0 +1,245 @@
+mod:edits;
+
+// Private, exclusively owned roots that have never been installed.
+// The caller keeps every data page alive until its last mapping and
+// batch are gone. No operation here changes the shared upper half.
+use "./door.npk".{KernelState, kernel_state, Root, load64, store64};
+use "./tables.npk".{WINDOW, PAGE, PS, WRITE, NX, ADDRESS, entry_index};
+use "./buddy.npk".{record, Record, Zone, frames_take, frames_give, ALLOCATED, PAGE_TABLE};
+use "./frames.npk".{frame_of};
+use "../formats/frame_map.npk".{TOP};
+
+pub fixed uint8:PROGRAM = 7u8;
+fixed uint64:ACCESSED = 20hexu64;
+fixed uint64:HISTORY = 60hexu64;
+fixed uint64:USER = 4u64;
+
+pub enum:Cache = { WriteBack; Uncached; };
+pub struct:Rights = { bool:read; bool:write; bool:run; bool:user; Cache:cache; };
+pub struct:Tree = { sealed uint64:root; int64:allowance; };
+
+// One edit can detach a data mapping and at most three directories.
+// before is the old 4 KiB translation including A/D. A nonzero span
+// identifies a change and records the original translation size.
+pub struct:Batch = {
+    bool:ok;
+    uint64:virtual;
+    uint64:before;
+    uint64:detached;                           // old physical page, zero for a rights change
+    uint64:span;
+    sealed int64:count;
+    hidden uint64[3]:tables;
+};
+
+func:allocate = uint64() never fails {
+    uint32:first = raw frames_take(0i64, Zone.Any);
+    if (first == 0u32) { pass 0u64; }
+    uint64:p = (first => uint64) * PAGE;
+    discard(memset(#wild_ptr<int8>((WINDOW + p) =>! int64), 0i64, 4096i64));
+    Record->:r = raw record(p / PAGE);
+    r.kind.store(PAGE_TABLE);
+    r.first = 0u64;
+    pass p;
+};
+
+func:recycle = NIL(uint64:p) never fails {
+    Record->:r = raw record(p / PAGE);
+    r.first = 0u64;
+    r.kind.store(ALLOCATED);
+    drop frames_give((p / PAGE) =>! uint32, 0i64);
+    pass NIL;
+};
+
+// Three is enough for any single edit. A smaller per-edit allowance
+// exercises the ordinary allocation failure path at a chosen depth.
+pub func:private_root = Tree(int64:allowance) never fails {
+    Tree:t = Tree{ root: 0u64, allowance: allowance };
+    if (allowance <= 0i64) { pass t; }
+    t.root = raw allocate();
+    if (t.root == 0u64) { pass t; }
+    KernelState->:s = raw kernel_state();
+    Root->:kernel = @s.root;
+    for (uint64:i in 256u64...512u64) {
+        uint64:word = raw load64((WINDOW + kernel.physical + i * 8u64) =>! int64);
+        drop store64((WINDOW + t.root + i * 8u64) =>! int64, word);
+    }
+    Record->:r = raw record(t.root / PAGE);
+    r.first = 256u64;
+    pass t;
+};
+
+pub func:inactive_finish = NIL(Batch->:b) never fails {
+    for (int64:i in 0i64...b.count) { drop recycle(b.tables[i]); }
+    b.count = 0i64;
+    pass NIL;
+};
+
+// Only descend into private children, at most three edges below the root.
+func:dispose = NIL(uint64:table, int64:level) never fails {
+    if (level > 1i64) {
+        uint64:stop = 512u64;
+        if (level == 4i64) { stop = 256u64; }
+        for (uint64:i in 0u64...stop) {
+            uint64:e = raw load64((WINDOW + table + i * 8u64) =>! int64);
+            if ((e & (PS | 1u64)) == 1u64) { drop dispose(e & ADDRESS, level - 1i64); }
+        }
+    }
+    drop recycle(table);
+    pass NIL;
+};
+
+pub func:table_drop = NIL(Tree->:t) never fails {
+    if (t.root != 0u64) { drop dispose(t.root, 4i64); t.root = 0u64; }
+    pass NIL;
+};
+
+func:shift = uint64(int64:depth) never fails {
+    pass 39u64 - (depth =>! uint64) * 9u64;
+};
+
+func:slot = int64(uint64:table, uint64:v, int64:depth) never fails {
+    pass (WINDOW + table + raw entry_index(v, raw shift(depth)) * 8u64) =>! int64;
+};
+
+// Stop at the first missing entry or leaf. All private ancestors
+// permit user writes and execution. The leaf sets the actual rights.
+func:walk = int64(Tree->:t, uint64:v, uint64[]:path) never fails {
+    if (t.root == 0u64 || v >= (1u64 << 47u64) - PAGE || v % PAGE != 0u64) { pass -1i64; }
+    path[0] = t.root;
+    for (int64:i in 0i64...3i64) {
+        uint64:e = raw load64(raw slot(path[i], v, i));
+        if (e == 0u64) { pass i; }
+        if ((e & PS) != 0u64 && i > 0i64) { pass i; }
+        if ((e & (~(ADDRESS | ACCESSED))) != 7u64) { pass -1i64; }
+        path[i + 1i64] = e & ADDRESS;
+    }
+    pass 3i64;
+};
+
+func:translation = uint64(uint64:e, uint64:v, int64:depth) never fails {
+    if (e == 0u64 || depth == 3i64) { pass e; }
+    pass (e & (~PS)) | (v % (1u64 << raw shift(depth)));
+};
+
+pub func:table_look = uint64(Tree->:t, uint64:v) never fails {
+    uint64[4]:storage = [];
+    uint64[]:path = storage[0i64...4i64];
+    int64:d = raw walk(t, v, path);
+    if (d < 0i64) { pass 0u64; }
+    pass raw translation(raw load64(raw slot(path[d], v, d)), v, d);
+};
+
+// Only explicitly lent program RAM may appear here. This also excludes
+// the image, kernel tables, holes, free memory and incompatible aliases.
+// The window uses PAT index zero. Other cache types await M2.21.
+func:allowed = bool(uint64:p, Rights:a) never fails {
+    if (!a.read || (a.write && a.run) || a.cache != Cache.WriteBack || p >= TOP
+        || p % PAGE != 0u64 || raw frame_of(WINDOW + p) == NIL) { pass false; }
+    Record->:r = raw record(p / PAGE);
+    pass r.kind.load() == PROGRAM;
+};
+
+// Distribute the old A/D bits conservatively. The large leaf did not
+// record which subpage was touched. All supported leaves use PAT zero.
+func:expand = NIL(uint64:table, uint64:e, int64:depth) never fails {
+    uint64:size = 1u64 << raw shift(depth);
+    if (depth == 3i64) { e = e & (~PS); }
+    for (uint64:i in 0u64...512u64) {
+        drop store64((WINDOW + table + i * 8u64) =>! int64, e + i * size);
+    }
+    Record->:r = raw record(table / PAGE);
+    r.first = 512u64;
+    pass NIL;
+};
+
+// Build the missing suffix off-tree. Even a double split can unwind
+// without changing a single byte of the old path.
+func:prepare = bool(Tree->:t, uint64[]:path, int64:d, uint64:v, uint64:e) never fails {
+    for (int64:i in (d + 1i64)...4i64) {
+        uint64:p = 0u64;
+        if (i - d <= t.allowance) { p = raw allocate(); }
+        if (p == 0u64) {
+            for (int64:j in (d + 1i64)...i) { drop recycle(path[j]); }
+            pass false;
+        }
+        path[i] = p;
+        if (e != 0u64) {
+            drop expand(p, e, i);
+            e = raw load64(raw slot(p, v, i));
+        }
+    }
+    pass true;
+};
+
+// Work upwards until we reach an existing nonempty table. Only a
+// transition through zero affects the parent's present-entry count.
+func:commit = NIL(uint64[]:path, int64:d, uint64:next, Batch->:b) never fails {
+    int64:i = 3i64;
+    while (i >= 0i64) decreases i + 1i64 {
+        int64:at = raw slot(path[i], b.virtual, i);
+        uint64:prior = raw load64(at);
+        Record->:r = raw record(path[i] / PAGE);
+        if (prior == 0u64) { r.first += 1u64; }
+        if (next == 0u64) { r.first -= 1u64; }
+        drop store64(at, next);
+        if (i == 0i64) { break; }
+        if (r.first == 0u64) {
+            b.tables[b.count] = path[i];
+            b.count += 1i64;
+            next = 0u64;
+        } else {
+            if (i <= d) { break; }
+            uint64:parent = raw load64(raw slot(path[i - 1i64], b.virtual, i - 1i64));
+            next = path[i] | 7u64 | (parent & ACCESSED);
+        }
+        i -= 1i64;
+    }
+    pass NIL;
+};
+
+enum:Edit = { Enter; Change; Remove; };
+
+func:edit = Batch(Tree->:t, uint64:v, Edit:op, uint64:p, Rights:a) never fails {
+    Batch:b = Batch{ ok: false, virtual: v, before: 0u64, detached: 0u64,
+        span: 0u64, count: 0i64, tables: [] };
+    uint64[4]:storage = [];
+    uint64[]:path = storage[0i64...4i64];
+    int64:d = raw walk(t, v, path);
+    if (d < 0i64) { pass b; }
+    uint64:e = raw load64(raw slot(path[d], v, d));
+    if (op != Edit.Enter && e == 0u64) { pass b; }
+    uint64:before = raw translation(e, v, d);
+    uint64:next = 0u64;
+    if (op != Edit.Remove) {
+        if (op == Edit.Change) { p = before & ADDRESS; }
+        if (!(raw allowed(p, a))) { pass b; }
+        next = p | 1u64;
+        if (a.write) { next = next | WRITE; }
+        if (a.user) { next = next | USER; }
+        if (!a.run) { next = next | NX; }
+        if (p == (before & ADDRESS)) { next = next | (before & HISTORY); }
+    }
+    if (next != before) {
+        if (!(raw prepare(t, path, d, v, e))) { pass b; }
+        b.span = PAGE;
+        if (e != 0u64) { b.span = 1u64 << raw shift(d); }
+        if ((next & ADDRESS) != (before & ADDRESS)) { b.detached = before & ADDRESS; }
+        drop commit(path, d, next, @b);
+    }
+    b.before = before;
+    b.ok = true;
+    pass b;
+};
+
+pub func:table_enter = Batch(Tree->:t, uint64:v, uint64:p, Rights:a) never fails {
+    pass raw edit(t, v, Edit.Enter, p, a);
+};
+
+pub func:table_change = Batch(Tree->:t, uint64:v, Rights:a) never fails {
+    pass raw edit(t, v, Edit.Change, 0u64, a);
+};
+
+pub func:table_remove = Batch(Tree->:t, uint64:v) never fails {
+    Rights:a = Rights{ read: false, write: false, run: false, user: false, cache: Cache.WriteBack };
+    pass raw edit(t, v, Edit.Remove, 0u64, a);
+};

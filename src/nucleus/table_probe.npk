@@ -1,0 +1,284 @@
+mod:table_probe;
+
+// Only the inactive test image can import this module.
+use "./door.npk".{KernelState, kernel_state, Root, load64, store64, read_cr3, image_sections, Sections};
+use "./tables.npk".{WINDOW, KBASE, Mapping, lookup};
+use "./buddy.npk".{record, Record, frames_take, frames_give, Zone, ALLOCATED, TAIL, PAGE_TABLE};
+use "./edits.npk".{
+    Tree, Rights, Cache, Batch, PROGRAM, private_root, table_drop, table_enter,
+    table_remove, table_change, table_look, inactive_finish
+};
+use "./testing.npk".{test_range};
+
+fixed uint64:MASK = 000FFFFFFFFFF000hexu64;
+fixed uint64:NX = 1u64 << 63u64;
+fixed uint64:PAGE = 4096u64;
+fixed uint64:LARGE = 2097152u64;
+fixed uint64:FAR = 1u64 << 39u64;
+
+func:read_word = uint64(uint64:table, uint64:i) never fails {
+    pass raw load64((WINDOW + table + i * 8u64) =>! int64);
+};
+
+// Check the actual entries, including every upper pointer, independently
+// of the editor's walk and its accounting. At most four levels.
+func:audit = bool(uint64:table, int64:level, uint64:kernel) never fails {
+    Record->:r = raw record(table / PAGE);
+    if (r.kind.load() != PAGE_TABLE || r.owners.load() != 1u32) { pass false; }
+    uint64:count = 0u64;
+    for (uint64:i in 0u64...512u64) {
+        uint64:e = raw read_word(table, i);
+        if (level == 4i64 && i >= 256u64) {
+            if ((e & (~32u64)) != (raw read_word(kernel, i) & (~32u64))) { pass false; }
+        } else if (e == 0u64) { continue; }
+        else if (level > 1i64 && (e & 128u64) == 0u64) {
+            if ((e & (~(MASK | 32u64))) != 7u64
+                || !(raw audit(e & MASK, level - 1i64, kernel))) { pass false; }
+        }
+        count += 1u64;
+    }
+    pass count == r.first;
+};
+
+func:available = uint64() never fails {
+    KernelState->:s = raw kernel_state();
+    uint64:total = 0u64;
+    for (int64:i in 0i64...22i64) {
+        uint32->:head = @s.free_heads[i];
+        uint32:n = <-head;
+        // Every head owns at least one of at most 2^32 frames.
+        while (n != 0u32) decreases 4294967296u64 - total {
+            Record->:r = raw record(n => uint64);
+            total += 1u64 << ((i % 11i64) =>! uint64);
+            n = r.following;
+        }
+    }
+    pass total;
+};
+
+func:access = Rights() never fails {
+    pass Rights{ read: true, write: true, run: false, user: true, cache: Cache.WriteBack };
+};
+
+func:policy = bool(Tree->:t, uint64:p) never fails {
+    Rights:a = raw access();
+    Sections:s = raw image_sections();
+    uint64[7]:bad = [1u64, (1u64 << 47u64) - PAGE, 1u64 << 47u64, 1u64 << 48u64,
+        WINDOW + p, KBASE + s.text, ~4095u64];
+    for (uint64:v in bad) {
+        if ((raw table_enter(t, v, p, a)).ok || raw table_look(t, v) != 0u64) { pass false; }
+    }
+    uint64[7]:frames = [0u64, p + 1u64, t.root, s.text, s.data, 1u64 << 52u64, ~4095u64];
+    for (uint64:f in frames) {
+        if ((raw table_enter(t, 0u64, f, a)).ok) { pass false; }
+    }
+    a.run = true;
+    if ((raw table_enter(t, 0u64, p, a)).ok) { pass false; }
+    a.run = false;
+    a.read = false;
+    if ((raw table_enter(t, 0u64, p, a)).ok) { pass false; }
+    a.read = true;
+    a.cache = Cache.Uncached;
+    pass !(raw table_enter(t, 0u64, p, a)).ok && raw table_look(t, 0u64) == 0u64;
+};
+
+func:rollback = bool(Tree->:t, uint64:p, uint64:kernel) never fails {
+    Rights:a = raw access();
+    if (!(raw table_enter(t, 0u64, p, a)).ok) { pass false; }
+    a.run = true;
+    if ((raw table_change(t, 0u64, a)).ok || (raw table_enter(t, 0u64, p + PAGE, a)).ok) {
+        pass false;
+    }
+    a.run = false;
+    uint64:free = raw available();
+    for (int64:i in 0i64...3i64) {
+        t.allowance = i;
+        if ((raw table_enter(t, FAR, p + PAGE, a)).ok || raw available() != free
+            || raw table_look(t, FAR) != 0u64 || raw table_look(t, 0u64) != (p | NX | 7u64)
+            || !(raw audit(t.root, 4i64, kernel))) { pass false; }
+    }
+    t.allowance = 3i64;
+    if (!(raw table_enter(t, LARGE, p + PAGE, a)).ok) { pass false; }
+    Batch:b = raw table_remove(t, LARGE);
+    if (!b.ok || b.count != 1i64 || b.before != ((p + PAGE) | NX | 7u64)
+        || raw available() + 1u64 != free || raw table_look(t, LARGE) != 0u64
+        || raw table_look(t, 0u64) != (p | NX | 7u64)) { pass false; }
+    drop inactive_finish(@b);
+    if (raw available() != free || !(raw audit(t.root, 4i64, kernel))) { pass false; }
+    b = raw table_remove(t, 0u64);
+    if (!b.ok || b.count != 3i64 || raw available() != free) { pass false; }
+    drop inactive_finish(@b);
+    pass raw available() == free + 3u64;
+};
+
+// A supervisor-only, read-only view of a whole high window leaf. On
+// machines with 1 GiB leaves a single removal needs two new tables.
+func:double_split = bool(Tree->:t, uint64:middle, uint64:kernel) never fails {
+    KernelState->:s = raw kernel_state();
+    Root->:root = @s.root;
+    uint64:gib = 1u64 << 30u64;
+    if (!root.huge || t.root < 4u64 * gib) { pass true; }
+    uint64:p = 5u64 * gib;
+    Mapping:m = (raw lookup(WINDOW + p)) ?? Mapping{
+        physical: 0u64, size: 0u64, writable: false, executable: false };
+    if (m.physical != p || m.size != gib || m.executable) { pass false; }
+    uint64:e = p | NX | 0A1hexu64;
+    drop store64((WINDOW + middle + 8u64) =>! int64, e);
+    Record->:r = raw record(middle / PAGE);
+    r.first += 1u64;
+    uint64:v = gib + 27u64 * LARGE + 511u64 * PAGE;
+    uint64:free = raw available();
+    for (int64:i in 0i64...2i64) {
+        t.allowance = i;
+        if ((raw table_remove(t, v)).ok || raw available() != free
+            || raw read_word(middle, 1u64) != e || !(raw audit(t.root, 4i64, kernel))) { pass false; }
+    }
+    t.allowance = 3i64;
+    Batch:b = raw table_remove(t, v);
+    if (!b.ok || b.span != gib || b.before != ((p + v - gib) | NX | 21hexu64)
+        || raw table_look(t, v) != 0u64 || raw available() + 2u64 != free) { pass false; }
+    for (uint64:i in 0u64...512u64) {
+        uint64:at = i * LARGE;
+        if (raw table_look(t, gib + at) != ((p + at) | NX | 21hexu64)) { pass false; }
+    }
+    pass raw table_look(t, v - PAGE) == ((p + v - gib - PAGE) | NX | 21hexu64);
+};
+
+// Install a 2 MiB leaf beside a temporary ordinary mapping. The whole
+// extent belongs to this fixture. Simulate a hardware read and write.
+func:split = bool(Tree->:t, uint64:p, uint64:kernel) never fails {
+    Rights:a = raw access();
+    if (!(raw table_enter(t, LARGE, p, a)).ok) { pass false; }
+    uint64:middle = raw read_word(t.root, 0u64) & MASK;
+    uint64:directory = raw read_word(middle, 0u64) & MASK;
+    Record->:r = raw record(directory / PAGE);
+    uint64:large = p | NX | 0E7hexu64;
+    drop store64((WINDOW + directory) =>! int64, large);
+    r.first += 1u64;
+    Batch:b = raw table_remove(t, LARGE);
+    if (!b.ok || b.count != 1i64) { pass false; }
+    drop inactive_finish(@b);
+    uint64:free = raw available();
+    a.write = false;
+    t.allowance = 0i64;
+    uint64:v = 237u64 * PAGE;
+    if ((raw table_change(t, v, a)).ok || raw available() != free
+        || raw read_word(directory, 0u64) != large || !(raw audit(t.root, 4i64, kernel))) {
+        pass false;
+    }
+    t.allowance = 3i64;
+    b = raw table_change(t, v, a);
+    if (!b.ok || b.span != LARGE || b.before != ((p + v) | NX | 67hexu64)) { pass false; }
+    for (uint64:i in 0u64...512u64) {
+        uint64:expected = (p + i * PAGE) | NX | 67hexu64;
+        if (i == 237u64) { expected -= 2u64; }
+        if (raw table_look(t, i * PAGE) != expected) { pass false; }
+    }
+    b = raw table_enter(t, v, p, a);
+    pass b.ok && b.detached == p + v && b.before == ((p + v) | NX | 65hexu64)
+        && raw table_look(t, v) == (p | NX | 5u64) && raw double_split(t, middle, kernel);
+};
+
+// Four choices at each level. Each slot has two possible backing pages.
+func:location = uint64(uint64:i) never fails {
+    pass ((i & 3u64) << 39u64) | ((i & 12u64) << 28u64)
+        | ((i & 48u64) << 17u64) | ((i >> 6u64) * PAGE);
+};
+
+func:apply = Batch(Tree->:t, uint64:v, uint64:op, uint64:p, Rights:a) never fails {
+    if (op < 2u64) { pass raw table_enter(t, v, p, a); }
+    if (op == 2u64) { pass raw table_change(t, v, a); }
+    pass raw table_remove(t, v);
+};
+
+func:random_edits = bool(Tree->:t, uint64:p, uint64:kernel) never fails {
+    uint64[256]:model = [];
+    uint64:state = 65971u64;
+    bool:duplicate = false;
+    bool:hole = false;
+    bool:changed = false;
+    for (int64:step in 0i64...50000i64) {
+        state = state *% 6364136223846793005u64 +% 1u64;
+        uint64:index = state >> 56u64;
+        int64:i = index =>! int64;
+        uint64:v = raw location(index);
+        uint64:frame = p + (index * 2u64 + ((state >> 32u64) & 1u64)) * PAGE;
+        uint64:op = (state >> 40u64) % 4u64;
+        uint64:mode = (state >> 27u64) % 3u64;
+        Rights:a = Rights{ read: true, write: mode == 1u64, run: mode == 2u64,
+            user: (state & 40000hexu64) != 0u64, cache: Cache.WriteBack };
+        uint64:flags = 1u64;
+        if (a.user) { flags += 4u64; }
+        if (a.write) { flags += 2u64; }
+        if (!a.run) { flags += NX; }
+        uint64:before = model[i];
+        if (op < 2u64) {
+            model[i] = frame | flags;
+            duplicate = duplicate || before == model[i];
+        } else if (op == 2u64) {
+            if (before != 0u64) {
+                model[i] = (before & MASK) | flags;
+                changed = changed || before != model[i];
+            }
+        } else {
+            model[i] = 0u64;
+        }
+        Batch:b = raw apply(t, v, op, frame, a);
+        uint64:detached = 0u64;
+        if ((before & MASK) != (model[i] & MASK)) { detached = before & MASK; }
+        hole = hole || !b.ok;
+        if (b.ok != (op < 2u64 || before != 0u64) || b.before != before
+            || b.detached != detached || b.virtual != v || (b.span != 0u64) != (model[i] != before)
+            || raw table_look(t, v) != model[i]) { pass false; }
+        drop inactive_finish(@b);
+        if (step % 4096i64 == 0i64 && !(raw audit(t.root, 4i64, kernel))) { pass false; }
+    }
+    for (int64:i in 0i64...256i64) {
+        if (raw table_look(t, raw location(i =>! uint64)) != model[i]) { pass false; }
+    }
+    pass duplicate && hole && changed;
+};
+
+// The fixture lends one zeroed block as program memory for the lifetime
+// of the private tree. Nothing is returned until the tree is gone.
+pub func:probe = bool(int64:which, bool:high) never fails {
+    uint64:free = raw available();
+    uint64:kernel = (raw read_cr3()) =>! uint64;
+    if ((raw private_root(0i64)).root != 0u64 || raw available() != free) { pass false; }
+    Tree:t = raw private_root(3i64);
+    if ((t.root >= 4294967296u64) != high) { pass false; }
+    if (t.root == 0u64 || !(raw audit(t.root, 4i64, kernel))) { pass false; }
+    uint32:first = raw frames_take(9i64, Zone.Any);
+    if (first == 0u32) { pass false; }
+    uint64:p = (first => uint64) * PAGE;
+    discard(memset(#wild_ptr<int8>((WINDOW + p) =>! int64), 0i64, 2097152i64));
+    for (uint64:i in 0u64...512u64) {
+        Record->:r = raw record(p / PAGE + i);
+        r.kind.store(PROGRAM);
+    }
+    bool:ok = false;
+    if (which == 0i64) { ok = raw policy(@t, p); }
+    if (which == 1i64) { ok = raw rollback(@t, p, kernel); }
+    if (which == 2i64) { ok = raw split(@t, p, kernel); }
+    if (which == 3i64) { ok = raw random_edits(@t, p, kernel); }
+    if (!ok || !(raw audit(t.root, 4i64, kernel))) { pass false; }
+    drop table_drop(@t);
+    for (uint64:i in 0u64...512u64) {
+        Record->:r = raw record(p / PAGE + i);
+        if (r.kind.load() != PROGRAM) { pass false; }
+        if (i == 0u64) { r.kind.store(ALLOCATED); } else { r.kind.store(TAIL); }
+    }
+    drop frames_give(first, 9i64);
+    pass t.root == 0u64 && raw available() == free && (raw read_cr3() =>! uint64) == kernel;
+};
+
+pub func:inventory = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    Root->:r = @s.root;
+    if ((raw read_cr3() =>! uint64) != r.physical) { pass false; }
+    for (int64:i in 0i64...22i64) {
+        uint32->:head = @s.free_heads[i];
+        if (!(raw test_range(2i64, i =>! uint64, (<-head) => uint64))) { pass false; }
+    }
+    pass true;
+};

@@ -1,6 +1,6 @@
 mod:frames;
 
-use "./door.npk".{KernelState, kernel_state, Root, FROZEN, address_of};
+use "./door.npk".{KernelState, kernel_state, Root, FROZEN, address_of, RAM_BASE, load64};
 use "./tables.npk".{back_records};
 use "./buddy.npk".{Record, record, seed, UNAVAILABLE, RESERVED, FREE, PAGE_TABLE, FRAME_TABLE};
 use "./physical.npk".{memory_regions, free_runs};
@@ -22,6 +22,17 @@ func:layout = bool() never fails {
         && raw address_of(@r.following) == p + 28i64;
 };
 
+// The last frame-table install can add a directory. Count only once
+// all early grants have been frozen. Hardware never changes Present.
+func:present = uint64(uint64:index) never fails {
+    uint64:base = RAM_BASE + index * PAGE;
+    uint64:count = 0u64;
+    for (uint64:i in 0u64...512u64) {
+        count += raw load64((base + i * 8u64) =>! int64) & 1u64;
+    }
+    pass count;
+};
+
 // Check each change of ownership. Counts and exclusive ends stay wide
 // enough for the frame just beyond 0xffffffff.
 func:mark = bool(fixed uint64[]:bits, uint64:at, uint64:stop, uint8:from,
@@ -36,6 +47,7 @@ func:mark = bool(fixed uint64[]:bits, uint64:at, uint64:stop, uint8:from,
             Record->:r = raw record(i);
             if (r.kind.load() != from) { pass false; }
             r.kind.store(kind);
+            if (kind == PAGE_TABLE) { r.first = raw present(i); }
             if (from == FREE) { r.owners.store(1u32); }
         }
         at = until;

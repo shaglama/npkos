@@ -1111,3 +1111,27 @@ serial = """
 panic: FrameBadGive
   at ../../src/nucleus/buddy.npk:{at: src/nucleus/buddy.npk#bad_give}
 """
+
+[[case]]
+name = "inactive page tables"
+kernel = "table_test"
+command = "private"
+memory = "128M"
+module = true
+status = 0
+checks = [
+    "rights and addresses", "allocation rollback and siblings", "large leaf and access bits",
+    "50000 edits against an array", "root and free lists",
+]
+
+[[case]]
+name = "inactive page tables above 4 GiB"
+kernel = "table_test"
+command = "high"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "rights and addresses", "allocation rollback and siblings", "large leaf and access bits",
+    "50000 edits against an array", "root and free lists",
+]

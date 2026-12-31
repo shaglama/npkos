@@ -244,3 +244,28 @@ func:main = int32(cstring[]:_~argv) { exit 0i32; };
 On 2026-12-31 on an Intel Xeon Gold 6146, `.tools/npk/npkc build/example.npk --reach build/list` reported `NITPICK-REACH-002` and listed `requests: EarlyClosed`. Removing the last line of `requests.npk` while keeping the import made the example compile.
 
 [The panic handler](../src/kernel/panic.npk) imports [the error declaration](../src/nucleus/frame_errors.npk) separately from [the allocator](../src/nucleus/early.npk). Kernels that use the allocator name `EarlyClosed` in `failsafe`.
+
+## N18 Zeroed arrays respect sealed fields
+
+The compiler refuses `[]` for an array whose elements have a field sealed by another module. This preserves the module's constructor rules even for an array of one element. [The page table probe](../src/nucleus/table_probe.npk) uses `apply` to obtain a `Batch` directly from the operation it tests.
+
+Save this in `build/m219/guarded.npk`.
+
+```nitpick
+mod:guarded;
+pub struct:Token = { sealed int64:value; };
+pub func:make_token = Token() never fails { pass Token{ value: 1i64 }; };
+```
+
+Save the next part in `build/m219/zeros.npk` and append `failsafe` from [the frame map test](../tests/host/frame_map_test.npk).
+
+```nitpick
+mod:zeros;
+use "./guarded.npk".{Token, make_token};
+func:main = int32(cstring[]:_~argv) {
+    Token[1]:items = [];
+    exit items[0].value =>! int32;
+};
+```
+
+On 2026-12-31 on an Intel Xeon Gold 6146, `.tools/npk/npkc build/m219/zeros.npk -o build/m219/zeros.ll` reported `NITPICK-TYPE-118`. Initializing `items` with `[raw make_token()]` compiled.
