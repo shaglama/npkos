@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Runs driver-test.c in a virtual machine with an emulated IOMMU and one emulated device.
 #
-#   guest.sh PARTS nvme|ahci|xhci|igb|e1000e [LEVEL=8] [TRACE] [NATIVE]
+#   guest.sh PARTS nvme|ahci|xhci|igb|e1000e|usb-disk|usb-net [LEVEL=8] [TRACE] [NATIVE]
+#
+# The first five hand over a PCI device. With the last two the guest keeps its USB controller and
+# hands over only the stick or the network adapter.
 #
 # PARTS is a folder with
 #   drv, native   driver-test.c, built in the two ways that its first lines say
@@ -32,11 +35,14 @@ python3 -c 'import sys; print("expected checksum", sum(open(sys.argv[1], "rb").r
 
 drive=(-drive "file=$work/disk,format=raw,if=none,id=d")
 net=(-netdev "user,id=n,guestfwd=tcp:10.0.2.100:7-cmd:cat")
+address=00:03.0
 case $device in
     nvme)   mode=disk; with=("${drive[@]}" -device nvme,drive=d,serial=npkos,addr=3) ;;
     ahci)   mode=disk; with=("${drive[@]}" -device ich9-ahci,id=h,addr=3 -device ide-hd,drive=d,bus=h.0) ;;
     xhci)   mode=disk; with=("${drive[@]}" -device qemu-xhci,id=x,addr=3 -device usb-storage,bus=x.0,drive=d) ;;
     igb | e1000e) mode=net; with=("${net[@]}" -device "$device,netdev=n,addr=3") ;;
+    usb-disk) mode=disk; address=usb; with=("${drive[@]}" -device qemu-xhci,id=x -device usb-storage,bus=x.0,drive=d) ;;
+    usb-net)  mode=net; address=usb; with=("${net[@]}" -device qemu-xhci,id=x -device usb-net,bus=x.0,netdev=n) ;;
     *) echo "no device $device" >&2; exit 2 ;;
 esac
 
@@ -44,4 +50,4 @@ timeout "${LIMIT:-60}" qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 1G \
     -machine q35,kernel-irqchip=split -device intel-iommu,intremap=on,caching-mode=on \
     -nodefaults -display none -serial stdio -no-reboot \
     -kernel "$parts/vmlinuz" -initrd "$work/root.cpio" \
-    -append "console=ttyS0 quiet loglevel=3 intel_iommu=on iommu=nopt $* dev=00:03.0,$mode" "${with[@]}"
+    -append "console=ttyS0 quiet loglevel=3 intel_iommu=on iommu=nopt $* dev=$address,$mode" "${with[@]}"

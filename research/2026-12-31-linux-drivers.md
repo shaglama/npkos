@@ -2,7 +2,7 @@
 
 **Question.** A new kernel has hardly any drivers. Can npkos use Linux's until it has its own?
 
-**Answer.** Yes, but not by loading Linux's modules. Linux can be built as a library and run as an ordinary process that drives one device through VFIO, Linux's own interface for drivers outside of the kernel. Five drivers ran this way without a change: NVMe, AHCI, xHCI with USB storage, igb and e1000e. The process needs nothing from the kernel that npkos doesn't want to have anyway. Graphics cards need a whole Linux, in a small virtual machine.
+**Answer.** Yes, but not by loading Linux's modules. Linux can be built as a library and run as an ordinary process that drives one device through VFIO, Linux's own interface for drivers outside of the kernel. Five drivers for PCI devices ran this way without a change: NVMe, AHCI, xHCI with USB storage, igb and e1000e. A single USB device can go into such a process, too, while its controller stays with the kernel. The process needs nothing from the kernel that npkos doesn't want to have anyway. Graphics cards need a whole Linux, in a small virtual machine.
 
 Tried on 2026-12-31 with [LKL](https://github.com/lkl/linux) at commit `81e4bf92d7b9`, which is Linux 6.18, in a virtual machine with QEMU 10.2.1 and an emulated VT-d. The test and its scripts are in [linux-drivers/](linux-drivers/).
 
@@ -59,6 +59,23 @@ LKL also built `igc`, `ixgbe`, `r8169`, `snd-hda-intel`, `iwlwifi`, `ath11k` and
 
 So the kernel's share is a driver for the IOMMU and VFIO itself. VFIO is worth having in any case: QEMU, DPDK and SPDK use it, too.
 
+### Devices on USB
+
+Bluetooth and many Wi-Fi cards are USB devices, and the controller they hang on also has the keyboard. So it can't be given away. But Linux has a driver for USB devices that are plugged into another computer, `vhci_hcd`, and its [protocol](https://docs.kernel.org/usb/usbip_protocol.html) is documented. [usb-bridge.c](linux-drivers/usb-bridge.c) plays the other computer, in 250 lines: it speaks this protocol to the Linux in its own process, over a socket inside of the library, and passes every transfer on through `/dev/bus/usb`. The Linux inside is unchanged.
+
+The same test, with a virtual machine that keeps its xHCI controller, and a process without root that may open one file:
+
+| Device in QEMU | Linux's driver | What it did | Runs that finished |
+| :--- | :--- | :--- | --: |
+| USB stick | `usb-storage` | read 64 MiB in 0.36 to 0.73 seconds with 263 transfers, the checksum was right | 9 of 9 |
+| USB network adapter | `cdc_ether` | 2,000 blocks of 4 KiB to an echo service and back in 14 to 17 seconds, with about 18,500 transfers | 9 of 9 |
+
+The network adapter works at 12 Mbit/s, so its test can't be much faster than that.
+
+The process needs `/dev/bus/usb` with these requests: `GET_SPEED`, `CLAIMINTERFACE`, `RELEASEINTERFACE`, `IOCTL` (to take the device from its driver), `SETCONFIGURATION`, `SUBMITURB` and `REAPURB`. Programs with `libusb` use the same ones.
+
+Not tried: a transfer that is cancelled (none was), transfers at a fixed rate, which Bluetooth needs for speech and which the bridge doesn't have yet, and real devices.
+
 ### The other end
 
 The disk or network card has to come back to the kernel, so that all programs can use it. Linux has interfaces for this as well, which means that such a driver process can be written and tested on Linux before npkos runs it:
@@ -91,7 +108,7 @@ The screen itself doesn't wait for that. The firmware's framebuffer and a virtua
 ## What follows for the plan
 
 1. **Native drivers come first where a published standard covers a whole class of devices**: NVMe, AHCI, xHCI with the USB classes, HD Audio, and virtio. After them come network cards whose manuals are public.
-2. **Everything else runs as Linux's own driver, in a process of its own**: one device, one process, one IOMMU domain. Wi-Fi is the most important one.
+2. **Everything else runs as Linux's own driver, in a process of its own**: one device, one process, one IOMMU domain. Wi-Fi is the most important one. USB devices come through `/dev/bus/usb` and need no IOMMU.
 3. **Graphics cards run in a virtual machine**, until there are native drivers.
 4. **npkos doesn't load Linux's modules.**
 
