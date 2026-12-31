@@ -84,7 +84,7 @@ Only hand out ports known to be safe for the device. A list of forbidden numbers
 
 **Must catch** a load of a register without `volatile`: the instruction disappears.
 
-**State** open
+**State** in work (m1.3/machine-operations)
 
 ### M1.4 All 256 vectors
 
