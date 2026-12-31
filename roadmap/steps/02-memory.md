@@ -604,7 +604,7 @@ Keep typed accessors inside the nucleus. Put the type and its accessor together 
 
 **After** M2.21
 
-**Files** `src/nucleus/{areas,edits,physical}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/areas_test.npk`
+**Files** `src/nucleus/{areas,edits,tables,external,firmware,area_probe,external_probe}.npk`, `tests/kernel/areas_test.npk`, `tests/boot/cases.toml`
 
 **Read** [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), section 13.12, and the firmware addresses in [the handoff](../../research/2026-12-31-pvh.md)
 
@@ -618,4 +618,12 @@ Keep typed accessors inside the nucleus. Put the type and its accessor together 
 
 **Must catch** a device request that begins outside RAM but ends one byte inside an occupied RAM frame.
 
-**State** in work (m2.28/device-mappings)
+**State** done (#37)
+
+**As built** [The nucleus](../../src/nucleus/external.npk) admits the first four pages of the [QEMU framebuffer](https://www.qemu.org/docs/master/specs/standard-vga.html) at 00:03.0. It verifies the PCI identity, display class, memory enable and prefetchable 32-bit BAR 0. The complete page span must fit in a hole in the byte map. A hole alone grants no access. General PCI discovery belongs to [M9.1](09-devices.md#m91-finding-pci-devices).
+
+[The registry](../../src/nucleus/areas.npk) compares physical page intervals across all classes before installing a single translation. The area and its view give the exact byte address and length. The [editor](../../src/nucleus/edits.npk) tags borrowed pages with bit 10. The gather invalidates them and releases detached tables. Only bit 9 authorizes returning a data page to the buddy lists.
+
+[The copy](../../src/nucleus/firmware.npk) accepts nonempty requests in the BIOS search interval from `0xe0000` through `0xfffff` or the 128 KiB reserved above Q35's low RAM run. It checks entire pages against the original loader records below 1 MiB. Above that, both the PVH entries and the resolved map must agree on the reservation. The mapping is supervisor, read-only and non-executable. The existing door provides byte reads and invalidations.
+
+[The probes](../../src/nucleus/external_probe.npk) scan for the root pointer and check both checksums through the RSDT, following [ACPI 6.5, section 5.2](https://uefi.org/specs/ACPI/6.5/05_ACPI_Software_Programming_Model.html). The location must agree with PVH. General ACPI decoding is [M4.1](04-all-processors.md#m41-the-firmwares-tables). The boots cover a missing display, `mem=64M`, `clearcpuid=pat`, conflicting and matching aliases, rollback with only two frames left, and faults after the temporary pages are gone. Checking just the first frame missed a one-byte crossing into occupied RAM and failed the edge test at both optimization levels. Comparing only equal starting frames failed the display test at both levels.

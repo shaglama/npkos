@@ -49,6 +49,8 @@ The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six r
 
 If the processor supports a [page attribute table](src/nucleus/pat.npk), the kernel sets up write-back, write-combining and uncached selectors before switching page tables. With `clearcpuid=pat` it skips the register and refuses write-combining. All current RAM mappings use the same write-back selector.
 
+The [area tests](src/nucleus/external_probe.npk) map QEMU's display memory twice and check that both addresses show the same byte. A conflicting cache setting is refused even if the two ranges share only part of a page. The tests also find and checksum the ACPI root table using [temporary read-only mappings](src/nucleus/firmware.npk).
+
 The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers. The [stack trace](src/kernel/symbols.npk) gives function names and offsets for up to 16 kernel addresses, followed by any source lines from the interrupted error trail. The kernel then stops with `MachineFault`.
 
 A [test kernel](tests/kernel/interrupt_stack.npk) enters device vectors with software interrupts. A 20 KiB handler runs on the processor's own stack even when the interrupted code has only 16 KiB left. A 40 KiB handler stops with `StackExhausted`. The main kernel leaves devices masked.

@@ -1,0 +1,17 @@
+mod:firmware;
+
+use "./areas.npk".{Area, area_for_firmware, area_free};
+use "./door.npk".{load8};
+
+// Copy only the requested bytes. No fallible operation remains between
+// admission of the whole range and removal of the temporary mapping.
+pub func:firmware_copy = bool(uint64:physical, uint8[]:into) never fails {
+    Area?:mapped = raw area_for_firmware(physical, into.len =>! uint64);
+    if (mapped == NIL) { pass false; }
+    Area:a = mapped ??! Unreachable;
+    for (int64:i in 0i64...into.len) {
+        into[i] = raw load8((a.address + (i =>! uint64)) =>! int64);
+    }
+    if (!(raw area_free(a))) { !!! Unreachable; }
+    pass true;
+};

@@ -20,7 +20,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.21](steps/02-memory.md#m221-page-attribute-table) sets up PAT during activation. The boot processor publishes the cache selectors after readback. With PAT absent or masked, write-combining is unavailable.
 
-Start [M2.28](steps/02-memory.md#m228-device-mappings-and-firmware-reads) with device and firmware access. Check whole frames against the complete RAM classification. Device leaves must stay distinct from owned RAM on every removal and error path.
+[M2.28](steps/02-memory.md#m228-device-mappings-and-firmware-reads) maps the start of the Q35 Bochs framebuffer and copies firmware through temporary read-only areas. The guest checks cache aliases and follows the ACPI root pointer even with the table above `mem=`.
+
+Start [M2.7](steps/02-memory.md#m27-areas) by tracing the boot CPU's normal, interrupt and exception stacks through the entry code and unwinder. Move them to guarded areas while keeping the panic stack independent.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

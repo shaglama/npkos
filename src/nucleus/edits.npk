@@ -2,12 +2,13 @@ mod:edits;
 
 // A private root owns its lower half. Keep borrowed data alive until the
 // last mapping and batch are gone. Only the area editor changes upper entries.
+use "./external.npk".{External};
 use "./pat.npk".{Cache, cache_bits};
 use "./door.npk".{
     KernelState, kernel_state, Root, load64, store64, read_cr3, read_cr4, install_root,
     interrupts_save, interrupts_restore, invalidate_page, invalidate_all
 };
-use "./tables.npk".{WINDOW, AREAS, PAGE, PS, WRITE, NX, ADDRESS, OWNED, entry_index};
+use "./tables.npk".{WINDOW, AREAS, PAGE, PS, WRITE, NX, ADDRESS, OWNED, EXTERNAL, entry_index};
 use "./buddy.npk".{record, Record, Zone, frames_take, frames_give, ALLOCATED, PAGE_TABLE};
 use "./frames.npk".{frame_of};
 use "../formats/frame_map.npk".{TOP, RECORDS};
@@ -332,7 +333,7 @@ func:commit = NIL(uint64[]:path, int64:d, uint64:next, Batch->:b, bool:upper) ne
     pass NIL;
 };
 
-enum:Edit = { Enter; Fresh; Change; Remove; };
+enum:Edit = { Enter; Fresh; Borrow; Change; Remove; };
 
 func:edit = Batch(Tree->:t, uint64:v, Edit:op, uint64:p, Rights:a) never fails {
     Batch:b = Batch{ ok: false, virtual: v, before: 0u64, detached: 0u64,
@@ -344,22 +345,23 @@ func:edit = Batch(Tree->:t, uint64:v, Edit:op, uint64:p, Rights:a) never fails {
     uint64:e = raw load64(raw slot(path[d], v, d));
     if (t.upper) {
         if (op == Edit.Remove) {
-            if ((e & OWNED) == 0u64) { pass b; }
-        } else if (op != Edit.Fresh || e != 0u64 || a.user || a.run || !a.write || !a.global_page) {
-            pass b;
-        }
-    }
-    if (op != Edit.Enter && op != Edit.Fresh && e == 0u64) { pass b; }
+            uint64:tag = e & (OWNED | EXTERNAL);
+            if (tag != OWNED && tag != EXTERNAL) { pass b; }
+        } else if (e != 0u64 || a.user || a.run || !a.global_page
+            || (op != Edit.Borrow && (op != Edit.Fresh || !a.write))) { pass b; }
+    } else if (op == Edit.Borrow) { pass b; }
+    if ((op == Edit.Change || op == Edit.Remove) && e == 0u64) { pass b; }
     uint64:before = raw translation(e, v, d);
     uint64:next = 0u64;
     if (op != Edit.Remove) {
         if (op == Edit.Change) { p = before & ADDRESS; }
         bool:owned = op == Edit.Fresh || (op == Edit.Change && (before & OWNED) != 0u64);
-        if (!(raw allowed(p, a, owned))) { pass b; }
+        if (op != Edit.Borrow && !(raw allowed(p, a, owned))) { pass b; }
         uint64?:bits = raw cache_bits(a.cache, PAGE);
         if (bits == NIL) { pass b; }
         next = p | 1u64 | (bits ?? 0u64);
         if (owned) { next = next | OWNED; }
+        if (op == Edit.Borrow) { next = next | EXTERNAL; }
         if (a.global_page) { next = next | GLOBAL; }
         if (a.write) { next = next | WRITE; }
         if (a.user) { next = next | USER; }
@@ -402,6 +404,16 @@ pub func:table_fresh = Batch(Tree->:t, uint64:v, Rights:a) never fails {
     Batch:b = raw edit(t, v, Edit.Fresh, p, a);
     if (!b.ok && p != 0u64) { drop recycle(p, PRIVATE_PAGE); }
     pass b;
+};
+
+// Only the area allocator installs a sealed external range. No data
+// frame enters the gather as owned, even on a partial rollback.
+pub func:table_external = bool(Tree->:t, uint64:v, External:x, uint64:i) never fails {
+    if (i >= x.pages) { pass false; }
+    uint64:p = x.physical - x.physical % PAGE + i * PAGE;
+    Rights:a = Rights{ read: true, write: x.writable, run: false, user: false,
+        global_page: true, cache: x.cache };
+    pass (raw edit(t, v, Edit.Borrow, p, a)).ok;
 };
 
 pub func:table_enter = Batch(Tree->:t, uint64:v, uint64:p, Rights:a) never fails {

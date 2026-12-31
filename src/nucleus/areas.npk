@@ -4,19 +4,29 @@ mod:areas;
 use "./door.npk".{KernelState, kernel_state, AreaClass, AreaPool};
 use "./tables.npk".{AREAS, PAGE, WINDOW};
 use "./pat.npk".{Cache};
-use "./edits.npk".{Rights, Tree, area_tree, table_fresh, table_remove, gather_finish};
+use "./external.npk".{External, device, firmware};
+use "./edits.npk".{
+    Rights, Tree, area_tree, table_fresh, table_external, table_remove, gather_finish
+};
 use "./buddy.npk".{Zone, Record, record, frames_take, frames_give, ALLOCATED};
 use "../formats/frame_map.npk".{RECORDS};
 
-pub enum:Purpose = { Stack; Heap; Table; Device; };
-pub struct:Area = { uint64:address; uint64:pages; Purpose:what; hidden uint64:serial; };
-pub struct:View = { uint64:address; uint64:pages; Purpose:what; };
+pub enum:Purpose = { Stack; Heap; Table; Device; Firmware; };
+// The page count includes both partial ends. Only length bytes starting
+// at address belong to the caller.
+pub struct:Area = {
+    uint64:address; uint64:pages; uint64:length; Purpose:what; hidden uint64:serial;
+};
+pub struct:View = { uint64:address; uint64:pages; uint64:length; Purpose:what; };
 // The slot number identifies the same address on the live chain and
 // on the free list. The largest class has fewer than 2^18 pages per slot.
 struct:Entry = {
     uint64:number;
     uint64:serial;
     uint64:link;
+    uint64:physical;                       // zero for owned RAM or an empty reservation
+    uint64:length;
+    Cache:cache;
     uint32:pages;
     Purpose:what;
 };
@@ -88,10 +98,33 @@ func:unmap = NIL(Tree->:t, uint64:v, uint64:pages) never fails {
     pass NIL;
 };
 
+// Compare frame numbers, even when the requested byte ranges are
+// disjoint. The table guard covers the scan through publication, and
+// removal through the final invalidation. RAM is excluded at admission.
+func:compatible = bool(KernelState->:s, External:x) never fails {
+    uint64:first = x.physical / PAGE;
+    for (int64:i in 0i64...16i64) {
+        AreaClass->:c = @s.areas[i];
+        AreaPool->:p = @c.pool;
+        if (p.live == 0u64) { continue; }
+        for (int64:j in 0i64...64i64) {
+            uint64:at = c.heads[j];
+            for (uint64:k in 0u64...p.live) {
+                if (at == 0u64) { break; }
+                Entry->:e = raw entry(at);
+                uint64:other = e.physical / PAGE;
+                if (e.physical != 0u64 && x.cache != e.cache && first < other + (e.pages => uint64)
+                    && other < first + x.pages) { pass false; }
+                at = e.link;
+            }
+        }
+    }
+    pass true;
+};
+
 // Nothing in the registry changes until all the pages are present.
-// M2.28 supplies device translations separately, never through fresh RAM.
 func:create = Area?(AreaClass->:c, int64:index, uint64:pages, Purpose:what,
-    uint64->:serial) never fails {
+    uint64->:serial, External?:source) never fails {
     AreaPool->:p = @c.pool;
     if (<-serial == ~0u64) { pass NIL; }
     uint64:number = 0u64;
@@ -105,11 +138,22 @@ func:create = Area?(AreaClass->:c, int64:index, uint64:pages, Purpose:what,
     if (current == NIL) { pass NIL; }
     Tree:t = current ??! Unreachable;
     uint64:count = pages;
-    if (what == Purpose.Device) { count = 0u64; }
+    uint64:physical = 0u64;
+    uint64:length = pages * PAGE;
+    Cache:cache = Cache.WriteBack;
+    if (source != NIL) {
+        External:x = source ??! Unreachable;
+        physical = x.physical;
+        length = x.length;
+        cache = x.cache;
+    } else if (what == Purpose.Device) { count = 0u64; }
     Rights:a = Rights{ read: true, write: true, run: false, user: false,
         global_page: true, cache: Cache.WriteBack };
     for (uint64:i in 0u64...count) {
-        if (!(raw table_fresh(@t, v + i * PAGE, a)).ok) {
+        bool:ok = false;
+        if (source == NIL) { ok = (raw table_fresh(@t, v + i * PAGE, a)).ok; }
+        else { ok = raw table_external(@t, v + i * PAGE, source ??! Unreachable, i); }
+        if (!ok) {
             drop unmap(@t, v, i);
             pass NIL;
         }
@@ -132,15 +176,16 @@ func:create = Area?(AreaClass->:c, int64:index, uint64:pages, Purpose:what,
     int64:bucket = (number % 64u64) =>! int64;
     Entry->:e = raw entry(at);
     <-e = Entry{ number: number, serial: <-serial, link: c.heads[bucket],
-        pages: pages =>! uint32, what: what };
+        physical: physical, length: length, cache: cache, pages: pages =>! uint32, what: what };
     c.heads[bucket] = at;
     p.live += 1u64;
-    pass Area{ address: v, pages: pages, what: what, serial: <-serial };
+    pass Area{ address: v + physical % PAGE, pages: pages, length: length,
+        what: what, serial: <-serial };
 };
 
 // Share the boot CPU's table-walk guard. A reentrant request cannot
 // see half an allocation or wait on the interrupted owner.
-func:reserve = Area?(uint64:pages, Purpose:what) never fails {
+func:reserve = Area?(uint64:pages, Purpose:what, External?:source) never fails {
     if (pages == 0u64 || pages > MAX_PAGES - 2u64) { pass NIL; }
     int64:index = 0i64;
     while (raw width(index) < (pages + 2u64) * PAGE) decreases 16i64 - index {
@@ -150,18 +195,33 @@ func:reserve = Area?(uint64:pages, Purpose:what) never fails {
     if (s.buddy_stage.load() != 2i64 || s.early_busy.compare_exchange(0i64, 1i64) != 0i64) {
         pass NIL;
     }
-    Area?:item = raw create(@s.areas[index], index, pages, what, @s.area_serial);
+    Area?:item = NIL;
+    if (source == NIL || raw compatible(s, source ??! Unreachable)) {
+        item = raw create(@s.areas[index], index, pages, what, @s.area_serial, source);
+    }
     s.early_busy.store(0i64);
     pass item;
 };
 
 pub func:area_new = Area?(uint64:pages, Purpose:what) never fails {
-    if (what == Purpose.Device) { pass NIL; }
-    pass raw reserve(pages, what);
+    if (what == Purpose.Device || what == Purpose.Firmware) { pass NIL; }
+    pass raw reserve(pages, what, NIL);
 };
 
 pub func:device_reserve = Area?(uint64:pages) never fails {
-    pass raw reserve(pages, Purpose.Device);
+    pass raw reserve(pages, Purpose.Device, NIL);
+};
+
+pub func:area_of_device = Area?(uint64:physical, uint64:size, Cache:caching) never fails {
+    External?:x = raw device(physical, size, caching);
+    if (x == NIL) { pass NIL; }
+    pass raw reserve((x ??! Unreachable).pages, Purpose.Device, x);
+};
+
+pub func:area_for_firmware = Area?(uint64:physical, uint64:size) never fails {
+    External?:x = raw firmware(physical, size);
+    if (x == NIL) { pass NIL; }
+    pass raw reserve((x ??! Unreachable).pages, Purpose.Firmware, x);
 };
 
 func:find = Found(AreaClass->:c, uint64:number) never fails {
@@ -190,10 +250,10 @@ pub func:area_of = View?(uint64:v) never fails {
     View?:view = NIL;
     if (f.at != 0u64) {
         Entry->:e = raw entry(f.at);
-        uint64:base = raw payload(index, number);
+        uint64:base = raw payload(index, number) + e.physical % PAGE;
         uint64:pages = e.pages => uint64;
-        if (v >= base && v - base < pages * PAGE) {
-            view = View{ address: base, pages: pages, what: e.what };
+        if (v >= base && v - base < e.length) {
+            view = View{ address: base, pages: pages, length: e.length, what: e.what };
         }
     }
     s.early_busy.store(0i64);
@@ -205,14 +265,15 @@ func:destroy = bool(AreaClass->:c, uint64:number, Area:a) never fails {
     Found:f = raw find(c, number);
     if (f.at == 0u64) { pass false; }
     Entry->:e = raw entry(f.at);
-    if (e.serial != a.serial || e.what != a.what || (e.pages => uint64) != a.pages) {
+    if (e.serial != a.serial || e.what != a.what || (e.pages => uint64) != a.pages
+        || e.length != a.length || e.physical % PAGE != a.address % PAGE) {
         pass false;
     }
-    if (a.what != Purpose.Device) {
+    if (a.what != Purpose.Device || e.physical != 0u64) {
         Tree?:current = raw area_tree();
         if (current == NIL) { pass false; }
         Tree:t = current ??! Unreachable;
-        drop unmap(@t, a.address, a.pages);
+        drop unmap(@t, a.address - a.address % PAGE, a.pages);
     }
     if (f.previous == 0u64) { c.heads[(number % 64u64) =>! int64] = e.link; }
     else {
@@ -243,7 +304,8 @@ pub func:area_free = bool(Area:a) never fails {
     if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass false; }
     int64:index = ((a.address - AREAS) / REGION) =>! int64;
     uint64:number = raw slot_number(a.address, index);
-    bool:ok = a.address == raw payload(index, number) && raw destroy(@s.areas[index], number, a);
+    bool:ok = a.address - a.address % PAGE == raw payload(index, number)
+        && raw destroy(@s.areas[index], number, a);
     s.early_busy.store(0i64);
     pass ok;
 };

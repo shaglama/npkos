@@ -1,0 +1,159 @@
+mod:external_probe;
+
+// Linked only into areas_test. The device is QEMU's Bochs framebuffer.
+use "./areas.npk".{
+    Area, View, Purpose, area_of, area_free, area_drain, area_of_device, area_for_firmware
+};
+use "./external.npk".{display_base, device_pages};
+use "./firmware.npk".{firmware_copy};
+use "./pat.npk".{Cache};
+use "./tables.npk".{AREAS, PAGE, Mapping, lookup, EXTERNAL, OWNED, WRITE, NX, ADDRESS};
+use "./edits.npk".{Tree, area_tree, table_look};
+use "./door.npk".{KernelState, kernel_state, load8, store8};
+use "./testing.npk".{test_range};
+use "./boot.npk".{boot_info};
+use "./physical.npk".{memory_regions};
+use "../formats/memory_map.npk".{Region, Kind};
+use "../formats/words.npk".{named};
+
+pub func:edges = bool() never fails {
+    uint64:p = 0C0000000hexu64;
+    Region[1]:map = [];
+    map[0] = Region{ start: p, length: PAGE, kind: Kind.Occupied, claimed: true };
+    // The final byte of the second request belongs to an occupied frame.
+    if (raw device_pages(map[0i64...1i64], p - 3u64, 3u64) != 1u64
+        || raw device_pages(map[0i64...1i64], p - 3u64, 4u64) != 0u64) { pass false; }
+    map[0] = Region{ start: p + 17u64, length: 1u64, kind: Kind.Reserved, claimed: true };
+    pass raw device_pages(raw memory_regions(), 4000000hexu64, 1u64) == 0u64
+        && raw device_pages(map[0i64...1i64], p - 1u64, 2u64) == 0u64
+        && raw device_pages(map[0i64...1i64], p + PAGE - 1u64, 2u64) == 0u64
+        && raw device_pages(map[0i64...1i64], p - PAGE, 3u64 * PAGE) == 0u64
+        && raw device_pages(map[0i64...1i64], p + PAGE, 1u64) == 1u64;
+};
+
+func:leaf = bool(uint64:v, uint64:p, uint64:flags) never fails {
+    Mapping:m = (raw lookup(v)) ??! Unreachable;
+    if (m.physical != p || m.executable || m.writable != ((flags & WRITE) != 0u64)
+        || m.size != PAGE) { pass false; }
+    KernelState->:s = raw kernel_state();
+    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass false; }
+    Tree:t = (raw area_tree()) ??! Unreachable;
+    uint64:e = raw table_look(@t, v - v % PAGE);
+    s.early_busy.store(0i64);
+    pass (e & (~60hexu64)) == ((p & ADDRESS) | EXTERNAL | NX | 101hexu64 | flags)
+        && (e & OWNED) == 0u64;
+};
+
+// Start with a two-page copy in the first small slot. Check the real
+// invalidations and a hardware fault at each address immediately afterward.
+pub func:temporary = bool() never fails {
+    uint64:v = AREAS + PAGE;
+    uint8[4]:bytes = [19u8, 0u8, 0u8, 71u8];
+    if (!(raw test_range(6i64, 0u64, 0u64))
+        || !(raw firmware_copy(0EFFFFhexu64, bytes[1i64...3i64]))
+        || bytes[0] != 19u8 || bytes[3] != 71u8
+        || !(raw test_range(3i64, v, 2u64)) || !(raw test_range(4i64, v, 0u64))
+        || !(raw test_range(4i64, v + PAGE, 0u64)) || raw area_of(v) != NIL
+        || raw lookup(v + PAGE) != NIL) { pass false; }
+    Area:a = (raw area_for_firmware(0EFFFFhexu64, 2u64)) ??! Unreachable;
+    if (!(raw leaf(a.address, 0EFFFFhexu64, 0u64))
+        || !(raw leaf(a.address + 1u64, 0F0000hexu64, 0u64))
+        || raw load8(a.address =>! int64) != bytes[1]
+        || raw load8((a.address + 1u64) =>! int64) != bytes[2]
+        || !(raw area_free(a)) || !(raw area_drain())) { pass false; }
+    uint8[]:out = bytes[0i64...4i64];
+    pass !(raw firmware_copy(100000hexu64, out)) && !(raw firmware_copy(4000000hexu64, out))
+        && !(raw firmware_copy(0FFFFFhexu64, out)) && !(raw firmware_copy(~0u64, out))
+        && !(raw firmware_copy(0FED00000hexu64, out))
+        && !(raw firmware_copy(0B0000000hexu64, out)) && bytes[0] == 19u8;
+};
+
+pub func:display = bool(bool:pat, bool:headless) never fails {
+    uint64:p = raw display_base();
+    if (headless) {
+        pass p == 0u64 && raw area_of_device(0FD000000hexu64, PAGE, Cache.Uncached) == NIL;
+    }
+    uint8[1]:byte = [];
+    if (p == 0u64 || raw firmware_copy(p, byte[0i64...1i64])
+        || raw area_of_device(p, 0u64, Cache.Uncached) != NIL
+        || raw area_of_device(p, ~0u64, Cache.Uncached) != NIL
+        || raw area_of_device(p - 1u64, 2u64, Cache.Uncached) != NIL
+        || raw area_of_device(p + 4u64 * PAGE - 1u64, 2u64, Cache.Uncached) != NIL
+        || raw area_of_device(p, PAGE, Cache.WriteBack) != NIL
+        || raw area_of_device(0FED00000hexu64, PAGE, Cache.Uncached) != NIL) { pass false; }
+    uint64:first = p + PAGE - 1u64;
+    uint64:n = PAGE + 2u64;
+    Area:a = (raw area_of_device(first, n, Cache.Uncached)) ??! Unreachable;
+    uint64:last = a.address + n - 1u64;
+    View:view = (raw area_of(last)) ??! Unreachable;
+    uint64:bits = 18hexu64;
+    if (pat) { bits = 10hexu64; }
+    if (a.pages != 3u64 || a.length != n || view.what != Purpose.Device || view.address != a.address
+        || view.length != n || raw area_of(a.address - 1u64) != NIL
+        || raw area_of(last + 1u64) != NIL || !(raw leaf(a.address, first, bits | WRITE))
+        || !(raw leaf(last, p + 2u64 * PAGE, bits | WRITE))
+        || raw area_of_device(p, 1u64, Cache.WriteCombining) != NIL
+        || raw area_of_device(p + 3u64 * PAGE - 1u64, 2u64, Cache.WriteCombining) != NIL) {
+        pass false;
+    }
+    Area:b = (raw area_of_device(p + 2u64 * PAGE, PAGE, Cache.Uncached)) ??! Unreachable;
+    drop store8(last =>! int64, 0A5hexu8);
+    Area:bad = a;
+    bad.length += 1u64;
+    if (raw area_free(bad)) { pass false; }
+    bad = a;
+    bad.address -= 1u64;
+    if (raw load8(b.address =>! int64) != 0A5hexu8 || raw area_free(bad) || !(raw area_free(a))
+        || !(raw test_range(4i64, last, 0u64)) || raw load8(b.address =>! int64) != 0A5hexu8
+        || raw area_of_device(p + 2u64 * PAGE, 1u64, Cache.WriteCombining) != NIL
+        || !(raw area_free(b))) { pass false; }
+    Area?:wc = raw area_of_device(p + 2u64 * PAGE, 1u64, Cache.WriteCombining);
+    if (pat) {
+        Area:c = wc ??! Unreachable;
+        if (!(raw leaf(c.address, p + 2u64 * PAGE, 8u64 | WRITE))
+            || raw area_of_device(first, n, Cache.Uncached) != NIL) { pass false; }
+        drop store8(c.address =>! int64, 37u8);
+        if (!(raw area_free(c))) { pass false; }
+        Area:d = (raw area_of_device(p + 2u64 * PAGE, 1u64, Cache.Uncached)) ??! Unreachable;
+        if (raw load8(d.address =>! int64) != 37u8 || !(raw area_free(d))) { pass false; }
+    } else if (wc != NIL) { pass false; }
+    pass raw area_drain();
+};
+
+func:sum = uint8(fixed uint8[]:bytes) never fails {
+    uint8:s = 0u8;
+    for (uint8:b in bytes) { s = s +% b; }
+    pass s;
+};
+
+func:little = uint64(fixed uint8[]:bytes, int64:at) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...4i64) {
+        v = v | ((bytes[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+// ACPI 6.5, 5.2.5 and 5.2.7. This guest expects SeaBIOS's revision-zero RSDP.
+pub func:acpi = bool() never fails {
+    uint8[4096]:page = [];
+    for (uint64:i in 0u64...32u64) {
+        uint64:base = 0E0000hexu64 + i * PAGE;
+        if (!(raw firmware_copy(base, page[0i64...4096i64]))) { pass false; }
+        for (int64:j in 0i64...256i64) {
+            int64:at = j * 16i64;
+            if (!(raw named(page[at...(at + 8i64)], "RSD PTR "))) { continue; }
+            uint64:p = base + (at =>! uint64);
+            if (p != (raw boot_info()).rsdp || !(raw firmware_copy(p, page[0i64...20i64]))
+                || raw sum(page[0i64...20i64]) != 0u8 || page[15] != 0u8) { pass false; }
+            uint64:root = raw little(page[0i64...4096i64], 16i64);
+            if (!(raw firmware_copy(root, page[0i64...36i64]))
+                || !(raw named(page[0i64...4i64], "RSDT"))) { pass false; }
+            int64:n = (raw little(page[0i64...4096i64], 4i64)) =>! int64;
+            pass n >= 40i64 && n <= 4096i64 && n % 4i64 == 0i64
+                && raw firmware_copy(root, page[0i64...n]) && raw sum(page[0i64...n]) == 0u8
+                && raw area_drain();
+        }
+    }
+    pass false;
+};
