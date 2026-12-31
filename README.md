@@ -52,6 +52,8 @@ The first run builds the Nitpick compiler, the assembler and the linker in `.too
 [    0.000000] command line: "hello"
 ```
 
+The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messages and `loglevel=N` to print levels below N, from 0 for silence to 8 for all messages. The last valid setting before `--` wins. Try `scripts/run.sh quiet loglevel=7` to show the two startup messages again. A panic still prints its report.
+
 `scripts/test.sh` runs all checks. CI runs the same script on every pull request.
 
 ## How it is made

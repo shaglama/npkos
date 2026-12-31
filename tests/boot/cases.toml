@@ -446,3 +446,37 @@ kernel = "log_test"
 command = "concurrent"
 status = 0
 checks = ["10000 main and 10000 interrupt messages"]
+
+[[case]]
+name = "command line from the PVH boot loader"
+kernel = "words_test"
+command = 'console=tty0 trace mem=256M console=ttyS0,115200 panic=-1 LABEL="boot disk" x.y=1 -- quiet'
+status = 0
+checks = [
+    "flags stop at the separator", "last console", "memory size", "immediate restart",
+    "quoted environment", "argument after separator", "all other options consumed",
+]
+
+[[case]]
+name = "command line quiet hides informational messages"
+kernel = "npkos"
+command = "loglevel=8 quiet -- loglevel=8"
+status = 0
+serial = ""
+
+[[case]]
+name = "command line loglevel uses a strict threshold"
+kernel = "npkos"
+command = "loglevel=6 loglevel=9999999999999999999999"
+status = 0
+serial = ""
+
+[[case]]
+name = "command line loglevel overrides quiet before the separator"
+kernel = "npkos"
+command = "quiet loglevel=7 -- quiet"
+status = 0
+serial = """
+[    0.000000] npkos: Nitpick on the bare machine
+[    0.000000] command line: "quiet loglevel=7 -- quiet"
+"""

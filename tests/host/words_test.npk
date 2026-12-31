@@ -1,0 +1,168 @@
+mod:words_test;
+
+use "../../src/formats/words.npk".{
+    Word, Words, Destination, words, find_word, next_word, next_init, parse_number
+};
+
+func:same = bool(fixed uint8[]:bytes, string:text) never fails {
+    if (bytes.len != text.len) { pass false; }
+    fixed uint8[]:expected = string_bytes(text);
+    for (int64:i in 0i64...bytes.len) {
+        if (bytes[i] != expected[i]) { pass false; }
+    }
+    pass true;
+};
+
+func:value_is = bool(string:line, string:name, string:expected) never fails {
+    Word:w = raw find_word(string_bytes(line), name);
+    pass w.assigned && raw same(w.value, expected);
+};
+
+func:take = bool(Words->:s, Destination:kind, string:name, bool:assigned, string:value) never fails {
+    Word:w = raw next_init(s);
+    pass w.destination == kind && w.assigned == assigned
+        && raw same(w.name, name) && raw same(w.value, value);
+};
+
+func:finished = bool(Words->:s) never fails {
+    Word:w = raw next_init(s);
+    pass w.destination == Destination.Missing;
+};
+
+func:routing = bool() never fails {
+    string:options = "quiet console=x loglevel=7 panic=-1 init=x rdinit=y mem=1G maxcpus=4";
+    Words:s = raw words(string_bytes(options));
+    Words:rest = raw words(string_bytes("clearcpuid=nx trace splash"));
+    if (!(raw finished(@rest))) { pass false; }
+    if (!(raw finished(@s))) { pass false; }
+    Words:t = raw words(string_bytes("a.b=-1 mode debug.me PATH=\"a.b c\" N= -- quiet x.y=z -- \"\""));
+    pass raw take(@t, Destination.Argument, "mode", false, "")
+        && raw take(@t, Destination.Environment, "PATH", true, "a.b c")
+        && raw take(@t, Destination.Environment, "N", true, "")
+        && raw take(@t, Destination.Argument, "quiet", false, "")
+        && raw take(@t, Destination.Argument, "x.y", true, "z")
+        && raw take(@t, Destination.Argument, "--", false, "")
+        && raw take(@t, Destination.Argument, "", false, "")
+        && raw finished(@t) && raw finished(@t);
+};
+
+// Examples based on Debian's preseeding guide and the Fedora and Arch boot menus.
+// The classes here are the ones npkos understands today.
+func:installers = bool() never fails {
+    string:debian = "auto=true priority=critical url=http://debian.example/preseed.cfg --- quiet";
+    Words:d = raw words(string_bytes(debian));
+    if (!(raw take(@d, Destination.Environment, "auto", true, "true")
+        && raw take(@d, Destination.Environment, "priority", true, "critical")
+        && raw take(@d, Destination.Environment, "url", true, "http://debian.example/preseed.cfg")
+        && raw take(@d, Destination.Argument, "---", false, "") && raw finished(@d))) {
+        pass false;
+    }
+    string:fedora = "initrd=initrd.img inst.stage2=hd:LABEL=Fedora-S-dvd-x86_64-43 rd.live.check quiet";
+    Words:f = raw words(string_bytes(fedora));
+    if (!(raw value_is(fedora, "inst.stage2", "hd:LABEL=Fedora-S-dvd-x86_64-43")
+        && raw take(@f, Destination.Environment, "initrd", true, "initrd.img")
+        && raw finished(@f))) { pass false; }
+    Words:a = raw words(string_bytes("archisobasedir=arch archisolabel=ARCH_202204 nomodeset"));
+    pass raw take(@a, Destination.Environment, "archisobasedir", true, "arch")
+        && raw take(@a, Destination.Environment, "archisolabel", true, "ARCH_202204")
+        && raw take(@a, Destination.Argument, "nomodeset", false, "") && raw finished(@a);
+};
+
+func:repeated = bool() never fails {
+    Words:t = raw words(string_bytes("X=one X=two Y=1 Y= A-B=1 A_B=2 __ -- X=three"));
+    pass raw take(@t, Destination.Environment, "X", true, "two")
+        && raw take(@t, Destination.Environment, "Y", true, "")
+        && raw take(@t, Destination.Environment, "A-B", true, "1")
+        && raw take(@t, Destination.Environment, "A_B", true, "2")
+        && raw take(@t, Destination.Argument, "__", false, "")
+        && raw take(@t, Destination.Argument, "X", true, "three")
+        && raw finished(@t);
+};
+
+// All 9,331 lines of length zero through five over these six bytes.
+// A malformed word must still advance and all its parts must fit.
+func:short_lines = bool() never fails {
+    fixed uint8[]:alphabet = string_bytes("x =.\"-");
+    uint8[5]:data = [];
+    int64:count = 1i64;
+    for (int64:n in 0i64...6i64) {
+        for (int64:code in 0i64...count) {
+            int64:rest = code;
+            for (int64:i in 0i64...n) {
+                data[i] = alphabet[rest % alphabet.len];
+                rest = rest / alphabet.len;
+            }
+            Words:s = raw words(data[0i64...n]);
+            while (s.position < n) decreases n - s.position {
+                int64:first = s.position;
+                Word:w = raw next_word(@s);
+                if (s.position > n || s.position <= first
+                    || w.name.len + w.value.len > s.position - first) { pass false; }
+            }
+            if (!(raw finished(@s))) { pass false; }
+        }
+        count = count * alphabet.len;
+    }
+    pass true;
+};
+
+func:bounds = bool() never fails {
+    // Only the middle 2048 bytes belong to the line. Neither guard is a NUL.
+    uint8[2050]:data = [];
+    for (int64:i in 0i64...data.len) { data[i] = 57u8; }
+    data[1i64] = 120u8;
+    data[2i64] = 61u8;
+    Word:w = raw find_word(data[1i64...2049i64], "x");
+    if (!w.assigned || w.value.len != 2046i64 || w.value[2045i64] != 57u8) { pass false; }
+    Word:empty = raw find_word(data[1i64...3i64], "x");
+    Word:flag = raw find_word(data[1i64...2i64], "x");
+    Word:none = raw find_word(data[1i64...1i64], "x");
+    pass empty.assigned && empty.value.len == 0i64
+        && flag.destination == Destination.Argument && !flag.assigned
+        && none.destination == Destination.Missing
+        && ((raw parse_number(w.value)) ?? 7i64) == 7i64;
+};
+
+func:number = int64(string:text) never fails {
+    pass (raw parse_number(string_bytes(text))) ?? 17i64;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw bounds())) { exit 1i32; }
+    if (!(raw value_is(" \tkey=\"a b = c\"   x=y", "key", "a b = c"))) { exit 2i32; }
+    if (!(raw value_is("x=\"never closed -- y=1", "x", "never closed -- y=1"))) { exit 3i32; }
+    if (!(raw value_is("x=\"\"", "x", "") && raw value_is("x=\"", "x", "")
+        && raw value_is("x=", "x", ""))) { exit 4i32; }
+    if (!(raw value_is("a-b=x a_b=A-B -- a_b=init", "a-b", "A-B")
+        && raw value_is("\"a-b=two words\"", "a_b", "two words"))) { exit 5i32; }
+    Word:last = raw find_word(string_bytes("mode=a mode -- mode=b"), "mode");
+    Word:absent = raw find_word(string_bytes("-- quiet"), "quiet");
+    if (last.assigned || last.destination != Destination.Argument
+        || absent.destination != Destination.Missing) { exit 6i32; }
+    if (!(raw routing())) { exit 7i32; }
+    if (!(raw installers())) { exit 8i32; }
+    if (raw number("-1") != -1i64 || raw number("1K") != 1024i64
+        || raw number("4M") != 4194304i64 || raw number("2G") != 2147483648i64
+        || raw number("0") != 0i64 || raw number("+2k") != 2048i64) { exit 9i32; }
+    if (raw number("9223372036854775807") != 9223372036854775807i64
+        || raw number("-9223372036854775808") != -9223372036854775807i64 - 1i64
+        || raw number("-8589934592G") != -9223372036854775807i64 - 1i64) { exit 10i32; }
+    if (raw number("9223372036854775808") != 17i64 || raw number("-9223372036854775809") != 17i64
+        || raw number("8589934592G") != 17i64 || raw number("1KK") != 17i64
+        || raw number("K") != 17i64 || raw number("-") != 17i64 || raw number("") != 17i64
+        || raw number("1.0") != 17i64 || raw number(" 4") != 17i64) { exit 11i32; }
+    if (!(raw short_lines())) { exit 12i32; }
+    if (!(raw repeated())) { exit 13i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds) { exit 91i32; },
+        (DivByZero, DivOverflow, ShiftRange, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

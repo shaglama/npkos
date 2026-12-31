@@ -144,6 +144,8 @@ func:get = int64(uint8[]:bytes, int64:at, int64:size) {
 
 Here `bytes.len - size` can't overflow, and `at + i` is below `bytes.len`. Write the comparison this way round, not `at + size > bytes.len`.
 
+When the caller owns the input, a parser can return a `fixed uint8[]` view of part of it. [The command line parser](../src/formats/words.npk) returns two such views in a `Word`. Bind the source before taking a view so its lifetime covers the result. `string_slice` copies nonempty text and needs a heap.
+
 ## An error becomes a number
 
 ```nitpick

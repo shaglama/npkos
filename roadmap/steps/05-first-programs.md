@@ -265,7 +265,7 @@ The vector has `AT_PHDR`, `AT_PHENT`, `AT_PHNUM`, `AT_PAGESZ`, `AT_BASE`, `AT_FL
 
 Stack, `mmap` area, program and `brk` each start at a random place: 22, 28, 28 and 18 bits of pages, as on Linux. For `mmap` and programs the number is `vm.mmap_rnd_bits`. Some distributions raise it to 32.
 
-Until there are files, the program is the first module of the boot loader, and its arguments are the words after `--` on the command line.
+Until there are files, the program is the first module of the boot loader. Use [M1.12](01-machine.md#m112-the-command-line) for its arguments and environment. Each word returned by `next_init` makes one string. When `assigned` is true, join the name, `=` and the value, even for an argument after `--`.
 
 **Done when** the test program prints its stack, its vector and its registers as relations ("argument 0 points into the strings"), the same on Linux and npkos; 1,000 starts give different addresses.
 

@@ -89,6 +89,8 @@ Case-folding, encryption and verity are refused.
 - `rootdelay=N` waits N seconds. `rootwait` waits until the device is there, for USB sticks for example.
 - Then `/dev` of the new root gets the `devtmpfs`, and `init=`, `/sbin/init`, `/etc/init`, `/bin/init` or `/bin/sh` starts, the first one that is there.
 
+Add the root options to [the table of kernel words](../../src/formats/words.npk) so they stay out of the first program's arguments and environment.
+
 If there is no root, stop with a message that lists all disks and partitions with their sizes and names for `root=`. This list is what people need at that moment.
 
 **Done when** Debian on a virtual disk starts without an archive with each of the ways to name the root, and with one when the archive has no `/init`; each wrong name ends in the message with the list; a disk that appears 5 seconds late is found with `rootwait`.

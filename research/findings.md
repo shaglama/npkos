@@ -139,6 +139,8 @@ To know whether a change can move something that a pointer points to, the compil
 
 `List`, `string_concat`, text in backquotes and trait objects stop the program with `HeapOom` when there is no memory. There is no form that returns an error. A program may live with that. A kernel must not stop because a user asked for too much.
 
+A nonempty `string_slice` also needs heap space for an owned copy. [The command line parser](../src/formats/words.npk) takes ranges of a `fixed uint8[]` view to borrow the input instead. These views can travel back to the caller in a structure when the caller owns the bytes.
+
 - **What npkos will do**: sizes that a user chooses go through functions of its own that can refuse. For everything small there is a reserve that is filled again before each system call.
 - **What would help**: `list_try_push` and `list_try_reserve`, a string builder that can fail, and a fallible way to make a trait object.
 

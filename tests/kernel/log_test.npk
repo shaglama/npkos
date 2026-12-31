@@ -132,8 +132,13 @@ func:main = int32(cstring[]:_~argv) {
         while (raw pit_ticks() == 0i64) unbounded { }
         if (!(raw pit_finish())) { !!! BadLog; }
         discard(raw log_text(INFO, "after the tick"));
-        after = raw log_drain(@u, after);
-        if (after != 3i64 || raw log_drain(@u, after) != after) { !!! BadLog; }
+        after = raw log_drain(@u, after, 8i64);
+        if (after != 3i64 || raw log_drain(@u, after, 8i64) != after) { !!! BadLog; }
+        int64:filtered = raw log_text(WARNING, "kept in the ring");
+        after = raw log_drain(@u, after, WARNING);
+        Message:m = raw empty_message();
+        if (filtered != 4i64 || after != filtered || !(raw journal_read(filtered, @m))
+            || m.level != WARNING || raw log_drain(@u, after, 8i64) != after) { !!! BadLog; }
         exit 0i32;
     }
     Checks:t = raw checks_start();

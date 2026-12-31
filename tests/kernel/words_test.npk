@@ -1,0 +1,38 @@
+mod:words_test;
+
+use "./check.npk".{Checks, checks_start, check, check_equal, checks_finish};
+use "../../src/formats/words.npk".{Word, Words, Destination, named, next_init};
+use "../../src/kernel/words.npk".{word_is, word_value, word_number, words_for_init};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+
+func:main = int32(cstring[]:_~argv) {
+    Checks:t = raw checks_start();
+    drop check(@t, "flags stop at the separator", raw word_is("trace") && !(raw word_is("quiet")));
+    Word:device = raw word_value("console");
+    drop check(@t, "last console", device.assigned && raw named(device.value, "ttyS0,115200"));
+    drop check_equal(@t, "memory size", 268435456i64, (raw word_number("mem")) ?? 0i64);
+    drop check_equal(@t, "immediate restart", -1i64, (raw word_number("panic")) ?? 0i64);
+    Words:s = raw words_for_init();
+    Word:env = raw next_init(@s);
+    drop check(@t, "quoted environment", env.destination == Destination.Environment
+        && raw named(env.name, "LABEL") && raw named(env.value, "boot disk"));
+    Word:arg = raw next_init(@s);
+    drop check(@t, "argument after separator", arg.destination == Destination.Argument
+        && raw named(arg.name, "quiet"));
+    Word:extra = raw next_init(@s);
+    drop check(@t, "all other options consumed", extra.destination == Destination.Missing);
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

@@ -40,15 +40,16 @@ func:print_message = NIL(Uart->:u, Message->:m) never fails {
 };
 
 // Each console keeps the last number it has seen. A drain ends at a fixed
-// number even if more messages arrive while the console catches up.
-pub func:log_drain = int64(Uart->:u, int64:after) never fails {
+// number even if more messages arrive while the console catches up. Advance
+// past filtered messages too, so a later level change won't replay them.
+pub func:log_drain = int64(Uart->:u, int64:after, int64:level) never fails {
     int64:last = raw journal_last();
     if (after < 0i64) { after = 0i64; }
     if (after < last - 1024i64) { after = last - 1024i64; }
     Message:m = raw empty_message();
     while (after < last) decreases last - after {
         after += 1i64;
-        if (raw journal_read(after, @m)) { drop print_message(u, @m); }
+        if (raw journal_read(after, @m) && m.level < level) { drop print_message(u, @m); }
     }
     pass last;
 };
@@ -59,7 +60,7 @@ pub struct:Emergency = { hidden Uart:console; hidden bool:can_log; Buffer:line; 
 // dump. An interrupted writer may still hold the lock.
 pub func:emergency_console = Emergency(bool:can_log) never fails {
     Uart:u = raw uart_open(panic_ports() ?! PortUnavailable);
-    if (can_log) { discard(raw log_drain(@u, raw journal_last() - 8i64)); }
+    if (can_log) { discard(raw log_drain(@u, raw journal_last() - 8i64, 8i64)); }
     pass Emergency{ console: u, can_log: can_log, line: raw new_buffer() };
 };
 

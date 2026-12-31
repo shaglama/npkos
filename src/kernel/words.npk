@@ -1,0 +1,42 @@
+mod:words;
+
+use "../nucleus/boot.npk".{command_bytes};
+use "../formats/words.npk".{
+    Word, Words, Destination, named, words, find_word, next_word, parse_number
+};
+
+// A missing name, a bare flag and an empty assignment are three distinct results.
+pub func:word_value = Word(string:name) never fails {
+    pass raw find_word(raw command_bytes(), name);
+};
+
+pub func:word_is = bool(string:name) never fails {
+    Word:w = raw word_value(name);
+    pass w.destination != Destination.Missing;
+};
+
+pub func:word_number = int64?(string:name) never fails {
+    Word:w = raw word_value(name);
+    pass raw parse_number(w.value);
+};
+
+// Use next_init on this cursor to walk the first program's arguments and environment.
+pub func:words_for_init = Words() never fails {
+    pass raw words(raw command_bytes());
+};
+
+// Apply these two settings in boot order. Keep every record in the ring.
+pub func:console_level = int64() never fails {
+    int64:level = 8i64;
+    Words:s = raw words(raw command_bytes());
+    while (s.position < s.line.len) decreases s.line.len - s.position {
+        Word:w = raw next_word(@s);
+        if (w.destination == Destination.Separator) { break; }
+        if (raw named(w.name, "quiet") && !w.assigned) { level = 4i64; }
+        if (raw named(w.name, "loglevel")) {
+            int64:n = (raw parse_number(w.value)) ?? -1i64;
+            if (n >= 0i64 && n <= 8i64) { level = n; }
+        }
+    }
+    pass level;
+};
