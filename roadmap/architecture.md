@@ -108,7 +108,11 @@ These are the boot kinds and the kinds planned for later owners.
 | `cached` | a file's pages in memory, and the page tables that show them |
 | `tail` | the head of its block |
 
-**The heap** has slabs with blocks of 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1,024, 1,360, 2,048 and 4,096 bytes. Above that a block is 2ⁿ frames, up to 4 MiB: in a row if there are some, else in an area. A slab is always a single frame. So the heap never fails because free memory is in small pieces. A bitmap in the slab's record says which blocks are taken, so giving a block back twice is found at once. Ordinary memory, shared objects, tokens (for areas, ports, interrupts and other rare things) and the lists of held locks are in slabs of different kinds, so the address alone tells what is being given back.
+**The [slab allocator](../src/nucleus/slabs.npk)** divides one frame into blocks of 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1,024, 1,360, 2,048 or 4,096 bytes. Each size has separate lists for ordinary blocks, shared cells, tokens and lists of held locks. A list contains every frame of that class with room for a block, including up to two empty frames.
+
+The frame record's order byte selects the size, the flags count live blocks and two words hold the free bits. Only complete blocks have a bit. A return must name an occupied slot of the right kind at its exact start. Only the current owner can make that call. The address can be reused immediately.
+
+[M2.8](steps/02-memory.md#m28-the-heap) connects the compiler's heap calls. It will try to place larger blocks in a run of 2ⁿ frames up to 4 MiB, falling back to a guarded area if the frames are scattered.
 
 **Running out.** A trap in the middle of the kernel is no answer to a user who asks for too much.
 
@@ -161,7 +165,7 @@ Every lock has a level, and a thread takes locks only in rising order. This is c
 | 1 to 999 | sleeping locks | may be held while waiting; never taken while a spin lock is held |
 | 1000 to 4999 | spin locks | the thread is not interrupted by others while it holds one |
 | 5000 to 8999 | spin locks that interrupt handlers use | interrupts are off while one is held |
-| 9000 and up | the innermost: frames, heap, areas, holds | the same, and nothing else is called while one is held. So an owner may end anywhere |
+| 9000 and up | heap, areas, holds, frames | interrupts are off. The slab lock can nest the frame lock for refill and reclamation. The frame lock is always last |
 
 The levels are constants in `src/kernel/levels.npk`, with gaps of ten. Taking a level below 5000 in an interrupt handler stops the kernel. Two locks of one level, such as the queues of two processors, are taken together by `lock_two`, which sorts them by address. `rename` locks up to four directories at a time, so these have four levels. A thread holds at most 15 locks.
 

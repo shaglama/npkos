@@ -43,6 +43,8 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 
 [Raw frame operations](src/nucleus/buddy.npk), [spin locks](src/nucleus/spin.npk), [page table edits](src/nucleus/edits.npk) and [guarded areas](src/nucleus/areas.npk) are private to the nucleus. The repository check rejects imports from outside and public re-exports. A frame number alone cannot authorize a public release. Keep the frame lock innermost and never call an allocator or another subsystem while holding it.
 
+[Slabs](src/nucleus/slabs.npk) are also private. Only the current owner may return a block. `slab_size` gives the block capacity. Refill and reclamation take the slab lock before the frame lock. Neither lock may be taken in a non-maskable handler.
+
 While a private root is active, finish its gather before accessing changed addresses or reusing loaned pages. `inactive_finish` is only for edits made while the root is inactive. The editor owns pages from `table_fresh`. Only supervisor mappings can be global.
 
 Create and free areas on the boot CPU with the kernel root active. Retain the whole `Area` until its last use. The view from `area_of` neither authorizes a release nor keeps the area alive. For a device, `address` can be unaligned. Access only `length` bytes through the door. The page count includes both partial ends.
@@ -66,7 +68,7 @@ Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings
 - **`failsafe` is the panic handler.** Every failed check goes there, on its own stack. A processor exception gets its report on that stack first, then `failsafe` receives `MachineFault`. It has to name each error that can reach it, or the compiler refuses (`NITPICK-REACH-002`) and lists the missing ones. An uncalled function in an imported module can add to that list. Keep shared error declarations separate from the code that raises them when the panic handler needs only their names ([N17](research/findings.md#n17-an-uncalled-function-can-add-an-error-to-failsafe)).
 - **There are no global variables.** A module's bindings are all `fixed`. State lives in `main` or behind a pointer that starts there.
 - **Every function checks its stack** against the limit word at `%gs:0x70`, before it uses any. Code in the floor does not, and has 8 KiB of reserve.
-- **There is no heap yet.** Text in backquotes, `+` on strings and nonempty `string_slice` need one. Write the pieces one by one.
+- **Compiler heap calls are still unavailable.** Text in backquotes, `+` on strings and nonempty `string_slice` need them. Write the pieces one by one.
 - **The kernel uses no vector or floating-point registers.** They belong to user programs.
 - Ask [the processor table](src/nucleus/cpu.npk) with `raw has(@cpu, Feature.Smap)` before using an optional feature. Extend the table for new features so that `clearcpuid` still works.
 

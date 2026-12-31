@@ -1134,6 +1134,33 @@ serial = """
 """
 
 [[case]]
+name = "single-frame slabs in low memory"
+kernel = "slabs_test"
+command = "low"
+memory = "128M"
+module = true
+status = 0
+checks = [
+    "before the frame allocator", "one address per live owner", "kind and boundary checks",
+    "all sizes, shuffled returns and poison", "interrupt state",
+    "refill with no free frames",
+    "root and free lists",
+]
+
+[[case]]
+name = "single-frame slabs in high memory"
+kernel = "slabs_test"
+command = "high"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "before the frame allocator", "one address per live owner", "kind and boundary checks",
+    "all sizes, shuffled returns and poison", "interrupt state",
+    "root and free lists",
+]
+
+[[case]]
 name = "buddy low memory and exhaustion"
 kernel = "buddy_test"
 command = "low"

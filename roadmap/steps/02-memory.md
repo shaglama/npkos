@@ -516,7 +516,7 @@ The [guest](../../tests/kernel/pat_test.asm) counts MSR operations, checks the a
 
 **After** M2.5
 
-**Files** `src/nucleus/{heap,frames}.npk`, `tests/kernel/slabs_test.npk`
+**Files** `src/nucleus/{slabs,slab_probe,door}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/slabs_test.{npk,asm}`, `scripts/{boot-test,frames}.py`
 
 **Do** Implement the small-block allocator under the nucleus boundary, without connecting compiler entry points yet. One slab uses one frame. Block sizes are 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1,024, 1,360, 2,048 and 4,096 bytes. Keep separate lists for ordinary blocks, shared cells, tokens and held-lock lists. Each kind and size takes from the first non-full slab or a fresh one.
 
@@ -526,7 +526,15 @@ Keep the bitmap in the two available words of the frame record. Mark only comple
 
 **Must catch** changing the wrong bitmap bit. The model must see the same address handed to two owners.
 
-**State** in work (m2.22/single-frame-slabs)
+**State** done (#39)
+
+**As built** [The private allocator](../../src/nucleus/slabs.npk) uses the existing frame table and RAM window. Each of the 56 classes tracks its first non-full frame, empty frames and live blocks. A frame retains one buddy owner. Frame kinds 10 through 13 select ordinary blocks, shared cells, tokens and held-lock lists. The order byte selects the width, the flags count live blocks and each set bit in the two words offers a complete block.
+
+`slab_take` rounds up, including zero to 32 bytes, and returns zero on exhaustion or a request above 4,096. `slab_size` reports capacity for a live block of the requested kind. `slab_give` checks the exact start and occupancy, optionally fills the block with `0xdd`, then sets the free bit. The third empty frame goes straight back to the buddy allocator. `slab_drain` releases cached frames in idle classes and returns false if any class still has live blocks. Local interrupts stay masked from taking the slab lock through any nested use of the frame lock.
+
+[The probes](../../src/nucleus/slab_probe.npk) hold all 56 classes at once, fill three frames of each class in turn and check both ends of surviving blocks through shuffled releases. The small guest also exhausts physical memory. [The host](../../scripts/frames.py) compares every frame record and the free lists after the drain.
+
+Setting the next bit on return gave allocation 129 an address still held by another owner. Poisoning one extra byte inside a 32-byte slab failed the neighbouring block check in class 1. Both faults were caught in both guests at both optimization levels on TCG and KVM.
 
 ### M2.23 Rules for owners and shared types
 

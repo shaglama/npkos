@@ -21,7 +21,7 @@ from functools import cache
 from itertools import islice
 from pathlib import Path
 
-from frames import verify_frames
+from frames import BLOCK_KERNELS, verify_frames
 from q35 import MODULE, memory_report
 from tables import verify_tables
 
@@ -202,7 +202,7 @@ def boot(level, case, kvm, cpu):
     # The opt-in sweep faults in 6 GiB of host memory before the read pass.
     timeout = 180 if case.get("full_sweep") else SECONDS
     tables = case["kernel"] == "tables_test" and case.get("memory") == "6G"
-    frames = (case["kernel"] in ("frames_test", "buddy_test", "table_test", "flush_test", "areas_test")
+    frames = (case["kernel"] in ("frames_test", *BLOCK_KERNELS)
               and case.get("module", False))
     problems = []
     try:

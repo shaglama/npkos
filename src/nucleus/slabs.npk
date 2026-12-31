@@ -1,0 +1,213 @@
+mod:slabs;
+
+// Private to the nucleus. A successful take gives exclusive use of
+// the whole block. Only that owner can return it, exactly once.
+// Hold slab_lock across list and bitmap changes. Only a refill or
+// return to the buddy lists takes another lock, always frame_lock last.
+use "./door.npk".{KernelState, SlabClass, kernel_state, RAM_BASE};
+use "./buddy.npk".{Record, record, Zone, frames_take, frames_give, ALLOCATED};
+use "./frames.npk".{frame_of};
+use "./spin.npk".{spin_take, spin_give};
+
+pub enum:SlabKind = { Blocks; Cells; Tokens; Locks; };
+fixed uint8:FIRST_KIND = 10u8;                  // frame kinds 10 through 13
+fixed uint64:PAGE = 4096u64;
+fixed uint64[14]:WIDTHS = [
+    32u64, 48u64, 64u64, 96u64, 128u64, 192u64, 256u64, 384u64,
+    512u64, 768u64, 1024u64, 1360u64, 2048u64, 4096u64
+];
+
+func:tag = uint8(SlabKind:kind) never fails {
+    pass FIRST_KIND + ((kind =>! int32) =>! uint8);
+};
+
+func:slot = int64(SlabKind:kind, int64:index) never fails {
+    pass ((kind =>! int32) => int64) * WIDTHS.len + index;
+};
+
+// The low bit of the first word names the block at offset zero.
+// Never shift by 64, including when exactly one word is needed.
+func:vacancies = uint64(uint64:count) never fails {
+    if (count >= 64u64) { pass ~0u64; }
+    pass (1u64 << count) - 1u64;
+};
+
+// Each six-bit window of this de Bruijn sequence occurs once. After
+// multiplying by a single set bit the top six bits identify its index.
+fixed uint8[64]:POSITION = [
+    0u8, 1u8, 48u8, 2u8, 57u8, 49u8, 28u8, 3u8, 61u8, 58u8, 50u8, 42u8,
+    38u8, 29u8, 17u8, 4u8, 62u8, 55u8, 59u8, 36u8, 53u8, 51u8, 43u8, 22u8,
+    45u8, 39u8, 33u8, 30u8, 24u8, 18u8, 12u8, 5u8, 63u8, 47u8, 56u8, 27u8,
+    60u8, 41u8, 37u8, 16u8, 54u8, 35u8, 52u8, 21u8, 44u8, 32u8, 23u8, 11u8,
+    46u8, 26u8, 40u8, 15u8, 34u8, 20u8, 31u8, 10u8, 25u8, 14u8, 19u8, 9u8,
+    13u8, 8u8, 7u8, 6u8
+];
+
+func:claim = uint64(uint64->:word) never fails {
+    uint64:bits = <-word;
+    if (bits == 0u64) { !!! Unreachable; }
+    uint64:bit = bits & (0u64 -% bits);
+    <-word = bits ^ bit;
+    pass POSITION[((bit *% 03F79D71B4CB0A89hexu64) >> 58u64) =>! int64] => uint64;
+};
+
+func:insert = NIL(SlabClass->:c, Record->:r, uint32:n) never fails {
+    r.previous = 0u32;
+    r.following = c.head;
+    if (c.head != 0u32) {
+        Record->:next = raw record(c.head => uint64);
+        next.previous = n;
+    }
+    c.head = n;
+    pass NIL;
+};
+
+func:unlink = NIL(SlabClass->:c, Record->:r) never fails {
+    if (r.previous == 0u32) {
+        c.head = r.following;
+    } else {
+        Record->:left = raw record(r.previous => uint64);
+        left.following = r.following;
+    }
+    if (r.following != 0u32) {
+        Record->:right = raw record(r.following => uint64);
+        right.previous = r.previous;
+    }
+    r.previous = 0u32;
+    r.following = 0u32;
+    pass NIL;
+};
+
+// The buddy owner count stays at one for the lifetime of a slab.
+// Its order byte holds the size class and its flags count live blocks.
+func:refill = bool(SlabClass->:c, SlabKind:kind, int64:index) never fails {
+    uint32:n = raw frames_take(0i64, Zone.Any);
+    if (n == 0u32) { pass false; }
+    Record->:r = raw record(n => uint64);
+    uint64:count = PAGE / WIDTHS[index];
+    r.order = index =>! uint8;
+    r.flags = 0u16;
+    r.first = raw vacancies(count);
+    r.second = 0u64;
+    if (count > 64u64) { r.second = raw vacancies(count - 64u64); }
+    r.kind.store(raw tag(kind));
+    drop insert(c, r, n);
+    c.empty += 1u32;
+    pass true;
+};
+
+func:take = uint64(SlabClass->:c, SlabKind:kind, int64:index) never fails {
+    if (c.head == 0u32 && !(raw refill(c, kind, index))) { pass 0u64; }
+    uint32:n = c.head;
+    Record->:r = raw record(n => uint64);
+    uint64:i = 0u64;
+    if (r.first != 0u64) { i = raw claim(@r.first); }
+    else { i = 64u64 + raw claim(@r.second); }
+    if (r.flags == 0u16) { c.empty -= 1u32; }
+    r.flags += 1u16;
+    c.live += 1u64;
+    if ((r.first | r.second) == 0u64) { drop unlink(c, r); }
+    pass RAM_BASE + (n => uint64) * PAGE + i * WIDTHS[index];
+};
+
+// A zero-size request still receives a distinct block. Zero as an
+// address means no frame was available or the request was too large.
+pub func:slab_take = uint64(SlabKind:kind, uint64:bytes) never fails {
+    for (int64:index in 0i64...WIDTHS.len) {
+        if (bytes > WIDTHS[index]) { continue; }
+        KernelState->:s = raw kernel_state();
+        bool:enabled = raw spin_take(@s.slab_lock);
+        uint64:v = raw take(@s.slabs[raw slot(kind, index)], kind, index);
+        drop spin_give(@s.slab_lock, enabled);
+        pass v;
+    }
+    pass 0u64;
+};
+
+func:discard_empty = NIL(SlabClass->:c, Record->:r, uint32:n) never fails {
+    if (r.flags != 0u16) { !!! Unreachable; }
+    drop unlink(c, r);
+    c.empty -= 1u32;
+    r.order = 0u8;
+    r.first = 0u64;
+    r.second = 0u64;
+    r.kind.store(ALLOCATED);
+    drop frames_give(n, 0i64);
+    pass NIL;
+};
+
+// The bitmap has zeros for both live blocks and unused tail bits.
+// Prove that a complete block fits before interpreting a zero as live.
+func:inspect = uint64(KernelState->:s, SlabKind:kind, uint32:n, uint64:v,
+    bool:returning, bool:poison) never fails {
+    Record->:r = raw record(n => uint64);
+    if (r.kind.load() != raw tag(kind)) { pass 0u64; }
+    int64:index = r.order => int64;
+    if (index >= WIDTHS.len) { pass 0u64; }
+    uint64:bytes = WIDTHS[index];
+    uint64:offset = v % PAGE;
+    // Every class has a complete slot at offset zero. Reusing the
+    // first block of a cached slab needs no division.
+    uint64:i = 0u64;
+    if (offset != 0u64) {
+        if (offset > PAGE - bytes || offset % bytes != 0u64) { pass 0u64; }
+        i = offset / bytes;
+    }
+    uint64:bit = 1u64 << (i % 64u64);
+    uint64:bits = r.first;
+    if (i >= 64u64) { bits = r.second; }
+    if ((bits & bit) != 0u64) { pass 0u64; }
+    if (!returning) { pass bytes; }
+
+    SlabClass->:c = @s.slabs[raw slot(kind, index)];
+    if (poison) {
+        discard(memset(#wild_ptr<int8>(v =>! int64), 0DDhexi64, bytes =>! int64));
+    }
+    if ((r.first | r.second) == 0u64) { drop insert(c, r, n); }
+    if (i < 64u64) { r.first = bits | bit; }
+    else { r.second = bits | bit; }
+    r.flags -= 1u16;
+    c.live -= 1u64;
+    if (r.flags == 0u16) {
+        c.empty += 1u32;
+        if (c.empty > 2u32) { drop discard_empty(c, r, n); }
+    }
+    pass bytes;
+};
+
+// frame_of checks the window and sparse backing. Read the actual
+// kind only under the lock, before touching any kind-specific fields.
+func:lookup = uint64(SlabKind:kind, uint64:v, bool:returning, bool:poison) never fails {
+    uint32:n = (raw frame_of(v)) ?? 0u32;
+    if (n == 0u32) { pass 0u64; }
+    KernelState->:s = raw kernel_state();
+    bool:enabled = raw spin_take(@s.slab_lock);
+    uint64:bytes = raw inspect(s, kind, n, v, returning, poison);
+    drop spin_give(@s.slab_lock, enabled);
+    pass bytes;
+};
+
+// Capacity of a live block, or zero. The caller tracks its used length.
+pub func:slab_size = uint64(SlabKind:kind, uint64:v) never fails {
+    pass raw lookup(kind, v, false, false);
+};
+
+pub func:slab_give = bool(SlabKind:kind, uint64:v, bool:poison) never fails {
+    pass raw lookup(kind, v, true, poison) != 0u64;
+};
+
+// Drain idle classes only. Each such list contains at most two frames.
+pub func:slab_drain = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    bool:enabled = raw spin_take(@s.slab_lock);
+    bool:empty = true;
+    for (int64:i in 0i64...56i64) {
+        SlabClass->:c = @s.slabs[i];
+        if (c.live != 0u64) { empty = false; continue; }
+        while (c.head != 0u32) decreases c.empty {
+            drop discard_empty(c, raw record(c.head => uint64), c.head);
+        }
+    }
+    drop spin_give(@s.slab_lock, enabled);
+    pass empty;
+};

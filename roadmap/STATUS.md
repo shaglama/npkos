@@ -24,7 +24,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.7](steps/02-memory.md#m27-areas) moves the boot CPU to six guarded stacks. The panic stack stays independent. Replay the interrupt, timer, fault and trace tests with `scripts/boot-test.py 'guarded stack'`.
 
-Start [M2.22](steps/02-memory.md#m222-single-frame-slabs) with the frame record and the buddy lock order. Test the small-block allocator independently before connecting the compiler's heap operations in M2.8.
+[M2.22](steps/02-memory.md#m222-single-frame-slabs) supplies private single-frame slabs. Run `scripts/boot-test.py slabs` to check all 56 classes in low and high memory, including the host inventory after the drain.
+
+Start [M2.8](steps/02-memory.md#m28-the-heap) by checking the pinned runtime's allocation and reallocation calls. The slabs know the block capacity. Account for the requested length when preserving bytes and handling padding. Keep the panic path independent of the heap.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

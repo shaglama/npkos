@@ -262,6 +262,12 @@ pub struct:AreaClass = {
     uint64[64]:heads;
 };
 
+pub struct:SlabClass = {
+    uint32:head;                               // first non-full frame
+    uint32:empty;                              // cached frames on that list
+    uint64:live;                               // blocks across all frames of this class
+};
+
 // The floor checks the compiled size against its storage before returning
 // the address. Only the nucleus can import this type.
 pub struct:KernelState = {
@@ -296,6 +302,8 @@ pub struct:KernelState = {
     atomic<int64>:pat_stage;                    // 0 initial, 1 legacy, 2 programmed and verified
     atomic<int64>:stack_stage;                  // 0 original, 1 preparing, 2 both, 3 guarded
     Area?[6]:stacks;                            // normal, IST1 through IST4, interrupt
+    atomic<int64>:slab_lock;
+    SlabClass[56]:slabs;                        // four kinds with fourteen sizes each
 };
 
 pub func:kernel_state = KernelState->() never fails {
