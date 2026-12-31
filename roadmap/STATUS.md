@@ -6,7 +6,7 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.16](steps/02-memory.md#m216-the-pvh-handoff) saves the PVH map, command lines and module descriptors before `main`. [M2.17](steps/02-memory.md#m217-memory-the-loader-and-kernel-occupy) uses [M2.1](steps/02-memory.md#m21-the-map-of-memory) to reserve the image and loader data and publish the physical map. The tests check the free frames and the low module. [M2.3](steps/02-memory.md#m23-the-final-address-space) will check the high module through the window.
 
-Start [M2.2](steps/02-memory.md#m22-the-first-frames) with the runs from [physical.npk](../src/nucleus/physical.npk). Only the first GiB is mapped. Track each allocation separately so the original map stays available for the page tables and the frame table.
+[M2.2](steps/02-memory.md#m22-the-first-frames) supplies zeroed early frames below 1 GiB. Start [M2.18](steps/02-memory.md#m218-build-the-new-root-without-switching) with `early_take()` for each table and [the original byte map](../src/nucleus/physical.npk) for the RAM window. Build and walk the new root while the boot tables are still active. [M2.3](steps/02-memory.md#m23-the-final-address-space) makes the switch.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

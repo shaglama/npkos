@@ -1,0 +1,126 @@
+mod:early_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/testing.npk".{processor_test};
+use "../../src/nucleus/physical.npk".{prepare_memory, free_runs};
+use "../../src/nucleus/early.npk".{early_take, early_run, early_grant};
+use "../../src/formats/reservations.npk".{Plan};
+use "../../src/formats/memory_map.npk".{Span};
+use "../../src/formats/early_frames.npk".{Purpose, Grant};
+
+fixed uint64:PAGE = 4096u64;
+fixed uint64:LARGE = 2097152u64;
+fixed uint64:CAP = 13631488u64;                  // 13 MiB
+
+// Keep a separate byte per frame on the test stack, inside the image.
+// Check every byte immediately, before a later request might change it.
+func:accept = bool(uint8[]:seen, uint64:first, uint64:at, uint64:size) never fails {
+    if (at < first || at > CAP - size || at % size != 0u64) { pass false; }
+    uint8:code = 1u8;
+    if (size == LARGE) { code = 2u8; }
+    for (int64:i in (at / PAGE) =>! int64...((at + size) / PAGE) =>! int64) {
+        if (seen[i] != 0u8 || raw processor_test(i * 4096i64) != 1i64) { pass false; }
+        seen[i] = code;
+    }
+    pass true;
+};
+
+func:initial = bool(uint8[]:seen, uint64:first) never fails {
+    for (int64:i in 0i64...3i64) {
+        if (!(raw accept(seen, first, (raw early_run()) ?? 0u64, LARGE))) { pass false; }
+    }
+    for (int64:i in 0i64...1000i64) {
+        if (!(raw accept(seen, first, (raw early_take()) ?? 0u64, PAGE))) { pass false; }
+    }
+    pass true;
+};
+
+func:untouched = bool(fixed uint8[]:seen, uint64:first) never fails {
+    if (raw early_run() != NIL) { pass false; }
+    for (int64:i in (first / PAGE) =>! int64...seen.len) {
+        int64:expected = 1i64;
+        if (seen[i] == 0u8) { expected = 2i64; }
+        if (raw processor_test(i * 4096i64) != expected) { pass false; }
+    }
+    pass raw processor_test(CAP =>! int64) == 2i64;
+};
+
+func:drain = bool(uint8[]:seen, uint64:first) never fails {
+    // Count first. The largest gap may come after a smaller one.
+    int64:left = 0i64;
+    for (int64:i in (first / PAGE) =>! int64...seen.len) {
+        if (seen[i] == 0u8) { left += 1i64; }
+    }
+    if (left == 0i64) { pass false; }
+    for (int64:i in 0i64...left) {
+        if (!(raw accept(seen, first, (raw early_take()) ?? 0u64, PAGE))) { pass false; }
+    }
+    pass raw early_take() == NIL && raw early_run() == NIL
+        && raw processor_test(CAP =>! int64) == 2i64;
+};
+
+func:records = bool(fixed uint8[]:seen, uint64:first) never fails {
+    uint64:at = first;
+    uint8:previous = 0u8;
+    for (int64:i in 0i64...seen.len) {
+        Grant?:item = raw early_grant(i);
+        if (item == NIL) { pass at == CAP; }
+        Grant:g = item ?? Grant{ start: 0u64, stop: 0u64, purpose: Purpose.PageTable };
+        if (g.start != at || g.stop <= at || g.stop > CAP || g.stop % PAGE != 0u64) {
+            pass false;
+        }
+        uint8:code = 1u8;
+        if (g.purpose == Purpose.FrameTable) { code = 2u8; }
+        if (code == previous) { pass false; }
+        previous = code;
+        while (at < g.stop) decreases g.stop - at {
+            if (seen[(at / PAGE) =>! int64] != code) { pass false; }
+            at += PAGE;
+        }
+    }
+    pass false;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Checks:t = raw checks_start();
+    drop check(@t, "no map yet", raw early_take() == NIL && raw early_run() == NIL);
+    Processor:cpu = raw boot_processor();
+    if (raw prepare_memory(@cpu) != Plan.Ready) { exit 2i32; }
+    uint64:first = (raw processor_test(0i64)) =>! uint64;
+    if (first == 0u64 || first >= CAP) { exit 2i32; }
+    uint8[3328]:data = [];
+    uint8[]:seen = data[0i64...3328i64];
+    if (raw word_is("high")) {
+        // On Q35 with 6 GiB the largest run starts above 4 GiB. Only the
+        // first part of the lower run is reachable through the boot tables.
+        fixed Span[]:runs = raw free_runs();
+        drop check(@t, "larger run above boot mapping", runs.len == 2i64
+            && runs[0].start == first && runs[0].length > 1073741824u64
+            && runs[1].start == 4294967296u64 && runs[1].length > runs[0].length);
+        drop check(@t, "mapped run", raw accept(seen, first, (raw early_run()) ?? 0u64, LARGE));
+        drop check(@t, "mapped frame", raw accept(seen, first, (raw early_take()) ?? 0u64, PAGE));
+        exit raw checks_finish(@t);
+    }
+    drop check(@t, "zeroed and distinct", raw initial(seen, first));
+    drop check(@t, "no partial run", raw untouched(seen, first));
+    drop check(@t, "every last frame", raw drain(seen, first));
+    drop check(@t, "merged by purpose", raw records(seen, first));
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};
