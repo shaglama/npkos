@@ -1,5 +1,8 @@
 mod:door;
 
+use "../formats/memory_map.npk".{Entry};
+use "../formats/pvh.npk".{Snapshot, Module};
+
 // The operations of the machine that Nitpick code can ask for. In a Linux program
 // `sys` makes a system call; in npkos it reaches npk_sys6 in the floor, and these are
 // its numbers. scripts/check-repo.py compares them with the floor's.
@@ -207,6 +210,11 @@ pub struct:KernelState = {
     atomic<int64>:log_writer;
     atomic<int64>:log_last;
     LogSlot[1024]:messages;
+    atomic<int64>:boot_stage;
+    Snapshot:handoff;
+    Entry[1024]:entries;
+    Module[32]:modules;
+    uint8[67584]:lines;                         // kernel and 32 modules, 2 KiB each
 };
 
 pub func:kernel_state = KernelState->() never fails {

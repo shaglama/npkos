@@ -1,0 +1,129 @@
+mod:pvh;
+
+// Xen x86 HVM start_info, version 1 and its backwards-compatible successors.
+use "./memory_map.npk".{Entry, Span};
+
+pub fixed int64:LINE_BYTES = 2048i64;
+pub fixed int64:MAP_BYTES = 24i64;
+pub fixed int64:MODULE_BYTES = 32i64;
+pub fixed int64:MAPPED = 40000000hexi64;
+
+pub enum:Status = {
+    Ready; BadRecord; MissingMap; BadMap; BadModules; BadPayload; BadCommand; NoRoom;
+};
+
+// A contiguous part of the first GiB. All addresses in records are physical.
+pub struct:Source = { uint64:base; fixed uint8[]:bytes; };
+
+// Reserve the terminating zero if we saw it. The copy needs only the text.
+pub struct:Line = { Span:source; int64:length; };
+pub struct:Module = { Span:payload; Line:command; };
+pub struct:Snapshot = {
+    uint32:version;
+    uint32:flags;
+    Span:record;
+    Span:map;
+    Span:modules;
+    Line:command;
+    uint64:rsdp;
+};
+
+// A zero pointer is absent. Check room by division before doing any
+// multiplication, narrowing an address or indexing the source.
+func:offset = int64(Source:s, uint64:address, int64:count, int64:stride) never fails {
+    if (address == 0u64 || address < s.base) { pass -1i64; }
+    uint64:distance = address - s.base;
+    if (distance >= (s.bytes.len =>! uint64)) { pass -1i64; }
+    int64:at = distance =>! int64;
+    if (count > (s.bytes.len - at) / stride) { pass -1i64; }
+    pass at;
+};
+
+// The caller has checked the whole record. Its alignment is immaterial.
+func:little = uint64(Source:s, int64:at, int64:n) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...n) {
+        v = v | ((s.bytes[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:line = bool(Source:s, uint64:address, uint8[]:lines, int64:slot, Line->:out) never fails {
+    out.source.start = address;
+    out.source.length = 0u64;
+    out.length = 0i64;
+    if (address == 0u64) { pass true; }
+    int64:at = raw offset(s, address, 1i64, 1i64);
+    if (at < 0i64) { pass false; }
+    int64:room = s.bytes.len - at;
+    if (room > LINE_BYTES) { room = LINE_BYTES; }
+    for (int64:i in 0i64...room) {
+        uint8:b = s.bytes[at + i];
+        out.source.length += 1u64;
+        if (b == 0u8) { break; }
+        lines[slot * LINE_BYTES + i] = b;
+        out.length += 1i64;
+    }
+    pass true;
+};
+
+// Slot zero holds the kernel line, followed by one slot per module.
+// On failure discard the scratch arrays. Publish the snapshot only on success.
+pub func:capture = Status(Source:s, uint64:start, Snapshot->:info,
+    Entry[]:rows, Module[]:mods, uint8[]:lines) never fails {
+    if (s.base >= (MAPPED =>! uint64) || s.bytes.len > MAPPED - (s.base =>! int64)) {
+        pass Status.BadRecord;
+    }
+    int64:at = raw offset(s, start, 1i64, 40i64);
+    if (at < 0i64 || raw little(s, at, 4i64) != 336EC578hexu64) { pass Status.BadRecord; }
+    uint64:version = raw little(s, at + 4i64, 4i64);
+    if (version == 0u64) { pass Status.MissingMap; }
+    if (s.bytes.len - at < 56i64) { pass Status.BadRecord; }
+    uint64:map_address = raw little(s, at + 40i64, 8i64);
+    int64:count = (raw little(s, at + 48i64, 4i64)) =>! int64;
+    if (count == 0i64 || map_address == 0u64) { pass Status.MissingMap; }
+    int64:map_at = raw offset(s, map_address, count, MAP_BYTES);
+    if (map_at < 0i64) { pass Status.BadMap; }
+    int64:modules = (raw little(s, at + 12i64, 4i64)) =>! int64;
+    uint64:list_address = 0u64;
+    int64:mod_at = 0i64;
+    if (modules != 0i64) {
+        list_address = raw little(s, at + 16i64, 8i64);
+        mod_at = raw offset(s, list_address, modules, MODULE_BYTES);
+        if (mod_at < 0i64) { pass Status.BadModules; }
+    }
+    if (count > rows.len || modules > mods.len || modules + 1i64 > lines.len / LINE_BYTES) {
+        pass Status.NoRoom;
+    }
+
+    Snapshot[1]:saved = [];
+    saved[0].record = Span{ start: start, length: 56u64 };
+    saved[0].version = version =>! uint32;
+    saved[0].flags = (raw little(s, at + 8i64, 4i64)) =>! uint32;
+    saved[0].rsdp = raw little(s, at + 32i64, 8i64);
+    saved[0].map = Span{ start: map_address, length: (count * MAP_BYTES) =>! uint64 };
+    saved[0].modules = Span{ start: list_address, length: (modules * MODULE_BYTES) =>! uint64 };
+    if (!(raw line(s, raw little(s, at + 24i64, 8i64), lines, 0i64, @saved[0].command))) {
+        pass Status.BadCommand;
+    }
+    for (int64:i in 0i64...count) {
+        int64:p = map_at + i * MAP_BYTES;
+        rows[i] = Entry{ start: raw little(s, p, 8i64), length: raw little(s, p + 8i64, 8i64),
+            kind: (raw little(s, p + 16i64, 4i64)) =>! uint32 };
+    }
+    for (int64:i in 0i64...modules) {
+        int64:p = mod_at + i * MODULE_BYTES;
+        uint64:address = raw little(s, p, 8i64);
+        uint64:size = raw little(s, p + 8i64, 8i64);
+        // A high payload need not be mapped yet. Never follow its address here.
+        if (address == 0u64 || size == 0u64 || size - 1u64 > (0u64 -% 1u64) - address) {
+            pass Status.BadPayload;
+        }
+        mods[i].payload = Span{ start: address, length: size };
+        if (!(raw line(s, raw little(s, p + 16i64, 8i64), lines, i + 1i64, @mods[i].command))) {
+            pass Status.BadCommand;
+        }
+    }
+    <-info = saved[0];
+    pass Status.Ready;
+};

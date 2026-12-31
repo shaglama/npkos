@@ -1,0 +1,22 @@
+mod:startup;
+
+use "../nucleus/boot.npk".{take_handoff};
+use "../formats/pvh.npk".{Status};
+use "../drivers/uart.npk".{Uart, uart_console, uart_write};
+
+// The command line itself may be unreadable. Report directly and let
+// floor_start stop before the first allocation or any call into main.
+pub func:boot_ready = bool() never fails {
+    Status:s = raw take_handoff();
+    if (s == Status.Ready) { pass true; }
+    Uart:u = raw uart_console();
+    drop uart_write(@u, "npkos: PVH ");
+    if (s == Status.MissingMap) { drop uart_write(@u, "memory map missing\n"); }
+    else if (s == Status.BadMap) { drop uart_write(@u, "memory map outside boot mapping\n"); }
+    else if (s == Status.BadModules) { drop uart_write(@u, "module table outside boot mapping\n"); }
+    else if (s == Status.BadPayload) { drop uart_write(@u, "invalid module extent\n"); }
+    else if (s == Status.BadCommand) { drop uart_write(@u, "command line outside boot mapping\n"); }
+    else if (s == Status.NoRoom) { drop uart_write(@u, "tables exceed kernel storage\n"); }
+    else { drop uart_write(@u, "invalid start record\n"); }
+    pass false;
+};

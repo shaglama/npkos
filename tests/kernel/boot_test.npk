@@ -1,0 +1,50 @@
+mod:boot_test;
+
+use "./check.npk".{Checks, checks_start, check, check_equal_text, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/testing.npk".{processor_test};
+use "../../src/nucleus/boot.npk".{
+    take_handoff, boot_info, boot_entries, boot_modules, command_line, command_bytes, module_command
+};
+use "../../src/formats/pvh.npk".{Snapshot, Module, Status};
+use "../../src/formats/memory_map.npk".{Entry};
+use "../../src/formats/words.npk".{named};
+
+func:main = int32(cstring[]:_~argv) {
+    Checks:t = raw checks_start();
+    drop check(@t, "low mapping removed", raw processor_test(0i64) == 1i64);
+    drop check(@t, "one capture", raw take_handoff() == Status.Ready);
+    Snapshot:h = raw boot_info();
+    fixed Entry[]:rows = raw boot_entries();
+    fixed Module[]:mods = raw boot_modules();
+    drop check(@t, "PVH record", h.version >= 1u32 && h.record.start != 0u64
+        && h.record.length == 56u64 && h.map.start != 0u64);
+    bool:ram = false;
+    for (Entry:r in rows) {
+        if (r.kind == 1u32 && r.length >= 1048576u64) { ram = true; }
+    }
+    drop check(@t, "physical map", ram && (rows.len * 24i64) =>! uint64 == h.map.length);
+    drop check_equal_text(@t, "kernel line", "handoff test", raw command_line());
+    drop check(@t, "kernel bytes", raw named(raw command_bytes(), "handoff test")
+        && h.command.source.start != 0u64 && h.command.source.length == 13u64);
+    drop check(@t, "module above the boot mapping", mods.len == 1i64
+        && h.modules.length == 32u64 && h.modules.start != 0u64
+        && mods[0].payload.start >= 40000000hexu64 && mods[0].payload.length == 11u64);
+    drop check(@t, "module lines", mods.len == 1i64
+        && (raw module_command(0i64)).len == mods[0].command.length
+        && (raw module_command(-1i64)).len == 0i64 && (raw module_command(1i64)).len == 0i64);
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

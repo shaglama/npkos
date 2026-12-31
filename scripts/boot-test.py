@@ -180,7 +180,8 @@ def boot(level, case, kvm, cpu):
             if port:
                 args.extend(["-debugcon", f"file:{port.name}"])
             run = subprocess.run(
-                args, stdin=subprocess.DEVNULL, capture_output=True, timeout=SECONDS, check=False,
+                args, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=SECONDS,
+                check=False,
             )
             sample = port.read(FAULT_SAMPLE.size + 1) if port else None
     except subprocess.TimeoutExpired as late:

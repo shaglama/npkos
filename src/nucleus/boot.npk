@@ -1,57 +1,74 @@
 mod:boot;
 
-use "./door.npk".{start_info_address};
-
-// The start info block of the PVH boot protocol. All addresses in it are physical.
-struct:StartInfo = {
-    uint32:magic;
-    uint32:version;
-    uint32:flags;
-    uint32:modules;
-    uint64:module_list;
-    uint64:command_line;
-    uint64:rsdp;
+use "./door.npk".{KernelState, kernel_state, start_info_address, address_of};
+use "../formats/memory_map.npk".{Entry};
+use "../formats/pvh.npk".{
+    Source, Snapshot, Status, Module, capture, MAPPED, LINE_BYTES, MAP_BYTES, MODULE_BYTES
 };
 
-fixed uint32:START_MAGIC = 336EC578hexu32;
+// floor_start calls this before main. Only the first caller may touch
+// loader memory. A fault during capture must never expose a partial copy.
+pub func:take_handoff = Status() never fails {
+    KernelState->:s = raw kernel_state();
+    int64:stage = s.boot_stage.compare_exchange(0i64, 1i64);
+    if (stage == 2i64) { pass Status.Ready; }
+    if (stage != 0i64) { pass Status.BadRecord; }
 
-// Linux accepts this many bytes on x86-64, too.
-fixed int64:MAX_COMMAND_LINE = 2048i64;
+    // Physical address zero means absent. boot.asm identity maps the rest
+    // of this range until the final page tables replace the bootstrap.
+    wild uint8[]:low = #wild_slice<uint8>(#wild_ptr<uint8>(1i64), MAPPED - 1i64);
+    Source:loader = Source{ base: 1u64, bytes: low =>! uint8[] };
+    uint64:start = (raw start_info_address()) =>! uint64;
+    Status:status = raw capture(loader, start, @s.handoff,
+        s.entries[0i64...1024i64], s.modules[0i64...32i64], s.lines[0i64...67584i64]);
+    if (status == Status.Ready) { s.boot_stage.store(2i64); }
+    pass status;
+};
 
-// boot.asm maps the first 1 GiB. Bound both reads by that mapping, even
-// when the loader supplies a line without a terminating zero.
-fixed int64:MAPPED = 40000000hexi64;
-struct:Command = { int64:address; int64:length; };
-
-func:command = Command() never fails {
-    Command:empty = Command{ address: 0i64, length: 0i64 };
-    int64:start = raw start_info_address();
-    if (start <= 0i64 || start > MAPPED - #size_of<StartInfo> || start % 8i64 != 0i64) {
-        pass empty;
+// The kernel keeps these arrays for its lifetime. No writer remains
+// after the stage changes to 2. Only the physical extents describe the source.
+pub func:boot_info = Snapshot() never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.boot_stage.load() != 2i64) {
+        Snapshot[1]:empty = [];
+        pass empty[0];
     }
-    wild StartInfo->:info = #wild_ptr<StartInfo>(start);
-    if (info.magic != START_MAGIC || info.command_line == 0u64
-        || info.command_line >= (MAPPED =>! uint64)) { pass empty; }
-    int64:address = info.command_line =>! int64;
-    wild uint8->:text = #wild_ptr<uint8>(address);
-    int64:count = MAPPED - address;
-    if (count > MAX_COMMAND_LINE) { count = MAX_COMMAND_LINE; }
-    int64:n = 0i64;
-    while (n < count && text[n] != 0u8) decreases count - n { n += 1i64; }
-    pass Command{ address: address, length: n };
+    Snapshot->:h = @s.handoff;
+    pass <-h;
+};
+
+pub func:boot_entries = fixed Entry[]() never fails {
+    KernelState->:s = raw kernel_state();
+    Snapshot:h = raw boot_info();
+    int64:n = (h.map.length =>! int64) / MAP_BYTES;
+    pass s.entries[0i64...n];
+};
+
+pub func:boot_modules = fixed Module[]() never fails {
+    KernelState->:s = raw kernel_state();
+    Snapshot:h = raw boot_info();
+    int64:n = (h.modules.length =>! int64) / MODULE_BYTES;
+    pass s.modules[0i64...n];
+};
+
+pub func:module_command = fixed uint8[](int64:index) never fails {
+    fixed Module[]:mods = raw boot_modules();
+    if (index < 0i64 || index >= mods.len) { pass string_bytes(""); }
+    KernelState->:s = raw kernel_state();
+    int64:first = (index + 1i64) * LINE_BYTES;
+    pass s.lines[first...first + mods[index].command.length];
+};
+
+pub func:command_bytes = fixed uint8[]() never fails {
+    KernelState->:s = raw kernel_state();
+    Snapshot:h = raw boot_info();
+    pass s.lines[0i64...h.command.length];
 };
 
 pub func:command_line = string() never fails {
-    Command:c = raw command();
-    if (c.length == 0i64) { pass ""; }
-    pass string_from_bytes(#wild_ptr<uint8>(c.address), c.length);
-};
-
-// The loader's bytes stay reserved for the whole boot. M2.16 must move
-// them to permanent storage before returning any of these pages.
-pub func:command_bytes = fixed uint8[]() never fails {
-    Command:c = raw command();
-    if (c.length == 0i64) { pass string_bytes(""); }
-    wild uint8[]:line = #wild_slice<uint8>(#wild_ptr<uint8>(c.address), c.length);
-    pass line =>! uint8[];
+    Snapshot:h = raw boot_info();
+    if (h.command.length == 0i64) { pass ""; }
+    KernelState->:s = raw kernel_state();
+    int64:address = raw address_of(@s.lines[0]);
+    pass string_from_bytes(#wild_ptr<uint8>(address), h.command.length);
 };

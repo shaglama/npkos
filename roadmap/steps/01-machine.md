@@ -277,7 +277,7 @@ Any other word goes to the first program as an argument, or as part of its envir
 
 **State** done (#21)
 
-**As built** [The parser](../../src/formats/words.npk) borrows two read-only slices for each word. The name and value stay separate so an assignment with a quoted value needs no copy. An unmatched quote takes the rest of the line. The [boot reader](../../src/nucleus/boot.npk) stops at the first zero, 2,048 bytes or the end of the boot mapping, whichever comes first.
+**As built** [The parser](../../src/formats/words.npk) borrows two read-only slices for each word. The name and value stay separate so an assignment with a quoted value needs no copy. An unmatched quote takes the rest of the line. The [boot reader](../../src/formats/pvh.npk) stops at the first zero, 2,048 bytes or the end of the boot mapping, whichever comes first.
 
 [The kernel](../../src/kernel/words.npk) looks up the last occurrence before `--`. A missing word, a bare flag and an empty value are distinct. Signed decimal numbers accept binary K, M and G suffixes in either case. Invalid or overflowing numbers give `NIL`. The serial console applies `quiet` and `loglevel=` in order. The option table reserves the other names for their subsystems. `words_for_init()` and `next_init` give arguments and environment entries in order, keeping only the last assignment to each environment name. Everything after `--` is an argument.
 

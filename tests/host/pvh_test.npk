@@ -1,0 +1,235 @@
+mod:pvh_test;
+
+use "../../src/formats/pvh.npk".{Source, Snapshot, Module, Status, capture};
+use "../../src/formats/memory_map.npk".{Entry};
+
+// Put the last byte of the fake loader at the last mapped physical address.
+// Deliberately misalign every structure.
+fixed uint64:BASE = 3FFFE000hexu64;
+fixed uint64:TOP = 40000000hexu64;
+fixed uint64:START = BASE + 1u64;
+fixed uint64:MAP = BASE + 65u64;
+fixed uint64:MODULES = BASE + 129u64;
+fixed uint64:HIGH = 100001234hexu64;
+
+func:put = NIL(uint8[]:b, int64:at, int64:n, uint64:v) never fails {
+    for (int64:i in 0i64...n) {
+        b[at + i] = v =>! uint8;
+        v = v >> 8u64;
+    }
+    pass NIL;
+};
+
+func:fixture = NIL(uint8[]:b) never fails {
+    for (int64:i in 0i64...b.len) { b[i] = 0u8; }
+    drop put(b, 1i64, 4i64, 336EC578hexu64);
+    drop put(b, 5i64, 4i64, 7u64);
+    drop put(b, 9i64, 4i64, 19u64);
+    drop put(b, 13i64, 4i64, 2u64);
+    drop put(b, 17i64, 8i64, MODULES);
+    drop put(b, 25i64, 8i64, BASE + 200u64);
+    drop put(b, 33i64, 8i64, HIGH + 16u64);
+    drop put(b, 41i64, 8i64, MAP);
+    drop put(b, 49i64, 4i64, 2u64);
+    drop put(b, 65i64, 8i64, 0u64);
+    drop put(b, 73i64, 8i64, 65536u64);
+    drop put(b, 81i64, 4i64, 1u64);
+    drop put(b, 85i64, 4i64, 9u64);    // reserved word is outside the type
+    drop put(b, 89i64, 8i64, HIGH);
+    drop put(b, 97i64, 8i64, 200000000hexu64);
+    drop put(b, 105i64, 4i64, 0FFEEDDCChexu64);
+    drop put(b, 129i64, 8i64, HIGH);
+    drop put(b, 137i64, 8i64, 100000002hexu64);
+    drop put(b, 145i64, 8i64, BASE + 220u64);
+    drop put(b, 161i64, 8i64, 8193u64);
+    drop put(b, 169i64, 8i64, 3u64);
+    drop put(b, 177i64, 8i64, TOP - 2u64);
+    drop put(b, 200i64, 3i64, 636261hexu64);
+    drop put(b, 220i64, 2i64, 3231hexu64);
+    drop put(b, 8190i64, 2i64, 5A59hexu64);  // unterminated at the mapping edge
+    pass NIL;
+};
+
+func:copied = bool(uint8[]:b, uint8[]:lines) never fails {
+    Snapshot[1]:info = [];
+    Entry[2]:rows = [];
+    Module[2]:mods = [];
+    drop fixture(b);
+    Status:status = raw capture(Source{ base: BASE, bytes: b }, START, @info[0],
+        rows[0i64...2i64], mods[0i64...2i64], lines);
+    for (int64:i in 0i64...b.len) { b[i] = 0A5hexu8; }
+    Snapshot:h = info[0];
+    pass status == Status.Ready && h.version == 7u32 && h.flags == 19u32
+        && h.record.start == START && h.record.length == 56u64 && h.rsdp == HIGH + 16u64
+        && h.map.start == MAP && h.map.length == 48u64
+        && h.modules.start == MODULES && h.modules.length == 64u64
+        && h.command.source.start == BASE + 200u64 && h.command.source.length == 4u64
+        && h.command.length == 3i64 && lines[0] == 97u8 && lines[1] == 98u8 && lines[2] == 99u8
+        && rows[0].start == 0u64 && rows[0].length == 65536u64 && rows[0].kind == 1u32
+        && rows[1].start == HIGH && rows[1].length == 200000000hexu64
+        && rows[1].kind == 0FFEEDDCChexu32
+        && mods[0].payload.start == HIGH && mods[0].payload.length == 100000002hexu64
+        && mods[0].command.source.start == BASE + 220u64
+        && mods[0].command.source.length == 3u64 && mods[0].command.length == 2i64
+        && lines[2048] == 49u8 && lines[2049] == 50u8
+        && mods[1].payload.start == 8193u64 && mods[1].payload.length == 3u64
+        && mods[1].command.source.start == TOP - 2u64
+        && mods[1].command.source.length == 2u64 && mods[1].command.length == 2i64
+        && lines[4096] == 89u8 && lines[4097] == 90u8;
+};
+
+func:probe = Status(fixed uint8[]:b, uint64:address, uint8[]:lines) never fails {
+    Snapshot[1]:info = [];
+    Entry[2]:rows = [];
+    Module[2]:mods = [];
+    pass raw capture(Source{ base: BASE, bytes: b }, address, @info[0],
+        rows[0i64...2i64], mods[0i64...2i64], lines);
+};
+
+func:headers = bool(uint8[]:b, uint8[]:lines) never fails {
+    drop fixture(b);
+    if (raw probe(b, 0u64, lines) != Status.BadRecord
+        || raw probe(b, TOP, lines) != Status.BadRecord
+        || raw probe(b, BASE - 1u64, lines) != Status.BadRecord) { pass false; }
+    for (int64:n in 0i64...56i64) {
+        if (raw probe(b[0i64...n + 1i64], START, lines) != Status.BadRecord) { pass false; }
+    }
+    b[1] = 0u8;
+    if (raw probe(b, START, lines) != Status.BadRecord) { pass false; }
+    drop fixture(b);
+    b[5] = 0u8;
+    if (raw probe(b[0i64...41i64], START, lines) != Status.MissingMap) { pass false; }
+    b[5] = 1u8;
+    b[49] = 0u8;
+    if (raw probe(b, START, lines) != Status.MissingMap) { pass false; }
+    b[49] = 1u8;
+    drop put(b, 41i64, 8i64, 0u64);
+    pass raw probe(b, START, lines) == Status.MissingMap;
+};
+
+// One whole row fits, the next lacks just its last byte. No row should
+// have been copied from either table when this is found.
+func:crossing = bool(uint8[]:b, uint8[]:lines, bool:map_table) never fails {
+    drop fixture(b);
+    Status:expected = Status.BadModules;
+    if (map_table) {
+        drop put(b, 41i64, 8i64, TOP - 47u64);
+        expected = Status.BadMap;
+    } else {
+        drop put(b, 17i64, 8i64, TOP - 63u64);
+    }
+    Snapshot[1]:info = [];
+    Entry[2]:rows = [];
+    Module[2]:mods = [];
+    rows[0].start = 99u64;
+    Status:s = raw capture(Source{ base: BASE, bytes: b }, START, @info[0],
+        rows[0i64...2i64], mods[0i64...2i64], lines);
+    pass s == expected && rows[0].start == 99u64 && info[0].version == 0u32;
+};
+
+func:malformed = bool(uint8[]:b, uint8[]:lines) never fails {
+    drop fixture(b);
+    if (raw probe(b, START, lines[0i64...6143i64]) != Status.NoRoom) { pass false; }
+    drop put(b, 49i64, 4i64, 0FFFFFFFFhexu64);
+    if (raw probe(b, START, lines) == Status.Ready) { pass false; }
+    drop fixture(b);
+    drop put(b, 13i64, 4i64, 0FFFFFFFFhexu64);
+    if (raw probe(b, START, lines) == Status.Ready) { pass false; }
+    drop fixture(b);
+    b[49] = 3u8;
+    if (raw probe(b, START, lines) != Status.NoRoom) { pass false; }
+    b[49] = 2u8;
+    b[13] = 3u8;
+    if (raw probe(b, START, lines) != Status.NoRoom) { pass false; }
+    b[13] = 2u8;
+    drop put(b, 17i64, 8i64, 0u64);
+    if (raw probe(b, START, lines) != Status.BadModules) { pass false; }
+    drop fixture(b);
+    uint64:max = 0u64 -% 1u64;
+    drop put(b, 41i64, 8i64, max);
+    if (raw probe(b, START, lines) != Status.BadMap) { pass false; }
+    drop fixture(b);
+    drop put(b, 25i64, 8i64, TOP);
+    if (raw probe(b, START, lines) != Status.BadCommand) { pass false; }
+    drop fixture(b);
+    drop put(b, 177i64, 8i64, max);
+    if (raw probe(b, START, lines) != Status.BadCommand) { pass false; }
+    drop fixture(b);
+    drop put(b, 161i64, 8i64, max - 1u64);
+    if (raw probe(b, START, lines) != Status.BadPayload) { pass false; }
+    drop put(b, 169i64, 8i64, 2u64);
+    if (raw probe(b, START, lines) != Status.Ready) { pass false; }
+    drop put(b, 169i64, 8i64, 0u64);
+    if (raw probe(b, START, lines) != Status.BadPayload) { pass false; }
+    drop put(b, 169i64, 8i64, 1u64);
+    drop put(b, 161i64, 8i64, 0u64);
+    pass raw probe(b, START, lines) == Status.BadPayload;
+};
+
+// Both tables may end exactly at 1 GiB. In the first case put the
+// unterminated kernel line in the last two bytes of the unused map padding.
+func:exact = bool(uint8[]:b, uint8[]:lines) never fails {
+    drop fixture(b);
+    for (int64:i in 0i64...48i64) { b[8144i64 + i] = b[65i64 + i]; }
+    drop put(b, 41i64, 8i64, TOP - 48u64);
+    drop put(b, 25i64, 8i64, TOP - 2u64);
+    drop put(b, 8190i64, 2i64, 4241hexu64);
+    if (raw probe(b, START, lines) != Status.Ready || lines[0] != 65u8
+        || lines[1] != 66u8) { pass false; }
+    drop fixture(b);
+    for (int64:i in 0i64...64i64) { b[8128i64 + i] = b[129i64 + i]; }
+    drop put(b, 17i64, 8i64, TOP - 64u64);
+    pass raw probe(b, START, lines) == Status.Ready;
+};
+
+func:commands = bool(uint8[]:b, uint8[]:lines) never fails {
+    drop fixture(b);
+    Snapshot[1]:info = [];
+    Entry[2]:rows = [];
+    Module[2]:mods = [];
+    drop put(b, 25i64, 8i64, 0u64);
+    drop put(b, 145i64, 8i64, 0u64);
+    Status:s = raw capture(Source{ base: BASE, bytes: b }, START, @info[0],
+        rows[0i64...2i64], mods[0i64...2i64], lines);
+    if (s != Status.Ready || info[0].command.length != 0i64
+        || info[0].command.source.length != 0u64 || mods[0].command.length != 0i64
+        || mods[0].command.source.length != 0u64) { pass false; }
+    drop put(b, 13i64, 4i64, 0u64);
+    drop put(b, 17i64, 8i64, 0u64);
+    drop put(b, 25i64, 8i64, BASE + 300u64);
+    for (int64:i in 300i64...2400i64) { b[i] = 67u8; }
+    lines[2048] = 0A5hexu8;
+    s = raw capture(Source{ base: BASE, bytes: b }, START, @info[0],
+        rows[0i64...2i64], mods[0i64...0i64], lines[0i64...2048i64]);
+    pass s == Status.Ready && info[0].command.length == 2048i64
+        && info[0].command.source.length == 2048u64 && info[0].modules.length == 0u64
+        && lines[2047] == 67u8 && lines[2048] == 0A5hexu8;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    List<uint8>:input = raw list_init::<uint8>(8192i64);
+    List<uint8>:output = raw list_init::<uint8>(6144i64);
+    for (int64:i in 0i64...8192i64) { drop list_push(@input, 0u8); }
+    for (int64:i in 0i64...6144i64) { drop list_push(@output, 0u8); }
+    uint8[]:b = input[0i64...input.count];
+    uint8[]:lines = output[0i64...output.count];
+    if (!(raw copied(b, lines))) { exit 1i32; }
+    if (!(raw headers(b, lines))) { exit 2i32; }
+    if (!(raw crossing(b, lines, true))) { exit 3i32; }
+    if (!(raw crossing(b, lines, false))) { exit 4i32; }
+    if (!(raw malformed(b, lines))) { exit 5i32; }
+    if (!(raw commands(b, lines))) { exit 6i32; }
+    if (!(raw exact(b, lines))) { exit 7i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds) { exit 91i32; },
+        (DivByZero, DivOverflow, ShiftRange, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};
