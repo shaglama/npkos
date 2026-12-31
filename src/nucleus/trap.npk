@@ -4,7 +4,7 @@ use "../drivers/uart.npk".{COM1, Uart, uart_open, uart_write, uart_write_number}
 use "./door.npk".{port_out8, read_cr2, stop};
 use "./state.npk".{Frame, State, state};
 use "./heap.npk".{heap_alloc};
-use "./lock.npk".{let_go};
+use "./tokens.npk".{let_go};
 use "./threads.npk".{preempt};
 use "../kernel/linux.npk".{linux_call, page_in};
 

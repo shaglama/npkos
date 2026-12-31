@@ -356,9 +356,8 @@ equal:
 
 ; ---- the heap ---------------------------------------------------------------------
 declare { ptr, i32 } @"npk.heap.heap_alloc"(i64)
-declare { i32 } @"npk.heap.heap_free"(i64)
 declare { i64, i32 } @"npk.heap.heap_size"(i64)
-declare { i32 } @"npk.lock.let_go"(i64)
+declare { i32 } @"npk.tokens.let_go"(i64)
 
 define ptr @npk_alloc_internal(i64 %n) {
   %r = call { ptr, i32 } @"npk.heap.heap_alloc"(i64 %n)
@@ -400,7 +399,7 @@ define void @npk_dalloc(ptr %block) {
   br i1 %none, label %done, label %free
 free:
   %a = ptrtoint ptr %block to i64
-  %r = call { i32 } @"npk.heap.heap_free"(i64 %a)
+  %r = call { i32 } @"npk.tokens.let_go"(i64 %a)
   br label %done
 done:
   ret void
@@ -413,9 +412,8 @@ define void @npk_heap_badreq() {
   call void @npk_trap(i32 -4104)
   unreachable
 }
-; The destructor hook: the drop of every OwnedFd ends here.
+; The kernel makes no OwnedFd: what it owns are holds, and they end in npk_dalloc.
 define void @npk_ofd_close(i32 %token) {
-  %wide = zext i32 %token to i64
-  %r = call { i32 } @"npk.lock.let_go"(i64 %wide)
-  ret void
+  call void @npk_trap(i32 -4102)
+  unreachable
 }

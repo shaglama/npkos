@@ -1,0 +1,114 @@
+mod:refs_test;
+
+use "../../src/drivers/uart.npk".{COM1, Uart, uart_open, uart_write};
+use "../../src/kernel/elf.npk".{NotAProgram};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/door.npk".{DoorMismatch, cycles, interrupts_off};
+use "../../src/nucleus/heap.npk".{HeapBadHold};
+use "../../src/nucleus/lock.npk".{Held, Lock, LockOrder, data, lock_new, lock_take};
+use "../../src/nucleus/memory.npk".{frames_set};
+use "../../src/nucleus/ref.npk".{Kept, Ref, Shared, keep, none, owners, ref_copy, ref_from, ref_new};
+use "../../src/nucleus/state.npk".{State, state};
+use "../../src/nucleus/trap.npk".{Inner};
+
+error:Refused;
+error:Wrong;
+
+struct:Inode = { atomic<int64>:size; fixed int64:number; };
+struct:FileState = { int64:position; List<int64>:marks; Kept<File>?:peer; };
+struct:File = { fixed string:name; Lock<FileState>:state; fixed Kept<Inode>:inode; };
+struct:Link = { int64:n; Kept<Link>?:next; };
+struct:Table = { List<Kept<File>>:files; };
+impl:Inode:Shared = { };
+impl:File:Shared = { };
+impl:Link:Shared = { };
+func:inode = Inode->(Ref<Inode>->:r) never fails { if (r.place == 0i64) { pass raw none(r); } pass #wild_ptr<Inode>(r.place) =>! Inode->; };
+func:file = File->(Ref<File>->:r) never fails { if (r.place == 0i64) { pass raw none(r); } pass #wild_ptr<File>(r.place) =>! File->; };
+func:link = Link->(Ref<Link>->:r) never fails { if (r.place == 0i64) { pass raw none(r); } pass #wild_ptr<Link>(r.place) =>! Link->; };
+
+func:open_file = Ref<File>(Ref<Inode>->:i, string:name) never fails {
+    pass raw ref_new(File{ name: string_concat(name, "!"), inode: raw keep(i), state: raw lock_new(20i64, FileState{
+        position: 0i64, marks: raw list_init::<int64>(1i64), peer: NIL }) });
+};
+
+func:look_up = Ref<File>(Lock<Table>->:l, int64:n) {
+    Held<Table>:h = raw lock_take(l);
+    Table->:t = raw data(@h);
+    if (n < 0i64 || n >= t.files.count) { fail Refused; }
+    pass raw ref_from(t.files[n]);
+};
+
+func:advance = int64(Lock<Table>->:l, int64:n, int64:by) {
+    Ref<File>:r = relay look_up(l, n);
+    File->:f = raw file(@r);
+    Held<FileState>:h = raw lock_take(@f.state);
+    FileState->:s = raw data(@h);
+    if (by % 3i64 == 0i64) { fail Refused; }
+    s.position += by;
+    drop list_push(@s.marks, by);
+    Ref<Inode>:i = raw ref_from(f.inode);
+    Inode->:node = raw inode(@i);
+    node.size.store(s.position);
+    pass s.position;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Uart:console = raw uart_open(COM1);
+    State->:s = raw state();
+    drop frames_set(@s.frames, 33554432i64, 100663296i64);
+    int64:start = s.heap_live;
+    {
+        Ref<Inode>:node = raw ref_new(Inode{ size: 0i64, number: 7i64 });
+        Lock<Table>:l = raw lock_new(10i64, Table{ files: raw list_init::<Kept<File>>(4i64) });
+        for (int64:i in 0i64...50i64) {
+            Ref<File>:f = raw open_file(@node, "listed");
+            Held<Table>:h = raw lock_take(@l);
+            Table->:t = raw data(@h);
+            drop list_push(@t.files, raw keep(@f));
+        }
+        if ((raw owners(@node)) != 51i64) { !!! Wrong; }
+        int64:refused = 0i64;
+        for (int64:i in 0i64...3000i64) { int64:r = advance(@l, i % 60i64, i) ?| -1i64; if (r < 0i64) { refused += 1i64; } }
+        if (s.held != 0i64) { !!! Wrong; }
+        {   // a file that knows itself would never go away, so it knows another one
+            Ref<File>:a = look_up(@l, 1i64) ?! Wrong;
+            Ref<File>:b = look_up(@l, 2i64) ?! Wrong;
+            File->:f = raw file(@a);
+            Held<FileState>:h = raw lock_take(@f.state);
+            FileState->:st = raw data(@h);
+            st.peer = raw keep(@b);
+        }
+        drop uart_write(@console, `refused &{refused}, inode has &{raw owners(@node)} owners, &{s.heap_live - start} blocks live\n`);
+    }
+    if (s.heap_live != start) { !!! Wrong; }
+    drop uart_write(@console, "all gone\n");
+    {
+        Kept<Link>?:chain = NIL;
+        for (int64:i in 0i64...100000i64) { Ref<Link>:l = raw ref_new(Link{ n: i, next: move(chain) }); chain = raw keep(@l); }
+        drop uart_write(@console, `chain: &{s.heap_live - start} blocks live\n`);
+    }
+    if (s.heap_live != start) { !!! Wrong; }
+    drop uart_write(@console, "chain gone\n");
+    Ref<Inode>:one = raw ref_new(Inode{ size: 0i64, number: 7i64 });
+    int64:from = raw cycles();
+    for (int64:i in 0i64...1000000i64) { Ref<Inode>:two = raw ref_copy(@one); Inode->:n = raw inode(@two); if (n.number != 7i64) { !!! Wrong; } }
+    int64:cost = (raw cycles()) - from;
+    Lock<Table>:l = raw lock_new(10i64, Table{ files: raw list_init::<Kept<File>>(4i64) });
+    from = raw cycles();
+    for (int64:i in 0i64...1000000i64) { Held<Table>:h = raw lock_take(@l); Table->:t = raw data(@h); if (t.files.count != 0i64) { !!! Wrong; } }
+    int64:lock_cost = (raw cycles()) - from;
+    drop uart_write(@console, `cycles: reference &{cost / 1000000i64}, lock &{lock_cost / 1000000i64}\n`);
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    drop interrupts_off();
+    drop panic(e);
+    pick (e) {
+        (HeapBadHold, LockOrder, Refused, Wrong, NotAProgram, Inner, DoorMismatch, DivByZero, DivOverflow, OutOfBounds, IntOverflow,
+         RequiresViolated, ShiftRange, CastRange, DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

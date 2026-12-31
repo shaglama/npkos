@@ -124,7 +124,7 @@ pub func:stop = NIL(int64:status) never fails {
 
 // The address of something in the kernel. The door cannot return a number below zero, and
 // kernel addresses are below zero, so the floor leaves the top bit out.
-fixed int64:TOP_BIT = -9223372036854775807i64 - 1i64;
+pub fixed int64:TOP_BIT = -9223372036854775807i64 - 1i64;
 pub func:address_of<T> = int64(wild T->:place) never fails {
     Result<int64>:r = sys(OP_ADDRESS_OF, place);
     if (r.is_error) { !!! DoorMismatch; }

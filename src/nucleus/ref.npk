@@ -1,0 +1,88 @@
+mod:ref;
+
+use "./door.npk".{address_of};
+use "./heap.npk".{heap_alloc, heap_free};
+use "./hold.npk".{BLOCK, CELL, hold_address, hold_new};
+use "./state.npk".{State, state};
+
+// A type that several owners can share.
+pub trait:Shared = { };
+
+struct:Cell = { atomic<int64>:count; (dyn Shared)?:value; };
+
+// One of the owners of a T, as fields and lists keep it.
+pub struct:Kept<T> = { hidden string:hold; hidden int64:place; };
+
+// One of the owners of a T, as a local or a parameter. The T is reached through one of these
+// only. `none` has no room for anything: it tells the compiler what comes out of a reference.
+pub struct:Ref<T> = { hidden string:hold; sealed int64:place; hidden T[0]:none; };
+
+func:cell_new = Cell->() never fails {
+    wild int8->:block = raw heap_alloc(#size_of<Cell>);
+    discard(memset(block, 0i64, #size_of<Cell>));
+    <-(#wild_ptr<int64>((raw address_of(block)) - 16i64)) = CELL;
+    wild Cell->:cell = block =>! wild Cell->;
+    cell.count.store(1i64);
+    pass cell =>! Cell->;
+};
+// An optional is a tag and then the value; a trait object is the value's address and then
+// its table's.
+func:cell_place = int64(Cell->:cell) never fails {
+    wild int64->:words = (@cell.value) =>! wild int64->;
+    pass words[1i64];
+};
+func:cell_hold = string(Cell->:cell) never fails { pass raw hold_new(raw address_of((@cell.count) =>! wild atomic<int64>->)); };
+
+func:share = string(string:hold) never fails {
+    int64:address = raw hold_address(hold);
+    wild Cell->:cell = #wild_ptr<Cell>(address);
+    discard(cell.count.fetch_add(1i64));
+    pass raw hold_new(address);
+};
+
+pub func:ref_new<T: Shared> = Ref<T>(move T:value) never fails {
+    Cell->:cell = raw cell_new();
+    cell.value = move(value) => dyn Shared;
+    pass Ref{ hold: raw cell_hold(cell), place: raw cell_place(cell), none: [] };
+};
+pub func:ref_copy<T> = Ref<T>(Ref<T>->:r) never fails {
+    pass Ref{ hold: raw share(r.hold), place: r.place, none: [] };
+};
+pub func:ref_from<T> = Ref<T>(Kept<T>:k) never fails {
+    pass Ref{ hold: raw share(k.hold), place: k.place, none: [] };
+};
+pub func:keep<T> = Kept<T>(Ref<T>->:r) never fails {
+    pass Kept{ hold: raw share(r.hold), place: r.place };
+};
+pub func:owners<T> = int64(Ref<T>->:r) never fails { pass raw count_of(r.hold); };
+func:count_of = int64(string:hold) never fails {
+    wild Cell->:cell = #wild_ptr<Cell>(raw hold_address(hold));
+    pass cell.count.load();
+};
+
+// Never run. A type's accessor names it, so that the compiler ties the pointer to the
+// reference it comes from.
+pub func:none<T> = T->(Ref<T>->:r) never fails { pass @r.none[0i64]; };
+
+// An owner is gone. A value may own the next one, and that one the next: they are dropped
+// in a loop, not one inside the other, so that a long chain cannot use up the stack.
+pub func:cell_let_go = NIL(int64:address) never fails {
+    wild Cell->:cell = #wild_ptr<Cell>(address);
+    if (cell.count.fetch_sub(1i64) != 1i64) { pass NIL; }
+    State->:s = raw state();
+    cell.count.store(s.dying);
+    s.dying = address;
+    if (s.dropping) { pass NIL; }
+    s.dropping = true;
+    while (s.dying != 0i64) unbounded {
+        int64:now = s.dying;
+        wild Cell->:gone = #wild_ptr<Cell>(now);
+        s.dying = gone.count.load();
+        drop empty(gone =>! Cell->);
+        <-(#wild_ptr<int64>(now - 16i64)) = BLOCK;
+        drop heap_free(now);
+    }
+    s.dropping = false;
+    pass NIL;
+};
+func:empty = NIL(Cell->:cell) never fails { cell.value = NIL; pass NIL; };

@@ -1,0 +1,29 @@
+mod:hold;
+
+use "./door.npk".{TOP_BIT};
+
+// Something that is given back by itself when the block that owns it ends, however it ends.
+//
+// Nitpick has no destructors, but it frees the text of a string that goes away, through
+// npk_dalloc, and that is ours. So a hold is a string whose text is the thing that is held.
+// The two words before the thing say what it is: see tokens.npk. (It has no type of its own,
+// because the compiler looks only eight levels deep into a type.)
+
+pub func:hold_new = string(int64:address) never fails {
+    string:mark = "";
+    {
+        wild int64->:words = (@mark) =>! wild int64->;    // address, length, capacity
+        words[0i64] = address;
+        words[1i64] = address ^ TOP_BIT;                  // to read it back; a length is not negative
+        words[2i64] = 1i64;                               // with a capacity it is an owner
+    }
+    pass mark;
+};
+
+pub func:hold_address = int64(string:hold) never fails { pass hold.len | TOP_BIT; };
+
+// What the word 16 bytes before a held thing can be.
+pub fixed int64:BLOCK = 6E706B6C697665hexi64;
+pub fixed int64:FREED = 6E706B64656164hexi64;
+pub fixed int64:CELL = 6E706B63656C6Chexi64;
+pub fixed int64:LOCKED = 6E706B6C6F636Bhexi64;

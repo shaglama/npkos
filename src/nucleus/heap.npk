@@ -1,13 +1,14 @@
 mod:heap;
 
 use "./memory.npk".{frame_take, KBASE};
+use "./hold.npk".{BLOCK, FREED};
 use "./state.npk".{State, state};
 use "./lock.npk".{word_lock, word_unlock};
 
 // Blocks of 32 bytes to 4 KiB in powers of two. The 16 bytes before each block say its class.
 fixed int64:HEADER = 16i64;
-fixed int64:LIVE = 6E706B6C697665hexi64;
-fixed int64:DEAD = 6E706B64656164hexi64;
+
+pub error:HeapBadHold;
 
 func:class_of = int64(int64:size) never fails {
     int64:class = 0i64;
@@ -30,7 +31,7 @@ pub func:heap_alloc = wild int8->(int64:n) never fails {
         block = frame + KBASE;
         int64:next = block + size;
         while (next < block + 4096i64) decreases block + 4096i64 - next {
-            <-(#wild_ptr<int64>(next)) = DEAD;
+            <-(#wild_ptr<int64>(next)) = FREED;
             <-(#wild_ptr<int64>(next + 16i64)) = s.heap_free[class];
             s.heap_free[class] = next;
             next += size;
@@ -38,7 +39,7 @@ pub func:heap_alloc = wild int8->(int64:n) never fails {
     }
     s.heap_live += 1i64;
     drop word_unlock(@s.heap_word);
-    <-(#wild_ptr<int64>(block)) = LIVE;
+    <-(#wild_ptr<int64>(block)) = BLOCK;
     <-(#wild_ptr<int64>(block + 8i64)) = class;
     pass #wild_ptr<int8>(block + HEADER);
 };
@@ -46,9 +47,9 @@ pub func:heap_alloc = wild int8->(int64:n) never fails {
 pub func:heap_free = NIL(int64:address) never fails {
     State->:s = raw state();
     int64:block = address - HEADER;
-    if (<-(#wild_ptr<int64>(block)) != LIVE) { !!! HeapBadRequest; }
+    if (<-(#wild_ptr<int64>(block)) != BLOCK) { !!! HeapBadHold; }
     int64:class = <-(#wild_ptr<int64>(block + 8i64));
-    <-(#wild_ptr<int64>(block)) = DEAD;
+    <-(#wild_ptr<int64>(block)) = FREED;
     drop word_lock(@s.heap_word);
     <-(#wild_ptr<int64>(block + 16i64)) = s.heap_free[class];
     s.heap_free[class] = block;

@@ -1,0 +1,15 @@
+mod:tokens;
+
+use "./heap.npk".{HeapBadHold, heap_free};
+use "./hold.npk".{BLOCK, CELL, LOCKED};
+use "./lock.npk".{lock_let_go};
+use "./ref.npk".{cell_let_go};
+
+// The floor calls this for whatever Nitpick frees: a block of the heap or a hold.
+pub func:let_go = NIL(int64:address) never fails {
+    int64:kind = <-(#wild_ptr<int64>(address - 16i64));
+    if (kind == BLOCK) { drop heap_free(address); pass NIL; }
+    if (kind == CELL) { drop cell_let_go(address); pass NIL; }
+    if (kind == LOCKED) { drop lock_let_go(address); pass NIL; }
+    !!! HeapBadHold;
+};
