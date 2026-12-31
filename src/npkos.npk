@@ -5,6 +5,7 @@ use "./nucleus/boot.npk".{command_line};
 use "./nucleus/door.npk".{DoorMismatch};
 use "./nucleus/ports.npk".{PortUnavailable};
 use "./kernel/panic.npk".{panic};
+use "./kernel/words.npk".{console_level};
 use "./kernel/log.npk".{INFO, log_text, log_put, log_drain};
 use "./kernel/write.npk".{Buffer, new_buffer, put_text};
 
@@ -16,7 +17,7 @@ func:main = int32(cstring[]:_~argv) {
     drop put_text(@b, raw command_line());
     drop put_text(@b, "\"");
     discard(raw log_put(INFO, @b));
-    discard(raw log_drain(@console, 0i64));
+    discard(raw log_drain(@console, 0i64, raw console_level()));
     exit 0i32;
 };
 

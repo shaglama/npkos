@@ -1,0 +1,194 @@
+mod:words;
+
+// Keep name and value separate. In a="b c" the quotes are outside the
+// value and there is no contiguous slice for the complete argument a=b c.
+pub enum:Destination = { Missing; Kernel; Module; Separator; Argument; Environment; };
+
+pub struct:Word = {
+    fixed uint8[]:name;
+    fixed uint8[]:value;
+    bool:assigned;                              // distinguish a from a=
+    Destination:destination;
+    hidden int64:following;
+};
+
+pub struct:Words = {
+    fixed uint8[]:line;
+    sealed int64:position;
+    hidden bool:arguments;
+};
+
+// Reserved for the kernel even before each subsystem can apply its setting.
+fixed string[11]:OPTIONS = [
+    "console",                                 // device and serial settings
+    "quiet",                                   // suppress ordinary console messages
+    "loglevel",                                // console severity threshold
+    "panic",                                   // seconds before restart, -1 immediately
+    "init",                                    // first program on the root file system
+    "rdinit",                                  // first program in the initial archive
+    "mem",                                     // memory size cap
+    "maxcpus",                                 // processor count cap
+    "clearcpuid",                              // processor feature to disable
+    "trace",                                   // log system calls
+    "splash"                                   // ignored, no graphical boot screen
+];
+
+func:blank = bool(uint8:b) never fails {
+    pass b == 32u8 || (b >= 9u8 && b <= 13u8);
+};
+
+func:normalized = uint8(uint8:b) never fails {
+    if (b == 45u8) { pass 95u8; }
+    pass b;
+};
+
+pub func:named = bool(fixed uint8[]:bytes, string:name) never fails {
+    if (bytes.len != name.len) { pass false; }
+    fixed uint8[]:other = string_bytes(name);
+    for (int64:i in 0i64...bytes.len) {
+        if (raw normalized(bytes[i]) != raw normalized(other[i])) { pass false; }
+    }
+    pass true;
+};
+
+func:route = Destination(fixed uint8[]:name, bool:assigned, bool:arguments) never fails {
+    if (arguments) { pass Destination.Argument; }
+    // Match this marker literally. Two underscores are an ordinary name.
+    if (!assigned && name.len == 2i64 && name[0i64] == 45u8 && name[1i64] == 45u8) {
+        pass Destination.Separator;
+    }
+    for (int64:i in 0i64...OPTIONS.len) {
+        if (raw named(name, OPTIONS[i])) { pass Destination.Kernel; }
+    }
+    for (uint8:b in name) {
+        if (b == 46u8) { pass Destination.Module; }
+    }
+    if (assigned) { pass Destination.Environment; }
+    pass Destination.Argument;
+};
+
+func:missing = Word(int64:position) never fails {
+    pass Word{ name: string_bytes(""), value: string_bytes(""), assigned: false,
+        destination: Destination.Missing, following: position };
+};
+
+// Double quotes protect blanks. An unmatched opening quote takes the rest
+// of the line. No terminator is required after the last byte of the slice.
+func:scan = Word(fixed uint8[]:line, int64:at, bool:arguments) never fails {
+    while (at < line.len && raw blank(line[at])) decreases line.len - at { at += 1i64; }
+    if (at == line.len) { pass raw missing(at); }
+    int64:first = at;
+    bool:quoted = false;
+    while (at < line.len) decreases line.len - at {
+        uint8:b = line[at];
+        if (!quoted && raw blank(b)) { break; }
+        if (b == 34u8) { quoted = !quoted; }
+        at += 1i64;
+    }
+    int64:behind = at;
+    if (line[first] == 34u8) {
+        first += 1i64;
+        if (behind > first && line[behind - 1i64] == 34u8) { behind -= 1i64; }
+    }
+    int64:split = first;
+    while (split < behind && line[split] != 61u8) decreases behind - split { split += 1i64; }
+    bool:assigned = split < behind;
+    int64:value = split;
+    if (assigned) {
+        value += 1i64;
+        if (value < behind && line[value] == 34u8) {
+            value += 1i64;
+            if (behind > value && line[behind - 1i64] == 34u8) { behind -= 1i64; }
+        }
+    }
+    fixed uint8[]:name = line[first...split];
+    pass Word{ name: name, value: line[value...behind], assigned: assigned,
+        destination: raw route(name, assigned, arguments), following: at };
+};
+
+pub func:find_word = Word(fixed uint8[]:line, string:name) never fails {
+    Word:last = raw missing(0i64);
+    int64:at = 0i64;
+    while (at < line.len) decreases line.len - at {
+        Word:w = raw scan(line, at, false);
+        if (w.destination == Destination.Separator || w.destination == Destination.Missing) {
+            break;
+        }
+        if (raw named(w.name, name)) { last = w; }
+        at = w.following;
+    }
+    pass last;
+};
+
+pub func:words = Words(fixed uint8[]:line) never fails {
+    pass Words{ line: line, position: 0i64, arguments: false };
+};
+
+pub func:next_word = Word(Words->:s) never fails {
+    Word:w = raw scan(s.line, s.position, s.arguments);
+    s.position = w.following;
+    if (w.destination == Destination.Separator) { s.arguments = true; }
+    pass w;
+};
+
+// Only the final assignment reaches the environment. Look ahead on the
+// bounded boot line instead of keeping a table of names before the heap.
+// Environment names match byte for byte, including hyphens and underscores.
+func:replaced = bool(fixed uint8[]:line, int64:at, fixed uint8[]:name) never fails {
+    while (at < line.len) decreases line.len - at {
+        Word:w = raw scan(line, at, false);
+        if (w.destination == Destination.Separator) { break; }
+        if (w.assigned && w.name.len == name.len) {
+            bool:same = true;
+            for (int64:i in 0i64...name.len) {
+                if (w.name[i] != name[i]) { same = false; break; }
+            }
+            if (same) { pass true; }
+        }
+        at = w.following;
+    }
+    pass false;
+};
+
+pub func:next_init = Word(Words->:s) never fails {
+    while (s.position < s.line.len) decreases s.line.len - s.position {
+        Word:w = raw next_word(s);
+        if (w.destination == Destination.Argument) { pass w; }
+        if (w.destination == Destination.Environment
+            && !(raw replaced(s.line, s.position, w.name))) {
+            pass w;
+        }
+    }
+    pass raw missing(s.position);
+};
+
+// Divide the allowed magnitude by the scale first. The negative range has
+// one extra value, so form the sign in unsigned arithmetic only at the end.
+pub func:parse_number = int64?(fixed uint8[]:value) never fails {
+    if (value.len == 0i64) { pass NIL; }
+    bool:negative = value[0i64] == 45u8;
+    int64:first = 0i64;
+    uint64:largest = 9223372036854775807u64;
+    if (negative) { largest += 1u64; }
+    if (negative || value[0i64] == 43u8) { first += 1i64; }
+    int64:behind = value.len;
+    uint8:suffix = value[behind - 1i64];
+    uint64:scale = 1u64;
+    if (suffix == 75u8 || suffix == 107u8) { scale = 1024u64; }
+    if (suffix == 77u8 || suffix == 109u8) { scale = 1048576u64; }
+    if (suffix == 71u8 || suffix == 103u8) { scale = 1073741824u64; }
+    if (scale > 1u64) { behind -= 1i64; }
+    if (first >= behind) { pass NIL; }
+    largest = largest / scale;
+    uint64:n = 0u64;
+    for (int64:i in first...behind) {
+        uint8:b = value[i];
+        if (b < 48u8 || b > 57u8) { pass NIL; }
+        uint64:digit = (b - 48u8) => uint64;
+        if (n > (largest - digit) / 10u64) { pass NIL; }
+        n = n * 10u64 + digit;
+    }
+    n = n * scale;
+    if (negative) { n = 0u64 -% n; }
+    pass n =>! int64;
+};

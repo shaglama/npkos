@@ -18,13 +18,40 @@ fixed uint32:START_MAGIC = 336EC578hexu32;
 // Linux accepts this many bytes on x86-64, too.
 fixed int64:MAX_COMMAND_LINE = 2048i64;
 
-// The words that the boot loader was given for the kernel, or an empty string.
-// boot.asm maps the first 1 GiB of memory at its physical address.
-pub func:command_line = string() never fails {
-    wild StartInfo->:info = #wild_ptr<StartInfo>(raw start_info_address());
-    if (info.magic != START_MAGIC || info.command_line == 0u64) { pass ""; }
-    wild uint8->:text = #wild_ptr<uint8>(info.command_line =>! int64);
+// boot.asm maps the first 1 GiB. Bound both reads by that mapping, even
+// when the loader supplies a line without a terminating zero.
+fixed int64:MAPPED = 40000000hexi64;
+struct:Command = { int64:address; int64:length; };
+
+func:command = Command() never fails {
+    Command:empty = Command{ address: 0i64, length: 0i64 };
+    int64:start = raw start_info_address();
+    if (start <= 0i64 || start > MAPPED - #size_of<StartInfo> || start % 8i64 != 0i64) {
+        pass empty;
+    }
+    wild StartInfo->:info = #wild_ptr<StartInfo>(start);
+    if (info.magic != START_MAGIC || info.command_line == 0u64
+        || info.command_line >= (MAPPED =>! uint64)) { pass empty; }
+    int64:address = info.command_line =>! int64;
+    wild uint8->:text = #wild_ptr<uint8>(address);
+    int64:count = MAPPED - address;
+    if (count > MAX_COMMAND_LINE) { count = MAX_COMMAND_LINE; }
     int64:n = 0i64;
-    while (n < MAX_COMMAND_LINE && text[n] != 0u8) decreases MAX_COMMAND_LINE - n { n += 1i64; }
-    pass string_from_bytes(text, n);
+    while (n < count && text[n] != 0u8) decreases count - n { n += 1i64; }
+    pass Command{ address: address, length: n };
+};
+
+pub func:command_line = string() never fails {
+    Command:c = raw command();
+    if (c.length == 0i64) { pass ""; }
+    pass string_from_bytes(#wild_ptr<uint8>(c.address), c.length);
+};
+
+// The loader's bytes stay reserved for the whole boot. M2.1 must move
+// them to permanent storage before returning any of these pages.
+pub func:command_bytes = fixed uint8[]() never fails {
+    Command:c = raw command();
+    if (c.length == 0i64) { pass string_bytes(""); }
+    wild uint8[]:line = #wild_slice<uint8>(#wild_ptr<uint8>(c.address), c.length);
+    pass line =>! uint8[];
 };
