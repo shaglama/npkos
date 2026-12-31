@@ -141,6 +141,18 @@ To know whether a change can move something that a pointer points to, the compil
 
 A nonempty `string_slice` also needs heap space for an owned copy. [The command line parser](../src/formats/words.npk) takes ranges of a `fixed uint8[]` view to borrow the input instead. These views can travel back to the caller in a structure when the caller owns the bytes.
 
+At `2ab8d2c4`, [the prelude](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/src/prelude/prelude.npk#L2280-L2320) allocates at least one slot for `list_init`. A vacant list can also have capacity zero. `list_reserve` takes a count **in addition** to the length. On a nonempty list of length 6 and capacity 8, requesting 3 more slots allocates space for 16. [M2.12](../roadmap/steps/02-memory.md) must reserve that exact allocation before the call.
+
+To check what [M2.13](../roadmap/steps/02-memory.md) needs, run the following from npkos with `runtime` pointing to the pinned compiler's `runtime/npkrt.ll`. With LLVM 20.1.8 the undefined names are `memcpy`, `npk_alloc_internal`, `npk_heap_bad` and `npk_quarantine`. The last one is a variable read by the optional check for poisoned bytes.
+
+```sh
+mkdir -p build
+llvm=${LLVM_BIN:-/usr/lib/llvm-20/bin}
+"$llvm/llvm-extract" --func=npk_string_concat --func=npk_string_slice --func=npk_int_to_string \
+    "$runtime" -o build/strings.bc
+"$llvm/llvm-nm" --undefined-only build/strings.bc
+```
+
 - **What npkos will do**: sizes that a user chooses go through functions of its own that can refuse. For everything small there is a reserve that is filled again before each system call.
 - **What would help**: `list_try_push` and `list_try_reserve`, a string builder that can fail, and a fallible way to make a trait object.
 

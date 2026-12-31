@@ -6,7 +6,7 @@ When real code in `src/` shows a pattern better, replace the excerpt with a link
 
 ## A shared object
 
-Three lines belong to each type that several owners share: the type, the mark that it may be shared, and the accessor.
+A shared type needs a declaration, a marker and a typed accessor. Keep the accessor and any definitions it needs for private field access inside `src/nucleus/`. [M2.23](steps/02-memory.md#m223-rules-for-owners-and-shared-types) checks this form.
 
 ```nitpick
 struct:FileState = { int64:position; List<int64>:marks; };
