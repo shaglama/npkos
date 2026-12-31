@@ -177,7 +177,7 @@ Host tests are programs in `tests/host/`. `host-test.sh` compiles each with `npk
 
 **Must catch** a kernel that stops after the second of three checks without saying so.
 
-**State** open
+**State** in work (m1.8/test-harness)
 
 ### M1.9 The list of errors in `failsafe` writes itself
 
