@@ -5,7 +5,7 @@
 - Links between Markdown files, and to headings in them, lead somewhere.
 - Only src/nucleus/ uses the parts of Nitpick that can break memory safety.
 - Only the nucleus imports machine operations. Other code can name DoorMismatch.
-- Frame allocation, slabs, spin locks, page attributes, edits and guarded areas stay in the nucleus.
+- Frame and heap allocation, spin locks, page attributes, edits and guarded areas stay in the nucleus.
 - Host tests, formats and data structures have no dependency on the nucleus.
 - Nitpick modules import by name, not with a wildcard.
 - src/nucleus/door.npk and the floor agree on the numbers of the machine's operations.
@@ -128,7 +128,7 @@ def check_imports(name, text):
             if not re.match(r"\s*\.\s*(?:DoorMismatch|\{\s*DoorMismatch\s*,?\s*\})\s*;", after):
                 complain(name, line, "only DoorMismatch may leave the nucleus through door.npk")
         if target.parent == ROOT / NUCLEUS and target.name in (
-            "buddy.npk", "slabs.npk", "spin.npk", "edits.npk", "areas.npk", "pat.npk",
+            "buddy.npk", "slabs.npk", "heap.npk", "spin.npk", "edits.npk", "areas.npk", "pat.npk",
         ):
             if match[1] or not name.startswith(NUCLEUS):
                 complain(name, line, f"{target.name} is private to the nucleus")
@@ -151,6 +151,9 @@ def check_imports(name, text):
         if target == ROOT / NUCLEUS / "stack_probe.npk":
             if match[1] or name != "tests/kernel/stack_areas.npk":
                 complain(name, line, "only stack_areas may import the stack probes")
+        if target == ROOT / NUCLEUS / "heap_probe.npk":
+            if match[1] or name != "tests/kernel/heap_test.npk":
+                complain(name, line, "only heap_test may import the heap probes")
         if target == ROOT / NUCLEUS / "slab_probe.npk":
             if match[1] or name != "tests/kernel/slabs_test.npk":
                 complain(name, line, "only slabs_test may import the slab probes")
@@ -158,7 +161,7 @@ def check_imports(name, text):
             if match[1] or name not in (
                 "tests/kernel/table_test.npk", "src/nucleus/flush_probe.npk",
                 "src/nucleus/area_probe.npk", "src/nucleus/stack_probe.npk",
-                "src/nucleus/slab_probe.npk",
+                "src/nucleus/slab_probe.npk", "src/nucleus/heap_probe.npk",
             ):
                 complain(name, line, "only memory tests may use the shared probes")
         if target == ROOT / NUCLEUS / "pat_probe.npk":

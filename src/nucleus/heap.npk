@@ -1,0 +1,123 @@
+mod:heap;
+
+// Raw storage for the compiler interface. Only the current owner can
+// resize or release a block. The address alone cannot convey ownership.
+use "./slabs.npk".{SlabKind, slab_take, slab_size, slab_give};
+use "./buddy.npk".{Record, record, Zone, frames_take, frames_give, ALLOCATED};
+use "./frames.npk".{frame_of};
+use "./areas.npk".{large_area, large_access};
+use "./door.npk".{KernelState, SlabClass, kernel_state};
+use "./tables.npk".{PAGE, WINDOW, AREAS};
+use "./spin.npk".{spin_take, spin_give};
+
+pub fixed uint64:HEAP_MAX = 4194304u64;
+fixed uint8:LARGE = 14u8;
+
+// Only the head changes kind. Its order and all tails stay intact so
+// the buddy allocator can check the whole run on return.
+func:large_take = uint64(uint64:bytes) never fails {
+    int64:order = 1i64;
+    uint64:capacity = 2u64 * PAGE;
+    while (capacity < bytes) decreases 10i64 - order {
+        order += 1i64;
+        capacity *= 2u64;
+    }
+    uint32:n = raw frames_take(order, Zone.Any);
+    if (n == 0u32) { pass raw large_area((bytes + PAGE - 1u64) / PAGE); }
+    Record->:r = raw record(n => uint64);
+    r.first = bytes;
+    r.kind.store(LARGE);
+    pass WINDOW + (n => uint64) * PAGE;
+};
+
+// Zero means refusal. A successful zero-byte request has its own slot.
+pub func:heap_take = uint64(uint64:bytes) never fails {
+    if (bytes <= PAGE) { pass raw slab_take(SlabKind.Blocks, bytes); }
+    if (bytes > HEAP_MAX) { pass 0u64; }
+    uint64:v = raw large_take(bytes);
+    if (v != 0u64) {
+        KernelState->:s = raw kernel_state();
+        discard(s.large_live.fetch_add(1i64));
+    }
+    pass v;
+};
+
+// Inspect the kind under the same lock as other block returns. Once
+// retired, a run stays out of both allocators while it is poisoned.
+func:run_access = uint64(uint64:v, bool:returning, bool:poison) never fails {
+    uint32:n = (raw frame_of(v)) ?? 0u32;
+    if (n == 0u32) { pass 0u64; }
+    Record->:r = raw record(n => uint64);
+    KernelState->:s = raw kernel_state();
+    bool:enabled = raw spin_take(@s.slab_lock);
+    uint64:bytes = 0u64;
+    int64:order = 0i64;
+    if (r.kind.load() == LARGE) {
+        bytes = r.first;
+        order = r.order => int64;
+        if (returning) {
+            r.kind.store(ALLOCATED);
+            r.first = 0u64;
+        }
+    }
+    drop spin_give(@s.slab_lock, enabled);
+    if (returning && bytes != 0u64) {
+        if (poison) {
+            discard(memset(#wild_ptr<int8>(v =>! int64), 0DDhexi64, 4096i64 << order));
+        }
+        drop frames_give(n, order);
+    }
+    pass bytes;
+};
+
+func:large = uint64(uint64:v, bool:returning, bool:poison) never fails {
+    if (v % PAGE != 0u64) { pass 0u64; }
+    if (v >= AREAS) { pass raw large_access(v, returning, poison); }
+    pass raw run_access(v, returning, poison);
+};
+
+// Readable extent for copying. The last slab or area bytes beyond
+// the request start zeroed. A run records the exact request instead.
+pub func:heap_extent = uint64(uint64:v) never fails {
+    uint64:bytes = raw slab_size(SlabKind.Blocks, v);
+    if (bytes != 0u64) { pass bytes; }
+    pass raw large(v, false, false);
+};
+
+pub func:heap_give = bool(uint64:v, bool:poison) never fails {
+    if (raw slab_give(SlabKind.Blocks, v, poison)) { pass true; }
+    if (raw large(v, true, poison) == 0u64) { pass false; }
+    KernelState->:s = raw kernel_state();
+    discard(s.large_live.fetch_add(-1i64));
+    pass true;
+};
+
+pub func:heap_resize = uint64(uint64:prior, uint64:bytes, bool:poison) never fails {
+    if (prior == 0u64) { pass raw heap_take(bytes); }
+    if (bytes == 0u64 || bytes > HEAP_MAX) { pass 0u64; }
+    uint64:copy = raw heap_extent(prior);
+    if (copy == 0u64) { pass 0u64; }
+    uint64:v = raw heap_take(bytes);
+    if (v == 0u64) { pass 0u64; }
+    if (copy > bytes) { copy = bytes; }
+    discard(mcpy(#wild_ptr<int8>(v =>! int64), #wild_ptr<int8>(prior =>! int64), copy =>! int64));
+    if (bytes > copy) {
+        discard(memset(#wild_ptr<int8>((v + copy) =>! int64), 0i64, (bytes - copy) =>! int64));
+    }
+    if (!(raw heap_give(prior, poison))) { !!! Unreachable; }
+    pass v;
+};
+
+// Snapshot the ordinary slab counts while sampling the large count.
+// Cells, tokens and held-lock lists have separate owners.
+pub func:heap_live = uint64() never fails {
+    KernelState->:s = raw kernel_state();
+    bool:enabled = raw spin_take(@s.slab_lock);
+    uint64:total = s.large_live.load() =>! uint64;
+    for (int64:i in 0i64...14i64) {
+        SlabClass->:c = @s.slabs[i];
+        total += c.live;
+    }
+    drop spin_give(@s.slab_lock, enabled);
+    pass total;
+};

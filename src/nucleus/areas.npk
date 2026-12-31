@@ -2,6 +2,7 @@ mod:areas;
 
 // Only the nucleus owns areas. Inspection never produces a release key.
 use "./door.npk".{KernelState, kernel_state, AreaClass, AreaPool};
+use "./percpu.npk".{cpu_number, in_interrupt};
 use "./tables.npk".{AREAS, PAGE, WINDOW};
 use "./pat.npk".{Cache};
 use "./external.npk".{External, device, firmware};
@@ -21,13 +22,10 @@ pub struct:View = { uint64:address; uint64:pages; uint64:length; Purpose:what; }
 // on the free list. The largest class has fewer than 2^18 pages per slot.
 struct:Entry = {
     uint64:number;
-    uint64:serial;
     uint64:link;
     uint64:physical;                       // zero for owned RAM or an empty reservation
-    uint64:length;
     Cache:cache;
-    uint32:pages;
-    Purpose:what;
+    Area:item;
 };
 struct:Found = { uint64:at; uint64:previous; };
 
@@ -112,7 +110,7 @@ func:compatible = bool(KernelState->:s, External:x) never fails {
                 if (at == 0u64) { break; }
                 Entry->:e = raw entry(at);
                 uint64:other = e.physical / PAGE;
-                if (e.physical != 0u64 && x.cache != e.cache && first < other + (e.pages => uint64)
+                if (e.physical != 0u64 && x.cache != e.cache && first < other + e.item.pages
                     && other < first + x.pages) { pass false; }
                 at = e.link;
             }
@@ -174,11 +172,12 @@ func:create = Area?(AreaClass->:c, int64:index, uint64:pages, Purpose:what,
     <-serial = (<-serial) + 1u64;
     int64:bucket = (number % 64u64) =>! int64;
     Entry->:e = raw entry(at);
-    <-e = Entry{ number: number, serial: <-serial, link: c.heads[bucket],
-        physical: physical, length: length, cache: cache, pages: pages =>! uint32, what: what };
+    Area:item = raw owner(v + physical % PAGE, pages, length, what, <-serial);
+    <-e = Entry{ number: number, link: c.heads[bucket], physical: physical, cache: cache,
+        item: item };
     c.heads[bucket] = at;
     p.live += 1u64;
-    pass raw owner(v + physical % PAGE, pages, length, what, <-serial);
+    pass item;
 };
 
 // Share the boot CPU's table-walk guard. A reentrant request cannot
@@ -202,7 +201,7 @@ func:reserve = Area?(uint64:pages, Purpose:what, External?:source) never fails {
 };
 
 pub func:area_new = Area?(uint64:pages, Purpose:what) never fails {
-    if (what == Purpose.Device || what == Purpose.Firmware) { pass NIL; }
+    if (what == Purpose.Device || what == Purpose.Firmware || what == Purpose.Large) { pass NIL; }
     pass raw reserve(pages, what, NIL);
 };
 
@@ -248,29 +247,28 @@ pub func:area_of = View?(uint64:v) never fails {
     View?:view = NIL;
     if (f.at != 0u64) {
         Entry->:e = raw entry(f.at);
-        uint64:base = raw payload(index, number) + e.physical % PAGE;
-        uint64:pages = e.pages => uint64;
-        if (v >= base && v - base < e.length) {
-            view = View{ address: base, pages: pages, length: e.length, what: e.what };
+        Area:a = e.item;
+        if (v >= a.address && v - a.address < a.length) {
+            view = View{ address: a.address, pages: a.pages, length: a.length, what: a.what };
         }
     }
     s.early_busy.store(0i64);
     pass view;
 };
 
-func:destroy = bool(AreaClass->:c, uint64:number, Area:a) never fails {
+func:destroy = bool(AreaClass->:c, Found:f, Area:a, bool:poison) never fails {
     AreaPool->:p = @c.pool;
-    Found:f = raw find(c, number);
     if (f.at == 0u64) { pass false; }
     Entry->:e = raw entry(f.at);
-    if (!(raw matches(a, e.serial)) || e.what != a.what || (e.pages => uint64) != a.pages
-        || e.length != a.length || e.physical % PAGE != a.address % PAGE) {
-        pass false;
-    }
+    if (!(raw matches(a, e.item))) { pass false; }
+    uint64:number = e.number;
     if (a.what != Purpose.Device || e.physical != 0u64) {
         Tree?:current = raw area_tree();
         if (current == NIL) { pass false; }
         Tree:t = current ??! Unreachable;
+        if (poison && a.what == Purpose.Large) {
+            discard(memset(#wild_ptr<int8>(a.address =>! int64), 0DDhexi64, a.length =>! int64));
+        }
         drop unmap(@t, a.address - a.address % PAGE, a.pages);
     }
     if (f.previous == 0u64) { c.heads[(number % 64u64) =>! int64] = e.link; }
@@ -302,10 +300,45 @@ pub func:area_free = bool(Area:a) never fails {
     if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass false; }
     int64:index = ((a.address - AREAS) / REGION) =>! int64;
     uint64:number = raw slot_number(a.address, index);
-    bool:ok = a.address - a.address % PAGE == raw payload(index, number)
-        && raw destroy(@s.areas[index], number, a);
+    AreaClass->:c = @s.areas[index];
+    Found:f = raw find(c, number);
+    bool:ok = raw destroy(c, f, a, false);
     s.early_busy.store(0i64);
     pass ok;
+};
+
+// A fragmented heap allocation keeps its entire owner in the registry.
+// No other kind of area can be released through the heap, including
+// ordinary Purpose.Heap areas owned by a caller of area_new.
+pub func:large_area = uint64(uint64:pages) never fails {
+    if (pages < 2u64 || pages > 1024u64 || raw cpu_number() != 0i64 || raw in_interrupt()) {
+        pass 0u64;
+    }
+    Area?:item = raw reserve(pages, Purpose.Large, NIL);
+    if (item == NIL) { pass 0u64; }
+    pass (item ??! Unreachable).address;
+};
+
+pub func:large_access = uint64(uint64:v, bool:returning, bool:poison) never fails {
+    if (v < AREAS || v >= RECORDS || v % PAGE != 0u64
+        || raw cpu_number() != 0i64 || raw in_interrupt()) { pass 0u64; }
+    KernelState->:s = raw kernel_state();
+    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass 0u64; }
+    int64:index = ((v - AREAS) / REGION) =>! int64;
+    AreaClass->:c = @s.areas[index];
+    Found:f = raw find(c, raw slot_number(v, index));
+    uint64:size = 0u64;
+    if (f.at != 0u64) {
+        Entry->:e = raw entry(f.at);
+        Area:a = e.item;
+        if (a.what == Purpose.Large && a.address == v) {
+            if (returning) {
+                if (raw destroy(c, f, a, poison)) { size = a.length; }
+            } else if (raw area_tree() != NIL) { size = a.length; }
+        }
+    }
+    s.early_busy.store(0i64);
+    pass size;
 };
 
 func:drain = bool(AreaClass->:c) never fails {

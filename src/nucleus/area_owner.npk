@@ -2,7 +2,7 @@ mod:area_owner;
 
 // Shared with the permanent boot stack storage. Only the area allocator
 // imports the constructor and checks the serial number on release.
-pub enum:Purpose = { Stack; Heap; Table; Device; Firmware; };
+pub enum:Purpose = { Stack; Heap; Table; Device; Firmware; Large; };
 pub struct:Area = {
     uint64:address; uint64:pages; uint64:length; Purpose:what; hidden uint64:serial;
 };
@@ -12,4 +12,7 @@ pub func:owner = Area(uint64:v, uint64:pages, uint64:length, Purpose:what,
     pass Area{ address: v, pages: pages, length: length, what: what, serial: serial };
 };
 
-pub func:matches = bool(Area:a, uint64:serial) never fails { pass a.serial == serial; };
+pub func:matches = bool(Area:a, Area:b) never fails {
+    pass a.serial == b.serial && a.address == b.address && a.pages == b.pages
+        && a.length == b.length && a.what == b.what;
+};

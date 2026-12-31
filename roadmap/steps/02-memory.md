@@ -198,7 +198,7 @@ Cases marked `replay_guarded` also run on the new stacks, including the 4,000 ti
 
 **After** M2.7, M2.22
 
-**Files** `src/nucleus/{heap,slabs,areas}.npk`, `tests/kernel/heap_test.npk`
+**Files** `src/nucleus/{heap,heap_probe,slabs,areas,area_owner,door}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/heap_test.{npk,asm}`
 
 **Read** [The pinned runtime](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/runtime/npkrt.ll) and [M2.22](#m222-single-frame-slabs)
 
@@ -210,7 +210,15 @@ Accept only the exact start of a live heap allocation. Check ownership before re
 
 **Must catch** freeing the old block before copying its bytes. Reallocation with poisoning must fail the content comparison.
 
-**State** in work (m2.8/heap-storage)
+**State** done (#40)
+
+**As built** [The private heap](../../src/nucleus/heap.npk) returns zero on refusal. A run keeps its buddy order and tails. The head takes kind 14 and stores the requested length in the first word. The [area registry](../../src/nucleus/areas.npk) keeps the entire owner in the descriptor. A heap fallback has a distinct purpose that ordinary `area_new` cannot request. The heap accepts only its exact base with the kernel root active on the boot CPU outside interrupts.
+
+Slab padding is cleared at allocation. Fresh mapped pages start at zero. For these two kinds a resize can copy the old capacity up to the new request. For a run the heap limits the copy to the old request. Growth beyond the copy is zeroed. Only after the copy can the old block be poisoned and released. The live count combines ordinary slab blocks with runs and guarded heap allocations.
+
+[The guest](../../src/nucleus/heap_probe.npk) keeps independent lengths and byte patterns through 200,000 steps. It grows and shrinks through all orders. With only even frames available, a 1 MiB replacement runs out during mapping at 128 free frames and at descriptor allocation with 258. Both leave the old block and the free count intact. Releasing the remaining even frames allows the guarded allocation. The test reacquires freed storage before checking poison. The [host](../../scripts/frames.py) checks every frame and both directions of the buddy lists after the drain.
+
+Moving the release before the copy caused the first content comparison to fail in both guests at both optimization levels on TCG and KVM. Changing the poison byte separately in the run and area paths failed the fragmentation test at both levels on KVM. [M2.29](#m229-the-compiler-heap-interface) repeats the model through the compiler interface and retains the trap and timing requirements.
 
 ### M2.9 Holds
 

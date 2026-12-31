@@ -119,6 +119,12 @@ pub func:slab_take = uint64(SlabKind:kind, uint64:bytes) never fails {
         bool:enabled = raw spin_take(@s.slab_lock);
         uint64:v = raw take(@s.slabs[raw slot(kind, index)], kind, index);
         drop spin_give(@s.slab_lock, enabled);
+        // A later resize can recover the capacity alone. Ensure that
+        // copying up to it cannot expose a previous owner's bytes.
+        if (v != 0u64 && kind == SlabKind.Blocks && bytes < WIDTHS[index]) {
+            discard(memset(#wild_ptr<int8>((v + bytes) =>! int64), 0i64,
+                (WIDTHS[index] - bytes) =>! int64));
+        }
         pass v;
     }
     pass 0u64;

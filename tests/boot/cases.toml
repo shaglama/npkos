@@ -1134,6 +1134,31 @@ serial = """
 """
 
 [[case]]
+name = "heap storage in low memory"
+kernel = "heap_test"
+command = "low"
+memory = "128M"
+module = true
+status = 0
+checks = [
+    "copy before poison", "all slab and run boundaries", "refuse invalid owners",
+    "200000 allocation and resize steps", "fragmentation and partial rollback",
+    "root and free lists",
+]
+
+[[case]]
+name = "heap storage in high memory"
+kernel = "heap_test"
+command = "high"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "copy before poison", "all slab and run boundaries", "refuse invalid owners",
+    "root and free lists",
+]
+
+[[case]]
 name = "single-frame slabs in low memory"
 kernel = "slabs_test"
 command = "low"

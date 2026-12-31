@@ -14,7 +14,7 @@ RECORDS = 0xffffe00000000000
 ADDRESS = 0x000ffffffffff000
 NX = 1 << 63
 RECORD = struct.Struct("<IBBHQQII")
-BLOCK_KERNELS = ("buddy_test", "table_test", "flush_test", "areas_test", "slabs_test")
+BLOCK_KERNELS = ("buddy_test", "table_test", "flush_test", "areas_test", "slabs_test", "heap_test")
 
 
 def verify_frames(path, ram, size, kernel):

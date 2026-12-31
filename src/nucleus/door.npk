@@ -304,6 +304,7 @@ pub struct:KernelState = {
     Area?[6]:stacks;                            // normal, IST1 through IST4, interrupt
     atomic<int64>:slab_lock;
     SlabClass[56]:slabs;                        // four kinds with fourteen sizes each
+    atomic<int64>:large_live;                   // frame runs and guarded heap areas
 };
 
 pub func:kernel_state = KernelState->() never fails {

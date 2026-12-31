@@ -39,7 +39,9 @@ After switching, the kernel builds a [frame table](src/nucleus/frames.npk) with 
 
 A [buddy allocator](src/nucleus/buddy.npk) splits and rejoins aligned blocks from 4 KiB to 4 MiB. It keeps the first 4 GiB available for devices with a limited address range by preferring higher memory for other requests. [The host model](scripts/buddy.py) checks 100,000 operations per test guest and the final free lists.
 
-The [slab allocator](src/nucleus/slabs.npk) divides a frame into equal blocks of 32 to 4,096 bytes. Two words in the frame record track which blocks are free. A [test kernel](tests/kernel/slabs_test.npk) checks all 14 sizes and four kinds of allocation. Connecting the compiler's heap calls is the next step.
+The [slab allocator](src/nucleus/slabs.npk) divides a frame into equal blocks of 32 to 4,096 bytes. Two words in the frame record track which blocks are free. A [test kernel](tests/kernel/slabs_test.npk) checks all 14 sizes and four kinds of allocation.
+
+The [private heap](src/nucleus/heap.npk) uses slabs for small blocks and accepts requests up to 4 MiB. When a run of consecutive frames is unavailable it maps separate frames into a guarded area. A [test kernel](tests/kernel/heap_test.npk) checks 200,000 operations and resizes a block to 1 MiB with every other frame held. The compiler's heap calls are next.
 
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 
