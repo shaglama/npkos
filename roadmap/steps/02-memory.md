@@ -51,7 +51,7 @@ Read `count` regions and `run_count` runs. `Region.claimed` remembers a RAM, ACP
 
 **Must catch** a frame that isn't zeroed. Fill the eligible test pages with `0xa5` first and check every returned byte.
 
-**State** open
+**State** in work (m2.2/first-frames)
 
 ### M2.3 The final address space
 
