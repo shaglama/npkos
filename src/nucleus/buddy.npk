@@ -1,0 +1,214 @@
+mod:buddy;
+
+// Private to the nucleus. Indices are physical frame numbers. No
+// caller outside the nucleus can return a block by number.
+use "./door.npk".{KernelState, kernel_state};
+use "./spin.npk".{spin_take, spin_give};
+use "./frame_errors.npk".{FrameBadGive};
+use "../formats/frame_map.npk".{RECORDS, chunk_present};
+use "../formats/memory_map.npk".{Span};
+
+pub enum:Zone = { Low; Any; };
+fixed int64:MAX_ORDER = 10i64;
+fixed uint64:HIGH = 1048576u64;                  // first frame at 4 GiB
+fixed uint8:ALLOCATED = 5u8;
+fixed uint8:TAIL = 6u8;
+fixed uint64:STRIDE = 32u64;
+pub fixed uint8:UNAVAILABLE = 0u8;
+pub fixed uint8:RESERVED = 1u8;
+pub fixed uint8:FREE = 2u8;
+pub fixed uint8:PAGE_TABLE = 3u8;
+pub fixed uint8:FRAME_TABLE = 4u8;
+
+pub struct:Record = {
+    atomic<uint32>:owners;
+    atomic<uint8>:kind;
+    uint8:order;
+    uint16:flags;
+    uint64:first;
+    uint64:second;
+    uint32:previous;
+    uint32:following;
+};
+
+// Call only on a known mapped chunk. The kind is atomic because
+// frame_of can read it while the allocator splits or joins a block.
+pub func:record = Record->(uint64:index) never fails {
+    pass #wild_ptr<Record>((RECORDS + index * STRIDE) =>! int64) =>! Record->;
+};
+
+func:width = uint64(int64:order) never fails {
+    pass 1u64 << (order =>! uint64);
+};
+
+func:slot = int64(uint64:first, int64:order) never fails {
+    if (first >= HIGH) { pass 11i64 + order; }
+    pass order;
+};
+
+func:push = NIL(uint32[]:heads, uint64:first, int64:order) never fails {
+    int64:i = raw slot(first, order);
+    uint32:next = heads[i];
+    Record->:r = raw record(first);
+    r.kind.store(FREE);
+    r.order = order =>! uint8;
+    r.previous = 0u32;
+    r.following = next;
+    if (next != 0u32) {
+        Record->:n = raw record(next => uint64);
+        n.previous = first =>! uint32;
+    }
+    heads[i] = first =>! uint32;
+    pass NIL;
+};
+
+func:unlink = NIL(uint32[]:heads, uint64:first, int64:order) never fails {
+    Record->:r = raw record(first);
+    uint32:left = r.previous;
+    uint32:right = r.following;
+    if (left == 0u32) {
+        heads[raw slot(first, order)] = right;
+    } else {
+        Record->:p = raw record(left => uint64);
+        p.following = right;
+    }
+    if (right != 0u32) {
+        Record->:n = raw record(right => uint64);
+        n.previous = left;
+    }
+    r.previous = 0u32;
+    r.following = 0u32;
+    r.order = 0u8;
+    pass NIL;
+};
+
+// Only the boot processor seeds the lists. The original runs still
+// contain the early grants. Break at every such frame and every gap.
+// An aligned block of at most 1024 frames cannot cross the zone boundary.
+pub func:seed = NIL(uint32[]:heads, fixed Span[]:runs) never fails {
+    for (Span:s in runs) {
+        uint64:at = s.start / 4096u64;
+        uint64:stop = at + s.length / 4096u64;
+        while (at < stop) decreases stop - at {
+            Record->:r = raw record(at);
+            if (r.kind.load() != FREE) { at += 1u64; continue; }
+            uint64:until = at + 1u64;
+            while (until < stop) decreases stop - until {
+                Record->:p = raw record(until);
+                if (p.kind.load() != FREE) { break; }
+                until += 1u64;
+            }
+            while (at < until) decreases until - at {
+                int64:order = MAX_ORDER;
+                while (order > 0i64) decreases order {
+                    uint64:size = raw width(order);
+                    if (size <= until - at && at % size == 0u64) { break; }
+                    order -= 1i64;
+                }
+                uint64:after = at + raw width(order);
+                for (uint64:i in (at + 1u64)...after) {
+                    Record->:tail = raw record(i);
+                    tail.kind.store(TAIL);
+                }
+                drop push(heads, at, order);
+                at = after;
+            }
+        }
+    }
+    pass NIL;
+};
+
+// A naturally aligned block fits in one 65536-frame chunk, even at
+// the very top of RAM. Its exclusive end may be 2^32.
+func:intact = bool(uint64:first, int64:order, uint8:kind) never fails {
+    uint64:size = raw width(order);
+    if (first == 0u64 || first % size != 0u64) { pass false; }
+    Record->:head = raw record(first);
+    if (head.kind.load() != kind || head.order != (order =>! uint8)) { pass false; }
+    uint32:owners = 0u32;
+    if (kind == ALLOCATED) { owners = 1u32; }
+    if (head.owners.load() != owners) { pass false; }
+    for (uint64:i in (first + 1u64)...(first + size)) {
+        Record->:tail = raw record(i);
+        if (tail.kind.load() != TAIL || tail.owners.load() != 0u32) { pass false; }
+    }
+    pass true;
+};
+
+// Zero means this zone is exhausted. NIL reports inconsistent metadata
+// so the caller can drop the lock before stopping the kernel.
+func:take_from = uint32?(uint32[]:heads, int64:base, int64:wanted) never fails {
+    for (int64:i in wanted...11i64) {
+        uint64:first = heads[base + i] => uint64;
+        if (first == 0u64) { continue; }
+        if (!(raw intact(first, i, FREE))) { pass NIL; }
+        drop unlink(heads, first, i);
+        int64:order = i;
+        while (order > wanted) decreases order {
+            order -= 1i64;
+            drop push(heads, first + raw width(order), order);
+        }
+        Record->:head = raw record(first);
+        head.kind.store(ALLOCATED);
+        head.order = wanted =>! uint8;
+        head.owners.store(1u32);
+        pass first =>! uint32;
+    }
+    pass 0u32;
+};
+
+pub func:frames_take = uint32(int64:order, Zone:zone) never fails {
+    if (order < 0i64 || order > MAX_ORDER) { pass 0u32; }
+    KernelState->:s = raw kernel_state();
+    if (s.buddy_stage.load() != 2i64) { pass 0u32; }
+    bool:enabled = raw spin_take(@s.frame_lock);
+    uint32[]:heads = s.free_heads[0i64...22i64];
+    uint32?:first = 0u32;
+    if (zone == Zone.Any) { first = raw take_from(heads, 11i64, order); }
+    if ((first ?? 1u32) == 0u32) { first = raw take_from(heads, 0i64, order); }
+    drop spin_give(@s.frame_lock, enabled);
+    pass first ??! Unreachable;
+};
+
+// Flipping the order bit stays inside the same mapped chunk and zone.
+// Inspect the entire proposed join before detaching any of its halves.
+func:join = bool(uint32[]:heads, uint64:first, int64:order) never fails {
+    if (!(raw intact(first, order, ALLOCATED))) { pass false; }
+    int64:target = order;
+    uint64:base = first;
+    while (target < MAX_ORDER) decreases MAX_ORDER - target {
+        uint64:other = base ^ raw width(target);
+        Record->:peer = raw record(other);
+        if (peer.kind.load() != FREE || peer.order != (target =>! uint8)) { break; }
+        if (!(raw intact(other, target, FREE))) { pass false; }
+        if (other < base) { base = other; }
+        target += 1i64;
+    }
+    Record->:head = raw record(first);
+    head.owners.store(0u32);
+    head.order = 0u8;
+    while (order < target) decreases target - order {
+        uint64:other = first ^ raw width(order);
+        drop unlink(heads, other, order);
+        uint64:right = other;
+        if (other < first) { right = first; first = other; }
+        Record->:tail = raw record(right);
+        tail.kind.store(TAIL);
+        order += 1i64;
+    }
+    drop push(heads, first, order);
+    pass true;
+};
+
+pub func:frames_give = NIL(uint32:first, int64:order) never fails {
+    KernelState->:s = raw kernel_state();
+    bool:valid = false;
+    if (order >= 0i64 && order <= MAX_ORDER && s.buddy_stage.load() == 2i64
+        && raw chunk_present(s.chunks[0i64...1024i64], (first => uint64) / 65536u64)) {
+        bool:enabled = raw spin_take(@s.frame_lock);
+        valid = raw join(s.free_heads[0i64...22i64], first => uint64, order);
+        drop spin_give(@s.frame_lock, enabled);
+    }
+    if (!valid) { !!! FrameBadGive; }               // at: bad_give
+    pass NIL;
+};

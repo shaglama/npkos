@@ -248,6 +248,9 @@ pub struct:KernelState = {
     Root:root;
     atomic<int64>:frame_stage;                  // 0 initial, 1 mapping, 2 frozen, 3 filling, 4 ready
     uint64[1024]:chunks;                        // one bit per 256 MiB of physical space
+    atomic<int64>:buddy_stage;                  // 0 empty, 1 seeding, 2 ready
+    atomic<int64>:frame_lock;
+    uint32[22]:free_heads;                      // low orders 0..10, then high orders 0..10
 };
 
 pub func:kernel_state = KernelState->() never fails {

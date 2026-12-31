@@ -1062,3 +1062,52 @@ status = 2
 serial = """
 [    0.000000] cannot build frame table
 """
+
+[[case]]
+name = "buddy low memory and exhaustion"
+kernel = "buddy_test"
+command = "low"
+memory = "128M"
+module = true
+status = 0
+checks = ["interrupt state", "100000 operations and drain"]
+
+[[case]]
+name = "buddy high memory and fallback"
+kernel = "buddy_test"
+# Leave 32 MiB above the PCI hole to force both high allocation and fallback.
+command = "mem=4328521728"
+memory = "6G"
+module = true
+status = 0
+checks = ["interrupt state", "100000 operations and drain"]
+
+[[case]]
+name = "buddy rejects a tail"
+kernel = "buddy_test"
+command = "tail"
+status = 1
+serial = """
+panic: FrameBadGive
+  at ../../src/nucleus/buddy.npk:{at: src/nucleus/buddy.npk#bad_give}
+"""
+
+[[case]]
+name = "buddy rejects the wrong order"
+kernel = "buddy_test"
+command = "wrong"
+status = 1
+serial = """
+panic: FrameBadGive
+  at ../../src/nucleus/buddy.npk:{at: src/nucleus/buddy.npk#bad_give}
+"""
+
+[[case]]
+name = "buddy rejects a second return"
+kernel = "buddy_test"
+command = "twice"
+status = 1
+serial = """
+panic: FrameBadGive
+  at ../../src/nucleus/buddy.npk:{at: src/nucleus/buddy.npk#bad_give}
+"""

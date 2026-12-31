@@ -10,7 +10,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.4](steps/02-memory.md#m24-the-frame-table) maps records for populated chunks and closes early allocation. [The host inventory](../scripts/frames.py) checks every record on the 128 MiB and 6 GiB guests. The original free runs include early allocations. Use the published records for current ownership.
 
-Start [M2.5](steps/02-memory.md#m25-blocks-of-frames) with the two-zone buddy model and independent checks of list links. The raw frame operations belong inside the nucleus.
+[M2.5](steps/02-memory.md#m25-blocks-of-frames) seeds both zones and supplies blocks of 1 to 1,024 frames. The raw operations in [buddy.npk](../src/nucleus/buddy.npk) use frame numbers. They are private to the nucleus and leave the contents untouched.
+
+Start [M2.19](steps/02-memory.md#m219-page-table-operations-on-an-inactive-root) with inactive page-table edits. Zero new tables before use. Include the directories and leaves added by M2.4 when counting present entries. Keep the kernel's shared upper children permanent.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

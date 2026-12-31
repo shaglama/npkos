@@ -1,0 +1,75 @@
+mod:frame_probe;
+
+// Linked only into buddy_test. All returned frames come from this test.
+use "./buddy.npk".{Zone, frames_take, frames_give};
+use "./spin.npk".{spin_take, spin_give};
+use "./door.npk".{KernelState, kernel_state, interrupts_save, interrupts_restore};
+use "./testing.npk".{test_range};
+
+pub func:bad_return = NIL(int64:which) never fails {
+    uint32:first = raw frames_take(2i64, Zone.Low);
+    if (first == 0u32) { pass NIL; }
+    if (which == 1i64) { drop frames_give(first + 1u32, 0i64); pass NIL; }
+    if (which == 2i64) { drop frames_give(first, 1i64); pass NIL; }
+    drop frames_give(first, 2i64);
+    if (which == 3i64) { drop frames_give(first, 2i64); }
+    pass NIL;
+};
+
+// Both PICs remain masked. Sample IF after taking and returning a block.
+pub func:interrupt_state = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    if (raw frames_take(-1i64, Zone.Low) != 0u32
+        || raw frames_take(11i64, Zone.Any) != 0u32 || raw frames_take(64i64, Zone.Any) != 0u32
+        || raw interrupts_save()) { pass false; }
+    for (int64:i in 0i64...2i64) {
+        bool:enabled = i == 1i64;
+        drop interrupts_restore(enabled);
+        bool:saved = raw spin_take(@s.frame_lock);
+        bool:masked = !(raw interrupts_save()) && s.frame_lock.load() == 1i64;
+        drop spin_give(@s.frame_lock, saved);
+        if (!masked || saved != enabled || s.frame_lock.load() != 0i64) { pass false; }
+        uint32:first = raw frames_take(0i64, Zone.Any);
+        if (raw interrupts_save() != enabled || first == 0u32) { pass false; }
+        drop interrupts_restore(enabled);
+        drop frames_give(first, 0i64);
+        if (raw interrupts_save() != enabled) { pass false; }
+    }
+    pass true;
+};
+
+func:put_back = bool(uint32:first, uint8:order, int64:i) never fails {
+    drop frames_give(first, order => int64);
+    pass raw test_range(1i64, first => uint64, (i =>! uint64) * 64u64 + 32u64 + (order => uint64));
+};
+
+pub func:exercise = bool() never fails {
+    uint32[512]:held = [];
+    uint8[512]:orders = [];
+    uint64:random = 74965u64;
+    for (int64:step in 0i64...100000i64) {
+        random = random *% 6364136223846793005u64 +% 1u64;
+        int64:i = (random >> 55u64) =>! int64;
+        if (held[i] != 0u32) {
+            if (!(raw put_back(held[i], orders[i], i))) { pass false; }
+            held[i] = 0u32;
+        } else {
+            uint64:order = (random >> 24u64) % 11u64;
+            uint64:tag = (i =>! uint64) * 64u64 + order;
+            Zone:zone = Zone.Any;
+            if ((random & 100000hexu64) != 0u64) { zone = Zone.Low; tag += 16u64; }
+            held[i] = raw frames_take(order =>! int64, zone);
+            orders[i] = order =>! uint8;
+            if (!(raw test_range(1i64, held[i] => uint64, tag))) { pass false; }
+        }
+    }
+    for (int64:i in 0i64...held.len) {
+        if (held[i] != 0u32 && !(raw put_back(held[i], orders[i], i))) { pass false; }
+    }
+    KernelState->:s = raw kernel_state();
+    for (int64:i in 0i64...22i64) {
+        uint32->:head = @s.free_heads[i];
+        if (!(raw test_range(2i64, i =>! uint64, (<-head) => uint64))) { pass false; }
+    }
+    pass true;
+};
