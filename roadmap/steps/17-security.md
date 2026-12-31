@@ -8,7 +8,7 @@ A kernel in a language with checks is a promise. This milestone tries to break i
 
 The fuzzers for single parsers began long before, in the milestones where the parsers were written, and one for the whole interface runs since [M11.23](11-network.md).
 
-[M17.4](#m174-meltdown-and-spectre) and M17.6 don't have to wait for the rest. They come before anybody runs programs of strangers on npkos, in containers or in a browser.
+Some cards don't wait for the rest. [M17.2](#m172-the-nucleus-under-attack) comes as soon as drivers get memory and interrupts from the nucleus. [M17.4](#m174-meltdown-and-spectre) and M17.6 come before anybody runs programs of strangers on npkos, in containers or in a browser.
 
 ### M17.1 What we protect against
 
@@ -28,11 +28,11 @@ The fuzzers for single parsers began long before, in the milestones where the pa
 
 ### M17.2 The nucleus under attack
 
-**After** M13.3
+**After** M4.10, M9.4
 
-**Files** `tests/fuzz/nucleus.npk`, `research/`
+**Files** `tests/fuzz/nucleus.npk`, `scripts/check-repo.py`, `research/`
 
-**Do** Its rule is "whatever safe code does, memory stays intact". So write safe code that does everything: a test kernel that calls the public functions of the nucleus in random order with random arguments, from several threads, and drops, keeps and moves what it gets. `poison`, checks of the frame table, and guard pages find what went wrong.
+**Do** Its rule is "whatever safe code does, memory stays intact". So write safe code that does everything: a test kernel that calls the public functions of the nucleus in random order with random arguments, from several threads, and drops, keeps and moves what it gets. `poison`, checks of the frame table, and guard pages find what went wrong. `check-repo.py` compares the test with the list of public functions, so whoever adds one later, for the IOMMU or for virtual machines, adds it to the test as well.
 
 Then read it: every function with `wild` or `sys`, line by line, by somebody who hasn't written it, with a list of questions (overflow, order of memory, ends of life, what if it is interrupted here?). Another AI model than the one that wrote it is a good reader.
 

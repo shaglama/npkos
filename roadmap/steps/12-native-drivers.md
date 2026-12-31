@@ -177,7 +177,7 @@ The parser is separate from USB, because Bluetooth, I²C and `uhid` use it as we
 
 ### M12.10 Network and serial ports over USB
 
-**After** M11.3, M12.7
+**After** M11.18, M12.7
 
 **Files** `src/drivers/usb/{cdc_net,cdc_serial,serial_chips}.npk`
 
@@ -302,7 +302,7 @@ In a virtual machine, `/dev/ptp0` shows the host's clock, from KVM (its call tha
 
 ### M12.17 An image that starts
 
-**After** M8.9, M12.2, M12.8, M12.11
+**After** M8.9, M11.18, M12.2, M12.8, M12.11
 
 **Files** `scripts/make-image.py`, `images/live.toml`, `docs/`
 
@@ -313,7 +313,7 @@ In a virtual machine, `/dev/ptp0` shows the host's clock, from KVM (its call tha
 - Everything is in memory: the kernel, and a system in its archive. So npkos needs no driver for the stick that it came from, and the stick can be pulled out. This is how to look at a computer whose disk doesn't work yet.
 - For UEFI, the kernel is its own loader: `EFI/BOOT/BOOTX64.EFI` on a FAT partition, with a menu by systemd-boot if there is more than one entry. For the old BIOS, a free boot loader, named with its license. The disc needs the same files once more in the way of "El Torito".
 - Entries: normal; with `nomodeset`, all other processors off and the oldest interrupt lines, for machines that don't start; and one that writes the log to the stick.
-- The system can bring the network up, and has `ssh`, an editor and the tools that show devices.
+- The system gets an address by DHCP on every wired card it knows, and has `ssh`, an editor and the tools that show devices.
 - Made without root, and the same to the byte each time.
 
 **Done when** the image starts in QEMU with OVMF and SeaBIOS, as a disk, as a stick and as a disc, and on five real computers.

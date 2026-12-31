@@ -73,7 +73,7 @@ A milestone is a subject. A version is something that others can try, and it usu
 | | What it can do | Its last cards |
 | :--- | :--- | :--- |
 | **0.1** | One command starts QEMU, and there is a shell with Alpine's tools. npkos compiles itself | M1.10, M1.15, M2.13, M5.14, M8.7, M8.15 |
-| **0.2** | A network: `ssh` leads into it, `apt` and `curl` lead out. All files are in memory. A fuzzer searches the whole interface | M6.21, M9.9, M9.12, M9.15, M11.11, M11.13, M11.23 |
+| **0.2** | A network: npkos gets an address, `ssh` leads into it, `apt` and `curl` lead out. All files are in memory. Fuzzers attack the interface from outside and the nucleus from inside | M9.9, M9.12, M9.15, M11.13, M11.18, M11.23, M17.2 |
 | **0.3** | It starts real computers from a USB stick, with text on the screen, a keyboard and a wired network. VMware and VirtualBox start it, too | M12.10, M12.18, M12.19 |
 | **0.4** | Disks: ext4 that survives a power failure, swapping, RAID, FUSE. And a first desktop in QEMU, with windows, a mouse and a terminal | M10.4, M10.8, M10.12, M10.15, M10.17, M10.18, M10.19, M15.5 |
 | **0.5** | Debian with systemd, and containers. Protection against the flaws of processors, three clouds, and a place next to an installed Linux | M11.24, M12.20, M12.21, M14.9, M14.14, M17.6, M18.11 |
@@ -85,7 +85,7 @@ A milestone is a subject. A version is something that others can try, and it usu
 | **after 1.0** | Two more processors, 32-bit programs, and showing what Nitpick can do | M17.11, M18.15, M18.16, M19.12, M20.7, M20.8 |
 | **each month** | A new compiler | M19.10 |
 
-Everything that the last cards of a row build on belongs to that version, unless an earlier one has it already. So every card is in exactly one version. `scripts/roadmap.py next` lists the cards of the nearest version first. When in doubt, take the first one on its list.
+Everything that the last cards of a row build on belongs to that version, unless an earlier one has it already. So every card is in exactly one version. `scripts/roadmap.py next` lists the cards of the nearest version first. When in doubt, take the first one on its list. Whoever finishes the last card of a version does with npkos what the row says, and then releases it with the workflow of [M8.15](steps/08-linux-userland.md).
 
 ## How to take a card
 
