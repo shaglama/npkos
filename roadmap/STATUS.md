@@ -2,9 +2,9 @@
 
 Whoever stops working brings this page up to date. It is for the one who comes next, and it is short: what is finished is in the cards and in the history.
 
-**2026-12-31.** The repository, CI, the research and the plan are there. The plan has been read a second time, by three reviewers who hadn't written it, and corrected. Then three more checked the corrections. No card has been started.
+**2026-12-31.** [M1.1](steps/01-machine.md) is done. The floor and Nitpick share a description of the processor page. The kernel still boots, prints and stops.
 
-The goal is the first preview, [version 0.0.1](README.md#versions): static programs for Linux. M1.1, M1.8 and M5.1 wait for nothing. Begin with M1.1 and M1.8, because nearly all others wait for them. M1.9 and M1.15 can start as well, and belong to version 0.1. M15.16, the experiment for graphics cards, needs no line of npkos, only a computer with two graphics cards.
+The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Take M1.8 next for kernel and host tests. M1.2 and M1.3 can now start too. Run `scripts/roadmap.py next` for the full list.
 
 ## In work
 

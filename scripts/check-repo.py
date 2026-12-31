@@ -112,7 +112,7 @@ def check_imports(name, text):
 def check_door(door, floor):
     named = {
         int(number): name.lower()
-        for name, number in re.findall(r"^fixed int64:OP_(\w+) = (\d+)i64;", door, re.M)
+        for name, number in re.findall(r"^(?:pub )?fixed int64:OP_(\w+) = (\d+)i64;", door, re.M)
     }
     switch = re.search(r"switch i64 %op, label %unknown \[(.*?)\]", floor, re.S)
     if not switch:

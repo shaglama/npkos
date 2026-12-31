@@ -1,16 +1,9 @@
 ; The floor of npkos: what the Nitpick compiler expects under a program, for a program
-; that has no system under it. Together with boot.asm it takes the place of the
+; that has no system under it. Together with the assembly it takes the place of the
 ; compiler's own runtime/npkrt.ll. Everything here is trusted by all code above it.
 ;
-; The per-CPU block of the processor at work is at %gs:0 (address space 256):
-;
-;   0x40  i32       1 once this processor has begun to panic
-;   0x44  i32       how many sites the error on its way has passed
-;   0x48  8 x i32   the first eight of them, oldest first
-;   0x70  i64       the stack limit; the offset is LLVM's, for split stacks
-;
-; The compiler's output addresses the limit as %fs:0x70, where a Linux program keeps
-; it. scripts/build.sh turns that into %gs:0x70, so that %fs stays the user's.
+; layout.ll supplies the %gs addresses (address space 256) from layout.toml.
+; scripts/build.sh switches LLVM's stack checks to %gs so %fs stays the user's.
 
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-unknown-linux-gnu"
@@ -18,6 +11,14 @@ target triple = "x86_64-unknown-linux-gnu"
 declare i32 @main({ ptr, i64 })
 declare i32 @npk_failsafe(i32)
 declare void @floor_panic_stack(i32) noreturn
+
+declare ptr addrspace(256) @cpu_panic_flag()
+declare ptr addrspace(256) @cpu_trail_count()
+declare ptr addrspace(256) @cpu_trail_sites()
+declare i32 @cpu_trail_sites_count()
+
+; Only a test kernel may supply this. Bind locally to avoid an orphan .got in the image.
+declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 
 @start_info = internal global i64 0
 
@@ -61,7 +62,7 @@ define void @npk_raise(i32 %code) noreturn {
 ; status 70, as in the compiler's floor, which also stands for a failsafe that returns
 ; a status that would mean success.
 define void @floor_panic(i32 %code) noreturn {
-  %flag = inttoptr i64 64 to ptr addrspace(256)
+  %flag = call ptr addrspace(256) @cpu_panic_flag()
   %before = load i32, ptr addrspace(256) %flag
   %again = icmp ne i32 %before, 0
   br i1 %again, label %failed, label %first
@@ -120,39 +121,48 @@ define void @npk_dalloc(ptr %block) {
 ; ---- where an error came from -----------------------------------------------------
 
 define void @npk_chain_reset(i32 %site) {
-  store i32 1, ptr addrspace(256) inttoptr (i64 68 to ptr addrspace(256))
-  store i32 %site, ptr addrspace(256) inttoptr (i64 72 to ptr addrspace(256))
+  %count = call ptr addrspace(256) @cpu_trail_count()
+  %sites = call ptr addrspace(256) @cpu_trail_sites()
+  store i32 1, ptr addrspace(256) %count
+  store i32 %site, ptr addrspace(256) %sites
   ret void
 }
 
 define void @npk_chain_push(i32 %site) {
-  %depth = load i32, ptr addrspace(256) inttoptr (i64 68 to ptr addrspace(256))
-  %room = icmp ult i32 %depth, 8
-  br i1 %room, label %keep, label %count
+  %count = call ptr addrspace(256) @cpu_trail_count()
+  %sites = call ptr addrspace(256) @cpu_trail_sites()
+  %capacity = call i32 @cpu_trail_sites_count()
+  %depth = load i32, ptr addrspace(256) %count
+  %room = icmp ult i32 %depth, %capacity
+  br i1 %room, label %keep, label %advance
 keep:
-  %slot = getelementptr i32, ptr addrspace(256) inttoptr (i64 72 to ptr addrspace(256)), i32 %depth
+  %slot = getelementptr i32, ptr addrspace(256) %sites, i32 %depth
   store i32 %site, ptr addrspace(256) %slot
-  br label %count
-count:
+  br label %advance
+advance:
   %deeper = add i32 %depth, 1
-  store i32 %deeper, ptr addrspace(256) inttoptr (i64 68 to ptr addrspace(256))
+  store i32 %deeper, ptr addrspace(256) %count
   ret void
 }
 
 define i32 @npk_chain_depth() {
-  %depth = load i32, ptr addrspace(256) inttoptr (i64 68 to ptr addrspace(256))
+  %count = call ptr addrspace(256) @cpu_trail_count()
+  %depth = load i32, ptr addrspace(256) %count
   ret i32 %depth
 }
 
 ; Site number i, oldest first, or 0 when it was not kept.
 define i32 @npk_chain_site(i32 %i) {
-  %depth = load i32, ptr addrspace(256) inttoptr (i64 68 to ptr addrspace(256))
-  %few = icmp ult i32 %depth, 8
-  %kept = select i1 %few, i32 %depth, i32 8
+  %count = call ptr addrspace(256) @cpu_trail_count()
+  %sites = call ptr addrspace(256) @cpu_trail_sites()
+  %capacity = call i32 @cpu_trail_sites_count()
+  %depth = load i32, ptr addrspace(256) %count
+  %few = icmp ult i32 %depth, %capacity
+  %kept = select i1 %few, i32 %depth, i32 %capacity
   %known = icmp ult i32 %i, %kept
   br i1 %known, label %read, label %none
 read:
-  %slot = getelementptr i32, ptr addrspace(256) inttoptr (i64 72 to ptr addrspace(256)), i32 %i
+  %slot = getelementptr i32, ptr addrspace(256) %sites, i32 %i
   %site = load i32, ptr addrspace(256) %slot
   ret i32 %site
 none:
@@ -170,6 +180,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 1, label %port_in8
     i64 2, label %port_out8
     i64 3, label %start_info
+    i64 1000, label %test
   ]
 port_in8:
   %in_port = trunc i64 %a to i16
@@ -184,6 +195,12 @@ port_out8:
 start_info:
   %address = load i64, ptr @start_info
   ret i64 %address
+test:
+  %present = icmp ne ptr @test_sys6, null
+  br i1 %present, label %run_test, label %unknown
+run_test:
+  %answer = call i64 @test_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f)
+  ret i64 %answer
 unknown:
   ret i64 -38
 }

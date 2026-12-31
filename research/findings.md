@@ -156,3 +156,11 @@ To know whether a change can move something that a pointer points to, the compil
 - **To see it**: `func:inside<T> = T->(Box<T>->:b) never fails { pass @b.value; };` with `struct:Box<T> = { T:value; };`.
 - **What npkos does**: it writes `raw data(@guard)`.
 - **What would help**: the same deduction as in an ordinary call, or a message that says why not.
+
+## N13: the linkers place an orphan global offset table differently
+
+A weak function may be absent. When the floor tests its address against zero, LLVM can load that address from a global offset table (`.got`). The kernel's linker script has no rule for that section. With npkld `899f075a` it went after `.rodata` in the read-only segment. With LLD 20.1.8 it went after `.bss` in the writable segment.
+
+- **To see it**, remove `dso_local` from the declaration of `test_sys6` in [floor.ll](../src/floor/x86_64/floor.ll). Run `scripts/test.sh` and compare `readelf -WS build/O0/npkos{,.reference}.elf`. The first image comparison fails.
+- **What npkos does** is tell LLVM that the symbol can only come from this image. The address then fits in the instruction, and neither linker needs the table. A kernel without test assembly still sees zero.
+- **What would help** if a future kernel needs the table is to give it an explicit place in the linker script and check both images again.

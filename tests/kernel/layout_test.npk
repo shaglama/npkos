@@ -1,0 +1,38 @@
+mod:layout_test;
+
+use "../../src/drivers/uart.npk".{COM1, Uart, uart_open, uart_write};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/layout.npk".{Cpu, CPU_SIZE, CPU_TRAIL_SITES_COUNT};
+use "../../src/nucleus/testing.npk".{field_matches};
+
+func:main = int32(cstring[]:_~argv) {
+    if (#size_of<Cpu> != CPU_SIZE) { !!! DoorMismatch; }
+    // Use a copy on the boot stack. The processor needs its own limit word throughout.
+    Cpu[2]:blocks = [];
+    Cpu->:cpu = @blocks[0i64];
+    if (!(raw field_matches(cpu, @cpu.prefix[0i64], 0i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.panic_flag, 1i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.trail_count, 2i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.trail_sites[0i64], 3i64))) { !!! DoorMismatch; }
+    int64:last = CPU_TRAIL_SITES_COUNT - 1i64;
+    if (!(raw field_matches(cpu, @cpu.trail_sites[last], 4i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.spare, 5i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.stack_limit, 6i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.tail[0i64], 7i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @blocks[1i64], 8i64))) { !!! DoorMismatch; }
+
+    Uart:console = raw uart_open(COM1);
+    drop uart_write(@console, "processor layout fine\n");
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, DecreasesViolated,
+         StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest, WildLeak, DoorMismatch) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

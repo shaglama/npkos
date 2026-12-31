@@ -94,3 +94,12 @@ kernel = "traps"
 command = "twice"
 status = 70
 serial = ""
+
+[[case]]
+name = "Nitpick and assembly agree on the processor layout"
+kernel = "layout_test"
+command = ""
+status = 0
+serial = """
+processor layout fine
+"""
