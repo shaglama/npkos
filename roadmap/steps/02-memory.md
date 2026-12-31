@@ -436,7 +436,7 @@ Keep the raw edits private to the nucleus. Allocate missing tables on the way do
 
 **Must catch** losing a sibling when the last leaf of an adjacent table is removed.
 
-**State** open
+**State** in work (m2.19/inactive-tables)
 
 ### M2.20 Guarded kernel areas
 
