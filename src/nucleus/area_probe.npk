@@ -8,6 +8,7 @@ use "./buddy.npk".{Zone, Record, record, frames_take, frames_give};
 use "./tables.npk".{Mapping, lookup, PAGE, WINDOW, KBASE};
 use "./door.npk".{load64, store64, KernelState, kernel_state};
 use "./pat.npk".{Cache};
+use "./firmware.npk".{firmware_copy};
 use "./edits.npk".{
     Tree, Rights, area_tree, table_fresh, table_remove, private_root,
     start_private, stop_private, table_drop
@@ -48,6 +49,15 @@ pub func:shortage = bool() never fails {
     for (int64:i in 0i64...10i64) {
         if (raw area_new(7u64, Purpose.Stack) != NIL || raw available() != (i =>! uint64)
             || !(raw absent(v)) || !(raw absent(v + 6u64 * PAGE))) { pass false; }
+        // Two directories can fit before there is room to register
+        // the borrowed pages. Both translations must roll back.
+        if (i == 2i64) {
+            uint8[2]:pair = [7u8, 9u8];
+            if (!(raw test_range(6i64, 0u64, 0u64))
+                || raw firmware_copy(0EFFFFhexu64, pair[0i64...2i64])
+                || !(raw test_range(3i64, BASE + PAGE, 2u64)) || raw available() != 2u64
+                || pair[0] != 7u8 || pair[1] != 9u8 || !(raw absent(BASE + PAGE))) { pass false; }
+        }
         drop frames_give(spare[i], 0i64);
     }
     Area:a = (raw area_new(7u64, Purpose.Stack)) ??! Unreachable;

@@ -1,7 +1,7 @@
 mod:tables;
 
 use "./cpu.npk".{Processor, Feature, has, REQUIRED_COUNT};
-use "./pat.npk".{configure};
+use "./pat.npk".{configure, Cache, cache_bits};
 use "./early.npk".{early_take, early_run};
 use "./physical.npk".{memory_regions, summary, free_runs};
 use "./boot.npk".{boot_modules};
@@ -17,6 +17,7 @@ use "../formats/pvh.npk".{MAPPED, Module};
 pub fixed uint64:WINDOW = RAM_BASE;
 pub fixed uint64:AREAS = 0u64 -% 70368744177664u64;
 pub fixed uint64:OWNED = 200hexu64;             // software bit, an owned order-zero data page
+pub fixed uint64:EXTERNAL = 400hexu64;          // borrowed device or firmware page
 pub fixed uint64:KBASE = 0u64 -% 2147483648u64;
 pub fixed uint64:PAGE = 4096u64;
 fixed uint64:LARGE = 2097152u64;
@@ -201,14 +202,29 @@ func:walk = Mapping?(Root:r, uint64:virtual, bool:active) never fails {
             if (shift == 39u64 || (shift == 30u64 && !r.huge)) { pass NIL; }
             uint64:size = 1u64 << shift;
             uint64:flags = LEAF;
+            uint64:ceiling = r.ceiling;
             if (active && virtual >= AREAS && virtual < RECORDS) {
-                if (shift != 12u64 || (e & (NX | WRITE)) != (NX | WRITE)) { pass NIL; }
-                flags = flags | OWNED;
+                if (shift != 12u64 || (e & NX) == 0u64) { pass NIL; }
+                if ((e & EXTERNAL) != 0u64) {
+                    ceiling = 4294967296u64;
+                    flags = flags | EXTERNAL;
+                    if ((e & WRITE) != 0u64) {
+                        uint64:bits = e & 18hexu64;
+                        if (bits != ((raw cache_bits(Cache.Uncached, PAGE)) ?? ~0u64)
+                            && bits != ((raw cache_bits(Cache.WriteCombining, PAGE)) ?? ~0u64)) {
+                            pass NIL;
+                        }
+                        flags = flags | bits;
+                    }
+                } else {
+                    if ((e & WRITE) == 0u64) { pass NIL; }
+                    flags = flags | OWNED;
+                }
             }
             if (active) { e = e & (~40hexu64); }
             if (shift != 12u64) { flags = flags | PS; }
             if ((e & (~(NX | WRITE))) != (frame | flags) || frame % size != 0u64
-                || frame >= r.ceiling || size > r.ceiling - frame) { pass NIL; }
+                || frame >= ceiling || size > ceiling - frame) { pass NIL; }
             pass Mapping{ physical: frame + virtual % size, size: size,
                 writable: (e & WRITE) != 0u64, executable: (e & NX) == 0u64 };
         }

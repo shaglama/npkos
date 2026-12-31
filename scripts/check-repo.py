@@ -132,6 +132,11 @@ def check_imports(name, text):
         ):
             if match[1] or not name.startswith(NUCLEUS):
                 complain(name, line, f"{target.name} is private to the nucleus")
+        if target == ROOT / NUCLEUS / "external.npk":
+            if match[1] or name not in (
+                "src/nucleus/areas.npk", "src/nucleus/edits.npk", "src/nucleus/external_probe.npk",
+            ):
+                complain(name, line, "external mappings must go through the guarded area registry")
         if target == ROOT / NUCLEUS / "table_probe.npk":
             if match[1] or name not in (
                 "tests/kernel/table_test.npk", "src/nucleus/flush_probe.npk", "src/nucleus/area_probe.npk",
@@ -140,7 +145,9 @@ def check_imports(name, text):
         if target == ROOT / NUCLEUS / "pat_probe.npk":
             if match[1] or name != "tests/kernel/pat_test.npk":
                 complain(name, line, "only pat_test may import the page attribute probes")
-        if target == ROOT / NUCLEUS / "area_probe.npk":
+        if target.parent == ROOT / NUCLEUS and target.name in (
+            "area_probe.npk", "external_probe.npk",
+        ):
             if match[1] or name != "tests/kernel/areas_test.npk":
                 complain(name, line, "only areas_test may import the guarded area probes")
         if target == ROOT / NUCLEUS / "flush_probe.npk":

@@ -12,6 +12,7 @@ use "../../src/nucleus/physical.npk".{prepare_memory};
 use "../../src/nucleus/tables.npk".{build_root, activate};
 use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
 use "../../src/nucleus/area_probe.npk".{shortage, guards, capacity, delays, stress, recovered};
+use "../../src/nucleus/external_probe.npk".{edges, temporary, display, acpi};
 use "../../src/formats/reservations.npk".{Plan};
 
 func:main = int32(cstring[]:_~argv) {
@@ -22,6 +23,11 @@ func:main = int32(cstring[]:_~argv) {
     bool:high = raw word_is("high");
     Checks:t = raw checks_start();
     drop check(@t, "exhaustion at every step", raw shortage());
+    drop check(@t, "occupied device edges", raw edges());
+    drop check(@t, "temporary firmware pages", raw temporary());
+    drop check(@t, "display cache aliases",
+        raw display(!(raw word_is("legacy")), raw word_is("headless")));
+    drop check(@t, "Q35 root system table", raw acpi());
     drop check(@t, "guards and padding", raw guards(high));
     drop check(@t, "full device region", raw capacity());
     drop check(@t, "delayed reuse and stale owners", raw delays());

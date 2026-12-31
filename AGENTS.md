@@ -45,7 +45,9 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 
 While a private root is active, finish its gather before accessing changed addresses or reusing loaned pages. `inactive_finish` is only for edits made while the root is inactive. The editor owns pages from `table_fresh`. Only supervisor mappings can be global.
 
-Create and free RAM areas on the boot CPU with the kernel root active. Retain the whole `Area` until its last use. The view from `area_of` neither authorizes a release nor keeps the area alive. A device reservation has no backing yet.
+Create and free areas on the boot CPU with the kernel root active. Retain the whole `Area` until its last use. The view from `area_of` neither authorizes a release nor keeps the area alive. For a device, `address` can be unaligned. Access only `length` bytes through the door. The page count includes both partial ends.
+
+`device_reserve` leaves the range empty. Use `area_of_device` for mappings. Add device authorizations in [external.npk](src/nucleus/external.npk) and check every touched page against the full map. Only the area registry can check other aliases. Read firmware with [firmware_copy](src/nucleus/firmware.npk).
 
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
 

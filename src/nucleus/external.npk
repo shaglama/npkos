@@ -1,0 +1,138 @@
+mod:external;
+
+// Q35 supplies 32-bit physical addresses for these ranges. The mem=
+// ceiling applies only to the RAM window and the frame allocator.
+use "./door.npk".{interrupts_save, interrupts_restore, port_in32, port_out32};
+use "./boot.npk".{boot_entries, boot_info, boot_modules};
+use "./physical.npk".{memory_regions};
+use "./tables.npk".{PAGE};
+use "./pat.npk".{Cache};
+use "../formats/memory_map.npk".{Region, Kind, Span, Entry};
+use "../formats/pvh.npk".{Snapshot, Module};
+
+pub struct:External = {
+    sealed uint64:physical;
+    sealed uint64:length;
+    sealed uint64:pages;
+    sealed Cache:cache;
+    sealed bool:writable;
+};
+fixed uint64:STOP = 4294967296u64;
+fixed uint64:MIB = 1048576u64;
+fixed uint64:LOW_RESERVE = 131072u64;
+fixed uint64:PCI_CONFIG = 0B0000000hexu64;
+
+// Never form the exclusive end of a loader-supplied range. It can be 2^64.
+func:overlap = bool(uint64:first, uint64:stop, uint64:p, uint64:n) never fails {
+    pass n != 0u64 && p < stop && (p >= first || first - p < n);
+};
+
+func:pages = uint64(uint64:p, uint64:n) never fails {
+    if (p >= STOP || n == 0u64 || n > STOP - p) { pass 0u64; }
+    pass (p % PAGE + n + PAGE - 1u64) / PAGE;
+};
+
+// Sweep the complete byte map, including hidden RAM claims, partial
+// frames and bytes excluded by mem=. The framebuffer must be in a hole.
+// The caller separately proves that the device decodes the requested bytes.
+pub func:device_pages = uint64(fixed Region[]:regions, uint64:p, uint64:n) never fails {
+    uint64:count = raw pages(p, n);
+    if (count == 0u64 || regions.len == 0i64) { pass 0u64; }
+    uint64:first = p - p % PAGE;
+    uint64:stop = first + count * PAGE;
+    for (Region:r in regions) {
+        if (r.start >= stop) { break; }
+        if ((r.claimed || r.kind == Kind.Reserved)
+            && raw overlap(first, stop, r.start, r.length)) { pass 0u64; }
+    }
+    pass count;
+};
+
+// Boot CPU only. Until PCI enumeration, admit just the start of QEMU's
+// Bochs framebuffer at 00:03.0. BAR 0 must be 32-bit and prefetchable.
+// Save the shared configuration address across the whole transaction.
+func:pci = uint32(uint32:offset) never fails {
+    drop port_out32(0CF8hexi64, 80001800hexu32 | offset);
+    pass raw port_in32(0CFChexi64);
+};
+
+pub func:display_base = uint64() never fails {
+    bool:enabled = raw interrupts_save();
+    uint32:saved = raw port_in32(0CF8hexi64);
+    uint32:id = raw pci(0u32);
+    uint32:command = raw pci(4u32);
+    uint32:class_code = raw pci(8u32);
+    uint32:bar = raw pci(16u32);
+    drop port_out32(0CF8hexi64, saved);
+    drop interrupts_restore(enabled);
+    if (id != 11111234hexu32 || (command & 2u32) == 0u32 || (class_code >> 16u32) != 380hexu32
+        || (bar & 0FFFFhexu32) != 8u32 || bar < 0C0000000hexu32) { pass 0u64; }
+    pass (bar & (~0Fhexu32)) => uint64;
+};
+
+pub func:device = External?(uint64:p, uint64:n, Cache:cache) never fails {
+    if (cache == Cache.WriteBack) { pass NIL; }
+    uint64:base = raw display_base();
+    if (base == 0u64 || p < base || p - base >= 4u64 * PAGE
+        || n > 4u64 * PAGE - (p - base)) { pass NIL; }
+    uint64:count = raw device_pages(raw memory_regions(), p, n);
+    if (count == 0u64) { pass NIL; }
+    pass External{ physical: p, length: n, pages: count, cache: cache, writable: true };
+};
+
+func:touches = bool(uint64:first, uint64:stop, Span:s) never fails {
+    pass raw overlap(first, stop, s.start, s.length);
+};
+
+// The blanket reservation below 1 MiB hides both the BIOS gap and
+// loader data. Recheck the original claims over the entire page span.
+func:bios = bool(uint64:first, uint64:stop) never fails {
+    Snapshot:h = raw boot_info();
+    if (raw touches(first, stop, h.record) || raw touches(first, stop, h.map)
+        || raw touches(first, stop, h.modules) || raw touches(first, stop, h.command.source)) {
+        pass false;
+    }
+    for (Module:m in raw boot_modules()) {
+        if (raw touches(first, stop, m.payload) || raw touches(first, stop, m.command.source)) {
+            pass false;
+        }
+    }
+    for (Entry:e in raw boot_entries()) {
+        if (e.kind != 2u32 && raw overlap(first, stop, e.start, e.length)) { pass false; }
+    }
+    pass true;
+};
+
+// SeaBIOS reserves the final 128 KiB immediately above the contiguous
+// low RAM run. An arbitrary type-2 entry can instead describe MMIO.
+func:low_tables = bool(uint64:first, uint64:stop) never fails {
+    if (first < MIB || stop > PCI_CONFIG) { pass false; }
+    uint64:base = first - first % MIB + MIB - LOW_RESERVE;
+    if (first < base || stop > base + LOW_RESERVE) { pass false; }
+    bool:ram = false;
+    bool:reserved = false;
+    for (Entry:e in raw boot_entries()) {
+        if (e.kind == 1u32 && e.start == MIB && e.length == base - MIB) { ram = true; }
+        if (e.kind == 2u32 && e.start == base && e.length == LOW_RESERVE) { reserved = true; }
+    }
+    if (!ram || !reserved) { pass false; }
+    for (Region:r in raw memory_regions()) {
+        if (r.start == base && r.length == LOW_RESERVE) {
+            pass r.kind == Kind.Reserved && !r.claimed;
+        }
+    }
+    pass false;
+};
+
+pub func:firmware = External?(uint64:p, uint64:n) never fails {
+    uint64:count = raw pages(p, n);
+    if (count == 0u64) { pass NIL; }
+    uint64:first = p - p % PAGE;
+    uint64:stop = first + count * PAGE;
+    if (first >= 0E0000hexu64 && stop <= MIB) {
+        if (!(raw bios(first, stop))) { pass NIL; }
+    } else if (!(raw low_tables(first, stop))) { pass NIL; }
+    // Keep the bootstrap selector for ROM and firmware RAM. Neither
+    // range can overlap a device claim or an active RAM window page.
+    pass External{ physical: p, length: n, pages: count, cache: Cache.WriteBack, writable: false };
+};
