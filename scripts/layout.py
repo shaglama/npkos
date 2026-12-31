@@ -61,6 +61,9 @@ def validate(layout):
             if block == "Cpu" and name in ("panic_flag", "trail_count", "trail_sites"):
                 if width != 4 or not field.get("ir"):
                     sys.exit(f"{where}: floor.ll needs a 4-byte element and ir = true")
+            if block == "Cpu" and name in ("number", "interrupt_depth", "current_thread"):
+                if (width, count) != (8, 1) or not field.get("ir"):
+                    sys.exit(f"{where}: floor.ll needs one 8-byte word and ir = true")
             if offset != at or offset % width:
                 sys.exit(f"{where}: expected offset {at:#x} aligned to {width}, got {offset:#x}")
             at += width * count

@@ -1,0 +1,68 @@
+mod:interrupt_stack;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/boot.npk".{command_line};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/percpu.npk".{cpu_number, in_interrupt, thread_here};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/testing.npk".{processor_test};
+
+error:BadStack;
+
+// Keep the array live across the assembly probe. It checks how far RSP has
+// actually descended and returns an index the optimizer cannot predict.
+noinline func:twenty = NIL() never fails {
+    int64[2560]:words = [];
+    for (int64:i in 0i64...2560i64) { words[i] = i + 1i64; }
+    int64:index = raw processor_test(3i64);
+    if (index == 0i64 || words[index] != index + 1i64) { !!! BadStack; }
+    pass NIL;
+};
+
+noinline func:forty = NIL() never fails {
+    int64[5120]:words = [];
+    for (int64:i in 0i64...5120i64) { words[i] = i + 1i64; }
+    int64:index = raw processor_test(3i64);
+    if (index == 0i64 || words[index] != index + 1i64) { !!! BadStack; }
+    pass NIL;
+};
+
+pub func:inspect = NIL(int64:vector) never fails {
+    if (!(raw in_interrupt()) || raw cpu_number() != 37i64
+        || raw thread_here() != 0u64 -% 9u64) { !!! BadStack; }
+    if (vector == 32i64) { drop twenty(); }
+    if (vector == 33i64) { drop forty(); }
+    pass NIL;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Checks:t = raw checks_start();
+    string:test = raw command_line();
+    if (raw test.eq("exhaust")) {
+        discard(raw processor_test(2i64));
+        exit 2i32;
+    }
+    bool:initial = raw processor_test(0i64) == 1i64 && raw cpu_number() == 0i64
+        && raw thread_here() == 0u64 && !(raw in_interrupt());
+    drop check(@t, "boot processor state", initial);
+    drop check(@t, "20 KiB handler and nested entry", raw processor_test(1i64) == 1i64);
+    drop check(@t, "back on the boot stack", !(raw in_interrupt())
+        && raw cpu_number() == 0i64 && raw thread_here() == 0u64);
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (StackExhausted) {
+            if (raw in_interrupt()) { exit 1i32; }
+            exit 2i32;
+        },
+        (BadStack, DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow,
+         RequiresViolated, DecreasesViolated, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, DoorMismatch, PortUnavailable) { exit 2i32; },
+        (*) { exit 2i32; }
+    }
+    exit 2i32;
+};

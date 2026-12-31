@@ -51,6 +51,26 @@ trap_entry:
         inc     r15d
 .ordinary:
         lfence
+        cmp     esi, 32
+        jb      .exception
+
+        ; The frame stays on the interrupted stack. Only the outermost device
+        ; interrupt starts at the top of the processor's stack. Another entry
+        ; must leave the first handler's frames intact.
+        mov     r13, [gs:CPU_STACK_LIMIT]
+        inc     qword [gs:CPU_INTERRUPT_DEPTH]
+        cmp     qword [gs:CPU_INTERRUPT_DEPTH], 1
+        jne     .device
+        mov     rsp, [gs:CPU_INTERRUPT_TOP]
+        lea     rax, [rsp - INTERRUPT_STACK + RESERVE]
+        mov     [gs:CPU_STACK_LIMIT], rax
+.device:
+        call    floor_trap
+        mov     rsp, r12
+        mov     [gs:CPU_STACK_LIMIT], r13
+        dec     qword [gs:CPU_INTERRUPT_DEPTH]
+        jmp     .finish
+.exception:
         call    floor_trap
         jmp     .finish
 

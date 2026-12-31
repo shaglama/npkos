@@ -147,7 +147,11 @@ An interrupt from a device (vector 32 and up) that hits the kernel moves to the 
 
 **Must catch** the limit word not put back after an interrupt.
 
-**State** in work (m1.6/interrupt-stack)
+**State** done (#18)
+
+**As built** The boot processor's block holds the top of its device interrupt stack at `%gs:0x78`. The 32 KiB includes the 8 KiB reserve. [entry.asm](../../src/floor/x86_64/entry.asm) leaves the saved frame on the interrupted stack. Only the outermost device handler switches stacks. Ordinary exceptions keep the active stack and the four dedicated fault stacks still work as before. [percpu.npk](../../src/nucleus/percpu.npk) reads the processor number, interrupt state and thread identity through the door. The identity is zero until there are threads.
+
+[The test](../../tests/kernel/interrupt_stack.npk) uses software interrupts with only 16 KiB above the boot stack limit. It checks a nested device vector and a breakpoint, uses a 20 KiB array, and checks the restored pointers and depth. A second boot asks for 40 KiB and reaches `StackExhausted`. The test build keeps the two calls separate at `-O2` ([N15](../../research/findings.md#n15-noinline-is-missing-from-the-llvm-output)).
 
 ### M1.7 The first interrupts from a device
 

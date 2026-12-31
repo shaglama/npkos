@@ -166,10 +166,16 @@ high_start:
         shr     rdx, 32
         mov     ecx, MSR_GS_BASE
         wrmsr
+        ; The boot processor is number zero. No thread or interrupt is active.
+        ; These and the other counters start at zero in .bss.
+        mov     [gs:CPU_OWN_ADDRESS], rax
+        mov     [gs:CPU_KERNEL_TOP], rsp
         mov     [rsp], rax
         mov     rax, boot_stack + RESERVE
         mov     [rsp + 8], rax
         mov     [gs:CPU_STACK_LIMIT], rax
+        lea     rax, [rel interrupt_stack + INTERRUPT_STACK]
+        mov     [gs:CPU_INTERRUPT_TOP], rax
 
         ; ltr changes the descriptor to busy. Leave the boot template untouched.
         mov     r8d, esi                        ; save the PVH start info over rep movsq
@@ -246,6 +252,7 @@ percpu:         resb    CPU_SIZE
 boot_stack:     resb    BOOT_STACK
 boot_stack_top:
 fault_stacks:   resb    FAULT_STACKS * FAULT_STACK
+interrupt_stack: resb   INTERRUPT_STACK
 idt:            resb    256 * 16
 
         section .note.GNU-split-stack progbits noalloc noexec nowrite

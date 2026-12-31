@@ -351,3 +351,19 @@ rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{faul
 r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
 r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
 """
+
+[[case]]
+name = "device interrupt stack, nesting and return"
+kernel = "interrupt_stack"
+command = ""
+status = 0
+checks = ["boot processor state", "20 KiB handler and nested entry", "back on the boot stack"]
+
+[[case]]
+name = "40 KiB on the interrupt stack"
+kernel = "interrupt_stack"
+command = "exhaust"
+status = 1
+serial = """
+panic: StackExhausted
+"""

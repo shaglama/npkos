@@ -33,6 +33,9 @@ fixed int64:OP_LOAD32 = 27i64;
 fixed int64:OP_STORE32 = 28i64;
 fixed int64:OP_LOAD64 = 29i64;
 fixed int64:OP_STORE64 = 30i64;
+pub fixed int64:OP_CPU_NUMBER = 31i64;
+pub fixed int64:OP_INTERRUPT_DEPTH = 32i64;
+pub fixed int64:OP_CURRENT_THREAD = 33i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 

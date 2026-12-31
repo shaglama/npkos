@@ -1,0 +1,26 @@
+mod:percpu;
+
+use "./door.npk".{DoorMismatch, OP_CPU_NUMBER, OP_INTERRUPT_DEPTH, OP_CURRENT_THREAD};
+
+// A snapshot. Holding on to a processor's number will not pin a thread there.
+pub func:cpu_number = int64() never fails {
+    Result<int64>:r = sys(OP_CPU_NUMBER);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value;
+};
+
+// An exception inside a device handler is still in interrupt context.
+pub func:in_interrupt = bool() never fails {
+    Result<int64>:r = sys(OP_INTERRUPT_DEPTH);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value != 0i64;
+};
+
+// An identity only. Before the scheduler starts there is no thread, so this
+// is zero. Use an output word to preserve bit 63 across the door.
+pub func:thread_here = uint64() never fails {
+    uint64:identity = 0u64;
+    Result<int64>:r = sys(OP_CURRENT_THREAD, @identity);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass identity;
+};
