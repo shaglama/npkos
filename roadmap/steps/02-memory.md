@@ -174,11 +174,11 @@ Omitting invalidation on table detachment failed both mapping tests on both gues
 
 ### M2.7 Areas
 
-**After** M1.6, M1.14, M2.21
+**After** M1.6, M1.14, M2.28
 
 **Files** `src/nucleus/{areas,unwind}.npk`, `src/floor/x86_64/{boot.asm,entry.asm,floor.ll}`, `tests/kernel/stack_areas.npk`
 
-**Do** Use guarded areas for the boot processor's normal stack, interrupt stack and four exception stacks. [M2.20](#m220-guarded-kernel-areas) builds the allocator and [M2.21](#m221-device-mappings-and-firmware-reads) adds device and firmware access. Keep the independent panic stack usable throughout.
+**Do** Use guarded areas for the boot processor's normal stack, interrupt stack and four exception stacks. [M2.20](#m220-guarded-kernel-areas) builds the allocator and [M2.28](#m228-device-mappings-and-firmware-reads) adds device and firmware access. Keep the independent panic stack usable throughout.
 
 Enter the new normal stack at a continuation that never returns through the old frames. Move persistent state out of the old stack first. Keep the reserves, alignment and two-word headers of the existing stacks. Update the limit word, kernel and interrupt tops, TSS and [unwinder bounds](../../src/nucleus/unwind.npk). Keep both sets of bounds valid during the transition. An NMI can still arrive with interrupts disabled. Retire old storage only when no entry can reach it.
 
@@ -472,7 +472,7 @@ New levels are zeroed and filled before attachment. Splitting a leaf distributes
 
 **State** done (#35)
 
-**As built** [The allocator](../../src/nucleus/areas.npk) divides 32 TiB into sixteen equal regions for slots of four through 131,072 pages. The request must fit with both guards before rounding up. The largest payload is 512 MiB less two pages. A device reservation claims only the address range. M2.21 adds the physical mapping and cache policy.
+**As built** [The allocator](../../src/nucleus/areas.npk) divides 32 TiB into sixteen equal regions for slots of four through 131,072 pages. The request must fit with both guards before rounding up. The largest payload is 512 MiB less two pages. A device reservation claims only the address range. M2.21 sets the cache policy and M2.28 adds the physical mapping.
 
 [The area editor](../../src/nucleus/edits.npk) runs on the boot CPU with the kernel root active. It shares the table-walk guard and leaves the 256 upper children in place. Each fresh page owns one zeroed frame. Only a supervisor, writable, non-executable global mapping can enter an empty area slot. Failure removes the mapped prefix and finishes the gather. The registry changes only after the last allocation succeeds.
 
@@ -482,25 +482,21 @@ Live and free descriptors occupy dedicated frames linked by their frame records.
 
 Mapping the upper guard of a seven-page request failed the fault probe. Clearing a permanent root entry after teardown failed the independent host inventory. Both changes were caught on both guest sizes at both optimization levels under emulation and KVM. At `-O2` under KVM both guests also caught a delay of only 255 releases and a missing generation check.
 
-### M2.21 Device mappings and firmware reads
+### M2.21 Page attribute table
 
 **After** M1.13, M2.20
 
-**Files** `src/nucleus/{areas,cpu,door}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/areas_test.npk`
+**Files** `src/nucleus/{pat,cpu,door,tables}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/pat_test.npk`
 
-**Read** [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), section 13.12, and the firmware addresses in [the handoff](../../research/2026-12-31-pvh.md)
+**Read** [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), section 13.12
 
 **Do** Add `pat` to the processor feature table, its printed names and the Linux comparison. Follow the manual's cache and translation synchronization procedure when changing IA32_PAT. Set entry 0 to write-back, 1 to write-combining and 2 and 3 to uncached. Preserve unrelated entries. Use the PAT selector bit for the leaf size in question. When PAT is absent never touch the MSR and refuse unsupported cache policies. Keep the effective type consistent across all aliases and processors.
 
-`area_of_device(physical, size, caching)` requires an authorized device range. Check every touched frame, including both partial ends, against the complete RAM classification. Do not accept an address as a device just because it is absent from the free list.
+**Done when** the actual MSR and the selectors for all three leaf sizes agree on the boot CPU. Check the other four entries, control registers, interrupt state and the complete flush sequence. Test both a CPU without PAT and `clearcpuid=pat`. Compare the flag with a running Linux guest. [M2.28](#m228-device-mappings-and-firmware-reads) retains the live alias and firmware tests.
 
-`firmware_copy(physical, into)` maps firmware pages briefly, read-only and non-executable. Allow the firmware search below 1 MiB and validated firmware ranges such as the reserved top of low RAM. Refuse arbitrary device reads and reads of the kernel's own memory. Copy the requested bytes only, then unmap and flush on every exit.
+**Must catch** a PAT register access with `clearcpuid=pat` even if the emulator allows it. Also catch a missing flush with an unchanged register value.
 
-**Done when** the kernel finds `RSD PTR ` in the first MiB, reads the referenced firmware table and rejects a probe in the middle of RAM. Cover unaligned and crossing requests, conflicting aliases and `clearcpuid=pat`. Verify the temporary mapping is gone.
-
-**Must catch** a device request that begins outside RAM but ends one byte inside an occupied RAM frame.
-
-**State** open
+**State** in work (m2.21/page-attributes)
 
 ### M2.22 Single-frame slabs
 
@@ -593,5 +589,25 @@ Keep typed accessors inside the nucleus. Put the type and its accessor together 
 **Done when** one million random steps agree with a model at both levels, including a run with only four different hash values. Verify the [published SipHash-2-4 vectors](https://github.com/veorq/SipHash/blob/master/vectors.h), duplicate keys, full-table probes, deletion and growth without losing owners.
 
 **Must catch** clearing a slot in the middle of a collision chain makes a later element disappear.
+
+**State** open
+
+### M2.28 Device mappings and firmware reads
+
+**After** M2.21
+
+**Files** `src/nucleus/{areas,edits,physical}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/areas_test.npk`
+
+**Read** [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), section 13.12, and the firmware addresses in [the handoff](../../research/2026-12-31-pvh.md)
+
+**Do** Apply the cache policy from [M2.21](#m221-page-attribute-table) to device and firmware leaves. Reject conflicting types across every alias. Keep these pages distinct from owned RAM during rollback and release.
+
+`area_of_device(physical, size, caching)` requires an authorized device range. Check every touched frame, including both partial ends, against the complete RAM classification. Do not accept an address as a device just because it is absent from the free list.
+
+`firmware_copy(physical, into)` maps firmware pages briefly, read-only and non-executable. Allow the firmware search below 1 MiB and validated firmware ranges such as the reserved top of low RAM. Refuse arbitrary device reads and reads of the kernel's own memory. Copy the requested bytes only, then unmap and flush on every exit.
+
+**Done when** the kernel finds `RSD PTR ` in the first MiB, reads the referenced firmware table and rejects a probe in the middle of RAM. Cover unaligned and crossing requests, conflicting aliases and `clearcpuid=pat`. Verify the temporary mapping is gone.
+
+**Must catch** a device request that begins outside RAM but ends one byte inside an occupied RAM frame.
 
 **State** open

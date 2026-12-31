@@ -14,7 +14,7 @@ npkos uses every processor of the machine. This comes before programs do, becaus
 
 **Read** the [ACPI specification](https://uefi.org/specs/ACPI/6.5/), chapter 5
 
-**Do** Use the root pointer address saved from the start record at +32 by [M2.16](02-memory.md). If it is 0, look for `RSD PTR ` from `0xe0000` to `0xfffff`, at multiples of 16. Read everything with `firmware_copy` ([M2.21](02-memory.md)).
+**Do** Use the root pointer address saved from the start record at +32 by [M2.16](02-memory.md). If it is 0, look for `RSD PTR ` from `0xe0000` to `0xfffff`, at multiples of 16. Read everything with `firmware_copy` ([M2.28](02-memory.md#m228-device-mappings-and-firmware-reads)).
 
 The root pointer has 20 bytes: a signature, a checksum over them, the revision at +15 and the address of the RSDT at +16. Revision 0, which QEMU gives, ends there. Only from revision 2 on there is more: a length at +20, the address of the XSDT at +24, and a second checksum over all of it. Prefer the XSDT if there is one.
 
