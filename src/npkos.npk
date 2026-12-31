@@ -3,6 +3,7 @@ mod:npkos;
 use "./drivers/uart.npk".{Uart, uart_console};
 use "./nucleus/boot.npk".{command_line};
 use "./nucleus/door.npk".{DoorMismatch};
+use "./nucleus/frame_errors.npk".{EarlyClosed};
 use "./nucleus/ports.npk".{PortUnavailable};
 use "./kernel/panic.npk".{panic};
 use "./nucleus/cpu.npk".{Processor};
@@ -11,6 +12,7 @@ use "./kernel/words.npk".{console_level};
 use "./kernel/memory.npk".{memory_ready, report_memory};
 use "./kernel/log.npk".{EMERGENCY, INFO, log_text, log_put, log_drain};
 use "./nucleus/tables.npk".{build_root, activate};
+use "./nucleus/frames.npk".{prepare_frames};
 use "./kernel/write.npk".{Buffer, new_buffer, put_text};
 
 func:main = int32(cstring[]:_~argv) {
@@ -23,6 +25,11 @@ func:main = int32(cstring[]:_~argv) {
     if (!(raw memory_ready(@cpu, @console))) { exit 2i32; }
     if (raw build_root(@cpu) == NIL || !(raw activate(@cpu))) {
         discard(raw log_text(EMERGENCY, "cannot install kernel page tables"));
+        discard(raw log_drain(@console, 0i64, 8i64));
+        exit 2i32;
+    }
+    if (!(raw prepare_frames())) {
+        discard(raw log_text(EMERGENCY, "cannot build frame table"));
         discard(raw log_drain(@console, 0i64, 8i64));
         exit 2i32;
     }
@@ -41,7 +48,7 @@ func:failsafe = int32(Error:e) {
     pick (e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
-         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+         WildLeak, EarlyClosed, DoorMismatch, PortUnavailable) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;

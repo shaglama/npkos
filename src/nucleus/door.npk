@@ -2,6 +2,7 @@ mod:door;
 
 use "../formats/memory_map.npk".{Entry, Span, Boundary, Region};
 use "../formats/early_frames.npk".{Grant};
+use "../formats/frame_map.npk".{WINDOW_START};
 use "../formats/reservations.npk".{Summary};
 use "../formats/pvh.npk".{Snapshot, Module};
 
@@ -245,6 +246,8 @@ pub struct:KernelState = {
     Grant[2048]:grants;                         // sorted, adjacent grants of one purpose merged
     atomic<int64>:table_stage;                  // 0 initial, 1 building, 2 ready, 3 active
     Root:root;
+    atomic<int64>:frame_stage;                  // 0 initial, 1 mapping, 2 frozen, 3 filling, 4 ready
+    uint64[1024]:chunks;                        // one bit per 256 MiB of physical space
 };
 
 pub func:kernel_state = KernelState->() never fails {
@@ -262,8 +265,9 @@ pub func:image_bounds = Span() never fails {
 };
 
 pub struct:Root = { uint64:physical; uint64:ceiling; bool:huge; };
-pub fixed uint64:RAM_BASE = 0u64 -% 140737488355328u64;
+pub fixed uint64:RAM_BASE = WINDOW_START;
 pub fixed int64:ACTIVE = 3i64;
+pub fixed int64:FROZEN = 2i64;
 pub struct:Sections = { uint64:text; uint64:constants; uint64:data; };
 
 pub func:image_sections = Sections() never fails {

@@ -1,0 +1,64 @@
+mod:frame_map_test;
+
+use "../../src/formats/memory_map.npk".{Span, Kind, Region};
+use "../../src/formats/frame_map.npk".{
+    Cursor, whole_pages, number, chunk_present, note_chunk, WINDOW_START, TOP, CHUNK
+};
+
+func:region = Region(uint64:start, uint64:length, Kind:kind) never fails {
+    pass Region{ start: start, length: length, kind: kind, claimed: true };
+};
+
+func:sparse = bool() never fails {
+    // An unnamed gap of one byte breaks a page. A change of ownership
+    // inside RAM does not. The last isolated frame ends exactly at 16 TiB.
+    Region[6]:map = [
+        raw region(0u64, 4097u64, Kind.Ram),
+        raw region(4098u64, 8190u64, Kind.Ram),
+        raw region(CHUNK, 27u64, Kind.Occupied),
+        raw region(CHUNK + 27u64, 4069u64, Kind.Ram),
+        raw region(2u64 * CHUNK, CHUNK, Kind.Reserved),
+        raw region(TOP - 4096u64, 0u64 -% (TOP - 4096u64), Kind.Ram)
+    ];
+    uint64[6]:expected = [0u64, 8192u64, 0u64, CHUNK, 0u64, TOP - 4096u64];
+    uint64[1024]:bits = [];
+    uint64[]:present = bits[0i64...1024i64];
+    Cursor:c = Cursor{ previous: 0u64, first: 0u64 };
+    for (int64:i in 0i64...map.len) {
+        Span:s = raw whole_pages(@c, map[i], TOP);
+        if (i == 2i64 || i == 4i64) {
+            if (s.length != 0u64) { pass false; }
+            continue;
+        }
+        if (s.start != expected[i] || s.length != 4096u64) { pass false; }
+        drop note_chunk(present, s.start / CHUNK);
+    }
+    for (uint64:i in 0u64...65536u64) {
+        bool:wanted = i < 2u64 || i == 65535u64;
+        if (raw chunk_present(present, i) != wanted) { pass false; }
+    }
+    pass !(raw chunk_present(present, 65536u64));
+};
+
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw sparse())) { exit 1i32; }
+    if (raw number(WINDOW_START - 1u64) != NIL || raw number(WINDOW_START + TOP) != NIL
+        || raw number(0u64 -% 1u64) != NIL) { exit 2i32; }
+    if (((raw number(WINDOW_START)) ?? 1u32) != 0u32
+        || ((raw number(WINDOW_START + TOP - 1u64)) ?? 0u32) != 0FFFFFFFFhexu32) { exit 3i32; }
+    Cursor:c = Cursor{ previous: 0u64, first: 0u64 };
+    Span:s = raw whole_pages(@c, raw region(0u64, TOP, Kind.Ram), TOP - 1u64);
+    if (s.length != TOP - 4096u64 || s.start != 0u64) { exit 4i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds) { exit 91i32; },
+        (DivByZero, DivOverflow, ShiftRange, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

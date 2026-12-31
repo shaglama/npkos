@@ -1,14 +1,15 @@
 mod:tables;
 
 use "./cpu.npk".{Processor, Feature, has, REQUIRED_COUNT};
-use "./early.npk".{early_take};
-use "./physical.npk".{memory_regions, summary};
+use "./early.npk".{early_take, early_run};
+use "./physical.npk".{memory_regions, summary, free_runs};
 use "./boot.npk".{boot_modules};
 use "./door.npk".{
     KernelState, kernel_state, Root, Sections, image_bounds, image_sections, RAM_BASE, ACTIVE,
-    bootstrap_root, install_root, read_cr4, load64
+    bootstrap_root, install_root, read_cr4, load64, store64, FROZEN
 };
-use "../formats/memory_map.npk".{Span, Region, Kind};
+use "../formats/memory_map.npk".{Span, Region};
+use "../formats/frame_map.npk".{Cursor, whole_pages, RECORDS, CHUNK, chunk_present, note_chunk};
 use "../formats/reservations.npk".{Summary};
 use "../formats/pvh.npk".{MAPPED, Module};
 
@@ -25,44 +26,49 @@ fixed uint64:ADDRESS = 000FFFFFFFFFF000hexu64;
 
 pub struct:Mapping = { uint64:physical; uint64:size; bool:writable; bool:executable; };
 
-// Every table comes from early_take and remains reachable by its physical
-// address while this root is inactive. No caller supplies a table pointer.
-func:reachable = bool(Root:r, uint64:frame) never fails {
-    pass frame != 0u64 && frame % PAGE == 0u64 && frame < (MAPPED =>! uint64)
-        && frame < r.ceiling;
+// The identity mapping stops at 1 GiB. Active tables can also live in
+// high RAM. All table frames came from the original whole-frame runs.
+func:reachable = bool(Root:r, uint64:frame, uint64:base) never fails {
+    if (frame == 0u64 || frame % PAGE != 0u64 || frame >= r.ceiling) { pass false; }
+    if (base == 0u64) { pass frame < (MAPPED =>! uint64); }
+    for (Span:s in raw free_runs()) {
+        if (frame < s.start) { pass false; }
+        if (frame - s.start < s.length) { pass true; }
+    }
+    pass false;
 };
 
 // All intermediate entries have the same rights. Reject a leaf, stray
 // flags or an address outside the mapping before following an entry.
-func:child = uint64(Root:r, uint64:table, uint64:index) never fails {
-    wild uint64->:words = #wild_ptr<uint64>(table =>! int64);
-    int64:i = index =>! int64;
-    uint64:entry = words[i];
+func:child = uint64(Root:r, uint64:table, uint64:index, uint64:base) never fails {
+    int64:slot = (base + table + index * 8u64) =>! int64;
+    uint64:entry = raw load64(slot);
     if (entry == 0u64) {
         uint64:frame = (raw early_take()) ?? 0u64;
-        if (!(raw reachable(r, frame))) { pass 0u64; }
-        words[i] = frame | 3u64;
+        if (!(raw reachable(r, frame, base))) { pass 0u64; }
+        drop store64(slot, frame | 3u64);
         pass frame;
     }
+    if (base == WINDOW) { entry = entry & (~20hexu64); }
     uint64:frame = entry & ADDRESS;
-    if (entry != (frame | 3u64) || !(raw reachable(r, frame))) { pass 0u64; }
+    if (entry != (frame | 3u64) || !(raw reachable(r, frame, base))) { pass 0u64; }
     pass frame;
 };
 
 func:install = bool(Root:r, uint64:virtual, uint64:physical, uint64:shift,
-    uint64:flags) never fails {
+    uint64:flags, uint64:base) never fails {
     uint64:table = r.physical;
     uint64:level = 39u64;
     while (level > shift) decreases level {
-        table = raw child(r, table, (virtual >> level) & 511u64);
+        table = raw child(r, table, (virtual >> level) & 511u64, base);
         if (table == 0u64) { pass false; }
         level -= 9u64;
     }
-    wild uint64->:words = #wild_ptr<uint64>(table =>! int64);
-    int64:i = ((virtual >> level) & 511u64) =>! int64;
-    if (words[i] != 0u64) { pass false; }
+    uint64:i = (virtual >> level) & 511u64;
+    int64:slot = (base + table + i * 8u64) =>! int64;
+    if (raw load64(slot) != 0u64) { pass false; }
     if (shift != 12u64) { flags = flags | PS; }
-    words[i] = physical | flags | LEAF;
+    drop store64(slot, physical | flags | LEAF);
     pass true;
 };
 
@@ -75,7 +81,7 @@ func:cover = bool(Root:r, uint64:base, uint64:at, uint64:stop, uint64:flags) nev
         uint64:shift = 12u64;
         if (r.huge && at % HUGE == 0u64 && stop - at >= HUGE) { shift = 30u64; }
         else if (at % LARGE == 0u64 && stop - at >= LARGE) { shift = 21u64; }
-        if (!(raw install(r, base + at, at, shift, flags))) { pass false; }
+        if (!(raw install(r, base + at, at, shift, flags, 0u64))) { pass false; }
         at += 1u64 << shift;
     }
     pass true;
@@ -97,25 +103,18 @@ func:alias = bool(Root:r, uint64:first, uint64:stop, uint64:image, uint64:data) 
 };
 
 func:window = bool(Root:r, uint64:image, uint64:data) never fails {
-    uint64:previous = 0u64;
-    uint64:first = 0u64;
+    Cursor:c = Cursor{ previous: 0u64, first: 0u64 };
     for (Region:part in raw memory_regions()) {
-        if (part.start >= r.ceiling) { break; }
-        if (part.kind != Kind.Ram && part.kind != Kind.Occupied) { continue; }
-        // Only a continuous sequence of RAM can complete a partial page.
-        // Clip by subtraction before adding a firmware length.
-        if (part.start != previous) { first = (part.start + 4095u64) & (~4095u64); }
-        previous = r.ceiling;
-        if (part.length < r.ceiling - part.start) { previous = part.start + part.length; }
-        uint64:stop = previous - previous % PAGE;
-        if (first >= stop) { continue; }
+        Span:span = raw whole_pages(@c, part, r.ceiling);
+        if (span.length == 0u64) { continue; }
+        uint64:first = span.start;
+        uint64:stop = first + span.length;
         // Keep a page shared by occupied and available bytes out of larger leaves.
         if (first < part.start) {
             if (!(raw alias(r, first, first + PAGE, image, data))) { pass false; }
             first += PAGE;
         }
         if (!(raw alias(r, first, stop, image, data))) { pass false; }
-        first = stop;
     }
     pass true;
 };
@@ -124,7 +123,7 @@ func:populate = bool(Root:r) never fails {
     // The upper 256 children are permanent even where there are no leaves.
     // A new process can copy the upper half and start with an empty lower half.
     for (int64:i in 256i64...512i64) {
-        if (raw child(r, r.physical, i =>! uint64) == 0u64) { pass false; }
+        if (raw child(r, r.physical, i =>! uint64, 0u64) == 0u64) { pass false; }
     }
     Span:image = raw image_bounds();
     Sections:s = raw image_sections();
@@ -157,7 +156,7 @@ pub func:build_root = uint64?(Processor->:cpu) never fails {
     if (cap > (1u64 << (cpu.physical_bits =>! uint64))) { pass NIL; }
     Root:r = Root{ physical: (raw early_take()) ?? 0u64, ceiling: cap,
         huge: raw has(cpu, Feature.Pdpe1gb) };
-    if (!(raw reachable(r, r.physical)) || !(raw populate(r))) { pass NIL; }
+    if (!(raw reachable(r, r.physical, 0u64)) || !(raw populate(r))) { pass NIL; }
     <-saved = r;
     state.table_stage.store(2i64);
     pass r.physical;
@@ -184,7 +183,7 @@ func:walk = Mapping?(Root:r, uint64:virtual, bool:active) never fails {
     uint64:table = r.physical;
     uint64:shift = 39u64;
     while (shift >= 12u64) decreases shift {
-        if (!(raw reachable(r, table))) { pass NIL; }
+        if (!(raw reachable(r, table, base))) { pass NIL; }
         uint64:index = (virtual >> shift) & 511u64;
         uint64:e = raw load64((base + table + index * 8u64) =>! int64);
         if (active) { e = e & (~20hexu64); }
@@ -278,4 +277,42 @@ pub func:activate = bool(Processor->:cpu) never fails {
     if (ok) { s.table_stage.store(ACTIVE); }
     s.early_busy.store(0i64);
     pass ok;
+};
+
+// Only the boot processor writes these slots. The upper child is permanent.
+// All lower entries go from never present to present, so there is no old
+// translation to invalidate (Intel SDM volume 3A, section 5.10).
+func:back_chunks = bool(Root:r, uint64[]:bits) never fails {
+    Cursor:c = Cursor{ previous: 0u64, first: 0u64 };
+    for (Region:part in raw memory_regions()) {
+        Span:s = raw whole_pages(@c, part, r.ceiling);
+        if (s.length == 0u64) { continue; }
+        uint64:stop = (s.start + s.length + CHUNK - 1u64) / CHUNK;
+        for (uint64:i in (s.start / CHUNK)...stop) {
+            if (raw chunk_present(bits, i)) { continue; }
+            uint64:backing = (raw early_run()) ?? 0u64;
+            if (backing == 0u64 || backing % LARGE != 0u64
+                || !(raw install(r, RECORDS + i * LARGE, backing, 21u64, NX | WRITE, WINDOW))) {
+                pass false;
+            }
+            drop note_chunk(bits, i);
+        }
+    }
+    pass true;
+};
+
+// The last install can itself require a new directory. Freeze the list
+// under the allocation guard only after all those grants are recorded.
+// A failed attempt keeps its claims and never publishes the partial map.
+pub func:back_records = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.table_stage.load() != ACTIVE) { pass false; }
+    int64:stage = s.frame_stage.compare_exchange(0i64, 1i64);
+    if (stage != 0i64) { pass stage == FROZEN; }
+    Root->:r = @s.root;
+    if (!(raw back_chunks(<-r, s.chunks[0i64...1024i64]))) { pass false; }
+    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass false; }
+    s.frame_stage.store(FROZEN);
+    s.early_busy.store(0i64);
+    pass true;
 };

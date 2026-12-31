@@ -57,7 +57,7 @@ Read `count` regions and `run_count` runs. `Region.claimed` remembers a RAM, ACP
 
 [The selection code](../../src/formats/early_frames.npk) walks the original free runs and sorted allocations together. It prefers the largest eligible gap, breaking ties by lower address. Up to 2,048 records fit. A full table can still extend a matching neighbour or join two of them. Between requests, `early_grant(i)` copies record `i` with an exclusive end and purpose. Indices can change on every allocation.
 
-[Host tests](../../tests/host/early_test.npk) compare choices with a page-by-page model and extend the mapping without changing earlier grants. [The boot test](../../tests/kernel/early_test.npk) checks every returned page, the untouched pages on failure and a guard page beyond `mem=13M`. A 6 GiB guest puts its largest run beyond the boot mapping. M2.3 repeats allocations through the window. M2.4 will close the allocator.
+[Host tests](../../tests/host/early_test.npk) compare choices with a page-by-page model and extend the mapping without changing earlier grants. [The boot test](../../tests/kernel/early_test.npk) checks every returned page, the untouched pages on failure and a guard page beyond `mem=13M`. A 6 GiB guest puts its largest run beyond the boot mapping. M2.3 repeats allocations through the window. M2.4 closes the allocator.
 
 ### M2.3 The final address space
 
@@ -108,7 +108,15 @@ Account for all early allocations, including the last backing pages. Freeze the 
 
 **Must catch** a hole between two ranges that is counted as memory.
 
-**State** in work (m2.4/frame-table)
+**State** done (#31)
+
+**As built** The RAM window and frame table share [one calculation of whole pages](../../src/formats/frame_map.npk). [The table builder](../../src/nucleus/tables.npk) adds writable, non-executable 2 MiB leaves to previously empty slots on the boot processor. Each populated 256 MiB chunk gets one leaf. Active walks reach page tables in high RAM through the window. There are no old translations for the new entries ([Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), section 5.10).
+
+[The frame records](../../src/nucleus/frames.npk) start at `0xffffe00000000000`. The boot processor checks the size and field offsets and closes early allocation under the allocation guard. Mapped pages start reserved. The retained free runs become free, then grants become page tables or record storage with one owner each. A failed build keeps its grants and publishes nothing. M2.19 will fill the present-entry counts.
+
+`frame_of(address)` returns an optional 32-bit frame number. It checks the published state, window bounds and chunk bit before reading a record. Frame zero is valid for lookup. Unmapped bytes return `NIL`, including gaps in a backed chunk.
+
+[The host model](../../tests/host/frame_map_test.npk) reaches frame `0xffffffff` in isolation. [Boots](../../tests/kernel/frames_test.npk) exercise high backing, exhaustion and both `EarlyClosed` panics. [The host inventory](../../scripts/frames.py) walks from the saved CR3, checks each record against the Q35 layout, ELF and actual table frames, and reconciles the totals. Extending the first RAM run by one frame made both the guest lookup and the host comparison fail on frame `0x9f` at both sizes and optimization levels.
 
 ### M2.5 Blocks of frames
 

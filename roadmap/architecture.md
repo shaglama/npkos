@@ -66,16 +66,19 @@ The boot processor checks the current tables for global translations and verifie
 
 **Early frames.** [The early allocator](../src/nucleus/early.npk) walks those runs alongside its own sorted records of physical addresses and purposes. It chooses the largest mapped gap that can supply the entire request. Alignment can leave free space on both sides. Adjacent grants for the same purpose share one record. Up to 2,048 records fit in the image. The allocator reserves a record before zeroing memory and returns only a physical address. The bootstrap mapping limits it to the first GiB until the window is ready.
 
-**Frames.** A frame is 4 KiB of physical memory. The frame table has a record of 32 bytes for each: a count of owners, the kind, the order or class, flags, and two words whose meaning depends on the kind. A buddy allocator hands out blocks of 2⁰ to 2¹⁰ frames, from two zones: below 4 GiB, for devices that can't reach further, and the rest.
+**Frames.** Each 4 KiB frame of mapped RAM has a [32-byte record](../src/nucleus/frames.npk). A bit per 256 MiB chunk says whether its 2 MiB of records exist. A hole inside a backed chunk has kind zero. Only the whole available runs retained by the physical map can become free. Once all backing and directory frames have been granted, the boot processor freezes early allocation and accounts for each grant before publishing the records.
+
+The record holds an atomic owner count, kind, order or class, flags, two words whose meaning depends on the kind, and two 32-bit links. The first four kinds below exist today. [M2.5](steps/02-memory.md#m25-blocks-of-frames) will give the free frames to the buddy allocator in two zones, below 4 GiB and above it.
 
 | Kind | Who owns it |
 | :--- | :--- |
-| `reserved` | nobody: the firmware, the kernel's image, holes |
-| `free` | the buddy allocator, or a processor's small stock |
+| `reserved` | the kernel image, loader data, mixed pages and omitted RAM |
+| `free` | available to the allocator |
+| `table` | a page table |
+| `frame table` | permanent storage for the records |
 | `page` | one owner in the kernel, a `Page` |
 | `blocks`, `cells`, `tokens`, `locks` | the heap: a slab of equal blocks. The kind says what it means to give one back |
 | `large` | the heap: one block of more than 4 KiB, whose frames lie in a row |
-| `table` | a page table |
 | `program` | as many owners as page tables show it: memory of programs |
 | `cached` | a file's pages in memory, and the page tables that show them |
 | `tail` | the frame in front of it |

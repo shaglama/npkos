@@ -1,0 +1,116 @@
+mod:frames;
+
+use "./door.npk".{KernelState, kernel_state, Root, FROZEN, address_of};
+use "./tables.npk".{back_records};
+use "./physical.npk".{memory_regions, free_runs};
+use "../formats/memory_map.npk".{Span, Region};
+use "../formats/frame_map.npk".{RECORDS, TOP, CHUNK, Cursor, whole_pages, number, chunk_present};
+use "../formats/early_frames.npk".{Purpose, Grant};
+
+fixed int64:READY = 4i64;
+fixed uint64:PAGE = 4096u64;
+fixed uint64:STRIDE = 32u64;
+fixed uint8:UNAVAILABLE = 0u8;
+fixed uint8:RESERVED = 1u8;
+fixed uint8:FREE = 2u8;
+fixed uint8:PAGE_TABLE = 3u8;
+fixed uint8:FRAME_TABLE = 4u8;
+
+struct:Record = {
+    atomic<uint32>:owners;
+    uint8:kind;
+    uint8:order;
+    uint16:flags;
+    uint64:first;
+    uint64:second;
+    uint32:previous;
+    uint32:following;
+};
+
+func:layout = bool() never fails {
+    Record[1]:sample = [];
+    Record->:r = @sample[0];
+    int64:p = raw address_of(r);
+    pass #size_of<Record> == 32i64 && raw address_of(@r.owners) == p
+        && raw address_of(@r.kind) == p + 4i64 && raw address_of(@r.order) == p + 5i64
+        && raw address_of(@r.flags) == p + 6i64 && raw address_of(@r.first) == p + 8i64
+        && raw address_of(@r.second) == p + 16i64 && raw address_of(@r.previous) == p + 24i64
+        && raw address_of(@r.following) == p + 28i64;
+};
+
+// Call only after checking the corresponding chunk bit. No pointer
+// or writable record is handed to a caller outside this module.
+func:record = Record->(uint64:index) never fails {
+    pass #wild_ptr<Record>((RECORDS + index * STRIDE) =>! int64) =>! Record->;
+};
+
+// Check each change of ownership. Counts and exclusive ends stay wide
+// enough for the frame just beyond 0xffffffff.
+func:mark = bool(fixed uint64[]:bits, uint64:at, uint64:stop, uint8:from,
+    uint8:kind) never fails {
+    if (at >= stop || stop > TOP || (at | stop) % PAGE != 0u64) { pass false; }
+    while (at < stop) decreases stop - at {
+        uint64:chunk = at / CHUNK;
+        if (!(raw chunk_present(bits, chunk))) { pass false; }
+        uint64:until = (chunk + 1u64) * CHUNK;
+        if (until > stop) { until = stop; }
+        for (uint64:i in (at / PAGE)...(until / PAGE)) {
+            Record->:r = raw record(i);
+            if (r.kind != from) { pass false; }
+            r.kind = kind;
+            if (from == FREE) { r.owners.store(1u32); }
+        }
+        at = until;
+    }
+    pass true;
+};
+
+// Empty chunks have no storage. In a backed chunk zeroed records
+// stay unavailable in gaps, including partial pages at firmware edges.
+// Omitted runs and pages shared with an occupied byte stay reserved.
+func:inventory = bool(fixed uint64[]:bits, fixed Grant[]:grants, uint64:ceiling) never fails {
+    Cursor:c = Cursor{ previous: 0u64, first: 0u64 };
+    for (Region:part in raw memory_regions()) {
+        Span:s = raw whole_pages(@c, part, ceiling);
+        if (s.length != 0u64
+            && !(raw mark(bits, s.start, s.start + s.length, UNAVAILABLE, RESERVED))) {
+            pass false;
+        }
+    }
+    for (Span:s in raw free_runs()) {
+        if (!(raw mark(bits, s.start, s.start + s.length, RESERVED, FREE))) { pass false; }
+    }
+    for (Grant:g in grants) {
+        uint8:kind = PAGE_TABLE;
+        if (g.purpose == Purpose.FrameTable) { kind = FRAME_TABLE; }
+        if (!(raw mark(bits, g.start, g.stop, FREE, kind))) { pass false; }
+    }
+    pass true;
+};
+
+pub func:prepare_frames = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.frame_stage.load() == READY) { pass true; }
+    if (!(raw layout()) || !(raw back_records())
+        || s.frame_stage.compare_exchange(FROZEN, 3i64) != FROZEN) { pass false; }
+    Root->:root = @s.root;
+    int64->:count = @s.early_count;
+    if (!(raw inventory(s.chunks[0i64...1024i64], s.grants[0i64...(<-count)], root.ceiling))) {
+        pass false;
+    }
+    s.frame_stage.store(READY);
+    pass true;
+};
+
+// A window byte can belong to frame zero. Only NIL means unmapped.
+pub func:frame_of = uint32?(uint64:address) never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.frame_stage.load() != READY) { pass NIL; }
+    uint32?:found = raw number(address);
+    if (found == NIL) { pass NIL; }
+    uint64:index = (found ?? 0u32) => uint64;
+    if (!(raw chunk_present(s.chunks[0i64...1024i64], index / (CHUNK / PAGE)))) { pass NIL; }
+    Record->:r = raw record(index);
+    if (r.kind == UNAVAILABLE) { pass NIL; }
+    pass found;
+};

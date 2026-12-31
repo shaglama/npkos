@@ -220,3 +220,27 @@ Reading `t.count` through a pointer to a table gives LLVM a load of the entire t
   On 2026-12-31 on x86-64 (Intel Xeon Gold 6146, KVM), `.tools/npk/npkc build/field.npk -o build/field.ll` gave `load %"npk.field.Table"` in `npk.field.amount`. With `/usr/lib/llvm-20/bin/llc -O0 build/field.ll -o build/field.s` the read became `movq 32768(%rax), %rax`.
 - **What npkos does** is keep counts beside slices in [the map](../src/formats/memory_map.npk). The caller supplies storage. The host test fills lists and passes slices to `run_cases`. Constructing the map from those slices there also avoids `NITPICK-BORROW-015` when the compiler sees a write through the map and the original list in the same scope.
 - **What would help** is to address the field first and load only that field.
+
+## N17 An uncalled function can add an error to failsafe
+
+The pinned compiler includes a panic from an uncalled function in a module imported only for its error name. This is a conservative result from the reachability check. It affects which errors a kernel must acknowledge, even if LLVM will remove the function.
+
+Save the following in `build/requests.npk`.
+
+```nitpick
+mod:requests;
+pub error:EarlyClosed;
+pub func:unused = NIL() never fails { !!! EarlyClosed; };
+```
+
+Save these lines in `build/example.npk` and append `failsafe` from [the frame map test](../tests/host/frame_map_test.npk).
+
+```nitpick
+mod:example;
+use "./requests.npk".{EarlyClosed};
+func:main = int32(cstring[]:_~argv) { exit 0i32; };
+```
+
+On 2026-12-31 on an Intel Xeon Gold 6146, `.tools/npk/npkc build/example.npk --reach build/list` reported `NITPICK-REACH-002` and listed `requests: EarlyClosed`. Removing the last line of `requests.npk` while keeping the import made the example compile.
+
+[The panic handler](../src/kernel/panic.npk) imports [the error declaration](../src/nucleus/frame_errors.npk) separately from [the allocator](../src/nucleus/early.npk). Kernels that use the allocator name `EarlyClosed` in `failsafe`.

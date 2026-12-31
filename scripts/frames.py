@@ -1,0 +1,113 @@
+"""Reconstruct the frame inventory from Q35, the ELF and the processor's live root."""
+
+import struct
+
+from q35 import GIB, MIB, MODULE
+from symbols import Image
+
+PAGE = 4096
+LARGE = 2 * MIB
+CHUNK = 256 * MIB
+RECORDS = 0xffffe00000000000
+ADDRESS = 0x000ffffffffff000
+NX = 1 << 63
+RECORD = struct.Struct("<IBBHQQII")
+
+
+def verify_frames(path, ram, size):
+    image = Image(path)
+    low = {"128M": 128 * MIB, "6G": 2 * GIB}[size]
+    first = (image.end + PAGE - 1) & -PAGE
+    module = low - 0x2c000
+    after = (module + len(MODULE) + PAGE - 1) & -PAGE
+    usable = [(first, module), (after, low - 0x20000)]
+    chunks = {0}
+    if size == "6G":
+        usable.append((4 * GIB, 8 * GIB))
+        chunks = set(range(8)) | set(range(16, 32))
+
+    def read(physical, length):
+        # Q35 places consecutive file bytes on either side of the PCI hole.
+        ram.seek(physical if physical < low else low + physical - 4 * GIB)
+        data = ram.read(length)
+        if len(data) != length:
+            raise ValueError(f"short read at {physical:#x}")
+        return data
+
+    tables = set()
+    backing = {}
+
+    def claim(frame, length):
+        if frame % length or not any(a <= frame and frame + length <= b for a, b in usable):
+            raise ValueError(f"storage outside free RAM at {frame:#x}")
+
+    def visit(table, level, base):
+        claim(table, PAGE)
+        if table in tables:
+            raise ValueError(f"page table used twice at {table:#x}")
+        tables.add(table)
+        for i, word in enumerate(struct.unpack("<512Q", read(table, PAGE))):
+            if not word & 1:
+                continue
+            address = base + (i << (12 + 9 * (level - 1)))
+            frame = word & ADDRESS
+            if level > 1 and not word & 128:
+                if word & ~(ADDRESS | 0x20) != 3:
+                    raise ValueError(f"unexpected directory flags at {address:#x}")
+                visit(frame, level - 1, address)
+            elif RECORDS <= address < RECORDS + 128 * GIB:
+                if level != 2 or word & ~(ADDRESS | 0x60) != NX | 0x183:
+                    raise ValueError(f"bad frame table leaf at {address:#x}")
+                claim(frame, LARGE)
+                backing[(address - RECORDS) // LARGE] = frame
+
+    root, = struct.unpack("<Q", read(image.names["live_root"] - image.names["KBASE"], 8))
+    visit(root, 4, 0xffff000000000000)
+    if backing.keys() != chunks or len(set(backing.values())) != len(chunks):
+        raise ValueError(f"unexpected frame table backing {backing}")
+    if any((table & -LARGE) in backing.values() for table in tables):
+        raise ValueError("a page table overlaps the frame table")
+    if size == "6G" and max(tables) < 4 * GIB:
+        raise ValueError("expected the new directory in high RAM")
+
+    # Compare whole records, including zeroed gaps, links, order and flags.
+    # Make one chunk at a time. Every table and backing frame must replace
+    # exactly one free record, including the last directory allocated.
+    def record(kind):
+        return RECORD.pack(int(kind in (3, 4)), kind, 0, 0, 0, 0, 0, 0)
+
+    totals = [0] * 5
+    for chunk, storage in backing.items():
+        start = chunk * CHUNK
+        expected = bytearray(LARGE)
+
+        def mark(a, b, kind):
+            left, right = max(start, a), min(start + CHUNK, b)
+            if left < right:
+                count = (right - left) // PAGE
+                offset = (left - start) // PAGE * RECORD.size
+                expected[offset:offset + count * RECORD.size] = record(kind) * count
+
+        mark(0, 0x9f000, 1)
+        mark(MIB, first, 1)
+        mark(module, after, 1)
+        for a, b in usable:
+            mark(a, b, 2)
+        for table in tables:
+            mark(table, table + PAGE, 3)
+        for address in backing.values():
+            mark(address, address + LARGE, 4)
+        actual = read(storage, LARGE)
+        if actual != expected:
+            byte = next(i for i, (x, y) in enumerate(zip(expected, actual)) if x != y)
+            frame = start // PAGE + byte // RECORD.size
+            raise ValueError(f"frame {frame:#x} byte {byte % RECORD.size}: "
+                             f"expected {expected[byte]}, got {actual[byte]}")
+        kinds = actual[4::RECORD.size]
+        for kind in range(5):
+            totals[kind] += kinds.count(kind)
+    free = sum((b - a) // PAGE for a, b in usable)
+    reserved = (0x9f000 + first - MIB + after - module) // PAGE
+    if (totals[1] != reserved or sum(totals[2:]) != free or totals[3] != len(tables)
+            or totals[4] != len(chunks) * LARGE // PAGE):
+        raise ValueError(f"inconsistent frame counts {totals}")

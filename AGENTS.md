@@ -51,7 +51,7 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 ## How Nitpick behaves here
 
 - **There is no system under the program.** Every `npk_*` function that the compiler calls must be in `floor.ll`. If one is missing, npkld names it.
-- **`failsafe` is the panic handler.** Every failed check goes there, on its own stack. A processor exception gets its report on that stack first, then `failsafe` receives `MachineFault`. It has to name each error that can reach it, or the compiler refuses (`NITPICK-REACH-002`) and lists the missing ones.
+- **`failsafe` is the panic handler.** Every failed check goes there, on its own stack. A processor exception gets its report on that stack first, then `failsafe` receives `MachineFault`. It has to name each error that can reach it, or the compiler refuses (`NITPICK-REACH-002`) and lists the missing ones. An uncalled function in an imported module can add to that list. Keep shared error declarations separate from the code that raises them when the panic handler needs only their names ([N17](research/findings.md#n17-an-uncalled-function-can-add-an-error-to-failsafe)).
 - **There are no global variables.** A module's bindings are all `fixed`. State lives in `main` or behind a pointer that starts there.
 - **Every function checks its stack** against the limit word at `%gs:0x70`, before it uses any. Code in the floor does not, and has 8 KiB of reserve.
 - **There is no heap yet.** Text in backquotes, `+` on strings and nonempty `string_slice` need one. Write the pieces one by one.

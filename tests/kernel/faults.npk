@@ -4,6 +4,7 @@ use "../../src/drivers/uart.npk".{uart_console};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/nucleus/boot.npk".{command_line};
 use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed};
 use "../../src/nucleus/journal.npk".{journal_last};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/testing.npk".{processor_test};
@@ -79,7 +80,7 @@ func:failsafe = int32(Error:e) {
         (MachineFault) { exit 1i32; },
         (Planned, DoorMismatch, PortUnavailable, DivByZero, DivOverflow, ShiftRange, OutOfBounds,
          IntOverflow, RequiresViolated, DecreasesViolated, StackExhausted, Unreachable, HeapOom,
-         HeapBadRequest, WildLeak) { exit 2i32; },
+         HeapBadRequest, WildLeak, EarlyClosed) { exit 2i32; },
         (*) { exit 2i32; }
     }
     exit 2i32;
