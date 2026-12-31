@@ -207,7 +207,9 @@ unknown:
 
 ; ---- memory -----------------------------------------------------------------------
 
-; LLVM may call these four by name, also where the source has only a loop.
+; LLVM may call these by name, also where the source has only a loop.
+; For a comparison that tests only equality it can turn memcmp into bcmp.
+@bcmp = alias i32 (ptr, ptr, i64), ptr @memcmp
 
 define ptr @memcpy(ptr %to, ptr %from, i64 %n) {
   %r = call { ptr, ptr, i64 } asm sideeffect "rep movsb", "={di},={si},={cx},0,1,2,~{memory},~{dirflag},~{fpsr},~{flags}"(ptr %to, ptr %from, i64 %n)

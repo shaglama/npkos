@@ -1,26 +1,76 @@
 #!/usr/bin/env python3
 """Boot the kernels of build/ in QEMU and compare what they do with tests/boot/cases.toml.
 
-    scripts/boot-test.py [-O0|-O2] [WORD ...]
+    scripts/boot-test.py [-O0|-O2] [--kvm] [--repeat N] [WORD ...]
 
 Without a level, both are tested. Words select the cases whose names contain one of them.
 """
 
+import argparse
+import os
 import re
 import subprocess
 import sys
+import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SECONDS = 30
-KEYS = {"name", "kernel", "command", "status", "serial"}
+REQUIRED = {"name", "kernel", "command", "status"}
+OPTIONAL = {"serial", "checks", "cpus", "memory", "machine", "options"}
 
 # TCG makes the processor the same on every host. A guest that resets itself, as after a
 # triple fault, ends QEMU with status 0; the exit device always gives an odd one.
-QEMU = """qemu-system-x86_64 -nodefaults -no-user-config -machine q35 -accel tcg -cpu max -m 128M
+QEMU = """qemu-system-x86_64 -nodefaults -no-user-config
     -display none -serial stdio -no-reboot -device isa-debug-exit,iobase=0x501,iosize=4""".split()
+
+
+def validate(case):
+    def invalid(message):
+        sys.exit(f"boot-test: {message} in {case!r}")
+
+    if not isinstance(case, dict):
+        invalid("a case must be a table")
+    if not REQUIRED <= case.keys() <= REQUIRED | OPTIONAL:
+        invalid(f"expected {sorted(REQUIRED)} and only options from {sorted(OPTIONAL)}")
+    if ("serial" in case) == ("checks" in case):
+        invalid("give exactly one of serial and checks")
+    for key in ("name", "kernel", "command", "serial", "machine", "memory"):
+        if key in case and not isinstance(case[key], str):
+            invalid(f"{key} needs a string")
+    if not re.fullmatch(r"[a-zA-Z0-9_]+", case["kernel"]):
+        invalid("expected a kernel name")
+    if type(case["status"]) is not int or not 0 <= case["status"] <= 127:
+        invalid("status must fit in the seven bits of isa-debug-exit")
+    if type(case.get("cpus", 1)) is not int or case.get("cpus", 1) < 1:
+        invalid("cpus must be a positive integer")
+    for key in ("checks", "options"):
+        items = case.get(key, [])
+        if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+            invalid(f"{key} needs a list of strings")
+    if "checks" in case:
+        if case["status"] != 0 or not case["checks"]:
+            invalid("a list of checks needs names and a successful exit")
+        if any(not name.strip() or "\n" in name or "\r" in name for name in case["checks"]):
+            invalid("each check needs a name on one line")
+
+
+def command(case, image, kvm):
+    cpu = "host" if kvm else "max"
+    options = case.get("options", [])
+    return [
+        *QEMU,
+        "-machine", case.get("machine", "q35"),
+        "-accel", "kvm" if kvm else "tcg,thread=multi",
+        *([] if "-cpu" in options else ["-cpu", cpu]),
+        "-smp", str(case.get("cpus", 1)),
+        "-m", case.get("memory", "128M"),
+        *options,
+        "-kernel", str(image), "-append", case["command"],
+    ]
 
 
 def source(kernel):
@@ -33,6 +83,9 @@ def source(kernel):
 
 def expected(case):
     lines = source(case["kernel"]).read_text().splitlines()
+    if "checks" in case:
+        # Match every byte, including order, duplicate names and the final marker.
+        return ("".join(f"ok {name}\r\n" for name in case["checks"]) + "fine\r\n").encode()
 
     def number(match):
         mark = f"at: {match[1]}"
@@ -51,18 +104,21 @@ def shown(serial):
     return text.decode(errors="backslashreplace") or "nothing\n"
 
 
-def boot(level, case):
+def boot(level, case, kvm):
     """Return None, or what was wrong."""
     image = ROOT / "build" / level / f"{case['kernel']}.elf"
     if not image.is_file():
         return f"{image} is missing"
-    command = QEMU + ["-kernel", str(image), "-append", case["command"]]
+    wanted = expected(case)
     try:
         run = subprocess.run(
-            command, stdin=subprocess.DEVNULL, capture_output=True, timeout=SECONDS, check=False
+            command(case, image, kvm), stdin=subprocess.DEVNULL, capture_output=True,
+            timeout=SECONDS, check=False,
         )
     except subprocess.TimeoutExpired as late:
-        return f"still running after {SECONDS} seconds; it wrote\n{shown(late.stdout or b'')}"
+        output = late.stdout or b""
+        last = shown(output).splitlines()[-1] if output else "nothing"
+        return f"still running after {SECONDS} seconds, last serial line: {last}"
     problems = []
     if run.returncode == 0:
         problems.append("the machine reset itself")
@@ -70,40 +126,60 @@ def boot(level, case):
         problems.append(f"QEMU failed with status {run.returncode}")
     elif run.returncode >> 1 != case["status"]:
         problems.append(f"status {run.returncode >> 1}, not {case['status']}")
-    if run.stdout != expected(case):
-        problems.append(f"it wrote\n{shown(run.stdout)}instead of\n{shown(expected(case))}")
+    if run.stdout != wanted:
+        problems.append(f"it wrote\n{shown(run.stdout)}instead of\n{shown(wanted)}")
     if problems and run.stderr:
         problems.append(f"QEMU says\n{run.stderr.decode(errors='backslashreplace')}")
     return "\n".join(problems) or None
 
 
 def main():
-    arguments = sys.argv[1:]
-    levels = [a[1:] for a in arguments if a in ("-O0", "-O2")] or ["O0", "O2"]
-    words = [a for a in arguments if not a.startswith("-")]
-    if len(words) + len([a for a in arguments if a in ("-O0", "-O2")]) != len(arguments):
-        sys.exit(__doc__)
-    cases = tomllib.loads((ROOT / "tests/boot/cases.toml").read_text())["case"]
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("-O", choices=("0", "2"), action="append", dest="levels")
+    parser.add_argument("--kvm", action="store_true", help="use KVM with the host CPU")
+    parser.add_argument("--repeat", type=int, default=1, metavar="N", help="run each boot N times")
+    parser.add_argument("words", nargs="*", metavar="WORD")
+    args = parser.parse_intermixed_args()
+    if args.repeat < 1:
+        parser.error("--repeat needs a positive count")
+    cases = tomllib.loads((ROOT / "tests/boot/cases.toml").read_text()).get("case")
+    if not isinstance(cases, list) or not cases:
+        sys.exit("boot-test: expected [[case]] tables")
     for case in cases:
-        if set(case) != KEYS:
-            sys.exit(f"boot-test: a case needs exactly {sorted(KEYS)}: {case}")
+        validate(case)
     jobs = [
-        (level, case)
-        for level in levels
+        (f"O{level}", case)
+        for level in args.levels or ("0", "2")
         for case in cases
-        if not words or any(word in case["name"] for word in words)
+        if not args.words or any(word in case["name"] for word in args.words)
     ]
     if not jobs:
         sys.exit("boot-test: no case has such a name")
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda job: boot(*job), jobs))
-    for (level, case), problem in zip(jobs, results):
-        print(f"{'FAIL' if problem else 'ok'}  {level}  {case['name']}")
-        if problem:
-            print("      " + problem.rstrip().replace("\n", "\n      "))
-    failed = sum(problem is not None for problem in results)
-    print(f"{len(jobs) - failed} of {len(jobs)} boots passed")
+
+    def run(item):
+        attempt, (level, case) = item
+        start = time.monotonic()
+        problem = boot(level, case, args.kvm)
+        seconds = time.monotonic() - start
+        repeat = f" [{attempt}/{args.repeat}]" if args.repeat > 1 else ""
+        duration = f" ({seconds:.1f}s)" if seconds > 5 else ""
+        return f"{level}  {case['name']}{repeat}{duration}", problem
+
+    failed = 0
+    workers = min(8, len(os.sched_getaffinity(0)))
+    attempts = ((i, job) for i in range(1, args.repeat + 1) for job in jobs)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        # Keep the queue bounded even when repeating one case thousands of times.
+        while batch := list(islice(attempts, 4 * workers)):
+            for name, problem in pool.map(run, batch):
+                print(f"{'FAIL' if problem else 'ok'}  {name}")
+                if problem:
+                    print("      " + problem.rstrip().replace("\n", "\n      "))
+                    failed += 1
+    total = len(jobs) * args.repeat
+    print(f"{total - failed} of {total} boots passed")
     sys.exit(1 if failed else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()

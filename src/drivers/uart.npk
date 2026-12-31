@@ -1,5 +1,6 @@
 mod:uart;
 
+use "../formats/decimal.npk".{Decimal, decimal};
 use "../nucleus/door.npk".{port_in8, port_out8};
 
 // A 16550 serial port. It has eight one-byte registers from its base port on.
@@ -46,16 +47,14 @@ pub func:uart_write = NIL(Uart->:u, string:text) never fails {
     pass NIL;
 };
 
-// Writes a number of zero or more in decimal.
+pub func:uart_write_signed = NIL(Uart->:u, int64:number) never fails {
+    Decimal:d = raw decimal(number);
+    for (int64:i in d.first...d.digits.len) { drop send(u, d.digits[i]); }
+    pass NIL;
+};
+
+// Source lines are always nonnegative. Preserve the check at the call site.
 pub func:uart_write_number = NIL(Uart->:u, int64:number) never fails requires number >= 0i64 {
-    uint8[19]:digits = [];
-    int64:rest = number;
-    int64:first = 19i64;
-    while (first == 19i64 || rest > 0i64) decreases first {
-        first -= 1i64;
-        digits[first] = (48i64 + rest % 10i64) =>! uint8;
-        rest = rest / 10i64;
-    }
-    for (int64:i in first...19i64) { drop send(u, digits[i]); }
+    drop uart_write_signed(u, number);
     pass NIL;
 };

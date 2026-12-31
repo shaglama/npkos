@@ -1,0 +1,32 @@
+mod:check_test;
+
+use "./check.npk".{Checks, checks_start, check, check_equal, check_equal_text, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/boot.npk".{command_line};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+
+func:main = int32(cstring[]:_~argv) {
+    Checks:t = raw checks_start();
+    string:program = raw command_line();
+    drop check(@t, "condition", program.len > 0i64);
+    int64:smallest = -9223372036854775807i64 - 1i64;
+    int64:value = smallest;
+    if (raw program.eq("number")) { value = 9223372036854775807i64; }
+    drop check_equal(@t, "number", smallest, value);
+    if (raw program.eq("text")) {
+        drop check_equal_text(@t, "text", "hello", "world");
+    } else {
+        drop check_equal_text(@t, "text", "hello", "hello");
+    }
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, DecreasesViolated,
+         StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest, WildLeak, DoorMismatch) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

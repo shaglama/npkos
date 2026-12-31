@@ -1,0 +1,33 @@
+mod:decimal_test;
+
+use "../../src/formats/decimal.npk".{Decimal, decimal};
+
+func:matches = bool(int64:value, string:expected) never fails {
+    Decimal:d = raw decimal(value);
+    int64:at = d.first;
+    for (uint8:byte in string_bytes(expected)) {
+        if (at >= d.digits.len || d.digits[at] != byte) { pass false; }
+        at += 1i64;
+    }
+    pass at == d.digits.len;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw matches(0i64, "0"))) { exit 1i32; }
+    if (!(raw matches(10i64, "10"))) { exit 2i32; }
+    if (!(raw matches(-1i64, "-1"))) { exit 3i32; }
+    if (!(raw matches(-1002i64, "-1002"))) { exit 4i32; }
+    if (!(raw matches(9223372036854775807i64, "9223372036854775807"))) { exit 5i32; }
+    int64:smallest = -9223372036854775807i64 - 1i64;
+    if (!(raw matches(smallest, "-9223372036854775808"))) { exit 6i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, DecreasesViolated,
+         StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest, WildLeak) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

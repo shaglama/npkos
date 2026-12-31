@@ -1,0 +1,52 @@
+mod:check;
+
+use "../../src/drivers/uart.npk".{COM1, Uart, uart_open, uart_write, uart_write_signed};
+
+pub struct:Checks = { hidden Uart:console; hidden bool:failed; };
+
+pub func:checks_start = Checks() never fails {
+    pass Checks{ console: raw uart_open(COM1), failed: false };
+};
+
+pub func:check = NIL(Checks->:t, string:name, bool:condition) never fails {
+    if (condition) {
+        drop uart_write(@t.console, "ok ");
+    } else {
+        t.failed = true;
+        drop uart_write(@t.console, "FAIL ");
+    }
+    drop uart_write(@t.console, name);
+    drop uart_write(@t.console, "\n");
+    pass NIL;
+};
+
+pub func:check_equal = NIL(Checks->:t, string:name, int64:expected, int64:actual) never fails {
+    drop check(t, name, expected == actual);
+    if (expected != actual) {
+        drop uart_write(@t.console, "  expected ");
+        drop uart_write_signed(@t.console, expected);
+        drop uart_write(@t.console, "\n  got ");
+        drop uart_write_signed(@t.console, actual);
+        drop uart_write(@t.console, "\n");
+    }
+    pass NIL;
+};
+
+pub func:check_equal_text = NIL(Checks->:t, string:name, string:expected, string:actual) never fails {
+    bool:same = raw expected.eq(actual);
+    drop check(t, name, same);
+    if (!same) {
+        drop uart_write(@t.console, "  expected \"");
+        drop uart_write(@t.console, expected);
+        drop uart_write(@t.console, "\"\n  got \"");
+        drop uart_write(@t.console, actual);
+        drop uart_write(@t.console, "\"\n");
+    }
+    pass NIL;
+};
+
+pub func:checks_finish = int32(Checks->:t) never fails {
+    if (t.failed) { pass 2i32; }
+    drop uart_write(@t.console, "fine\n");
+    pass 0i32;
+};

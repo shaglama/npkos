@@ -164,3 +164,11 @@ A weak function may be absent. When the floor tests its address against zero, LL
 - **To see it**, remove `dso_local` from the declaration of `test_sys6` in [floor.ll](../src/floor/x86_64/floor.ll). Run `scripts/test.sh` and compare `readelf -WS build/O0/npkos{,.reference}.elf`. The first image comparison fails.
 - **What npkos does** is tell LLVM that the symbol can only come from this image. The address then fits in the instruction, and neither linker needs the table. A kernel without test assembly still sees zero.
 - **What would help** if a future kernel needs the table is to give it an explicit place in the linker script and check both images again.
+
+## N14: duplicate constants at -O0
+
+The [test for named checks](../tests/kernel/check_test.npk) says `"text"` three times. LLVM 20.1.8 can put all three copies in `.rodata.cst4`, a section that lets the linker merge identical entries. npkld `899f075a` keeps one copy even with `-O0`. LLD with `-O0` keeps all three. Both choices work separately, but the addresses in the images can differ.
+
+- **To see it**, remove `,constmerge` from [build.sh](../scripts/build.sh), run `scripts/test.sh` and look at the ends of `objdump -s -j .rodata build/O0/check_test{,.reference}.elf`.
+- **What npkos does** is run LLVM's `constmerge` pass after unused globals are removed, at both levels. This leaves the image comparison intact.
+- **What would help** is an option to give both linkers the same rule for merging and ordering these constants.

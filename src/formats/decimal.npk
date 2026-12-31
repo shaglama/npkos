@@ -1,0 +1,21 @@
+mod:decimal;
+
+// Nineteen digits and room for a sign. The text runs from first to the end.
+pub struct:Decimal = { uint8[20]:digits; int64:first; };
+
+pub func:decimal = Decimal(int64:number) never fails {
+    Decimal:d = Decimal{ digits: [], first: 20i64 };
+    // The absolute value of the smallest int64 fits only on the unsigned side.
+    uint64:rest = number =>! uint64;
+    if (number < 0i64) { rest = 0u64 -% rest; }
+    while (d.first == 20i64 || rest > 0u64) decreases d.first {
+        d.first -= 1i64;
+        d.digits[d.first] = (48u64 + rest % 10u64) =>! uint8;
+        rest = rest / 10u64;
+    }
+    if (number < 0i64) {
+        d.first -= 1i64;
+        d.digits[d.first] = 45u8;
+    }
+    pass d;
+};

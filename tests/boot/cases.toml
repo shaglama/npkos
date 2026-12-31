@@ -3,10 +3,18 @@
 # kernel   the root module: src/NAME.npk or tests/kernel/NAME.npk
 # command  the kernel's command line
 # status   what the kernel leaves with: 0 after exit, 1 after a panic,
-#          70 after a panic inside failsafe
+#          2 after a failed check, 70 after a panic inside failsafe
 # serial   everything it writes to the first serial port, where each line must end with a
 #          carriage return, too. {at: X} stands for the number of the line that has the
 #          comment "at: X" in the root module
+# checks   instead of serial, a list of names in order. Each must print "ok NAME".
+#          The last line must be "fine" and the status must be 0.
+#
+# Optional QEMU settings
+# cpus     number of processors (default 1)
+# memory   QEMU size such as "128M" (the default)
+# machine  machine name (default "q35")
+# options  extra arguments, one string each, e.g. ["-cpu", "qemu64"]
 
 [[case]]
 name = "npkos starts"
@@ -102,4 +110,52 @@ command = ""
 status = 0
 serial = """
 processor layout fine
+"""
+
+[[case]]
+name = "three named checks"
+kernel = "check_test"
+command = "correct"
+status = 0
+checks = ["condition", "number", "text"]
+cpus = 2
+memory = "64M"
+machine = "q35"
+options = ["-nic", "none"]
+
+[[case]]
+name = "a false condition still reports both comparisons"
+kernel = "check_test"
+command = ""
+status = 2
+serial = """
+FAIL condition
+ok number
+ok text
+"""
+
+[[case]]
+name = "a wrong number leaves the next check running"
+kernel = "check_test"
+command = "number"
+status = 2
+serial = """
+ok condition
+FAIL number
+  expected -9223372036854775808
+  got 9223372036854775807
+ok text
+"""
+
+[[case]]
+name = "a wrong string shows both values"
+kernel = "check_test"
+command = "text"
+status = 2
+serial = """
+ok condition
+ok number
+FAIL text
+  expected "hello"
+  got "world"
 """

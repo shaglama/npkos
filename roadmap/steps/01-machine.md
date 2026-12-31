@@ -177,7 +177,9 @@ Host tests are programs in `tests/host/`. `host-test.sh` compiles each with `npk
 
 **Must catch** a kernel that stops after the second of three checks without saying so.
 
-**State** in work (m1.8/test-harness)
+**State** done (#13)
+
+**As built** [check_test.npk](../../tests/kernel/check_test.npk) shows the three checks. The compiler refuses two functions with the same name, so `check_equal` compares signed numbers and `check_equal_text` compares strings. [cases.toml](../../tests/boot/cases.toml) gives the optional QEMU settings. A boot has 30 seconds and a timeout reports the last line. [decimal_test.npk](../../tests/host/decimal_test.npk) runs the console's signed number conversion on Linux. The build merges repeated constants before linking ([N14](../../research/findings.md#n14-duplicate-constants-at--o0)).
 
 ### M1.9 The list of errors in `failsafe` writes itself
 
