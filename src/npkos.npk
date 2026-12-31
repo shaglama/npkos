@@ -17,7 +17,7 @@ func:main = int32(cstring[]:_~argv) {
 func:failsafe = int32(Error:e) {
     drop panic(e);
     pick (e) {
-        (DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, DecreasesViolated,
+        (DivByZero, DivOverflow, OutOfBounds, RequiresViolated, DecreasesViolated,
          StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest, WildLeak, DoorMismatch) { exit 1i32; },
         (*) { exit 1i32; }
     }
