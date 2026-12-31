@@ -652,7 +652,7 @@ Keep typed accessors inside the nucleus. Put the type and its accessor together 
 
 **After** M2.8
 
-**Files** `src/nucleus/heap.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/heap_test.npk`
+**Files** `src/nucleus/{runtime,frames,slabs,spin,door,frame_errors,heap_probe}.npk`, `src/floor/x86_64/floor.ll`, `src/formats/words.npk`, `src/kernel/panic.npk`, `src/npkos.npk`, `tests/kernel/heap_test.npk`, `scripts/{check-heap,heap-cost}.py`
 
 **Read** [The pinned runtime](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/runtime/npkrt.ll) and [M2.22](#m222-single-frame-slabs)
 
@@ -666,4 +666,14 @@ Keep typed accessors inside the nucleus. Put the type and its accessor together 
 
 **Must catch** freeing the old block before copying its bytes. Reallocation with poisoning must fail the content comparison.
 
-**State** open
+**State** done (#41)
+
+**As built** The [floor](../../src/floor/x86_64/floor.ll) converts pointers and checks the panic flag before entering [the Nitpick runtime](../../src/nucleus/runtime.npk). A root imports `HeapBadHold` from that module to link the allocator. The panic handler imports the error declaration separately. During panic, cleanup does nothing and an allocation stops with status 70. Two boots exercise those paths while the interrupted owner holds the slab lock.
+
+The frame allocator reads the last `poison` word before `--` once, before publishing its free lists. A bare flag enables poisoning. The two allocation calls share a size check. For calloc both factors must be nonnegative and the count must fit the heap limit divided by the width when the width is positive. The product is safe to form after those checks. A failed resize of a live block means exhaustion. A missing old block means a bad owner.
+
+[The guest](../../src/nucleus/heap_probe.npk) runs 200,000 model steps on private storage and another 200,000 through the compiler. A trait object exercises managed allocation and automatic cleanup. Resizes cross every class and order and use guarded areas under fragmentation. Separate boots check the panic name and source line for invalid requests, bad owners and exhaustion. Moving the release before the copy failed the content comparison with poisoning in both guests at both optimization levels on KVM and TCG.
+
+Short slab padding is cleared with four aligned stores inside the fresh slot. Door operation 45 publishes an unlock with an atomic release store. [The IR check](../../scripts/check-heap.py) verifies both sides of the lock and all five compiler calls. Removing the managed call or changing either operation to monotonic ordering failed the check at both levels.
+
+On 2026-12-31 an Intel Xeon Gold 6146 under KVM took a median 94.089 TSC ticks per warm 100-byte allocation and release with poisoning off. Run `scripts/build.sh -O2 tests/kernel/heap_test.npk` then `taskset -c 12 scripts/heap-cost.py` on that host. [The measurement](../../research/2026-12-31-heap.md) records all eleven batches of one million pairs. Reservation support awaits M2.24.

@@ -1,6 +1,6 @@
 mod:spin;
 
-use "./door.npk".{interrupts_save, interrupts_restore, relax};
+use "./door.npk".{interrupts_save, interrupts_restore, relax, OP_SPIN_UNLOCK, DoorMismatch};
 
 // Its holder cannot be interrupted by a local user of the same lock.
 // Never acquire it from a non-maskable handler.
@@ -15,7 +15,11 @@ pub func:spin_take = bool(atomic<int64>->:word) never fails {
 };
 
 pub func:spin_give = NIL(atomic<int64>->:word, bool:enabled) never fails {
-    word.store(0i64);
-    drop interrupts_restore(enabled);
+    // Nitpick store is sequentially consistent. Unlock needs a release
+    // store paired with the acquiring compare_exchange in spin_take.
+    Result<int64>:r = sys(OP_SPIN_UNLOCK, word);
+    if (r.is_error) { !!! DoorMismatch; }
+    // Interrupts stay masked throughout the critical section.
+    if (enabled) { drop interrupts_restore(true); }
     pass NIL;
 };

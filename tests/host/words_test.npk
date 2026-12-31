@@ -32,13 +32,14 @@ func:finished = bool(Words->:s) never fails {
 func:routing = bool() never fails {
     string:options = "quiet console=x loglevel=7 panic=-1 init=x rdinit=y mem=1G maxcpus=4";
     Words:s = raw words(string_bytes(options));
-    Words:rest = raw words(string_bytes("clearcpuid=nx trace splash"));
+    Words:rest = raw words(string_bytes("clearcpuid=nx trace splash poison poison=1"));
     if (!(raw finished(@rest))) { pass false; }
     if (!(raw finished(@s))) { pass false; }
-    Words:t = raw words(string_bytes("a.b=-1 mode debug.me PATH=\"a.b c\" N= -- quiet x.y=z -- \"\""));
+    Words:t = raw words(string_bytes("a.b=-1 mode debug.me PATH=\"a.b c\" N= -- poison quiet x.y=z -- \"\""));
     pass raw take(@t, Destination.Argument, "mode", false, "")
         && raw take(@t, Destination.Environment, "PATH", true, "a.b c")
         && raw take(@t, Destination.Environment, "N", true, "")
+        && raw take(@t, Destination.Argument, "poison", false, "")
         && raw take(@t, Destination.Argument, "quiet", false, "")
         && raw take(@t, Destination.Argument, "x.y", true, "z")
         && raw take(@t, Destination.Argument, "--", false, "")

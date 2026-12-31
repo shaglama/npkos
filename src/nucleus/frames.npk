@@ -3,6 +3,8 @@ mod:frames;
 use "./door.npk".{KernelState, kernel_state, Root, FROZEN, address_of, RAM_BASE, load64};
 use "./tables.npk".{back_records};
 use "./buddy.npk".{Record, record, seed, UNAVAILABLE, RESERVED, FREE, PAGE_TABLE, FRAME_TABLE};
+use "./boot.npk".{command_bytes};
+use "../formats/words.npk".{Word, Destination, find_word};
 use "./physical.npk".{memory_regions, free_runs};
 use "../formats/memory_map.npk".{Span, Region};
 use "../formats/frame_map.npk".{TOP, CHUNK, Cursor, whole_pages, number, chunk_present};
@@ -97,6 +99,8 @@ pub func:prepare_blocks = bool() never fails {
     if (s.frame_stage.load() != READY) { pass false; }
     int64:stage = s.buddy_stage.compare_exchange(0i64, 1i64);
     if (stage != 0i64) { pass stage == 2i64; }
+    Word:w = raw find_word(raw command_bytes(), "poison");
+    if (w.destination == Destination.Kernel && !w.assigned) { s.poison.store(1i64); }
     drop seed(s.free_heads[0i64...22i64], raw free_runs());
     s.buddy_stage.store(2i64);
     pass true;

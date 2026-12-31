@@ -54,6 +54,7 @@ fixed int64:OP_INVALIDATE_PAGE = 41i64;
 fixed int64:OP_INVALIDATE_ALL = 42i64;
 fixed int64:OP_INSTALL_PAT = 43i64;
 fixed int64:OP_INSTALL_STACKS = 44i64;
+pub fixed int64:OP_SPIN_UNLOCK = 45i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 
@@ -219,7 +220,7 @@ pub func:relax = NIL() never fails {
     pass NIL;
 };
 
-// An unordered timestamp, with all 64 bits of the counter.
+// Fence both ends of the timestamp read. Return all 64 bits.
 pub func:cycles = uint64() never fails {
     uint64:value = 0u64;
     Result<int64>:r = sys(OP_CYCLES, @value);
@@ -304,6 +305,7 @@ pub struct:KernelState = {
     Area?[6]:stacks;                            // normal, IST1 through IST4, interrupt
     atomic<int64>:slab_lock;
     SlabClass[56]:slabs;                        // four kinds with fourteen sizes each
+    atomic<int64>:poison;                       // mark storage before reuse
     atomic<int64>:large_live;                   // frame runs and guarded heap areas
 };
 

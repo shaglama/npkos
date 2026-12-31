@@ -19,7 +19,7 @@ pub struct:Words = {
 };
 
 // Reserved for the kernel even before each subsystem can apply its setting.
-fixed string[11]:OPTIONS = [
+fixed string[12]:OPTIONS = [
     "console",                                 // device and serial settings
     "quiet",                                   // suppress ordinary console messages
     "loglevel",                                // console severity threshold
@@ -30,6 +30,7 @@ fixed string[11]:OPTIONS = [
     "maxcpus",                                 // processor count cap
     "clearcpuid",                              // processor feature to disable
     "trace",                                   // log system calls
+    "poison",                                  // mark released heap storage
     "splash"                                   // ignored, no graphical boot screen
 ];
 

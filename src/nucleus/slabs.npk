@@ -122,8 +122,20 @@ pub func:slab_take = uint64(SlabKind:kind, uint64:bytes) never fails {
         // A later resize can recover the capacity alone. Ensure that
         // copying up to it cannot expose a previous owner's bytes.
         if (v != 0u64 && kind == SlabKind.Blocks && bytes < WIDTHS[index]) {
-            discard(memset(#wild_ptr<int8>((v + bytes) =>! int64), 0i64,
-                (WIDTHS[index] - bytes) =>! int64));
+            uint64:width = WIDTHS[index];
+            // Every slot has at least 32 bytes. For a short tail,
+            // clear the last four aligned words while we own the
+            // entire fresh slot, before handing it to the caller.
+            if (width - bytes <= 32u64) {
+                wild uint64->:tail = #wild_ptr<uint64>((v + width - 32u64) =>! int64);
+                tail[0i64] = 0u64;
+                tail[1i64] = 0u64;
+                tail[2i64] = 0u64;
+                tail[3i64] = 0u64;
+            } else {
+                discard(memset(#wild_ptr<int8>((v + bytes) =>! int64), 0i64,
+                    (width - bytes) =>! int64));
+            }
         }
         pass v;
     }

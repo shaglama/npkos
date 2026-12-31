@@ -251,6 +251,8 @@ On 2026-12-31 on an Intel Xeon Gold 6146, `.tools/npk/npkc build/example.npk --r
 
 [The panic handler](../src/kernel/panic.npk) imports [the error declaration](../src/nucleus/frame_errors.npk) separately from [the allocator](../src/nucleus/early.npk). Kernels that use the allocator name `EarlyClosed` in `failsafe`.
 
+The same applies to `HeapBadHold`. Importing [runtime.npk](../src/nucleus/runtime.npk) in the panic handler makes even the early trap test acknowledge the heap and frame errors. A kernel that needs compiler allocation imports `HeapBadHold` from the runtime itself. The floor accepts the string cleanup references that the compiler emits at `-O0` in other images and traps on any actual release there.
+
 ## N18 Zeroed arrays respect sealed fields
 
 The compiler refuses `[]` for an array whose elements have a field sealed by another module. This preserves the module's constructor rules even for an array of one element. [The page table probe](../src/nucleus/table_probe.npk) uses `apply` to obtain a `Batch` directly from the operation it tests.
@@ -296,3 +298,11 @@ func:main = int32(cstring[]:_~argv) { drop callable(done); exit 0i32; };
 On 2026-12-31 on an Intel Xeon Gold 6146, `.tools/npk/npkc build/parameter.npk -o build/parameter.ll` reported `NITPICK-TYPE-007`. Both the expected and actual types print as `func int32() never fails->`. Supplying the type argument explicitly has the same result.
 
 [The stack switch](../src/nucleus/door.npk) gives `@resume` directly to `sys` and uses the generic `address_of` for the array of integer addresses. The floor loads the function pointer before it changes stacks.
+
+## N20 Atomic stores and spin locks
+
+Nitpick's [atomic methods](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/meta/specs/CONCURRENCY_REFERENCE.md#43-strict-sequential-consistency) specify sequential consistency. At pin `2ab8d2c4` a spin lock can use `word.compare_exchange(0i64, 1i64)` to acquire the word. The corresponding `word.store(0i64)` compiles to an exchange on x86-64. Unlocking needs to publish the critical section to the next successful acquisition.
+
+To see the original store, run `git show b6323a8:src/nucleus/spin.npk`. With that version, `scripts/build.sh -O2 tests/kernel/heap_test.npk` on 2026-12-31 on an Intel Xeon Gold 6146 gave `seq_cst` for both operations in `build/O2/heap_test.ll` and `xchgq` for the unlock in `build/O2/heap_test.s`.
+
+[The spin lock](../src/nucleus/spin.npk) now uses door operation 45 to store zero atomically with release ordering. The successful compare-and-exchange retains sequential consistency. [The check](../scripts/check-heap.py) inspects both sides in linked IR. The operation can go if a Nitpick intrinsic expresses this ordering directly. Ordinary stores to the lock word cannot substitute for an atomic release.

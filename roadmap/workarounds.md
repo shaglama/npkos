@@ -17,6 +17,7 @@ Add a line with each new detour, in the same pull request. The findings have the
 | W14 | LLVM merges repeated constants before linking | `scripts/build.sh` | one pass over globals | [N14](../research/findings.md#n14-duplicate-constants-at--o0) is resolved by a common linker setting |
 | W15 | LLVM gets the missing `noinline` attributes for two test images | `scripts/build.sh` | seven function names to keep in sync | [N15](../research/findings.md#n15-noinline-is-missing-from-the-llvm-output) is resolved and the stack probes, breakpoint and three-caller trace still work at both levels |
 | W16 | The host test supplies slices of lists to a separate function that builds the map | `tests/host/memory_map_test.npk` | buffer setup in the test | [N16](../research/findings.md#n16-reading-a-field-can-load-the-whole-structure-in-llvm-ir) is resolved and large inline arrays compile efficiently at both levels |
+| W17 | The door provides an atomic release store for spin locks | `src/nucleus/spin.npk` and `floor.ll` | one machine operation and a check of the linked IR | a Nitpick intrinsic can express the release store ([N20](../research/findings.md#n20-atomic-stores-and-spin-locks)) |
 
 ## Planned
 

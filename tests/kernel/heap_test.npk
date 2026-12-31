@@ -1,17 +1,23 @@
 mod:heap_test;
 
+use "../../src/drivers/uart.npk".{Uart, uart_console, uart_write_signed, uart_write};
 use "./check.npk".{Checks, checks_start, check, checks_finish};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/kernel/processor.npk".{boot_processor};
 use "../../src/kernel/words.npk".{word_is};
 use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/runtime.npk".{HeapBadHold};
 use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/cpu.npk".{Processor};
 use "../../src/nucleus/physical.npk".{prepare_memory};
 use "../../src/nucleus/tables.npk".{build_root, activate};
 use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
-use "../../src/nucleus/heap_probe.npk".{resize_copy, boundaries, rejected, fragments, model, recovered};
+use "../../src/nucleus/heap_probe.npk".{
+    resize_copy, boundaries, rejected, fragments, model, recovered,
+    interface, heap_fault, pair_ticks, panic_probe
+};
+use "../../src/nucleus/boot.npk".{command_line};
 use "../../src/formats/reservations.npk".{Plan};
 
 func:main = int32(cstring[]:_~argv) {
@@ -20,8 +26,26 @@ func:main = int32(cstring[]:_~argv) {
         || !(raw activate(@cpu)) || !(raw prepare_frames()) || !(raw prepare_blocks())) {
         exit 2i32;
     }
+    if (raw word_is("cost")) {
+        Uart:u = raw uart_console();
+        for (int64:i in 0i64...11i64) {
+            drop uart_write_signed(@u, raw pair_ticks());
+            drop uart_write(@u, "\n");
+        }
+        exit 0i32;
+    }
     bool:high = raw word_is("high");
+    bool:plain = raw word_is("plain");
+    if (!plain && !high && !(raw word_is("low"))) {
+        drop heap_fault(raw command_line());
+        exit 2i32;
+    }
     Checks:t = raw checks_start();
+    drop check(@t, "compiler heap calls", raw interface(!plain));
+    if (plain) {
+        drop check(@t, "root and free lists", raw recovered());
+        exit raw checks_finish(@t);
+    }
     bool:ok = raw resize_copy();
     drop check(@t, "copy before poison", ok);
     if (ok) {
@@ -33,8 +57,12 @@ func:main = int32(cstring[]:_~argv) {
         drop check(@t, "refuse invalid owners", ok);
     }
     if (ok && !high) {
-        ok = raw model();
+        ok = raw model(false);
         drop check(@t, "200000 allocation and resize steps", ok);
+    }
+    if (ok && !high) {
+        ok = raw model(true);
+        drop check(@t, "200000 steps through the compiler", ok);
     }
     if (ok && !high) {
         drop check(@t, "fragmentation and partial rollback", raw fragments());
@@ -45,10 +73,11 @@ func:main = int32(cstring[]:_~argv) {
 
 func:failsafe = int32(Error:e) {
     drop panic(e);
+    drop panic_probe(raw command_line());
     pick (e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
-         WildLeak, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable) { exit 1i32; },
+         WildLeak, HeapBadHold, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;

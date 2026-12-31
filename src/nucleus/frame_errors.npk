@@ -3,3 +3,4 @@ mod:frame_errors;
 // panic names these errors without importing the allocator into every kernel.
 pub error:EarlyClosed;
 pub error:FrameBadGive;
+pub error:HeapBadHold;
