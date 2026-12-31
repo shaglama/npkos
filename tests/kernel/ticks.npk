@@ -1,0 +1,96 @@
+mod:ticks;
+
+use "./check.npk".{Checks, checks_start, check, check_equal, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/pit.npk".{pit_start, pit_ticks, pit_finish};
+use "../../src/nucleus/boot.npk".{command_line};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/percpu.npk".{in_interrupt};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/testing.npk".{processor_test};
+
+error:Inside;
+error:Outside;
+error:TickMismatch;
+
+func:inner = int64() { fail Inside; };
+func:outer = int64() { fail Outside; };
+func:forward = int64() { pass relay outer(); };
+
+// The assembly calls this before every timer acknowledgement. Leave a different
+// error in the handler's trail for the interrupted computation to detect.
+pub func:inside = NIL() never fails {
+    if (!(raw in_interrupt()) || chain_depth() != 0i32) { !!! TickMismatch; }
+    Result<int64>:own = inner();
+    if (!own.is_error || chain_depth() != 1i32 || site_line(chain_site(0i32)) <= 0i32) {
+        !!! TickMismatch;
+    }
+    pass NIL;
+};
+
+// Rotate the running sum before each addition. Undo the additions in reverse
+// order to check the result for any tick count, including a skipped observation.
+func:round_trip = bool(uint64:seed) never fails {
+    uint64:sum = seed;
+    for (int64:i in 0i64...256i64) {
+        sum = ((sum << 7u64) | (sum >> 57u64)) +% (i =>! uint64);
+    }
+    for (int64:j in 0i64...256i64) {
+        sum = sum -% ((255i64 - j) =>! uint64);
+        sum = (sum >> 7u64) | (sum << 57u64);
+    }
+    pass sum == seed;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Checks:t = raw checks_start();
+    drop check(@t, "controllers masked at boot", raw processor_test(0i64) == 1i64);
+    drop check(@t, "reject empty interval", !(raw pit_start(0i64)) && !(raw pit_finish()));
+    string:test = raw command_line();
+    if (raw test.eq("single")) {
+        if (!(raw pit_start(1i64))) { !!! TickMismatch; }
+        // A single delivery must both start and end the interval.
+        while (raw pit_ticks() == 0i64) unbounded { }
+        if (!(raw pit_finish())) { !!! TickMismatch; }
+        drop check_equal(@t, "one in-service request", 1i64, raw processor_test(1i64));
+        drop check(@t, "controllers masked and idle", raw processor_test(0i64) == 1i64);
+        exit raw checks_finish(@t);
+    }
+    Result<int64>:initial = forward();
+    int32:first = chain_site(0i32);
+    int32:second = chain_site(1i32);
+    if (!initial.is_error || first == second || site_line(first) <= 0i32
+        || site_line(second) <= 0i32) { !!! TickMismatch; }
+
+    if (!(raw pit_start(4000i64))) { !!! TickMismatch; }
+    int64:seen = 0i64;
+    bool:worked = false;
+    // The test runner times out if the controller stops delivering interrupts.
+    while (seen < 4000i64) unbounded {
+        Result<int64>:caught = forward();
+        if (!caught.is_error || !(raw round_trip(seen =>! uint64))) { !!! TickMismatch; }
+        int64:now = raw pit_ticks();
+        if (now < seen || now > 4000i64 || chain_depth() != 2i32
+            || chain_site(0i32) != first || chain_site(1i32) != second) { !!! TickMismatch; }
+        if (seen > 0i64) { worked = true; }
+        seen = now;
+    }
+    if (!(raw pit_finish())) { !!! TickMismatch; }
+    drop check_equal(@t, "4000 timer ticks", 4000i64, raw pit_ticks());
+    drop check_equal(@t, "4000 in-service requests", 4000i64, raw processor_test(1i64));
+    drop check(@t, "sum and error trails", worked && !(raw in_interrupt()));
+    drop check(@t, "controllers masked and idle", raw processor_test(0i64) == 1i64);
+    drop check(@t, "timer cannot be claimed twice", !(raw pit_start(1i64)) && !(raw pit_finish()));
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (Inside, Outside, TickMismatch, DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow,
+         RequiresViolated, DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

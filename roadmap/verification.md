@@ -48,6 +48,7 @@ The host is whatever Linux the developer or CI has. If two versions of Linux dif
 - `scripts/run.sh` shows the serial port. A panic prints the error, the lines it came through and the registers.
 - Two kernels that differ only in their optimization behave differently: look for a value that the hardware or another processor changes, and that the code reads without a door operation or an atomic.
 - `qemu-system-x86_64 … -d int,cpu_reset -D log` with `-accel tcg` lists each interrupt and what the processor looked like when it reset.
+- To follow a timer run under TCG, put `pic_ioport_write`, `pit_ioport_write` and `pic_interrupt` on separate lines in `build/events` and add `-trace events=build/events,file=build/timer.log` to QEMU. After the firmware’s writes, look for the vector bases 32 and 40, the divisor bytes `0x2a` and `0x01`, and an acknowledgement for every IRQ0. The spurious line 15 probe also sends `0x62` to the primary.
 - `-s -S` makes QEMU wait for a debugger on port 1234. `gdb build/O0/NAME.elf -ex 'target remote :1234'` shows assembly and names of functions.
 - `trace` on the kernel's command line lists each system call ([M5.14](steps/05-first-programs.md)). The same program under `strace` on Linux shows where the two part ways.
 - `-icount shift=auto,rr=record,rrfile=FILE` records a run in QEMU, and `rr=replay` repeats it exactly, for faults that show up once in a hundred runs.

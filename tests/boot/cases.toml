@@ -367,3 +367,24 @@ status = 1
 serial = """
 panic: StackExhausted
 """
+
+[[case]]
+name = "4000 timer interrupts during arithmetic and error handling"
+kernel = "ticks"
+command = ""
+status = 0
+checks = [
+    "controllers masked at boot", "reject empty interval", "4000 timer ticks",
+    "4000 in-service requests", "sum and error trails", "controllers masked and idle",
+    "timer cannot be claimed twice",
+]
+
+[[case]]
+name = "a single timer interrupt"
+kernel = "ticks"
+command = "single"
+status = 0
+checks = [
+    "controllers masked at boot", "reject empty interval", "one in-service request",
+    "controllers masked and idle",
+]

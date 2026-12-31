@@ -86,7 +86,7 @@ Only hand out ports known to be safe for the device. A list of forbidden numbers
 
 **State** done (#15)
 
-**As built** [ports.npk](../../src/nucleus/ports.npk) hands out only COM1, all eight ports together, with byte access. The first and so far only word at `state_address()` is its atomic claim. Only a processor already in `floor_panic` can take the console over. [machine.npk](../../tests/kernel/machine.npk) exercises the checks, and [check-registers.py](../../scripts/check-registers.py) counts two loads of each width after optimization. Interrupts stay off until there are gates and handlers.
+**As built** [ports.npk](../../src/nucleus/ports.npk) hands out only COM1, all eight ports together, with byte access. The first word of the kernel state holds its atomic claim. M1.7 adds two words for the timer. Only a processor already in `floor_panic` can take the console over. [machine.npk](../../tests/kernel/machine.npk) exercises the checks, and [check-registers.py](../../scripts/check-registers.py) counts two loads of each width after optimization. The processor test checks that interrupts are off on entry.
 
 ### M1.4 All 256 vectors
 
@@ -159,7 +159,7 @@ An interrupt from a device (vector 32 and up) that hits the kernel moves to the 
 
 **Files** `src/nucleus/pic.npk`, `src/kernel/pit.npk`, `tests/kernel/ticks.npk`
 
-**Read** Intel 8259A and 8254 data sheets; `git show prototype-2:tests/kernel/ticks.npk`
+**Read** Intel’s [8259A](https://www.scs.stanford.edu/23wi-cs212/pintos/specs/8259A.pdf) and [8254](https://www.scs.stanford.edu/23wi-cs212/pintos/specs/8254.pdf) data sheets and `git show prototype-2:tests/kernel/ticks.npk`
 
 **Do** The old interrupt controller starts with vectors that belong to exceptions, and the firmware leaves its timer running. So a double fault may be a tick of the clock. Move it first: commands `0x11` to ports `0x20` and `0xa0`, then `0x20` and `0x28` (the first vectors), 4 and 2 (how the two are connected), 1 and 1 to ports `0x21` and `0xa1`. Mask all lines with `0xff`. Do this before the first `sti` of every kernel, also when the newer controllers take over later.
 
@@ -169,7 +169,11 @@ For the test, use timer 0: command `0x34` to port `0x43`, then the divisor of 1,
 
 **Must catch** no "end of interrupt": the test stops after one tick and runs into the time limit.
 
-**State** in work (m1.7/timer-interrupts)
+**State** done (#19)
+
+**As built** Every kernel passes through [initialize](../../src/nucleus/pic.npk) before `main`, with interrupts disabled. It moves the controllers to vectors 32 through 47 and masks every input. The nucleus owns their ports and the shared timer control port. [pit.npk](../../src/kernel/pit.npk) requests one run at about 4 kHz on the boot processor. The handler masks line 0 before acknowledging the last request, so even a late reader sees the exact count. Finishing the run disables interrupts again. Spurious line 15 gets a specific acknowledgement for cascade line 2 on the primary. Other unclaimed hardware requests still reach the exception report.
+
+[The test](../../tests/kernel/ticks.npk) runs for one tick or 4,000. Its [assembly](../../tests/kernel/ticks.asm) counts requests independently in the in-service register and enters both spurious vectors during the first tick. The main loop checks a rotating sum and a two-site error trail while the handler raises and handles another error. The boot processor is still the only one running. The clock for general use comes in [M3.5](03-threads-and-time.md).
 
 ### M1.8 Tests from the inside, and on the host
 

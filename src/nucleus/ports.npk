@@ -1,6 +1,6 @@
 mod:ports;
 
-use "./door.npk".{state_address, panic_stage, port_in8, port_out8};
+use "./door.npk".{KernelState, kernel_state, panic_stage, port_in8, port_out8};
 
 pub error:PortUnavailable;
 pub struct:Ports = { sealed int64:first; sealed int64:count; };
@@ -8,13 +8,13 @@ pub struct:Ports = { sealed int64:first; sealed int64:count; };
 pub fixed int64:COM1 = 3F8hexi64;
 fixed int64:UART_SIZE = 8i64;
 
-// Only the boot console has a known device at a fixed address. Even an otherwise
+// The timer and interrupt controllers stay in the nucleus. Even an otherwise
 // unused range could be a DMA controller assigned by firmware. Claim the whole UART
 // for the life of the kernel, with one atomic word shared by all processors.
 pub func:ports_claim = Ports(int64:first, int64:count) {
     if (first != COM1 || count != UART_SIZE) { fail PortUnavailable; }
-    wild int64->:claimed = #wild_ptr<int64>(raw state_address());
-    if (atomic_from_ptr::<int64>(claimed).compare_exchange(0i64, 1i64) != 0i64) {
+    KernelState->:s = raw kernel_state();
+    if (s.console_claim.compare_exchange(0i64, 1i64) != 0i64) {
         fail PortUnavailable;
     }
     pass Ports{ first: first, count: count };
