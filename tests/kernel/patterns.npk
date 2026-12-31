@@ -1,0 +1,146 @@
+mod:patterns;
+
+use "../../src/drivers/uart.npk".{COM1, Uart, uart_open, uart_write};
+use "../../src/kernel/elf.npk".{NotAProgram};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/door.npk".{DoorMismatch, interrupts_off};
+use "../../src/nucleus/heap.npk".{HeapBadHold};
+use "../../src/nucleus/lock.npk".{Held, Lock, LockOrder, data, lock_new, lock_take};
+use "../../src/nucleus/memory.npk".{frames_set};
+use "../../src/nucleus/ref.npk".{Kept, Ref, Shared, keep, none, owners, ref_copy, ref_from, ref_new};
+use "../../src/nucleus/state.npk".{State, state};
+use "../../src/nucleus/trap.npk".{Inner};
+
+error:EBADF;
+error:EINVAL;
+error:EOVERFLOW;
+error:EIO;
+error:Wrong;
+
+// ---- 1. a shared object
+fixed int64:LEVEL_FILES = 100i64;
+fixed int64:LEVEL_FILE = 200i64;
+
+struct:FileState = { int64:position; List<int64>:marks; };
+struct:OpenFile = { fixed string:name; fixed Kept<Ops>:ops; Lock<FileState>:state; };
+impl:OpenFile:Shared = { };
+func:open_file = OpenFile->(Ref<OpenFile>->:r) never fails { if (r.place == 0i64) { pass raw none(r); } pass #wild_ptr<OpenFile>(r.place) =>! OpenFile->; };
+
+// ---- 2. a trait object behind a Kept
+trait:NodeOps = {
+    func:read = int64(Self->:self, int64:position, uint8[]:into);
+    func:size = int64(Self->:self) never fails;
+};
+struct:Ops = { dyn NodeOps:node; };
+impl:Ops:Shared = { };
+func:ops = Ops->(Ref<Ops>->:r) never fails { if (r.place == 0i64) { pass raw none(r); } pass #wild_ptr<Ops>(r.place) =>! Ops->; };
+
+struct:Zeros = { fixed int64:length; };
+impl:Zeros:NodeOps = {
+    func:read = int64(Zeros->:self, int64:position, uint8[]:into) {
+        if (position > self.length) { fail EIO; }
+        int64:n = 0i64;
+        for (int64:i in 0i64...into.len) {
+            if (position + i >= self.length) { break; }
+            into[i] = 0u8;
+            n += 1i64;
+        }
+        pass n;
+    };
+    func:size = int64(Zeros->:self) never fails { pass self.length; };
+};
+
+// ---- 3. a table of shared objects, and taking one out
+struct:Table = { List<Kept<OpenFile>>:files; };
+func:find = Ref<OpenFile>(Lock<Table>->:table, int64:number) {
+    Held<Table>:h = raw lock_take(table);
+    Table->:t = raw data(@h);
+    if (number < 0i64 || number >= t.files.count) { fail EBADF; }
+    pass raw ref_from(t.files[number]);
+};
+
+// ---- 4. numbers from outside
+func:behind = int64(int64:offset, int64:count) {
+    if (offset < 0i64 || count < 0i64) { fail EINVAL; }
+    tbb64:sum = (offset =>! tbb64) + (count =>! tbb64);
+    if (is_err(sum)) { fail EOVERFLOW; }
+    pass sum => int64;
+};
+
+// ---- 5. all together: look up, let the table go, work
+func:read_next = int64(Lock<Table>->:table, int64:number, uint8[]:into) {
+    Ref<OpenFile>:r = relay find(table, number);
+    OpenFile->:f = raw open_file(@r);
+    Ref<Ops>:o = raw ref_from(f.ops);
+    Ops->:node = raw ops(@o);
+    Held<FileState>:h = raw lock_take(@f.state);
+    FileState->:s = raw data(@h);
+    discard(relay behind(s.position, into.len));
+    int64:n = relay node.node.read(s.position, into);
+    drop advance(s, n);
+    pass n;
+};
+func:advance = NIL(FileState->:s, int64:n) never fails {
+    s.position += n;
+    drop list_push(@s.marks, s.position);
+    pass NIL;
+};
+
+// ---- 6. an error becomes a number at the border
+func:errno_of = int64(Error:e) never fails {
+    pick (e) {
+        (EIO) { pass 5i64; },
+        (EBADF) { pass 9i64; },
+        (EINVAL) { pass 22i64; },
+        (EOVERFLOW) { pass 75i64; },
+        (*) { !!! Wrong; }
+    }
+};
+func:answer = int64(Lock<Table>->:table, int64:number, uint8[]:into) never fails {
+    Result<int64>:r = read_next(table, number, into);
+    if (r.is_error) { pass -(raw errno_of(r.err)); }
+    pass r.value;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Uart:console = raw uart_open(COM1);
+    State->:s = raw state();
+    drop frames_set(@s.frames, 33554432i64, 100663296i64);
+    int64:start = s.heap_live;
+    {
+        Lock<Table>:table = raw lock_new(LEVEL_FILES, Table{ files: raw list_init::<Kept<OpenFile>>(4i64) });
+        {
+            Ref<Ops>:zeros = raw ref_new(Ops{ node: Zeros{ length: 100i64 } => dyn NodeOps });
+            Ref<OpenFile>:f = raw ref_new(OpenFile{
+                name: "zeros", ops: raw keep(@zeros),
+                state: raw lock_new(LEVEL_FILE, FileState{ position: 0i64, marks: raw list_init::<int64>(1i64) })
+            });
+            Held<Table>:h = raw lock_take(@table);
+            Table->:t = raw data(@h);
+            drop list_push(@t.files, raw keep(@f));
+        }
+        uint8[64]:bytes = [];
+        int64:a = raw answer(@table, 0i64, bytes[0i64...64i64]);
+        int64:b = raw answer(@table, 0i64, bytes[0i64...64i64]);
+        int64:c = raw answer(@table, 0i64, bytes[0i64...64i64]);
+        int64:d = raw answer(@table, 7i64, bytes[0i64...64i64]);
+        drop uart_write(@console, `read &{a}, &{b}, &{c}, &{d}\n`);
+        if (a != 64i64 || b != 36i64 || c != 0i64 || d != -9i64) { !!! Wrong; }
+        if (s.held != 0i64) { !!! Wrong; }
+    }
+    if (s.heap_live != start) { !!! Wrong; }
+    drop uart_write(@console, "patterns fine\n");
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    drop interrupts_off();
+    drop panic(e);
+    pick (e) {
+        (EBADF, EINVAL, EOVERFLOW, EIO, HeapBadHold, LockOrder, Wrong, NotAProgram, Inner, DoorMismatch, DivByZero, DivOverflow, OutOfBounds, IntOverflow,
+         RequiresViolated, ShiftRange, CastRange, DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated, TbbErr) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

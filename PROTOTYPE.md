@@ -27,6 +27,7 @@ qemu-system-x86_64 -nodefaults -machine q35 -m 256M -display none -serial stdio 
 | `threads_test` | Four threads and 4,000 forced switches |
 | `heap_test` | Strings, lists, trait objects, a lock whose guard is released on every way out; `-append order` takes two locks in the wrong order |
 | `refs_test` | Shared objects in lists, locks inside shared objects, a chain of 100,000 owners |
+| `patterns` | Every pattern of the plan's [patterns.md](https://github.com/shaglama/npkos/blob/main/roadmap/patterns.md) in one kernel: owners, locks, shared objects, traits, tables, sums that can overflow |
 | `user` | Runs the static program given with `-initrd`: `/bin/busybox` with `-append "uname -a"`, for example |
 
 QEMU leaves with 1 after `exit 0`, and with 3 after a panic.
