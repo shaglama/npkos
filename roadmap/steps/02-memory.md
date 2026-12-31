@@ -160,7 +160,7 @@ On one processor use `invlpg` for individual addresses or a full flush covering 
 
 **Must catch** a missing invalidation after warming a translation. Check the requested flushes independently and access the address immediately after removal for both kinds of page. An incidental TLB eviction must not hide the missing operation.
 
-**State** open
+**State** in work (m2.6/live-tables)
 
 ### M2.7 Areas
 
