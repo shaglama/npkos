@@ -28,7 +28,7 @@ A test kernel may need its own assembly, here for offsets and in [M1.4](#m14-all
 
 **Must catch** a field moved by hand in `layout.inc`: `--check` complains.
 
-**State** open
+**State** in work (m1.1/shared-layout)
 
 ### M1.2 Selectors, task state and stacks for the worst faults
 
