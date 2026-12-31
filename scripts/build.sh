@@ -16,8 +16,12 @@ rm -f "$out.elf"
 # What the assembly calls, and what LLVM may call by name. Everything else is private to the
 # image, so that LLVM can drop and inline it.
 entries=floor_start,floor_trap,floor_panic,floor_stack_exhausted,memcpy,memmove,memset,memcmp,bcmp
-# Called by the assembly of the interrupt test alone.
-entries+=,npk.interrupts.inspect
+# The interrupt test calls its inspector from assembly. The fault test sets a
+# hardware breakpoint at the start of the register dump.
+case "$2" in
+    */interrupts.npk) entries+=,npk.interrupts.inspect ;;
+    */faults.npk) entries+=,npk.exceptions.registers ;;
+esac
 
 .tools/npk/npkc "$2" --extra-picky=no-wildx -o "$out.ll"
 "$LLVM_BIN/llvm-link" "$out.ll" "$floor/floor.ll" "$floor/layout.ll" -o "$out.bc"

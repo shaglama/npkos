@@ -10,8 +10,9 @@ target triple = "x86_64-unknown-linux-gnu"
 
 declare i32 @main({ ptr, i64 })
 declare i32 @npk_failsafe(i32)
-declare { i32 } @"npk.trap.trap_handle"(ptr, i64)
-declare void @floor_panic_stack(i32) noreturn
+declare { i8, i32 } @"npk.trap.trap_handle"(ptr, i64)
+declare { i32 } @"npk.exceptions.report"(ptr, i64, i64)
+declare void @floor_panic_stack(i32, ptr, i64, i64) noreturn
 
 declare ptr addrspace(256) @cpu_panic_flag()
 declare ptr addrspace(256) @cpu_trail_count()
@@ -52,22 +53,40 @@ halt:
 ; An interrupt can arrive between any two updates of the error trail, including
 ; another handler's. Save all of it locally, even the slots past the count.
 define void @floor_trap(ptr %frame, i64 %vector) {
+  ; Capture CR2 before calling anything that could take another page fault.
+  %cr2 = call i64 asm sideeffect "mov %cr2, $0", "=r,~{memory}"()
+  %flag = call ptr addrspace(256) @cpu_panic_flag()
+  %stage = load volatile i32, ptr addrspace(256) %flag
+  %active = icmp ne i32 %stage, 0
+  br i1 %active, label %failed, label %dispatch
+failed:
+  call void @floor_stop(i32 70)
+  unreachable
+dispatch:
   %count = call ptr addrspace(256) @cpu_trail_count()
   %sites = call ptr addrspace(256) @cpu_trail_sites()
   %depth = load i32, ptr addrspace(256) %count
   %saved = load [8 x i32], ptr addrspace(256) %sites
   store i32 0, ptr addrspace(256) %count
   store [8 x i32] zeroinitializer, ptr addrspace(256) %sites
-  %handled = call { i32 } @"npk.trap.trap_handle"(ptr %frame, i64 %vector)
+  %answer = call { i8, i32 } @"npk.trap.trap_handle"(ptr %frame, i64 %vector)
   store [8 x i32] %saved, ptr addrspace(256) %sites
   store i32 %depth, ptr addrspace(256) %count
+  %handled = extractvalue { i8, i32 } %answer, 0
+  %resume = icmp ne i8 %handled, 0
+  br i1 %resume, label %done, label %fault
+fault:
+  ; MachineFault in the pinned prelude. Avoid raising at a synthetic source site.
+  call void @floor_panic_stack(i32 -4120, ptr %frame, i64 %vector, i64 %cr2)
+  unreachable
+done:
   ret void
 }
 
 ; Every check the compiler emits ends here with its error's negative code. The
 ; program's failsafe then runs on the panic stack and never returns to the fault.
 define void @npk_trap(i32 %code) noreturn {
-  call void @floor_panic_stack(i32 %code)
+  call void @floor_panic_stack(i32 %code, ptr null, i64 0, i64 0)
   unreachable
 }
 
@@ -80,13 +99,21 @@ define void @npk_raise(i32 %code) noreturn {
 ; Called by floor_panic_stack. A trap inside failsafe has no one left to report to:
 ; status 70, as in the compiler's floor, which also stands for a failsafe that returns
 ; a status that would mean success.
-define void @floor_panic(i32 %code) noreturn {
+define void @floor_panic(i32 %code, ptr %frame, i64 %vector, i64 %cr2) noreturn {
   %flag = call ptr addrspace(256) @cpu_panic_flag()
-  %before = load i32, ptr addrspace(256) %flag
+  %before = load volatile i32, ptr addrspace(256) %flag
   %again = icmp ne i32 %before, 0
   br i1 %again, label %failed, label %first
 first:
-  store i32 1, ptr addrspace(256) %flag
+  store volatile i32 1, ptr addrspace(256) %flag
+  %hardware = icmp ne ptr %frame, null
+  br i1 %hardware, label %report, label %failsafe
+report:
+  %written = call { i32 } @"npk.exceptions.report"(ptr %frame, i64 %vector, i64 %cr2)
+  ; failsafe still sees MachineFault. Do not reopen COM1 and print a second panic.
+  store volatile i32 2, ptr addrspace(256) %flag
+  br label %failsafe
+failsafe:
   %status = call i32 @npk_failsafe(i32 %code)
   %bad = icmp sle i32 %status, 0
   br i1 %bad, label %failed, label %stop
@@ -213,7 +240,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 15, label %address_of
     i64 16, label %state_address
     i64 17, label %stop
-    i64 18, label %panicking
+    i64 18, label %panic_stage
     i64 19, label %port_in16
     i64 20, label %port_out16
     i64 21, label %port_in32
@@ -324,9 +351,9 @@ stop:
   %status = trunc i64 %a to i32
   call void @floor_stop(i32 %status)
   unreachable
-panicking:
+panic_stage:
   %flag = call ptr addrspace(256) @cpu_panic_flag()
-  %active = load i32, ptr addrspace(256) %flag
+  %active = load volatile i32, ptr addrspace(256) %flag
   %active64 = zext i32 %active to i64
   ret i64 %active64
 port_in16:

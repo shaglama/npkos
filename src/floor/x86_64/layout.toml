@@ -15,7 +15,7 @@ name = "panic_flag"
 offset = 0x40
 width = 4
 count = 1
-purpose = "A second panic must stop without trying to report again"
+purpose = "0 running, 1 panicking, 2 exception report complete. A second fault stops at once."
 ir = true
 
 [[Cpu.fields]]

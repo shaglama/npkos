@@ -8,7 +8,6 @@ use "../../src/kernel/panic.npk".{panic};
 use "../../src/nucleus/boot.npk".{command_line};
 use "../../src/nucleus/door.npk".{DoorMismatch};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
-use "../../src/nucleus/testing.npk".{processor_test};
 
 error:Planned;
 
@@ -48,8 +47,6 @@ func:main = int32(cstring[]:argv) {
     if (raw test.eq("early")) { !!! Planned; }      // at: early
     Uart:console = raw uart_console();
     int64:n = argv.len;                             // 0, which npkc does not know
-    if (raw test.eq("undefined")) { discard(raw processor_test(0i64)); }
-    if (raw test.eq("bad-stack")) { discard(raw processor_test(1i64)); }
     if (raw test.eq("divide")) { n = raw divide(1i64, n); }
     if (raw test.eq("index")) { n = raw element(n + 4i64); }
     if (raw test.eq("overflow")) { n = raw double(n + 4611686018427387904i64); }

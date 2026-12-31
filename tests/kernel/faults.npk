@@ -1,0 +1,48 @@
+mod:faults;
+
+use "../../src/drivers/uart.npk".{uart_console};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/boot.npk".{command_line};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/testing.npk".{processor_test};
+
+error:Planned;
+
+func:origin = int64() {
+    fail Planned;                                   // at: origin
+};
+
+func:caller = int64() {
+    pass relay origin();                            // at: caller
+};
+
+func:main = int32(cstring[]:_~argv) {
+    discard(raw uart_console());
+    string:test = raw command_line();
+    if (raw test.eq("read-nothing")) { discard(raw processor_test(0i64)); }
+    if (raw test.eq("write-nothing")) { discard(raw processor_test(1i64)); }
+    if (raw test.eq("non-canonical")) { discard(raw processor_test(2i64)); }
+    if (raw test.eq("undefined")) {
+        Result<int64>:prior = caller();
+        if (prior.is_error) { discard(raw processor_test(3i64)); }
+    }
+    if (raw test.eq("breakpoint")) { discard(raw processor_test(4i64)); }
+    if (raw test.eq("bad-stack")) { discard(raw processor_test(5i64)); }
+    if (raw test.eq("report-fault")) { discard(raw processor_test(6i64)); }
+    if (raw test.eq("bad-selector")) { discard(raw processor_test(7i64)); }
+    if (raw test.eq("fetch-nothing")) { discard(raw processor_test(8i64)); }
+    exit 2i32;
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (MachineFault) { exit 1i32; },
+        (Planned, DoorMismatch, PortUnavailable, DivByZero, DivOverflow, ShiftRange, OutOfBounds,
+         IntOverflow, RequiresViolated, DecreasesViolated, StackExhausted, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak) { exit 2i32; },
+        (*) { exit 2i32; }
+    }
+    exit 2i32;
+};

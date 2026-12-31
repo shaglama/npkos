@@ -20,7 +20,7 @@ fixed int64:OP_CYCLES = 14i64;
 fixed int64:OP_ADDRESS_OF = 15i64;
 fixed int64:OP_STATE_ADDRESS = 16i64;
 fixed int64:OP_STOP = 17i64;
-fixed int64:OP_PANICKING = 18i64;
+fixed int64:OP_PANIC_STAGE = 18i64;
 fixed int64:OP_PORT_IN16 = 19i64;
 fixed int64:OP_PORT_OUT16 = 20i64;
 fixed int64:OP_PORT_IN32 = 21i64;
@@ -186,10 +186,10 @@ pub func:stop = NIL(int64:status) never fails {
     pass NIL;
 };
 
-pub func:panicking = bool() never fails {
-    Result<int64>:r = sys(OP_PANICKING);
+pub func:panic_stage = int64() never fails {
+    Result<int64>:r = sys(OP_PANIC_STAGE);
     if (r.is_error) { !!! DoorMismatch; }
-    pass r.value != 0i64;
+    pass r.value;
 };
 
 // Only naturally aligned registers, mapped with the device's required memory type.

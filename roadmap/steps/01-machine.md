@@ -1,6 +1,6 @@
 # M1: The machine under control
 
-Today npkos boots, prints a line and stops. An unhandled processor exception reaches the panic handler as `MachineFault`. After this milestone every interrupt and exception reaches Nitpick code, a fault in the kernel ends in a readable report, and there are tools to test parts of the kernel from the inside.
+Today npkos boots, prints a line and stops. An unhandled processor exception produces a register dump and reaches the panic handler as `MachineFault`. After this milestone every interrupt and exception reaches Nitpick code, a fault in the kernel ends in a readable report, and there are tools to test parts of the kernel from the inside.
 
 **Ends with**: a kernel that is interrupted 4,000 times while it computes, and a list of faults, from an address that isn't mapped to a broken stack, each with its report.
 
@@ -129,7 +129,9 @@ All gates are interrupt gates (`0x8e`). Vectors 2, 8, 18 and 1 (NMI, double faul
 
 **Must catch** the double fault's gate without its own stack: the machine resets itself, and `boot-test.py` says so.
 
-**State** in work (m1.5/exception-reports)
+**State** done (#17)
+
+**As built** The floor captures CR2 at entry and restores the interrupted error trail before switching to the panic stack. [exceptions.npk](../../src/kernel/exceptions.npk) prints the report before `failsafe` gets `MachineFault`. The processor's panic flag is 1 during the report and 2 after it. A second fault stops with status 70 in either case. [faults.asm](../../tests/kernel/faults.asm) supplies the fault sites, including the two tests from M1.4. A hardware breakpoint in the register dump tests the second fault. The harness resolves the expected RIP from the image's symbols. Only the ordinary stack pointer and the double fault's resume flag vary in the expected output.
 
 ### M1.6 The processor's own block and the stack for interrupts
 

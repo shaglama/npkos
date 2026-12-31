@@ -14,6 +14,7 @@ import sys
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from itertools import islice
 from pathlib import Path
 
@@ -80,7 +81,16 @@ def source(kernel):
     sys.exit(f"boot-test: no source for the kernel {kernel}")
 
 
-def expected(case):
+@cache
+def symbols(image):
+    tool = Path(os.environ.get("LLVM_BIN", "/usr/lib/llvm-20/bin")) / "llvm-nm"
+    listing = subprocess.check_output([tool, "--defined-only", image], text=True)
+    return {name: address for address, name in re.findall(
+        r"^([0-9a-f]{16}) [tT] (\w+)$", listing, re.M
+    )}
+
+
+def expected(case, image):
     root = source(case["kernel"])
     if "checks" in case:
         # Match every byte, including order, duplicate names and the final marker.
@@ -97,8 +107,25 @@ def expected(case):
             sys.exit(f"boot-test: {len(found)} lines of {path} end with '{mark}'")
         return str(found[0])
 
+    def symbol(match):
+        address = symbols(image).get(match[1])
+        if address is None:
+            sys.exit(f"boot-test: no text symbol {match[1]} in {image}")
+        return address
+
     text = re.sub(r"\{at: (?:([\w./-]+\.npk)#)?(\w+)\}", number, case["serial"].removeprefix("\n"))
+    text = re.sub(r"\{symbol: (\w+)\}", symbol, text)
     return text.replace("\n", "\r\n").encode()
+
+
+def matches(case, wanted, output):
+    # No regular expressions in the manifest. Every literal byte still has to match.
+    if "serial" not in case or b"{" not in wanted:
+        return output == wanted
+    pattern = re.escape(wanted).replace(rb"\{hex64\}", rb"[0-9a-f]{16}")
+    # TCG and KVM can differ in the resume flag pushed for a fault.
+    pattern = pattern.replace(rb"\{rf\}", rb"[01]")
+    return re.fullmatch(pattern, output) is not None
 
 
 def shown(serial):
@@ -112,7 +139,7 @@ def boot(level, case, kvm, cpu):
     image = ROOT / "build" / level / f"{case['kernel']}.elf"
     if not image.is_file():
         return f"{image} is missing"
-    wanted = expected(case)
+    wanted = expected(case, image)
     try:
         run = subprocess.run(
             command(case, image, kvm, cpu), stdin=subprocess.DEVNULL, capture_output=True,
@@ -129,7 +156,7 @@ def boot(level, case, kvm, cpu):
         problems.append(f"QEMU failed with status {run.returncode}")
     elif run.returncode >> 1 != case["status"]:
         problems.append(f"status {run.returncode >> 1}, not {case['status']}")
-    if run.stdout != wanted:
+    if not matches(case, wanted, run.stdout):
         problems.append(f"it wrote\n{shown(run.stdout)}instead of\n{shown(wanted)}")
     if problems and run.stderr:
         problems.append(f"QEMU says\n{run.stderr.decode(errors='backslashreplace')}")

@@ -144,9 +144,11 @@ __morestack:
 __morestack_non_split:
         ud2
 
-; floor_panic_stack(code): leave the stack that failed and run floor_panic on a fresh one.
+; Leave the stack that failed. Keep the code, optional frame, vector and CR2
+; in RDI, RSI, RDX and RCX for floor_panic.
         global  floor_panic_stack
 floor_panic_stack:
+        cli
         mov     rsp, panic_stack_top
         mov     rax, panic_stack + RESERVE
         mov     [gs:CPU_STACK_LIMIT], rax

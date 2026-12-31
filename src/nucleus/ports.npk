@@ -1,6 +1,6 @@
 mod:ports;
 
-use "./door.npk".{state_address, panicking, port_in8, port_out8};
+use "./door.npk".{state_address, panic_stage, port_in8, port_out8};
 
 pub error:PortUnavailable;
 pub struct:Ports = { sealed int64:first; sealed int64:count; };
@@ -23,7 +23,7 @@ pub func:ports_claim = Ports(int64:first, int64:count) {
 // Only the terminal path through floor_panic may take over the console. A panic
 // can arrive before the first claim or in the middle of programming the UART.
 pub func:panic_ports = Ports() {
-    if (!(raw panicking())) { fail PortUnavailable; }
+    if (raw panic_stage() == 0i64) { fail PortUnavailable; }
     pass Ports{ first: COM1, count: UART_SIZE };
 };
 

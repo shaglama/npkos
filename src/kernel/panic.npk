@@ -1,12 +1,12 @@
 mod:panic;
 
-// Every kernel with a failsafe also needs the entry that the floor calls on a trap.
-use "../nucleus/trap.npk".{trap_handle};
+// Keep both floor entry points in every kernel that imports panic.
+use "../nucleus/trap.npk".{trap_handle, fault_reported};
+use "./exceptions.npk".{report, write_trail};
 
-use "../drivers/uart.npk".{Uart, uart_open, uart_write, uart_write_number};
+use "../drivers/uart.npk".{Uart, uart_open, uart_write};
 use "../nucleus/door.npk".{DoorMismatch};
 use "../nucleus/ports.npk".{panic_ports, PortUnavailable};
-use "../nucleus/layout.npk".{CPU_TRAIL_SITES_COUNT};
 
 // What went wrong, for a person: the error's name in the source.
 func:name = string(Error:e) never fails {
@@ -33,19 +33,11 @@ func:name = string(Error:e) never fails {
 // Tells the serial console what failed and where. The compiler records the place of the
 // failed check and up to seven callers that passed its error on.
 pub func:panic = NIL(Error:e) never fails {
+    if (raw fault_reported()) { pass NIL; }
     Uart:console = raw uart_open(panic_ports() ?! PortUnavailable);
     drop uart_write(@console, "panic: ");
     drop uart_write(@console, raw name(e));
     drop uart_write(@console, "\n");
-    for (int32:i in 0i32...(CPU_TRAIL_SITES_COUNT =>! int32)) {
-        int32:site = chain_site(i);
-        if (site_line(site) > 0i32) {
-            drop uart_write(@console, "  at ");
-            drop uart_write(@console, site_path(site));
-            drop uart_write(@console, ":");
-            drop uart_write_number(@console, site_line(site) => int64);
-            drop uart_write(@console, "\n");
-        }
-    }
+    drop write_trail(@console);
     pass NIL;
 };
