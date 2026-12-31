@@ -169,7 +169,7 @@ For the test, use timer 0: command `0x34` to port `0x43`, then the divisor of 1,
 
 **Must catch** no "end of interrupt": the test stops after one tick and runs into the time limit.
 
-**State** open
+**State** in work (m1.7/timer-interrupts)
 
 ### M1.8 Tests from the inside, and on the host
 
