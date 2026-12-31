@@ -23,7 +23,7 @@ class Image:
         table, = struct.unpack_from("<Q", data, 32)
         size, count = struct.unpack_from("<HH", data, 54)
         self.loaded = 0
-        extents = []
+        self.segments = []
         executable = {}
         readonly = {}
         for i in range(count):
@@ -33,7 +33,7 @@ class Image:
             if kind == 1:  # PT_LOAD
                 if length > memory or address != 0xffffffff80000000 + physical:
                     sys.exit(f"{path}: invalid kernel load segment")
-                extents.append((physical, physical + memory))
+                self.segments.append((physical, physical + memory, flags))
                 self.loaded += length
                 if flags == 5:
                     executable[address] = address + length
@@ -43,7 +43,7 @@ class Image:
         listing = subprocess.check_output(
             [LLVM / "llvm-nm", "--defined-only", "--print-size", path], text=True
         )
-        names = {}
+        self.names = names = {}
         self.text = []
         for line in listing.splitlines():
             value, length, kind, name = line.split(maxsplit=3)
@@ -53,12 +53,21 @@ class Image:
                 self.text.append((address, name, int(length, 16)))
         self.text.sort()
         # p_memsz includes .bss. Reserving the whole span also covers alignment gaps.
-        first = min(start for start, _ in extents)
-        self.end = max(end for _, end in extents)
+        self.segments.sort()
+        first = self.segments[0][0]
+        self.end = max(end for _, end, _ in self.segments)
         if (first != 0x100000 or self.end > 1 << 30
                 or names["image_start"] != names["KBASE"] + first
                 or names["image_end"] != names["KBASE"] + self.end):
             sys.exit(f"{path}: image bounds disagree with physical load extent or boot mapping")
+        if [flags for _, _, flags in self.segments] != [5, 5, 4, 6]:
+            sys.exit(f"{path}: expected boot, text, constants and data in order")
+        previous = self.segments[0][1]
+        for name, (start, stop, _) in zip(
+                ("text_start", "constants_start", "data_start"), self.segments[1:]):
+            if start % 4096 or start < previous or names[name] != names["KBASE"] + start:
+                sys.exit(f"{path}: invalid page boundary at {name}")
+            previous = stop
         # The boot segment runs before exception reporting is available.
         self.start = names["high_start"]
         self.stop = executable[self.start]

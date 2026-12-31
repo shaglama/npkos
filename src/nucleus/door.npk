@@ -45,6 +45,7 @@ fixed int64:OP_BOOT_LEAVES = 34i64;
 fixed int64:OP_SYMBOLS = 35i64;
 fixed int64:OP_STACK_RANGES = 36i64;
 fixed int64:OP_IMAGE_BOUNDS = 37i64;
+fixed int64:OP_IMAGE_SECTIONS = 38i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 
@@ -226,6 +227,8 @@ pub struct:KernelState = {
     atomic<int64>:early_busy;
     int64:early_count;
     Grant[2048]:grants;                         // sorted, adjacent grants of one purpose merged
+    atomic<int64>:table_stage;
+    Root:root;
 };
 
 pub func:kernel_state = KernelState->() never fails {
@@ -240,6 +243,17 @@ pub func:image_bounds = Span() never fails {
     Result<int64>:r = sys(OP_IMAGE_BOUNDS, @first);
     if (r.is_error) { !!! DoorMismatch; }
     pass Span{ start: first, length: r.value =>! uint64 };
+};
+
+pub struct:Root = { uint64:physical; uint64:ceiling; bool:huge; };
+pub struct:Sections = { uint64:text; uint64:constants; uint64:data; };
+
+pub func:image_sections = Sections() never fails {
+    uint64:code = 0u64;
+    uint64:constants = 0u64;
+    Result<int64>:r = sys(OP_IMAGE_SECTIONS, @code, @constants);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass Sections{ text: code, constants: constants, data: r.value =>! uint64 };
 };
 
 pub func:stop = NIL(int64:status) never fails {

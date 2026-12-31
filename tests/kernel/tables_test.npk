@@ -1,0 +1,78 @@
+mod:tables_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/nucleus/cpu.npk".{Processor, Feature, has};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/testing.npk".{processor_test};
+use "../../src/nucleus/physical.npk".{prepare_memory};
+use "../../src/nucleus/boot.npk".{boot_modules};
+use "../../src/formats/pvh.npk".{Module};
+use "../../src/formats/reservations.npk".{Plan};
+use "../../src/nucleus/tables.npk".{build_root, lookup, Mapping, WINDOW, KBASE};
+
+func:permissions = bool(uint64:base, uint64:at, bool:writable, bool:executable) never fails {
+    Mapping:m = (raw lookup(base + at)) ?? Mapping{
+        physical: 0u64, size: 0u64, writable: false, executable: false };
+    pass m.size != 0u64 && m.physical == at && m.writable == writable
+        && m.executable == executable;
+};
+
+func:aliases = bool() never fails {
+    uint64:code = (raw processor_test(1i64)) =>! uint64;
+    uint64:constants = (raw processor_test(2i64)) =>! uint64;
+    uint64:data = (raw processor_test(3i64)) =>! uint64;
+    pass raw lookup(KBASE + code - 1u64) == NIL
+        && raw permissions(KBASE, code, false, true)
+        && raw permissions(KBASE, constants, false, false)
+        && raw permissions(KBASE, data, true, false)
+        && raw permissions(WINDOW, code, false, false)
+        && raw permissions(WINDOW, data - 1u64, false, false)
+        && raw permissions(WINDOW, data, true, false);
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Checks:t = raw checks_start();
+    Processor:cpu = raw boot_processor();
+    if (raw prepare_memory(@cpu) != Plan.Ready) { exit 2i32; }
+    uint64:root = (raw build_root(@cpu)) ?? 0u64;
+    if (raw word_is("short")) {
+        drop check(@t, "no partial root", root == 0u64 && raw lookup(WINDOW) == NIL);
+        exit raw checks_finish(@t);
+    }
+    drop check(@t, "inactive root", root != 0u64 && raw processor_test(root =>! int64) == 1i64
+        && ((raw build_root(@cpu)) ?? 0u64) == root);
+    drop check(@t, "no low alias", raw lookup(root) == NIL
+        && raw lookup(800000000000hexu64 + root) == NIL);
+    Mapping:empty = Mapping{ physical: 0u64, size: 0u64, writable: false, executable: false };
+    Mapping:table = (raw lookup(WINDOW + root)) ?? empty;
+    drop check(@t, "window includes tables", table.physical == root
+        && table.writable && !table.executable);
+    drop check(@t, "image aliases", raw aliases());
+    fixed Module[]:mods = raw boot_modules();
+    drop check(@t, "module tail", mods.len == 1i64 && mods[0].payload.length == 12345u64
+        && raw permissions(WINDOW, mods[0].payload.start + 12344u64, true, false));
+    uint64:hole = WINDOW + 100201000hexu64;
+    drop check(@t, "firmware byte", raw lookup(hole) == NIL && raw lookup(hole + 4095u64) == NIL
+        && raw lookup(hole - 1u64) != NIL && raw lookup(hole + 4096u64) != NIL);
+    uint64:size = 2097152u64;
+    if (raw has(@cpu, Feature.Pdpe1gb)) { size = 1073741824u64; }
+    Mapping:high = (raw lookup(WINDOW + 140000123hexu64)) ?? empty;
+    drop check(@t, "largest supported leaf", high.physical == 140000123hexu64
+        && high.size == size && high.writable && !high.executable);
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

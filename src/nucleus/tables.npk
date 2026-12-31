@@ -1,0 +1,198 @@
+mod:tables;
+
+use "./cpu.npk".{Processor, Feature, has};
+use "./early.npk".{early_take};
+use "./physical.npk".{memory_regions, summary};
+use "./boot.npk".{boot_modules};
+use "./door.npk".{KernelState, kernel_state, Root, Sections, image_bounds, image_sections};
+use "../formats/memory_map.npk".{Span, Region, Kind};
+use "../formats/reservations.npk".{Summary};
+use "../formats/pvh.npk".{MAPPED, Module};
+
+pub fixed uint64:WINDOW = 0u64 -% 140737488355328u64;
+pub fixed uint64:KBASE = 0u64 -% 2147483648u64;
+fixed uint64:PAGE = 4096u64;
+fixed uint64:LARGE = 2097152u64;
+fixed uint64:HUGE = 1073741824u64;
+fixed uint64:WRITE = 2u64;
+fixed uint64:PS = 80hexu64;
+fixed uint64:LEAF = 101hexu64;                 // present, supervisor, global, PAT index zero
+fixed uint64:NX = 1u64 << 63u64;
+fixed uint64:ADDRESS = 000FFFFFFFFFF000hexu64;
+
+pub struct:Mapping = { uint64:physical; uint64:size; bool:writable; bool:executable; };
+
+// Every table comes from early_take and remains reachable by its physical
+// address while this root is inactive. No caller supplies a table pointer.
+func:reachable = bool(Root:r, uint64:frame) never fails {
+    pass frame != 0u64 && frame % PAGE == 0u64 && frame < (MAPPED =>! uint64)
+        && frame < r.ceiling;
+};
+
+// All intermediate entries have the same rights. Reject a leaf, stray
+// flags or an address outside the mapping before following an entry.
+func:child = uint64(Root:r, uint64:table, uint64:index) never fails {
+    wild uint64->:words = #wild_ptr<uint64>(table =>! int64);
+    int64:i = index =>! int64;
+    uint64:entry = words[i];
+    if (entry == 0u64) {
+        uint64:frame = (raw early_take()) ?? 0u64;
+        if (!(raw reachable(r, frame))) { pass 0u64; }
+        words[i] = frame | 3u64;
+        pass frame;
+    }
+    uint64:frame = entry & ADDRESS;
+    if (entry != (frame | 3u64) || !(raw reachable(r, frame))) { pass 0u64; }
+    pass frame;
+};
+
+func:install = bool(Root:r, uint64:virtual, uint64:physical, uint64:shift,
+    uint64:flags) never fails {
+    uint64:table = r.physical;
+    uint64:level = 39u64;
+    while (level > shift) decreases level {
+        table = raw child(r, table, (virtual >> level) & 511u64);
+        if (table == 0u64) { pass false; }
+        level -= 9u64;
+    }
+    wild uint64->:words = #wild_ptr<uint64>(table =>! int64);
+    int64:i = ((virtual >> level) & 511u64) =>! int64;
+    if (words[i] != 0u64) { pass false; }
+    if (shift != 12u64) { flags = flags | PS; }
+    words[i] = physical | flags | LEAF;
+    pass true;
+};
+
+// Only uniform, page-aligned extents reach this loop. Both virtual bases
+// are multiples of 1 GiB. Limit the image to the first GiB as at boot.
+func:cover = bool(Root:r, uint64:base, uint64:at, uint64:stop, uint64:flags) never fails {
+    if (stop > r.ceiling || at > stop || (at | stop) % PAGE != 0u64) { pass false; }
+    if (base == KBASE && stop > (MAPPED =>! uint64)) { pass false; }
+    while (at < stop) decreases stop - at {
+        uint64:shift = 12u64;
+        if (r.huge && at % HUGE == 0u64 && stop - at >= HUGE) { shift = 30u64; }
+        else if (at % LARGE == 0u64 && stop - at >= LARGE) { shift = 21u64; }
+        if (!(raw install(r, base + at, at, shift, flags))) { pass false; }
+        at += 1u64 << shift;
+    }
+    pass true;
+};
+
+// Protect the entry segment, code and constants through the window too.
+// Even a single read-only frame splits a possible large writable leaf.
+func:alias = bool(Root:r, uint64:first, uint64:stop, uint64:image, uint64:data) never fails {
+    if (first < image && stop > image) {
+        if (!(raw cover(r, WINDOW, first, image, NX | WRITE))) { pass false; }
+        first = image;
+    }
+    if (first >= image && first < data) {
+        if (stop <= data) { pass raw cover(r, WINDOW, first, stop, NX); }
+        if (!(raw cover(r, WINDOW, first, data, NX))) { pass false; }
+        first = data;
+    }
+    pass raw cover(r, WINDOW, first, stop, NX | WRITE);
+};
+
+func:window = bool(Root:r, uint64:image, uint64:data) never fails {
+    uint64:previous = 0u64;
+    uint64:first = 0u64;
+    for (Region:part in raw memory_regions()) {
+        if (part.start >= r.ceiling) { break; }
+        if (part.kind != Kind.Ram && part.kind != Kind.Occupied) { continue; }
+        // Only a continuous sequence of RAM can complete a partial page.
+        // Clip by subtraction before adding a firmware length.
+        if (part.start != previous) { first = (part.start + 4095u64) & (~4095u64); }
+        previous = r.ceiling;
+        if (part.length < r.ceiling - part.start) { previous = part.start + part.length; }
+        uint64:stop = previous - previous % PAGE;
+        if (first >= stop) { continue; }
+        // Keep a page shared by occupied and available bytes out of larger leaves.
+        if (first < part.start) {
+            if (!(raw alias(r, first, first + PAGE, image, data))) { pass false; }
+            first += PAGE;
+        }
+        if (!(raw alias(r, first, stop, image, data))) { pass false; }
+        first = stop;
+    }
+    pass true;
+};
+
+func:populate = bool(Root:r) never fails {
+    // The upper 256 children are permanent even where there are no leaves.
+    // A new process can copy the upper half and start with an empty lower half.
+    for (int64:i in 256i64...512i64) {
+        if (raw child(r, r.physical, i =>! uint64) == 0u64) { pass false; }
+    }
+    Span:image = raw image_bounds();
+    Sections:s = raw image_sections();
+    uint64:stop = (image.start + image.length + 4095u64) & (~4095u64);
+    if (!(raw window(r, image.start, s.data))) { pass false; }
+    // The byte map proved the entire payload is RAM. Its edge frames
+    // can still straddle firmware or the page-rounded address ceiling.
+    if (raw walk(r, WINDOW + stop - 1u64) == NIL) { pass false; }
+    for (Module:item in raw boot_modules()) {
+        Span:p = item.payload;
+        if (raw walk(r, WINDOW + p.start) == NIL
+            || raw walk(r, WINDOW + p.start + p.length - 1u64) == NIL) { pass false; }
+    }
+    pass raw cover(r, KBASE, s.text, s.constants, 0u64)
+        && raw cover(r, KBASE, s.constants, s.data, NX)
+        && raw cover(r, KBASE, s.data, stop, NX | WRITE);
+};
+
+// A failed build retains its early grants. Never publish or reuse a partial
+// tree. A completed build is immutable until the address space switch.
+pub func:build_root = uint64?(Processor->:cpu) never fails {
+    KernelState->:state = raw kernel_state();
+    Root->:saved = @state.root;
+    if (state.table_stage.load() == 2i64) { pass saved.physical; }
+    Summary:info = raw summary();
+    if (info.ceiling == 0u64 || cpu.physical_bits < 32i64 || cpu.physical_bits > 52i64
+        || !(raw has(cpu, Feature.Nx)) || !(raw has(cpu, Feature.Pge))) { pass NIL; }
+    if (state.table_stage.compare_exchange(0i64, 1i64) != 0i64) { pass NIL; }
+    uint64:cap = info.ceiling - info.ceiling % PAGE;
+    if (cap > (1u64 << (cpu.physical_bits =>! uint64))) { pass NIL; }
+    Root:r = Root{ physical: (raw early_take()) ?? 0u64, ceiling: cap,
+        huge: raw has(cpu, Feature.Pdpe1gb) };
+    if (!(raw reachable(r, r.physical)) || !(raw populate(r))) { pass NIL; }
+    <-saved = r;
+    state.table_stage.store(2i64);
+    pass r.physical;
+};
+
+pub func:lookup = Mapping?(uint64:virtual) never fails {
+    KernelState->:state = raw kernel_state();
+    if (state.table_stage.load() != 2i64) { pass NIL; }
+    Root->:saved = @state.root;
+    pass raw walk(<-saved, virtual);
+};
+
+// This walker accepts only entries the inactive builder can emit. Reject
+// reserved address bits, misaligned leaves and any unrequested cache mode.
+// All ancestors are supervisor, writable and executable, so the leaf
+// determines effective write and execute access.
+func:walk = Mapping?(Root:r, uint64:virtual) never fails {
+    if (virtual < WINDOW) { pass NIL; }
+    uint64:table = r.physical;
+    uint64:shift = 39u64;
+    while (shift >= 12u64) decreases shift {
+        if (!(raw reachable(r, table))) { pass NIL; }
+        wild uint64->:words = #wild_ptr<uint64>(table =>! int64);
+        uint64:e = words[((virtual >> shift) & 511u64) =>! int64];
+        uint64:frame = e & ADDRESS;
+        if (shift == 12u64 || (e & PS) != 0u64) {
+            if (shift == 39u64 || (shift == 30u64 && !r.huge)) { pass NIL; }
+            uint64:size = 1u64 << shift;
+            uint64:flags = LEAF;
+            if (shift != 12u64) { flags = flags | PS; }
+            if ((e & (~(NX | WRITE))) != (frame | flags) || frame % size != 0u64
+                || frame >= r.ceiling || size > r.ceiling - frame) { pass NIL; }
+            pass Mapping{ physical: frame + virtual % size, size: size,
+                writable: (e & WRITE) != 0u64, executable: (e & NX) == 0u64 };
+        }
+        if (e != (frame | 3u64)) { pass NIL; }
+        table = frame;
+        shift -= 9u64;
+    }
+    pass NIL;
+};

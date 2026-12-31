@@ -776,3 +776,44 @@ memory = "6G"
 command = "high"
 status = 0
 checks = ["no map yet", "larger run above boot mapping", "mapped run", "mapped frame"]
+
+[[case]]
+name = "inactive tables for 6 GiB and a high module"
+kernel = "tables_test"
+memory = "6G"
+module = true
+command = ""
+status = 0
+checks = [
+    "inactive root", "no low alias", "window includes tables", "image aliases", "module tail",
+    "firmware byte", "largest supported leaf",
+]
+
+[[case]]
+name = "inactive tables without 1 GiB leaves"
+kernel = "tables_test"
+memory = "6G"
+module = true
+command = "clearcpuid=pdpe1gb"
+status = 0
+checks = [
+    "inactive root", "no low alias", "window includes tables", "image aliases", "module tail",
+    "firmware byte", "largest supported leaf",
+]
+
+[[case]]
+name = "inactive tables out of frames"
+kernel = "tables_test"
+command = "mem=5M short"
+status = 0
+checks = ["no partial root"]
+
+[[case]]
+name = "inactive tables cannot map the entire last module frame"
+kernel = "tables_test"
+memory = "3G"
+module = true
+# The file ends exactly here. A full final page would cross the ceiling.
+command = "mem=2147315769 short"
+status = 0
+checks = ["no partial root"]

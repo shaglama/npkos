@@ -390,7 +390,15 @@ Give a boot case a reproducible `-initrd` file. Print the normalized ranges and 
 
 **Must catch** using a writable large page across a single read-only image frame. The window check must find the writable alias.
 
-**State** in work (m2.18/inactive-root)
+**State** done (#29)
+
+**As built** [The builder](../../src/nucleus/tables.npk) takes zeroed frames from M2.2 and maps the byte ranges from M2.17. The boot processor calls `build_root(@cpu)` after `prepare_memory`. It gets the physical address of the root or `NIL`. Failure keeps the early grants reserved and leaves no root visible. Repeated successful calls return the same address. Only the test kernel calls it today.
+
+`lookup(virtual)` returns the translated byte address, leaf size and effective write and execute permissions. It accepts only the flags the builder emits. [The linker](../../src/floor/x86_64/kernel.ld) provides three page-aligned section starts. [The image check](../../scripts/symbols.py) checks them against the load segments at both links.
+
+[The test](../../tests/kernel/tables_test.npk) keeps the old root active. [Its assembly](../../tests/kernel/tables_test.asm) reserves one byte inside an aligned extent and places the last page of constants at a 2 MiB boundary. [The host walker](../../scripts/tables.py) reads guest RAM through a temporary sparse file after QEMU exits. It checks all entries against the ELF segments and [Q35 layout](../../research/2026-12-31-pvh.md), including the high module. The failure cases exhaust table frames and cut off the last partial module page.
+
+M2.3 must change how the walker and allocator reach physical frames when the identity mapping disappears. The inactive tables have no hardware access or dirty bits yet.
 
 ### M2.19 Page table operations on an inactive root
 

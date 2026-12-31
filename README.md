@@ -31,6 +31,8 @@ The kernel [reserves the memory in use at boot](src/formats/reservations.npk) an
 
 The [early allocator](src/nucleus/early.npk) supplies zeroed 4 KiB frames for page tables and aligned 2 MiB blocks for the frame table. A [test kernel](tests/kernel/early_test.npk) starts with dirty memory, checks every byte it receives and runs the allocator to exhaustion. The main kernel still uses the original boot tables.
 
+A [second test kernel](tests/kernel/tables_test.npk) builds the next set of page tables without switching to them. It checks both mappings of the kernel image. Code is executable only at its linked address, and code and constants are read-only at both addresses. After QEMU exits, [a separate walker](scripts/tables.py) reads the tables from guest memory and checks every entry against the loaded image and the Q35 memory map.
+
 The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and 24 named features.
 
 The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers. The [stack trace](src/kernel/symbols.npk) gives function names and offsets for up to 16 kernel addresses, followed by any source lines from the interrupted error trail. The kernel then stops with `MachineFault`.
