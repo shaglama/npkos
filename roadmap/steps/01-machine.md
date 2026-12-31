@@ -251,7 +251,13 @@ It must work in an interrupt handler, before memory management exists, and in a 
 
 **Must catch** a reader that doesn't look at the message's number again after copying: a message that is overwritten in the meantime comes out half old, half new.
 
-**State** open
+**State** done (#20)
+
+**As built** The [ring](../../src/nucleus/journal.npk) has 1,024 slots of 256 bytes. Each holds four words and up to 224 bytes of text. The writer on the boot processor masks interrupts while it publishes a record. A busy writer or an exhausted sequence returns zero. Readers check the number on both sides of an atomic copy and leave the previous message intact on failure.
+
+The [console](../../src/kernel/log.npk) drains a snapshot up to a fixed number. Times count delivered PIT ticks and stay zero before the first tick, pending M3.5. A panic prints up to eight recent messages, then tries to record each diagnostic line and sends it straight to the UART even when the writer is busy. A door mismatch bypasses the log entirely.
+
+[The test](../../tests/kernel/log_test.npk) uses a hardware watchpoint to replace a record during a read and to panic during a write. It also checks 10,000 messages each from main and the timer handler. [Host tests](../../tests/host/write_test.npk) cover formatting and truncation.
 
 ### M1.12 The command line
 

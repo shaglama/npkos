@@ -1,0 +1,63 @@
+mod:write_test;
+
+use "../../src/kernel/write.npk".{
+    Buffer, new_buffer, put_byte, put_text, put_number, put_hex, put_size, put_time
+};
+
+func:matches = bool(Buffer->:b, string:text) never fails {
+    fixed uint8[]:bytes = string_bytes(text);
+    if (b.used != bytes.len) { pass false; }
+    for (int64:i in 0i64...b.used) {
+        if (b.bytes[i] != bytes[i]) { pass false; }
+    }
+    pass true;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Buffer:b = raw new_buffer();
+    if (!(raw matches(@b, ""))) { exit 1i32; }
+    drop put_number(@b, -9223372036854775807i64 - 1i64);
+    drop put_byte(@b, 32u8);
+    drop put_number(@b, 9223372036854775807i64);
+    if (!(raw matches(@b, "-9223372036854775808 9223372036854775807"))) { exit 2i32; }
+    b = raw new_buffer();
+    drop put_hex(@b, 0ABhexu64, 4i64);
+    drop put_text(@b, " ");
+    drop put_hex(@b, 0u64 -% 1u64, 2i64);
+    drop put_text(@b, " ");
+    drop put_hex(@b, 0u64, -1i64);
+    drop put_text(@b, " ");
+    drop put_hex(@b, 1u64, 9223372036854775807i64);
+    if (!(raw matches(@b, "00ab ffffffffffffffff 0 0000000000000001"))) { exit 3i32; }
+    b = raw new_buffer();
+    drop put_size(@b, 268435456i64);
+    drop put_text(@b, " ");
+    drop put_size(@b, 1025i64);
+    drop put_text(@b, " ");
+    drop put_size(@b, 0i64);
+    if (!(raw matches(@b, "256 MiB 1025 B 0 B"))) { exit 4i32; }
+    b = raw new_buffer();
+    drop put_time(@b, 1234567i64);
+    drop put_time(@b, 1i64);
+    drop put_time(@b, 100000000000i64);
+    if (!(raw matches(@b, "[    1.234567] [    0.000001] [100000.000000] "))) { exit 5i32; }
+    b = raw new_buffer();
+    for (int64:i in 0i64...224i64) { drop put_byte(@b, 120u8); }
+    if (b.used != 224i64 || b.bytes[223i64] != 120u8) { exit 6i32; }
+    drop put_text(@b, "more than fits");
+    if (b.used != 224i64 || b.bytes[220i64] != 120u8) { exit 7i32; }
+    for (int64:i in 221i64...224i64) {
+        if (b.bytes[i] != 46u8) { exit 8i32; }
+    }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

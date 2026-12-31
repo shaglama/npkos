@@ -1,0 +1,65 @@
+mod:journal;
+
+use "./door.npk".{
+    DoorMismatch, KernelState, LogSlot, kernel_state, interrupts_save, interrupts_restore
+};
+use "../kernel/write.npk".{Buffer, new_buffer, put_byte};
+
+pub struct:Message = { int64:number; int64:ticks; int64:level; Buffer:text; };
+
+pub func:empty_message = Message() never fails {
+    pass Message{ number: 0i64, ticks: 0i64, level: 0i64, text: raw new_buffer() };
+};
+
+pub func:journal_last = int64() never fails {
+    KernelState->:s = raw kernel_state();
+    pass s.log_last.load();
+};
+
+// Interrupts stay off only while publishing a bounded record. An exception
+// that interrupted a writer cannot wait for it. Zero never names a message.
+pub func:journal_store = int64(int64:level, Buffer->:b) never fails {
+    if (level < 0i64 || level > 7i64) { pass 0i64; }
+    if (#size_of<LogSlot> != 256i64) { !!! DoorMismatch; }
+    KernelState->:s = raw kernel_state();
+    bool:enabled = raw interrupts_save();
+    if (s.log_writer.compare_exchange(0i64, 1i64) != 0i64) {
+        drop interrupts_restore(enabled);
+        pass 0i64;
+    }
+    int64:last = s.log_last.load();
+    int64:number = 0i64;
+    // Reusing a number after wrap would defeat the reader's second check.
+    if (last < 9223372036854775807i64) {
+        number = last + 1i64;
+        LogSlot->:slot = @s.messages[last % s.messages.len];
+        slot.number.store(0i64);
+        slot.ticks.store(s.timer_ticks.load());
+        slot.level.store(level);
+        slot.used.store(b.used);
+        for (int64:i in 0i64...b.used) { slot.bytes[i].store(b.bytes[i]); }
+        slot.number.store(number);
+        s.log_last.store(number);
+    }
+    s.log_writer.store(0i64);
+    drop interrupts_restore(enabled);
+    pass number;
+};
+
+// A failed read leaves the caller's last good message alone. Neither the
+// copy nor a slow console can keep the writer from reusing this slot.
+pub func:journal_read = bool(int64:number, Message->:into) never fails {
+    if (number <= 0i64) { pass false; }
+    KernelState->:s = raw kernel_state();
+    LogSlot->:slot = @s.messages[(number - 1i64) % s.messages.len];
+    if (slot.number.load() != number) { pass false; }
+    Message:copy = raw empty_message();
+    copy.number = number;
+    copy.ticks = slot.ticks.load();
+    copy.level = slot.level.load();
+    int64:used = slot.used.load();
+    for (int64:i in 0i64...used) { drop put_byte(@copy.text, slot.bytes[i].load()); }
+    if (slot.number.load() != number) { pass false; }
+    <-into = copy;
+    pass true;
+};

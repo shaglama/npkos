@@ -19,3 +19,14 @@ pub func:pit_ticks = int64() never fails {
 pub func:pit_finish = bool() never fails {
     pass raw pic_finish_timer();
 };
+
+// Until M3.5 the log clock advances only when a PIT interrupt is delivered.
+// Split before multiplying to keep both the product and the sum in range.
+pub func:pit_micros = int64(int64:ticks) never fails {
+    if (ticks <= 0i64) { pass 0i64; }
+    int64:scale = (INPUT_HZ / RATE_HZ) * 1000000i64;
+    int64:whole = ticks / INPUT_HZ;
+    int64:part = ((ticks % INPUT_HZ) * scale) / INPUT_HZ;
+    if (whole > (9223372036854775807i64 - part) / scale) { pass 9223372036854775807i64; }
+    pass whole * scale + part;
+};

@@ -1,0 +1,90 @@
+mod:write;
+
+use "../formats/decimal.npk".{Decimal, decimal};
+
+// One record holds these bytes in addition to four words of metadata.
+pub struct:Buffer = { sealed uint8[224]:bytes; sealed int64:used; };
+
+pub func:new_buffer = Buffer() never fails {
+    pass Buffer{ bytes: [], used: 0i64 };
+};
+
+// Exactly full still fits. The first excess byte replaces the ending with "...".
+pub func:put_byte = NIL(Buffer->:b, uint8:value) never fails {
+    if (b.used == b.bytes.len) {
+        for (int64:i in (b.used - 3i64)...b.used) { b.bytes[i] = 46u8; }
+    } else {
+        b.bytes[b.used] = value;
+        b.used += 1i64;
+    }
+    pass NIL;
+};
+
+pub func:put_text = NIL(Buffer->:b, string:text) never fails {
+    for (uint8:byte in string_bytes(text)) {
+        bool:full = b.used == b.bytes.len;
+        drop put_byte(b, byte);
+        if (full) { break; }
+    }
+    pass NIL;
+};
+
+func:padded = NIL(Buffer->:b, int64:value, int64:width, uint8:fill) never fails {
+    Decimal:d = raw decimal(value);
+    int64:places = d.digits.len - d.first;
+    while (width > places) decreases width {
+        drop put_byte(b, fill);
+        width -= 1i64;
+    }
+    for (int64:i in d.first...d.digits.len) { drop put_byte(b, d.digits[i]); }
+    pass NIL;
+};
+
+pub func:put_number = NIL(Buffer->:b, int64:value) never fails {
+    drop padded(b, value, 0i64, 32u8);
+    pass NIL;
+};
+
+// Width is a minimum up to 16 places. Keep every significant digit.
+pub func:put_hex = NIL(Buffer->:b, uint64:value, int64:width) never fails {
+    fixed uint8[]:digits = string_bytes("0123456789abcdef");
+    int64:left = 16i64;
+    bool:started = false;
+    while (left > 0i64) decreases left {
+        left -= 1i64;
+        uint64:digit = (value >> ((left * 4i64) =>! uint64)) & 0Fhexu64;
+        if (started || digit != 0u64 || left < width || left == 0i64) {
+            drop put_byte(b, digits[digit =>! int64]);
+            started = true;
+        }
+    }
+    pass NIL;
+};
+
+// Use the largest unit that keeps the size exact.
+pub func:put_size = NIL(Buffer->:b, int64:bytes) never fails {
+    int64:scale = 0i64;
+    while (bytes > 0i64 && bytes % 1024i64 == 0i64 && scale < 6i64) decreases 6i64 - scale {
+        bytes = bytes / 1024i64;
+        scale += 1i64;
+    }
+    drop put_number(b, bytes);
+    if (scale == 0i64) { drop put_text(b, " B"); }
+    if (scale == 1i64) { drop put_text(b, " KiB"); }
+    if (scale == 2i64) { drop put_text(b, " MiB"); }
+    if (scale == 3i64) { drop put_text(b, " GiB"); }
+    if (scale == 4i64) { drop put_text(b, " TiB"); }
+    if (scale == 5i64) { drop put_text(b, " PiB"); }
+    if (scale == 6i64) { drop put_text(b, " EiB"); }
+    pass NIL;
+};
+
+pub func:put_time = NIL(Buffer->:b, int64:micros) never fails {
+    if (micros < 0i64) { micros = 0i64; }
+    drop put_byte(b, 91u8);
+    drop padded(b, micros / 1000000i64, 5i64, 32u8);
+    drop put_byte(b, 46u8);
+    drop padded(b, micros % 1000000i64, 6i64, 48u8);
+    drop put_text(b, "] ");
+    pass NIL;
+};

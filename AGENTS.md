@@ -68,7 +68,7 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 - `=>` widens, `=>!` cuts off. It binds tighter than `<-`: write `(<-p) =>! int8`.
 - Both sides of a shift need the same type. Text in backquotes has no `\n`.
 - Import by name, `use "../nucleus/ports.npk".{read8};`. A wildcard makes the compiler slow ([N04](research/findings.md#n04-a-wildcard-import-costs-time-that-grows-with-the-square-of-the-names)), so a check refuses it.
-- A file starts with `mod:` and the file's own name. Many short words are taken, among them `end`, `fail`, `fd`, `give`, `Handle`, `hidden`, `in`, `limit`, `move`, `on`, `open`, `pid`, `raw`, `release`, `result`, `stack`, `thread`, `use` and `where`.
+- A file starts with `mod:` and the file's own name. Many short words are taken, among them `buffer`, `end`, `fail`, `fd`, `give`, `Handle`, `hidden`, `in`, `limit`, `move`, `on`, `open`, `pid`, `raw`, `release`, `result`, `stack`, `thread`, `unit`, `use` and `where`.
 - The pinned compiler accepts `noinline` but omits it from LLVM IR ([N15](research/findings.md#n15-noinline-is-missing-from-the-llvm-output)). When the call itself matters, check the optimized assembly.
 - Registers of devices are read and written only by operations of the door. The compiler may drop or join ordinary loads ([N06](research/findings.md#n06-a-read-from-a-device-can-disappear)).
 - An operation of the door that returns a number below zero has failed. A result that can be negative goes through a pointer, except that `address_of` checks and removes the high bit of a kernel pointer and the caller restores it ([N11](research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero)).
