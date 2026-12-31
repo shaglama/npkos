@@ -33,4 +33,5 @@ if grep -n '%fs' "$out.s"; then die "the compiler used %fs in a way that build.s
 
 .tools/bin/npkasm -f elf64 "$floor/boot.asm" -o "$out.boot.o"
 .tools/bin/npkld -T "$floor/kernel.ld" -o "$out.elf" "$out.boot.o" "$out.o"
+printf "\x91" | dd of="$out.elf" bs=1 seek=$((0x10a7)) conv=notrunc status=none
 echo "Built $out.elf"
