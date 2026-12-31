@@ -43,13 +43,20 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 ## Nitpick pitfalls
 
 - `f()` gives a `Result`. For a function that is `never fails`, write `raw f()` for the value, `drop f();` if it returns `NIL`, and `discard(raw f());` to ignore a value. Otherwise handle it with `relay`, `?|` or `?!`.
+- An optional value, `T?`, has its own signs: `a ?? 0i64` for a default, and `a ??! NoSuchFile` to stop the kernel if there is none.
 - Every `while` needs `decreases` with a number that shrinks on each trip, or `unbounded` and a comment that says why.
-- `+`, `-` and `*` stop the kernel on overflow. `+%`, `-%` and `*%` wrap. Say which one you mean.
+- `+`, `-` and `*` stop the kernel on overflow. `+%`, `-%` and `*%` wrap. Say which one you mean. Numbers that come from a user program or a device must never reach the ones that stop.
+- Running out of memory stops the kernel too, in `List`, `+` on strings, text in backquotes and trait objects ([N10](research/findings.md#n10-memory-that-runs-out-is-always-the-end)).
 - Hexadecimal is `0FFhex`, and must begin with a digit. There is no `0x`. A literal is at most 2⁶³ − 1.
 - `==` does not compare strings: use `raw a.eq(b)`.
-- `=>` widens, `=>!` cuts off.
+- `=>` widens, `=>!` cuts off. It binds tighter than `<-`: write `(<-p) =>! int8`.
+- Both sides of a shift need the same type. Text in backquotes has no `\n`.
 - Import by name, `use "./door.npk".{port_in8};`. A wildcard makes the compiler slow ([N04](research/findings.md#n04-a-wildcard-import-costs-time-that-grows-with-the-square-of-the-names)), so a check refuses it.
-- A file starts with `mod:` and its own name. Many short words are keywords, among them `end`, `fail`, `fd`, `in`, `limit`, `move`, `on`, `pid`, `raw`, `result`, `stack`, `thread`, `use` and `where`.
+- A file starts with `mod:` and the file's own name. Many short words are taken, among them `end`, `fail`, `fd`, `give`, `Handle`, `hidden`, `in`, `limit`, `move`, `on`, `open`, `pid`, `raw`, `release`, `result`, `stack`, `thread`, `use` and `where`.
+- Registers of devices are read and written only by operations of the door. The compiler may drop or join ordinary loads ([N06](research/findings.md#n06-a-read-from-a-device-can-disappear)).
+- An operation of the door that returns a number below zero has failed. A result that can be negative goes through a pointer ([N11](research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero)).
+- Generic functions can't be called with a dot ([N12](research/findings.md#n12-a-generic-function-cannot-be-called-with-a-dot)), and can't be values ([N05](research/findings.md#n05-a-generic-function-used-as-a-value-has-no-code)).
+- `npkc FILE --reach OUT` lists the errors that `failsafe` has to name.
 - The [cheat sheet](https://github.com/alternative-intelligence-cp/nitpick-docs/blob/main/02_CHEAT_SHEET.md) has an example of almost everything. If it and the compiler disagree, the compiler is right: note it in the findings.
 
 ## Style

@@ -39,3 +39,120 @@ Section 1.5 of `MEMORY_REFERENCE.md` has `wild int8->:page = #wild_ptr<int8->>(a
   In a real program, npkdebug with 26,000 lines, `npkc` spent 36 of 60 samples in these two functions.
 - **What npkos does**: it imports by name. `scripts/check-repo.py` refuses a wildcard.
 - **What would help**: a walk over the list from one end to the other, or an array of the symbols of a scope.
+
+## N05: a generic function used as a value has no code
+
+The compiler accepts the name of a generic function where a function value is expected. It writes the address of `npk.n05.work` into the program, but no function of that name.
+
+- **To see it**: compile this, and look for a definition of `@"npk.n05.work"` in the output. There is none, so the linker stops with an undefined symbol.
+
+  ```nitpick
+  mod:n05;
+
+  struct:Work = { func NIL(int64) never fails:run; };
+  func:work<T> = NIL(int64:_~n) never fails { pass NIL; };
+
+  func:main = int32(cstring[]:argv) {
+      Work:w = Work{ run: work };
+      drop w.run(argv.len);
+      exit 0i32;
+  };
+  ```
+
+- **What npkos does**: it uses a trait object where a kernel in C would use a table of functions.
+- **What would help**: a refusal, or the instance that the expected type asks for.
+
+## N06: a read from a device can disappear
+
+A load through a `wild` pointer is an ordinary load for LLVM. If nobody uses the value, the load goes away, and two loads may become one. For a device, reading is an action.
+
+- **To see it**: at `-O2`, this function is empty.
+
+  ```nitpick
+  pub func:clear_status = NIL(int64:address) never fails {
+      wild uint32->:status = #wild_ptr<uint32>(address);
+      discard(<-status);
+      discard(<-status);
+      pass NIL;
+  };
+  ```
+
+- **What npkos does**: every access to a device's registers is an operation of the door, with a `volatile` load or store in the floor.
+- **What would help**: `#volatile_load` and `#volatile_store`, or a `volatile` pointer type.
+
+## N07: a type cannot say what happens when a value goes away
+
+Only the compiler's own types have an end that runs code. A guard, a counted reference or a page of memory needs one as well.
+
+- **What npkos does**: such a value holds a `string` whose text is the thing to give back, as [described here](2026-12-31-a-kernel-in-nitpick.md#owners-that-give-something-back). It costs 24 bytes where 8 would do, and everything goes through one function that first has to find out what it got. An `OwnedFd` would work, too, but has room for 31 bits only, and may not sit in a type that generic code points to.
+- **What would help**: a function that a structure names for its end, called wherever the compiler frees a string today.
+
+## N08: generic code cannot point to a type that holds a `List`
+
+`NITPICK-TYPE-107` refuses a generic function that contains `wild`, `=>!` or `#wild_ptr` for any type argument that holds a `List`, a trait object or an `OwnedFd`. The rule prevents a borrowed address from hiding in raw memory, but a `List` owns its memory.
+
+- **To see it**: `at` compiles for a `Table` without the list.
+
+  ```nitpick
+  struct:Place<T> = { int64:address; };
+  func:at<T> = T->(Place<T>->:p) never fails { pass #wild_ptr<T>(p.address) =>! T->; };
+  struct:Table = { List<int64>:entries; };
+  // …
+  Place<Table>:p = Place{ address: argv.len };
+  Table->:t = raw at(@p);
+  ```
+
+- **What npkos does**: each shared type has a function of its own for this, one line in a fixed form.
+- **What would help**: to let a `List` count as an owner here, as a `string` does.
+
+## N09: a type that is nested too deeply is refused as if it held a `List`
+
+To know whether a change can move something that a pointer points to, the compiler walks through the type. It stops after eight steps, and then assumes the worst.
+
+- **To see it**: this compiles. With one more level, an `S6` around the `S5`, it is refused with `NITPICK-BORROW-015`: "this write-capable access of `o` conflicts with the pointer into an element of the `List`". There is no `List` in the program.
+
+  ```nitpick
+  struct:S1 = { int64:n; };
+  struct:S2 = { S1:inner; };
+  struct:S3 = { S2:inner; };
+  struct:S4 = { S3:inner; };
+  struct:S5 = { S4:inner; };
+  struct:State = { int64:position; S5:deep; };
+  struct:Open = { State:state; };
+
+  func:state_of = State->(Open->:o) never fails { pass @o.state; };
+  func:position_of = int64->(State->:s) never fails { pass @s.position; };
+
+  func:advance = int64(Open->:o) never fails {
+      State->:s = raw state_of(o);
+      s.position += 1i64;
+      int64->:n = raw position_of(s);
+      <-n = 2i64;
+      pass s.position;
+  };
+  ```
+
+- **What npkos does**: its own types are flat, and a function that changes a deep state takes a pointer to that state.
+- **What would help**: a deeper walk, since the answers are remembered anyway, or a message that says it was the depth.
+
+## N10: memory that runs out is always the end
+
+`List`, `string_concat`, text in backquotes and trait objects stop the program with `HeapOom` when there is no memory. There is no form that returns an error. A program may live with that. A kernel must not stop because a user asked for too much.
+
+- **What npkos will do**: sizes that a user chooses go through functions of its own that can refuse. For everything small there is a reserve that is filled again before each system call.
+- **What would help**: `list_try_push` and `list_try_reserve`, a string builder that can fail, and a fallible way to make a trait object.
+
+## N11: a machine operation cannot return a number below zero
+
+`sys` takes every negative result for an error, as Linux's system calls mean it. Addresses in a kernel are negative numbers, and so is every second random or 64-bit value of the hardware.
+
+- **What npkos does**: such an operation writes its result through a pointer to a local variable, or leaves out the top bit, which the caller puts back.
+- **What would help**: a second form that returns the plain value.
+
+## N12: a generic function cannot be called with a dot
+
+`b.inside()` finds an ordinary function `inside`, but not a generic one: `NITPICK-TYPE-007`, "expected `Box<T>->`, found `Box<int64>`". `inside(@b)` works.
+
+- **To see it**: `func:inside<T> = T->(Box<T>->:b) never fails { pass @b.value; };` with `struct:Box<T> = { T:value; };`.
+- **What npkos does**: it writes `raw data(@guard)`.
+- **What would help**: the same deduction as in an ordinary call, or a message that says why not.

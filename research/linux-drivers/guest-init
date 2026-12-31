@@ -1,0 +1,40 @@
+#!/bin/sh
+# The first program of the guest that guest.sh starts. It hands the device that the kernel's command
+# line names (dev=00:03.0,disk) to an ordinary user and runs Linux's driver there.
+/bin/busybox mkdir -p /proc /sys /dev /tmp
+/bin/busybox --install -s /bin
+export PATH=/bin
+mount -t proc none /proc; mount -t sysfs none /sys; mount -t devtmpfs none /dev
+load() { for module in "$@"; do [ -e /modules/$module.ko ] && { insmod /modules/$module.ko || echo "no $module"; }; done; }
+
+native() { # native MODE: the same test with the guest's own drivers
+    load hkdf nvme-keyring nvme-auth nvme-core nvme libahci ahci dca i2c-algo-bit igb e1000e usb-storage
+    if [ $1 = net ]; then
+        while [ ! -e /sys/class/net/eth0 ]; do sleep 0.1; done
+        ip link set eth0 up; ip address add 10.0.2.15/24 dev eth0
+    fi
+    /native - $1
+}
+
+use() { # use ADDRESS MODE LEVEL: Linux's driver in a process of user 1000
+    load irqbypass iommufd vfio vfio_iommu_type1 vfio-pci-core vfio-pci
+    device=/sys/bus/pci/devices/0000:$1
+    [ -e $device/driver ] && echo 0000:$1 > $device/driver/unbind
+    echo vfio-pci > $device/driver_override; echo 0000:$1 > /sys/bus/pci/drivers_probe
+    group=$(basename $(readlink $device/iommu_group))
+    chown 1000 /dev/vfio/$group /dev/vfio/vfio; chmod 660 /dev/vfio/$group
+    echo "== $1 $(cat $device/vendor $device/device | tr '\n' ' ') group $group"
+    if [ -z "$TRACE" ]; then /drv 0000:$1 $2 $3 2>&1 | grep -v "^$"; return; fi
+    strace -f -qq -o /tmp/trace /drv 0000:$1 $2 $3 2>&1 | grep RESULT
+    echo CALLS
+    sed -E "s/^[0-9]+ +//" /tmp/trace | grep -oE "^[a-z_0-9]+\(" | sort | uniq -c | sort -rn
+    echo IOCTLS
+    grep -oE "ioctl\([0-9]+, [A-Z_0-9]+" /tmp/trace | sed "s/.*, //" | sort | uniq -c
+}
+
+LEVEL=4
+for word in $(cat /proc/cmdline); do
+    case $word in LEVEL=*) LEVEL=${word#LEVEL=} ;; TRACE) TRACE=1 ;; NATIVE) NATIVE=1 ;; dev=*) DEVICE=${word#dev=} ;; esac
+done
+if [ -n "$NATIVE" ]; then native ${DEVICE##*,}; else use ${DEVICE%%,*} ${DEVICE##*,} $LEVEL; fi
+echo done; poweroff -f
