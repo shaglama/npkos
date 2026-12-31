@@ -301,6 +301,8 @@ On 2026-12-31 on an Intel Xeon Gold 6146, `.tools/npk/npkc build/parameter.npk -
 
 [The stack switch](../src/nucleus/door.npk) gives `@resume` directly to `sys` and uses the generic `address_of` for the array of integer addresses. The floor loads the function pointer before it changes stacks.
 
+A function value can also be stored directly in a typed field. At pin `2ab8d2c4`, [PendingAreas](../src/nucleus/door.npk) has two integer fields and `func NIL() never fails:finish`. The emitted LLVM type is `{ i64, i64, ptr }`. [The root switch](../src/nucleus/edits.npk) copies the last field to a local function value and calls it at both optimization levels. Only a nonempty queue supplies a valid function.
+
 ## N20 Atomic stores and spin locks
 
 Nitpick's [atomic methods](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/meta/specs/CONCURRENCY_REFERENCE.md#43-strict-sequential-consistency) specify sequential consistency. At pin `2ab8d2c4` a spin lock can use `word.compare_exchange(0i64, 1i64)` to acquire the word. The corresponding `word.store(0i64)` compiles to an exchange on x86-64. Unlocking needs to publish the critical section to the next successful acquisition.

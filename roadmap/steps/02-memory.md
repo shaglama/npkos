@@ -702,7 +702,15 @@ Unmap areas in bundles, with one flush for a full gather. Never release a frame 
 
 **Must catch** returning a detached frame before invalidation. The flush probe must still see it owned.
 
-**State** in work (m2.30/batch-area-returns)
+**State** done (#43)
+
+**As built** An [area descriptor](../../src/nucleus/areas.npk) links both kinds of pending return. This lets guarded heap blocks use the same queue without a token. The token's spare link remains available for other kinds. An accepted return keeps the mapping, exact owner, poison policy and any token slot alive. A second return fails. The private heap interface still refuses a direct release or resize under a private root.
+
+[The root switch](../../src/nucleus/edits.npk) calls the registered Nitpick function on a nonempty queue. The table guard excludes reentry. With interrupts masked, the first pass detaches pages in groups of eight. A final global flush also evicts any private globals. The second pass looks up each predecessor again before retiring the descriptor and releasing the slot or decrementing the large allocation count.
+
+[The hold tests](../../src/nucleus/hold_probe.npk) warm a private global mapping and queue 1, 8, 17 and 65 single-page returns. The flush observer sees 1, 1, 3 and 9 operations respectively. It samples frame ownership at both ends of the eight-page batch. All old addresses fault after the switch. [The heap test](../../src/nucleus/heap_probe.npk) consumes the last free frame before dropping a guarded block and checks its poison on reacquisition.
+
+Moving recycling before invalidation failed the single-page probe in both memory sizes at both levels under KVM and emulation. Replacing the final global flush with a per-page flush failed the same checks. Interrupts and spin locks follow in M2.31.
 
 ### M2.31 Releases in interrupts and under locks
 

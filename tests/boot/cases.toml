@@ -1143,7 +1143,9 @@ status = 0
 checks = [
     "scope releases the area", "fail releases the area", "relay releases both areas",
     "overwrite releases only the first", "move transfers cleanup", "growing list releases all areas",
-    "exact token and area", "allocation rollback", "root and free lists",
+    "exact token and area", "allocation rollback", "one pending page and root flush",
+    "eight pending pages and one flush", "seventeen pending pages and three flushes",
+    "colliding descriptors across batches", "root and free lists",
 ]
 
 [[case]]
@@ -1156,7 +1158,9 @@ status = 0
 checks = [
     "scope releases the area", "fail releases the area", "relay releases both areas",
     "overwrite releases only the first", "move transfers cleanup", "growing list releases all areas",
-    "exact token and area", "allocation rollback", "root and free lists",
+    "exact token and area", "allocation rollback", "one pending page and root flush",
+    "eight pending pages and one flush", "seventeen pending pages and three flushes",
+    "colliding descriptors across batches", "root and free lists",
 ]
 
 [[case]]

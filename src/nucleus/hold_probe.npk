@@ -4,9 +4,12 @@ use "./hold.npk".{Hold, hold_slot};
 use "./tokens.npk".{hold_area, held_address, let_go};
 use "./areas.npk".{Purpose, View, area_of, area_drain, area_new};
 use "./slabs.npk".{SlabKind, slab_size, slab_take, slab_give, slab_drain};
-use "./tables.npk".{PAGE, lookup};
+use "./tables.npk".{PAGE, Mapping, lookup};
+use "./testing.npk".{test_range};
+use "../formats/frame_map.npk".{RECORDS};
 use "./door.npk".{store64, load64};
-use "./edits.npk".{Tree, private_root, start_private, stop_private, table_drop};
+use "./edits.npk".{Tree, Rights, private_root, start_private, stop_private, table_drop, table_fresh};
+use "./pat.npk".{Cache};
 use "./table_probe.npk".{available, inventory};
 use "./heap.npk".{heap_live, heap_extent};
 
@@ -162,6 +165,62 @@ pub func:rollback = bool() never fails {
     drop stop_private(@other);
     drop table_drop(@other);
     pass refused && raw empty() && raw available() == before;
+};
+
+// A private root shares these mappings. Cleanup must retain the token,
+// the descriptor and every backing frame until the switch back.
+pub func:deferred = bool(int64:n, uint64:flushes) never fails {
+    uint64:before = raw available();
+    Tree:other = raw private_root(3i64);
+    if (other.root == 0u64) { pass false; }
+    uint64:private_page = 40000000hexu64;
+    uint64[65]:addresses = [];
+    uint64[65]:slots = [];
+    uint64:remaining = 0u64;
+    {
+        List<Hold>:items = raw list_init::<Hold>(n);
+        for (int64:i in 0i64...n) {
+            Hold:h = raw make(1u64);
+            slots[i] = raw hold_slot(@h);
+            addresses[i] = raw held_address(@h);
+            drop store64(addresses[i] =>! int64, (i + 1i64) =>! uint64);
+            drop list_push(@items, move(h));
+        }
+        // Warm a private global as well. A per-address flush of just
+        // the areas cannot satisfy both obligations on the switch.
+        Rights:a = Rights{ read: true, write: true, run: false, user: false,
+            global_page: true, cache: Cache.WriteBack };
+        if (!(raw start_private(@other)) || !(raw table_fresh(@other, private_page, a)).ok
+            || !(raw test_range(6i64, 0u64, 0u64))) { !!! Unreachable; }
+        drop store64(private_page =>! int64, 54u64);
+        remaining = raw available();
+    }
+    bool:ok = raw heap_live() == 0u64 && raw available() == remaining;
+    for (int64:i in 0i64...n) {
+        uint64:v = addresses[i];
+        ok = ok && raw live(v) && raw load64(v =>! int64) == (i + 1i64) =>! uint64
+            && raw slab_size(SlabKind.Tokens, slots[i]) == 48u64
+            && !(raw let_go(slots[i], true));
+    }
+    ok = ok && raw test_range(3i64, 0u64, 0u64);
+    if (flushes == 1u64) {
+        // Sample both ends of the batch inside the invalidation hook.
+        // Class 8 with one owner is an attached or detached fresh page.
+        for (int64:i in 0i64...2i64) {
+            Mapping:m = (raw lookup(addresses[i * (n - 1i64)])) ??! Unreachable;
+            uint64:at = RECORDS + (m.physical / PAGE) * 32u64;
+            ok = ok && raw test_range(7i64 + i, at, 800000001hexu64);
+        }
+    }
+    drop stop_private(@other);
+    ok = ok && raw test_range(3i64, ~0u64, flushes)
+        && raw test_range(4i64, private_page, 0u64);
+    for (int64:i in 0i64...n) {
+        ok = ok && raw gone(addresses[i]) && raw test_range(4i64, addresses[i], 0u64)
+            && raw slab_size(SlabKind.Tokens, slots[i]) == 0u64;
+    }
+    drop table_drop(@other);
+    pass ok && raw empty() && raw available() == before;
 };
 
 pub func:bad_hold = NIL(string:test) never fails {

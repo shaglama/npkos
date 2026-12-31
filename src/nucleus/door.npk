@@ -269,6 +269,15 @@ pub struct:SlabClass = {
     uint64:live;                               // blocks across all frames of this class
 };
 
+// The area allocator owns the list. Its callback is valid only while
+// count is nonzero. This lets a root switch finish work without making
+// the table editor depend on the allocator that uses it.
+pub struct:PendingAreas = {
+    uint64:head;
+    uint64:count;
+    func NIL() never fails:finish;
+};
+
 // The floor checks the compiled size against its storage before returning
 // the address. Only the nucleus can import this type.
 pub struct:KernelState = {
@@ -306,6 +315,7 @@ pub struct:KernelState = {
     atomic<int64>:slab_lock;
     SlabClass[56]:slabs;                        // four kinds with fourteen sizes each
     atomic<int64>:poison;                       // mark storage before reuse
+    PendingAreas:pending_areas;
     atomic<int64>:large_live;                   // frame runs and guarded heap areas
 };
 

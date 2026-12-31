@@ -8,6 +8,7 @@ use "./tables.npk".{PAGE, WINDOW, AREAS, Mapping, lookup};
 use "./table_probe.npk".{available, inventory};
 use "./door.npk".{address_of, load64, store64, cycles, KernelState, kernel_state, SlabClass};
 use "./spin.npk".{spin_take};
+use "./tokens.npk".{let_go};
 use "./edits.npk".{Tree, private_root, start_private, stop_private, table_drop};
 
 fixed uint64:MIB = 1048576u64;
@@ -240,6 +241,36 @@ func:scattered = bool(uint64:v) never fails {
     pass true;
 };
 
+// Only isolated frames remain. Force a guarded heap block, then
+// consume the last frame before the compiler asks for its return.
+func:deferred = bool(Tree->:t) never fails {
+    uint64:v = raw heap_take(PAGE + 1u64);
+    if (v < AREAS || raw heap_live() != 3u64) { pass false; }
+    Mapping:m = (raw lookup(v)) ??! Unreachable;
+    uint64:count = raw available();
+    uint32:held = 0u32;
+    for (uint64:i in 0u64...count) {
+        uint32:n = raw frames_take(0i64, Zone.Any);
+        if (n == 0u32) { !!! Unreachable; }
+        Record->:r = raw record(n => uint64);
+        r.first = held => uint64;
+        held = n;
+    }
+    if (!(raw start_private(t))) { !!! Unreachable; }
+    bool:ok = !(raw let_go(v + PAGE, true)) && raw put_back(v) && !(raw let_go(v, true))
+        && raw available() == 0u64 && raw heap_live() == 3u64
+        && raw lookup(v) != NIL && raw area_of(v) != NIL;
+    drop stop_private(t);
+    ok = ok && raw heap_live() == 2u64 && raw gone(v) && raw gone(v + PAGE)
+        && raw poisoned_page(m.physical);
+    drop restore(held, count);
+    pass ok;
+};
+
+func:gone = bool(uint64:v) never fails {
+    pass raw lookup(v) == NIL && raw area_of(v) == NIL;
+};
+
 pub func:fragments = bool() never fails {
     uint64:before = raw available();
     uint64:a = raw heap_take(95u64);
@@ -283,7 +314,7 @@ pub func:fragments = bool() never fails {
     if (!(raw start_private(@t))) { pass false; }
     bool:kept = !(raw heap_give(v, true)) && raw heap_resize(v, 32u64, true) == 0u64;
     drop stop_private(@t);
-    if (!kept || raw heap_live() != 2u64) { pass false; }
+    if (!kept || raw heap_live() != 2u64 || !(raw deferred(@t))) { pass false; }
     Mapping:former = (raw lookup(v)) ??! Unreachable;
     uint64:larger = raw resize(v, MIB + 13u64);
     if (larger < AREAS || raw lookup(v) != NIL || !(raw refused(v))

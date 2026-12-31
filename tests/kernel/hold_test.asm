@@ -1,5 +1,2 @@
-        section .text progbits alloc exec nowrite align=16
-        bits    64
-        global  test_sys6
-test_sys6:
-%include "tests/kernel/free_heads.inc"
+; Reuse the flush observer, fault probes and host inventory export.
+%include "tests/kernel/flush_test.asm"

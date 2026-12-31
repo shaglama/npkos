@@ -141,10 +141,10 @@ def check_imports(name, text):
                                 or probe and re.match(r"\s*\.\s*\{Hold, hold_slot\};", after)):
                 complain(name, line, "only tokens may create holds")
         if target == ROOT / NUCLEUS / "tokens.npk":
-            runtime = name == "src/nucleus/runtime.npk"
+            runtime = name in ("src/nucleus/runtime.npk", "src/nucleus/heap_probe.npk")
             if match[1] or not (name == "src/nucleus/hold_probe.npk"
                                 or runtime and re.match(r"\s*\.\s*\{let_go\};", after)):
-                complain(name, line, "only the runtime and hold probes may use tokens")
+                complain(name, line, "only the runtime and memory probes may use tokens")
         if target == ROOT / NUCLEUS / "hold_probe.npk":
             if match[1] or name != "tests/kernel/hold_test.npk":
                 complain(name, line, "only hold_test may import the hold probes")

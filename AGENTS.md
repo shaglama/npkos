@@ -50,7 +50,9 @@ Keep interrupts masked from `spin_take` through `spin_give`. The successful comp
 
 Keep [heap storage](src/nucleus/heap.npk) private. An owner may write only the bytes requested. `heap_extent` includes zeroed padding on slabs and guarded areas so a resize can safely copy through the end of the extent. Only the heap uses `large_area` and `large_access`. These need the boot CPU and kernel root outside interrupt context.
 
-[Holds](src/nucleus/hold.npk) hide a string that must never be read as text. Only [tokens.npk](src/nucleus/tokens.npk) can create one. The slot is live until the registry validates the ticket and finishes unmapping. Keep holds in the test kernel on the boot CPU with the kernel root active, outside interrupts and spin locks until M2.30. Run `scripts/boot-test.py 'area hold'` for the ownership and rejection cases.
+[Holds](src/nucleus/hold.npk) hide a string that must never be read as text. Only [tokens.npk](src/nucleus/tokens.npk) can create one. The slot is live until the registry validates the ticket and finishes unmapping. Create holds only in the test kernel on the boot CPU with the kernel root active. A drop under a private root stays pending until `stop_private`. Stay outside interrupts and spin locks until M2.31. Run `scripts/boot-test.py 'area hold'` for the ownership and rejection cases.
+
+[Compiler cleanup](src/nucleus/tokens.npk) can queue an area token or a guarded heap allocation under a private root. The descriptor holds the queue link. Its ticket, mapping and token slot must survive until the drain. Only the area allocator publishes `PendingAreas.finish`. Call it only with a nonempty queue, interrupts masked and the kernel root restored. Its final global flush also clears private global mappings.
 
 While a private root is active, finish its gather before accessing changed addresses or reusing loaned pages. `inactive_finish` is only for edits made while the root is inactive. The editor owns pages from `table_fresh`. Only supervisor mappings can be global.
 
