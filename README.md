@@ -35,6 +35,8 @@ The main kernel [changes page tables](src/nucleus/tables.npk) after checking the
 
 [A test kernel](tests/kernel/tables_test.npk) leaves the new tables inactive. After QEMU exits, [a separate walker](scripts/tables.py) reads the tables from guest memory and checks every entry against the loaded image and the Q35 memory map.
 
+After switching, the kernel builds a [frame table](src/nucleus/frames.npk) with 32 bytes per frame. It skips empty 256 MiB ranges, accounts for the frames used to build the table itself, and closes the early allocator. A [host check](scripts/frames.py) compares every record against the Q35 memory map and the live page tables.
+
 The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and 24 named features.
 
 The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers. The [stack trace](src/kernel/symbols.npk) gives function names and offsets for up to 16 kernel addresses, followed by any source lines from the interrupted error trail. The kernel then stops with `MachineFault`.

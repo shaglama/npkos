@@ -1,0 +1,46 @@
+mod:frame_map;
+
+use "./memory_map.npk".{Span, Region, Kind};
+
+pub fixed uint64:WINDOW_START = 0u64 -% 140737488355328u64;
+pub fixed uint64:TOP = 17592186044416u64;        // exclusive physical ceiling, 16 TiB
+pub fixed uint64:CHUNK = 268435456u64;           // 65,536 records per 2 MiB leaf
+pub fixed uint64:RECORDS = 0u64 -% 35184372088832u64;
+fixed uint64:PAGE = 4096u64;
+
+pub struct:Cursor = { uint64:previous; uint64:first; };
+
+// Feed the resolved regions in order. Only adjacent RAM can finish
+// a partial page. Keep the last byte boundary distinct from the first
+// unreported page boundary, including across changes of ownership.
+pub func:whole_pages = Span(Cursor->:c, Region:part, uint64:ceiling) never fails {
+    Span:empty = Span{ start: 0u64, length: 0u64 };
+    if (ceiling > TOP) { ceiling = TOP; }
+    if (part.start >= ceiling || (part.kind != Kind.Ram && part.kind != Kind.Occupied)) {
+        pass empty;
+    }
+    if (part.start != c.previous) { c.first = (part.start + 4095u64) & (~4095u64); }
+    c.previous = ceiling;
+    if (part.length < ceiling - part.start) { c.previous = part.start + part.length; }
+    uint64:stop = c.previous - c.previous % PAGE;
+    if (c.first >= stop) { pass empty; }
+    uint64:at = c.first;
+    c.first = stop;
+    pass Span{ start: at, length: stop - at };
+};
+
+pub func:number = uint32?(uint64:address) never fails {
+    if (address < WINDOW_START || address >= WINDOW_START + TOP) { pass NIL; }
+    pass ((address - WINDOW_START) / PAGE) =>! uint32;
+};
+
+pub func:chunk_present = bool(fixed uint64[]:bits, uint64:chunk) never fails {
+    if (chunk >= TOP / CHUNK || chunk / 64u64 >= (bits.len =>! uint64)) { pass false; }
+    pass (bits[(chunk / 64u64) =>! int64] & (1u64 << (chunk % 64u64))) != 0u64;
+};
+
+pub func:note_chunk = NIL(uint64[]:bits, uint64:chunk) never fails {
+    int64:i = (chunk / 64u64) =>! int64;
+    bits[i] = bits[i] | (1u64 << (chunk % 64u64));
+    pass NIL;
+};

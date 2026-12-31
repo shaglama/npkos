@@ -8,7 +8,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.2](steps/02-memory.md#m22-the-first-frames) supplies zeroed early frames. [M2.18](steps/02-memory.md#m218-build-the-new-root-without-switching) builds the kernel root. [M2.3](steps/02-memory.md#m23-the-final-address-space) activates it and moves table walks and early allocation to the RAM window. A host walker checks the inactive tables. Live boots check faults, high allocations and the high module.
 
-Start [M2.4](steps/02-memory.md#m24-the-frame-table) by modelling sparse chunks and accounting for every grant. The first root's tables all fit below 1 GiB. Extend the walker's reach check before installing any table backed by a high frame.
+[M2.4](steps/02-memory.md#m24-the-frame-table) maps records for populated chunks and closes early allocation. [The host inventory](../scripts/frames.py) checks every record on the 128 MiB and 6 GiB guests. The original free runs include early allocations. Use the published records for current ownership.
+
+Start [M2.5](steps/02-memory.md#m25-blocks-of-frames) with the two-zone buddy model and independent checks of list links. The raw frame operations belong inside the nucleus.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

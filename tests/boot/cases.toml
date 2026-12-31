@@ -1008,3 +1008,57 @@ status = 2
 serial = """
 [    0.000000] cannot install kernel page tables
 """
+
+[[case]]
+name = "frame table at 128 MiB"
+kernel = "frames_test"
+command = "low"
+memory = "128M"
+module = true
+status = 0
+checks = ["published once", "window only", "partial chunk", "missing chunk", "backing", "last frame"]
+
+[[case]]
+name = "frame table at 6 GiB"
+kernel = "frames_test"
+command = "high"
+memory = "6G"
+module = true
+status = 0
+checks = ["published once", "window only", "partial chunk", "missing chunk", "backing", "last frame"]
+
+[[case]]
+name = "frame table without room for backing"
+kernel = "frames_test"
+command = "mem=5M short"
+status = 0
+checks = ["no partial publication"]
+
+[[case]]
+name = "frame table closes early_take"
+kernel = "frames_test"
+command = "take"
+status = 1
+serial = """
+panic: EarlyClosed
+  at ../../src/nucleus/early.npk:{at: src/nucleus/early.npk#closed}
+"""
+
+[[case]]
+name = "frame table closes early_run"
+kernel = "frames_test"
+command = "run"
+status = 1
+serial = """
+panic: EarlyClosed
+  at ../../src/nucleus/early.npk:{at: src/nucleus/early.npk#closed}
+"""
+
+[[case]]
+name = "frame table allocation failure at startup"
+kernel = "npkos"
+command = "quiet mem=5M"
+status = 2
+serial = """
+[    0.000000] cannot build frame table
+"""

@@ -1,6 +1,7 @@
 mod:early;
 
-use "./door.npk".{KernelState, kernel_state, ACTIVE, RAM_BASE};
+use "./door.npk".{KernelState, kernel_state, ACTIVE, RAM_BASE, FROZEN};
+use "./frame_errors.npk".{EarlyClosed};
 use "./physical.npk".{summary, free_runs};
 use "../formats/pvh.npk".{MAPPED};
 use "../formats/reservations.npk".{Summary};
@@ -11,7 +12,9 @@ use "../formats/early_frames.npk".{Purpose, Grant, claim, grant_size};
 // the claim private until the entire allocation has been cleared.
 func:take = uint64?(Purpose:purpose) never fails {
     KernelState->:s = raw kernel_state();
-    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass NIL; }
+    bool:busy = s.early_busy.compare_exchange(0i64, 1i64) != 0i64;
+    if (s.frame_stage.load() >= FROZEN) { !!! EarlyClosed; }     // at: closed
+    if (busy) { pass NIL; }
     Summary:info = raw summary();
     uint64:base = 0u64;
     uint64:mapped = MAPPED =>! uint64;

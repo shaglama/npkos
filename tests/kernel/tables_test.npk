@@ -6,6 +6,7 @@ use "../../src/kernel/processor.npk".{boot_processor};
 use "../../src/kernel/words.npk".{word_is};
 use "../../src/nucleus/cpu.npk".{Processor, Feature, has};
 use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/testing.npk".{processor_test};
 use "../../src/nucleus/physical.npk".{prepare_memory};
@@ -71,7 +72,7 @@ func:failsafe = int32(Error:e) {
     pick (e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
-         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+         WildLeak, EarlyClosed, DoorMismatch, PortUnavailable) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;

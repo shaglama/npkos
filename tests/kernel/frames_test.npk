@@ -1,0 +1,70 @@
+mod:frames_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/nucleus/testing.npk".{processor_test};
+use "../../src/nucleus/physical.npk".{prepare_memory};
+use "../../src/nucleus/early.npk".{early_take, early_run};
+use "../../src/nucleus/tables.npk".{build_root, activate, lookup, Mapping, WINDOW, KBASE};
+use "../../src/nucleus/frames.npk".{prepare_frames, frame_of};
+use "../../src/formats/reservations.npk".{Plan};
+
+fixed uint64:TABLE = 0u64 -% 35184372088832u64;
+fixed uint64:HIGH = 4294967296u64;
+
+func:leaf = bool(uint64:index, bool:high) never fails {
+    Mapping:m = (raw lookup(TABLE + index * 2097152u64)) ?? Mapping{
+        physical: 0u64, size: 0u64, writable: false, executable: false };
+    pass m.size == 2097152u64 && m.writable && !m.executable && (m.physical >= HIGH) == high
+        && raw frame_of(WINDOW + m.physical) != NIL;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Processor:cpu = raw boot_processor();
+    if (raw prepare_frames() || raw frame_of(WINDOW) != NIL
+        || raw prepare_memory(@cpu) != Plan.Ready || raw build_root(@cpu) == NIL
+        || raw prepare_frames() || !(raw activate(@cpu))) { exit 2i32; }
+    if (raw word_is("short")) {
+        Checks:t = raw checks_start();
+        drop check(@t, "no partial publication", !(raw prepare_frames())
+            && !(raw prepare_frames()) && raw frame_of(WINDOW) == NIL);
+        exit raw checks_finish(@t);
+    }
+    if (!(raw prepare_frames())) { exit 2i32; }
+    if (raw word_is("take")) { discard(raw early_take()); exit 2i32; }
+    if (raw word_is("run")) { discard(raw early_run()); exit 2i32; }
+    Checks:t = raw checks_start();
+    bool:high = raw word_is("high");
+    drop check(@t, "published once", raw prepare_frames() && raw processor_test(0i64) != 0i64);
+    drop check(@t, "window only", raw frame_of(0u64) == NIL && raw frame_of(KBASE) == NIL
+        && raw frame_of(TABLE) == NIL && raw frame_of(WINDOW - 1u64) == NIL
+        && raw frame_of(WINDOW + 17592186044416u64) == NIL);
+    drop check(@t, "partial chunk", ((raw frame_of(WINDOW + 4095u64)) ?? 1u32) == 0u32
+        && raw frame_of(WINDOW + 9EFFFhexu64) != NIL && raw frame_of(WINDOW + 9F000hexu64) == NIL
+        && raw frame_of(WINDOW + 0FFFFFhexu64) == NIL && raw frame_of(WINDOW + 100000hexu64) != NIL);
+    drop check(@t, "missing chunk", raw lookup(TABLE + 8u64 * 2097152u64) == NIL
+        && raw frame_of(WINDOW + 80000000hexu64) == NIL);
+    drop check(@t, "backing", raw leaf(0u64, high) && (!high || raw leaf(31u64, true)));
+    uint64:stop = 7FE0000hexu64;
+    if (high) { stop = 2u64 * HIGH; }
+    drop check(@t, "last frame", ((raw frame_of(WINDOW + stop - 1u64)) ?? 0u32)
+        == ((stop / 4096u64 - 1u64) =>! uint32) && raw frame_of(WINDOW + stop) == NIL);
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, EarlyClosed, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

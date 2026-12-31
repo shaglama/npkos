@@ -21,6 +21,7 @@ from functools import cache
 from itertools import islice
 from pathlib import Path
 
+from frames import verify_frames
 from q35 import MODULE, memory_report
 from tables import verify_tables
 
@@ -198,15 +199,16 @@ def boot(level, case, kvm, cpu):
     # The opt-in sweep faults in 6 GiB of host memory before the read pass.
     timeout = 180 if case.get("full_sweep") else SECONDS
     tables = case["kernel"] == "tables_test" and case.get("memory") == "6G"
+    frames = case["kernel"] == "frames_test" and case.get("module", False)
     problems = []
     try:
         with ExitStack() as stack:
-            if tables:
+            if tables or frames:
                 # A sparse file keeps the guest's writes available after isa-debug-exit.
                 ram = stack.enter_context(tempfile.NamedTemporaryFile(dir=image.parent))
                 args[args.index("-machine") + 1] += ",memory-backend=guestmem"
-                args.extend(["-object", "memory-backend-file,id=guestmem,size=6G,share=on,"
-                             f"mem-path={ram.name.replace(',', ',,')}"])
+                args.extend(["-object", f"memory-backend-file,id=guestmem,size={case['memory']},"
+                             f"share=on,mem-path={ram.name.replace(',', ',,')}"])
             if case.get("module"):
                 module = stack.enter_context(tempfile.NamedTemporaryFile(dir=image.parent))
                 module.write(MODULE)
@@ -225,6 +227,11 @@ def boot(level, case, kvm, cpu):
                     verify_tables(image, ram, case["command"])
                 except ValueError as error:
                     problems.append(f"page tables: {error}")
+            if frames and run.returncode in (1, 5):
+                try:
+                    verify_frames(image, ram, case["memory"])
+                except ValueError as error:
+                    problems.append(f"frame inventory: {error}")
     except subprocess.TimeoutExpired as late:
         output = late.stdout or b""
         last = shown(output).splitlines()[-1] if output else "nothing"
