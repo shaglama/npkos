@@ -1,0 +1,50 @@
+mod:runtime;
+
+// Import HeapBadHold here in a root that needs the compiler heap.
+// The floor calls the private entry points. Early test images can
+// name the error from frame_errors without linking the allocator.
+use "./door.npk".{KernelState, kernel_state};
+use "./heap.npk".{heap_take, heap_resize, heap_give, heap_extent, HEAP_MAX};
+
+pub use "./frame_errors.npk".{HeapBadHold};
+
+func:poison = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    pass s.poison.load() != 0i64;
+};
+
+func:allocate = uint64(uint64:bytes) never fails {
+    // The compiler passes i64. A negative request exceeds the limit.
+    if (bytes > HEAP_MAX) { !!! HeapBadRequest; }            // at: size
+    uint64:v = raw heap_take(bytes);
+    if (v == 0u64) { !!! HeapOom; }                         // at: exhaust
+    pass v;
+};
+
+func:zeroed = uint64(int64:count, int64:width) never fails {
+    if (count < 0i64 || width < 0i64) { !!! HeapBadRequest; } // at: factors
+    uint64:n = count =>! uint64;
+    uint64:w = width =>! uint64;
+    if (w != 0u64 && n > HEAP_MAX / w) { !!! HeapBadRequest; } // at: product
+    uint64:bytes = n * w;
+    uint64:v = raw allocate(bytes);
+    discard(memset(#wild_ptr<int8>(v =>! int64), 0i64, bytes =>! int64));
+    pass v;
+};
+
+func:resize = uint64(uint64:v, uint64:bytes) never fails {
+    if (v == 0u64) { pass raw allocate(bytes); }
+    if (bytes == 0u64 || bytes > HEAP_MAX) { !!! HeapBadRequest; } // at: resize
+    uint64:next = raw heap_resize(v, bytes, raw poison());
+    if (next == 0u64) {
+        // A failed replacement leaves the old allocation live.
+        if (raw heap_extent(v) == 0u64) { !!! HeapBadHold; } // at: source
+        !!! HeapOom;                                        // at: replace
+    }
+    pass next;
+};
+
+func:give_back = NIL(uint64:v) never fails {
+    if (!(raw heap_give(v, raw poison()))) { !!! HeapBadHold; } // at: owner
+    pass NIL;
+};

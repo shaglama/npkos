@@ -1136,27 +1136,267 @@ serial = """
 [[case]]
 name = "heap storage in low memory"
 kernel = "heap_test"
-command = "low"
+command = "low poison"
 memory = "128M"
 module = true
 status = 0
 checks = [
-    "copy before poison", "all slab and run boundaries", "refuse invalid owners",
-    "200000 allocation and resize steps", "fragmentation and partial rollback",
+    "compiler heap calls", "copy before poison", "all slab and run boundaries", "refuse invalid owners",
+    "200000 allocation and resize steps", "200000 steps through the compiler",
+    "fragmentation and partial rollback",
     "root and free lists",
 ]
 
 [[case]]
 name = "heap storage in high memory"
 kernel = "heap_test"
-command = "high"
+command = "high poison"
 memory = "6G"
 module = true
 status = 0
 checks = [
-    "copy before poison", "all slab and run boundaries", "refuse invalid owners",
+    "compiler heap calls", "copy before poison", "all slab and run boundaries", "refuse invalid owners",
     "root and free lists",
 ]
+
+[[case]]
+name = "compiler heap leaves poison after the separator for init"
+kernel = "heap_test"
+command = "plain -- poison"
+memory = "128M"
+module = true
+status = 0
+checks = ["compiler heap calls", "root and free lists"]
+
+[[case]]
+name = "compiler heap trap resize exhaustion"
+kernel = "heap_test"
+command = "resize-exhaust"
+status = 1
+serial = """
+panic: HeapOom
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#replace}
+"""
+
+[[case]]
+name = "compiler heap trap with lock held during cleanup"
+kernel = "heap_test"
+command = "locked"
+status = 1
+serial = """
+panic: HeapBadRequest
+  at ../../src/nucleus/heap_probe.npk:{at: src/nucleus/heap_probe.npk#locked}
+"""
+
+[[case]]
+name = "compiler heap trap with lock held during nested allocation"
+kernel = "heap_test"
+command = "nested"
+status = 70
+serial = """
+panic: HeapBadRequest
+  at ../../src/nucleus/heap_probe.npk:{at: src/nucleus/heap_probe.npk#locked}
+"""
+
+[[case]]
+name = "compiler heap trap negative"
+kernel = "heap_test"
+command = "negative"
+status = 1
+serial = """
+panic: HeapBadRequest
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#size}
+"""
+
+[[case]]
+name = "compiler heap trap oversize"
+kernel = "heap_test"
+command = "oversize"
+status = 1
+serial = """
+panic: HeapBadRequest
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#size}
+"""
+
+[[case]]
+name = "compiler heap trap negative-count"
+kernel = "heap_test"
+command = "negative-count"
+status = 1
+serial = """
+panic: HeapBadRequest
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#factors}
+"""
+
+[[case]]
+name = "compiler heap trap negative-size"
+kernel = "heap_test"
+command = "negative-size"
+status = 1
+serial = """
+panic: HeapBadRequest
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#factors}
+"""
+
+[[case]]
+name = "compiler heap trap product"
+kernel = "heap_test"
+command = "product"
+status = 1
+serial = """
+panic: HeapBadRequest
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#product}
+"""
+
+[[case]]
+name = "compiler heap trap overflow"
+kernel = "heap_test"
+command = "overflow"
+status = 1
+serial = """
+panic: HeapBadRequest
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#product}
+"""
+
+[[case]]
+name = "compiler heap trap zero-resize"
+kernel = "heap_test"
+command = "zero-resize"
+status = 1
+serial = """
+panic: HeapBadRequest
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#resize}
+"""
+
+[[case]]
+name = "compiler heap trap negative-resize"
+kernel = "heap_test"
+command = "negative-resize"
+status = 1
+serial = """
+panic: HeapBadRequest
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#resize}
+"""
+
+[[case]]
+name = "compiler heap trap oversize-resize"
+kernel = "heap_test"
+command = "oversize-resize"
+status = 1
+serial = """
+panic: HeapBadRequest
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#resize}
+"""
+
+[[case]]
+name = "compiler heap trap exhaust"
+kernel = "heap_test"
+command = "exhaust"
+status = 1
+serial = """
+panic: HeapOom
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#exhaust}
+"""
+
+[[case]]
+name = "compiler heap trap interior-resize"
+kernel = "heap_test"
+command = "interior-resize"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#source}
+"""
+
+[[case]]
+name = "compiler heap trap null"
+kernel = "heap_test"
+command = "null"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
+
+[[case]]
+name = "compiler heap trap unknown"
+kernel = "heap_test"
+command = "unknown"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
+
+[[case]]
+name = "compiler heap trap local"
+kernel = "heap_test"
+command = "local"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
+
+[[case]]
+name = "compiler heap trap interior"
+kernel = "heap_test"
+command = "interior"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
+
+[[case]]
+name = "compiler heap trap misaligned"
+kernel = "heap_test"
+command = "misaligned"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
+
+[[case]]
+name = "compiler heap trap incomplete"
+kernel = "heap_test"
+command = "incomplete"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
+
+[[case]]
+name = "compiler heap trap tail"
+kernel = "heap_test"
+command = "tail"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
+
+[[case]]
+name = "compiler heap trap cell"
+kernel = "heap_test"
+command = "cell"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
+
+[[case]]
+name = "compiler heap trap duplicate"
+kernel = "heap_test"
+command = "duplicate"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
 
 [[case]]
 name = "single-frame slabs in low memory"

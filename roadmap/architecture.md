@@ -114,7 +114,9 @@ The frame record's order byte selects the size, the flags count live blocks and 
 
 **The [private heap](../src/nucleus/heap.npk)** uses ordinary slabs for requests through 4 KiB. Larger blocks use the smallest fitting run of 2ⁿ frames up to 4 MiB. The head has kind `large` and records the requested length. If the frames are scattered, the area registry holds the complete owner of a guarded allocation with purpose `Large`. Only the exact base of such an allocation is a heap block. The boot CPU must have the kernel root active and be outside interrupt context for this path.
 
-A resize validates the old block, takes the replacement and copies before releasing the original. Ordinary slabs clear the unused tail on allocation. Guarded areas start zeroed. This lets the heap copy through the old capacity when growing without exposing a previous owner's bytes. Run allocations have an exact length, so no run padding is copied. [M2.29](steps/02-memory.md#m229-the-compiler-heap-interface) connects the compiler's heap calls and handles traps.
+A resize validates the old block, takes the replacement and copies before releasing the original. Ordinary slabs clear the unused tail on allocation. Guarded areas start zeroed. This lets the heap copy through the old capacity when growing without exposing a previous owner's bytes. Run allocations have an exact length, so no run padding is copied.
+
+The [compiler interface](../src/nucleus/runtime.npk) uses the same heap for manual storage and compiler-managed objects. A bad size traps with `HeapBadRequest`, an invalid block with `HeapBadHold` and exhaustion with `HeapOom`. The bare `poison` flag marks freed storage before reuse. The panic stack skips cleanup and stops on any attempt to allocate. It can report an error while the interrupted code holds the slab lock.
 
 **Running out.** A trap in the middle of the kernel is no answer to a user who asks for too much.
 

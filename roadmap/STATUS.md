@@ -28,7 +28,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.8](steps/02-memory.md#m28-the-heap) adds heap storage, resizing and the fallback to guarded areas. Run `scripts/boot-test.py 'heap storage'` for the model, fragmentation and rollback tests.
 
-Start [M2.29](steps/02-memory.md#m229-the-compiler-heap-interface) with the pinned runtime's five allocation calls. The floor still traps in `npk_dalloc`. Keep the panic path independent of the heap and distinguish bad arguments and bad owners from exhaustion before translating a refusal. Reuse the storage model through the compiler calls and measure the allocation and free together.
+[M2.29](steps/02-memory.md#m229-the-compiler-heap-interface) connects the five compiler allocation calls and handles `poison`. Run `scripts/boot-test.py heap` to include the trap cases. The KVM timing command is in the card.
+
+Start [M2.9](steps/02-memory.md#m29-holds) by checking the pinned string layout and the compiler's cleanup on each exit path. Extend the release in [runtime.npk](../src/nucleus/runtime.npk) to dispatch holds. Preserve exact block validation and keep the panic path independent of locks.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

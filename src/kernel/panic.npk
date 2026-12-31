@@ -8,7 +8,7 @@ use "./exceptions.npk".{report, write_trail};
 use "./log.npk".{Emergency, emergency_console, emergency_text};
 use "../nucleus/door.npk".{DoorMismatch};
 use "../nucleus/ports.npk".{PortUnavailable};
-use "../nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
+use "../nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive, HeapBadHold};
 
 // What went wrong, for a person: the error's name in the source.
 func:name = string(Error:e) never fails {
@@ -18,6 +18,7 @@ func:name = string(Error:e) never fails {
         (ShiftRange)        { pass "ShiftRange"; },
         (OutOfBounds)       { pass "OutOfBounds"; },
         (Unreachable)       { pass "Unreachable"; },
+        (HeapBadHold)       { pass "HeapBadHold"; },
         (HeapOom)           { pass "HeapOom"; },
         (HeapBadRequest)    { pass "HeapBadRequest"; },
         (WildLeak)          { pass "WildLeak"; },

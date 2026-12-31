@@ -53,7 +53,7 @@ declare i64 @boot_root()
                       i64, i64, [2048 x [24 x i8]], i64, i64, i64, i64,
                       i64, [1024 x i64], i64, i64, [22 x i32],
                       i64, [16 x { [7 x i64], [256 x i32], [64 x i64] }], i64,
-                      i64, [6 x [48 x i8]], i64, [56 x { i32, i32, i64 }], i64 }
+                      i64, [6 x [48 x i8]], i64, [56 x { i32, i32, i64 }], i64, i64 }
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
@@ -213,11 +213,77 @@ no:
   ret i8 0
 }
 
-; The private heap has no compiler entry points until M2.29.
+; The nucleus validates requests and owners. These never-failing Nitpick
+; functions either return a value in field zero or enter the panic path.
+declare { i64, i32 } @npk.runtime.allocate(i64)
+declare { i64, i32 } @npk.runtime.zeroed(i64, i64)
+declare { i64, i32 } @npk.runtime.resize(i64, i64)
+declare extern_weak dso_local { i32 } @npk.runtime.give_back(i64)
+
+; The panic stack cannot wait for a lock held by the interrupted code.
+define internal void @require_normal_stack() {
+  %flag = call ptr addrspace(256) @cpu_panic_flag()
+  %stage = load volatile i32, ptr addrspace(256) %flag
+  %normal = icmp eq i32 %stage, 0
+  br i1 %normal, label %ok, label %failed
+failed:
+  call void @floor_stop(i32 70)
+  unreachable
+ok:
+  ret void
+}
+
+define ptr @npk_alloc(i64 %bytes) {
+  call void @require_normal_stack()
+  %r = call { i64, i32 } @npk.runtime.allocate(i64 %bytes)
+  %v = extractvalue { i64, i32 } %r, 0
+  %p = inttoptr i64 %v to ptr
+  ret ptr %p
+}
+
+define ptr @npk_alloc_managed(i64 %bytes) {
+  %p = call ptr @npk_alloc(i64 %bytes)
+  ret ptr %p
+}
+
+define ptr @npk_calloc(i64 %count, i64 %size) {
+  call void @require_normal_stack()
+  %r = call { i64, i32 } @npk.runtime.zeroed(i64 %count, i64 %size)
+  %v = extractvalue { i64, i32 } %r, 0
+  %p = inttoptr i64 %v to ptr
+  ret ptr %p
+}
+
+define ptr @npk_ralloc(ptr %old, i64 %bytes) {
+  call void @require_normal_stack()
+  %prior = ptrtoint ptr %old to i64
+  %r = call { i64, i32 } @npk.runtime.resize(i64 %prior, i64 %bytes)
+  %v = extractvalue { i64, i32 } %r, 0
+  %p = inttoptr i64 %v to ptr
+  ret ptr %p
+}
+
 define void @npk_dalloc(ptr %block) {
+  %flag = call ptr addrspace(256) @cpu_panic_flag()
+  %stage = load volatile i32, ptr addrspace(256) %flag
+  %normal = icmp eq i32 %stage, 0
+  br i1 %normal, label %check, label %done
+check:
+  ; Even a test image without a heap emits string cleanup at -O0.
+  ; An actual release there is an error. Allocating calls always need
+  ; the strong definitions above to link.
+  %present = icmp ne ptr @npk.runtime.give_back, null
+  br i1 %present, label %release, label %missing
+missing:
   call void @npk_chain_reset(i32 0)
   call void @npk_trap(i32 -4102)
   unreachable
+release:
+  %v = ptrtoint ptr %block to i64
+  call { i32 } @npk.runtime.give_back(i64 %v)
+  br label %done
+done:
+  ret void
 }
 
 ; ---- where an error came from -----------------------------------------------------
@@ -334,6 +400,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 42, label %invalidate_all
     i64 43, label %install_pat
     i64 44, label %install_stacks
+    i64 45, label %spin_unlock
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -356,7 +423,7 @@ read_msr:
   %parts = call { i32, i32 } asm sideeffect "rdmsr", "={ax},={dx},{cx},~{memory}"(i32 %number)
   br label %combine
 cycles:
-  %ticks = call { i32, i32 } asm sideeffect "rdtsc", "={ax},={dx}"()
+  %ticks = call { i32, i32 } asm sideeffect "lfence; rdtsc; lfence", "={ax},={dx},~{memory}"()
   br label %combine
 combine:
   %pair = phi { i32, i32 } [ %parts, %read_msr ], [ %ticks, %cycles ]
@@ -471,6 +538,11 @@ read_cr4:
   %features = call i64 asm sideeffect "mov %cr4, $0", "=r,~{memory}"()
   %cr4_out = inttoptr i64 %a to ptr
   store i64 %features, ptr %cr4_out
+  ret i64 0
+spin_unlock:
+  ; The next successful compare_exchange acquires the protected writes.
+  %lock_word = inttoptr i64 %a to ptr
+  store atomic i64 0, ptr %lock_word release, align 8
   ret i64 0
 interrupts_save:
   %flags = call i64 asm sideeffect "pushfq; cli; popq $0", "=r,~{memory},~{flags}"()

@@ -41,7 +41,9 @@ A [buddy allocator](src/nucleus/buddy.npk) splits and rejoins aligned blocks fro
 
 The [slab allocator](src/nucleus/slabs.npk) divides a frame into equal blocks of 32 to 4,096 bytes. Two words in the frame record track which blocks are free. A [test kernel](tests/kernel/slabs_test.npk) checks all 14 sizes and four kinds of allocation.
 
-The [private heap](src/nucleus/heap.npk) uses slabs for small blocks and accepts requests up to 4 MiB. When a run of consecutive frames is unavailable it maps separate frames into a guarded area. A [test kernel](tests/kernel/heap_test.npk) checks 200,000 operations and resizes a block to 1 MiB with every other frame held. The compiler's heap calls are next.
+The [kernel heap](src/nucleus/heap.npk) uses slabs for small blocks and accepts requests up to 4 MiB. When a run of consecutive frames is unavailable it maps separate frames into a guarded area. The [compiler interface](src/nucleus/runtime.npk) supports allocation, zeroed allocation, resizing and release, including automatic cleanup of trait objects.
+
+A [test kernel](tests/kernel/heap_test.npk) runs 200,000 operations twice, once against the allocator and once through the compiler. It also resizes a block to 1 MiB with every other frame held. The `poison` boot flag fills returned heap storage with `0xdd` before reuse.
 
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 
