@@ -111,7 +111,7 @@ All gates are interrupt gates (`0x8e`). Vectors 2, 8, 18 and 1 (NMI, double faul
 
 **Must catch** two registers swapped in the restore; the error trail not saved: a test raises an error, is interrupted by a handler that also raises one, and then checks the lines of its own.
 
-**State** open
+**State** in work (m1.4/interrupt-gates)
 
 ### M1.5 A report for every exception
 
