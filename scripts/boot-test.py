@@ -9,21 +9,26 @@ Without a level, both are tested. Words select the cases whose names contain one
 import argparse
 import os
 import re
+import struct
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from functools import cache
 from itertools import islice
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SECONDS = 30
+FAULT_SAMPLE = struct.Struct("<QQQ")  # RSP before the fault, saved RFLAGS, CR2
 REQUIRED = {"name", "kernel", "command", "status"}
 OPTIONAL = {"serial", "checks", "cpus", "memory", "machine", "options"}
 
-# TCG makes the processor the same on every host. A guest that resets itself, as after a
-# triple fault, ends QEMU with status 0; the exit device always gives an odd one.
+# A guest that resets itself after a triple fault ends QEMU with status 0.
+# The exit device always gives an odd one.
 QEMU = """qemu-system-x86_64 -nodefaults -no-user-config
     -display none -serial stdio -no-reboot -device isa-debug-exit,iobase=0x501,iosize=4""".split()
 
@@ -80,7 +85,16 @@ def source(kernel):
     sys.exit(f"boot-test: no source for the kernel {kernel}")
 
 
-def expected(case):
+@cache
+def symbols(image):
+    tool = Path(os.environ.get("LLVM_BIN", "/usr/lib/llvm-20/bin")) / "llvm-nm"
+    listing = subprocess.check_output([tool, "--defined-only", image], text=True)
+    return {name: address for address, name in re.findall(
+        r"^([0-9a-f]{16}) [tT] (\w+)$", listing, re.M
+    )}
+
+
+def expected(case, image):
     root = source(case["kernel"])
     if "checks" in case:
         # Match every byte, including order, duplicate names and the final marker.
@@ -97,8 +111,30 @@ def expected(case):
             sys.exit(f"boot-test: {len(found)} lines of {path} end with '{mark}'")
         return str(found[0])
 
+    def symbol(match):
+        address = symbols(image).get(match[1])
+        if address is None:
+            sys.exit(f"boot-test: no text symbol {match[1]} in {image}")
+        return address
+
     text = re.sub(r"\{at: (?:([\w./-]+\.npk)#)?(\w+)\}", number, case["serial"].removeprefix("\n"))
+    text = re.sub(r"\{symbol: (\w+)\}", symbol, text)
     return text.replace("\n", "\r\n").encode()
+
+
+def from_frame(wanted, sample):
+    """Read the fault probe's debug port independently of the serial report."""
+    if len(sample) != FAULT_SAMPLE.size:
+        raise ValueError("expected exactly one fault sample from the debug port")
+    rsp, flags, cr2 = FAULT_SAMPLE.unpack(sample)
+    # faults.asm sets only the fixed bit. A fault may also push RF (bit 16).
+    if flags not in (0x2, 0x10002):
+        raise ValueError(f"unexpected saved RFLAGS {flags:#x}")
+    if b"{gp_cr2}" in wanted and cr2 not in (0, 0x0100000000000000):
+        raise ValueError(f"unexpected CR2 after a non-canonical access: {cr2:#x}")
+    wanted = wanted.replace(b"{fault_rsp}", f"{rsp:016x}".encode())
+    wanted = wanted.replace(b"{fault_flags}", f"{flags:016x}".encode())
+    return wanted.replace(b"{gp_cr2}", f"{cr2:016x}".encode())
 
 
 def shown(serial):
@@ -112,12 +148,17 @@ def boot(level, case, kvm, cpu):
     image = ROOT / "build" / level / f"{case['kernel']}.elf"
     if not image.is_file():
         return f"{image} is missing"
-    wanted = expected(case)
+    wanted = expected(case, image)
+    args = command(case, image, kvm, cpu)
+    faults = case["kernel"] == "faults"
     try:
-        run = subprocess.run(
-            command(case, image, kvm, cpu), stdin=subprocess.DEVNULL, capture_output=True,
-            timeout=SECONDS, check=False,
-        )
+        with tempfile.NamedTemporaryFile(dir=image.parent) if faults else nullcontext() as port:
+            if port:
+                args.extend(["-debugcon", f"file:{port.name}"])
+            run = subprocess.run(
+                args, stdin=subprocess.DEVNULL, capture_output=True, timeout=SECONDS, check=False,
+            )
+            sample = port.read(FAULT_SAMPLE.size + 1) if port else None
     except subprocess.TimeoutExpired as late:
         output = late.stdout or b""
         last = shown(output).splitlines()[-1] if output else "nothing"
@@ -129,6 +170,11 @@ def boot(level, case, kvm, cpu):
         problems.append(f"QEMU failed with status {run.returncode}")
     elif run.returncode >> 1 != case["status"]:
         problems.append(f"status {run.returncode >> 1}, not {case['status']}")
+    if sample is not None:
+        try:
+            wanted = from_frame(wanted, sample)
+        except ValueError as problem:
+            problems.append(str(problem))
     if run.stdout != wanted:
         problems.append(f"it wrote\n{shown(run.stdout)}instead of\n{shown(wanted)}")
     if problems and run.stderr:
