@@ -232,7 +232,7 @@ Moving the release before the copy caused the first content comparison to fail i
 
 For rare things there are **tokens**: blocks of 48 bytes in a slab of that kind, with a number that says what it is, and four words. `token_new(what, a, b, c, d)` returns the hold. Areas are the first users; ports, interrupts, timers and memory for devices follow. The list of what a token can be is in `tokens.npk`, in one place.
 
-Prove the ownership and cleanup paths first on the boot CPU with the kernel root active, outside interrupts and spin locks. Keep the first area holds private to the nucleus. [M2.30](#m230-deferred-area-release) must handle the other contexts and batch invalidations before locks, pages or devices use holds.
+Prove the ownership and cleanup paths first on the boot CPU with the kernel root active, outside interrupts and spin locks. Keep the first area holds private to the nucleus. [M2.30](#m230-deferred-area-release) and [M2.31](#m231-releases-in-interrupts-and-under-locks) must handle the other contexts and batch invalidations before locks, pages or devices use holds.
 
 Holds are only made in the nucleus. The types that contain one keep it `hidden`.
 
@@ -250,11 +250,11 @@ Holds are only made in the nucleus. The types that contain one keep it `hidden`.
 
 At `-O2` inlining the unmap into the ordinary release made each small free save five extra registers. Keeping `return_token` separate with [W15](../workarounds.md) restores the direct slab lookup in the timed loop.
 
-Only the test kernel creates holds. The boot CPU releases them immediately with the kernel root active, outside interrupts and spin locks. M2.30 covers the remaining contexts.
+Only the test kernel creates holds. The boot CPU releases them immediately with the kernel root active, outside interrupts and spin locks. M2.30 and M2.31 cover the remaining contexts.
 
 ### M2.10 Locks that end by themselves
 
-**After** M1.6, M2.30
+**After** M1.6, M2.31
 
 **Files** `src/nucleus/lock.npk`, `src/kernel/levels.npk`, `scripts/{test.sh,check-repo.py}`, `tests/refuse/`, `tests/kernel/lock_test.npk`
 
@@ -339,7 +339,7 @@ At pin `2ab8d2c4`, extracting `npk_string_concat`, `npk_string_slice` and `npk_i
 
 ### M2.14 Pages with an owner
 
-**After** M2.6, M2.30, M2.10
+**After** M2.6, M2.31, M2.10
 
 **Files** `src/nucleus/page.npk`, `tests/kernel/page_test.npk`
 
@@ -692,14 +692,38 @@ On 2026-12-31 an Intel Xeon Gold 6146 under KVM took a median 94.089 TSC ticks p
 
 **After** M2.9
 
-**Files** `src/nucleus/{tokens,areas,edits}.npk`, `src/floor/x86_64/{entry.asm,floor.ll}`, `tests/kernel/hold_test.npk`
+**Files** `src/nucleus/{tokens,areas,edits}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/hold_test.npk`
 
-**Do** The end of a hold can come anywhere: under a lock, in an interrupt, in the middle of a failure. So `let_go` takes only the innermost locks (level 9000 and up) and never waits. What needs more is put on a list for later, and a thread of the kernel does it, from M3.10 on. Areas are the first example. Their addresses are unmapped in bundles, with one flush for all of them, and are used again only after that. Until there are threads, drain deferred work at the first safe point outside an interrupt and outside spin locks. Never release a frame before its translation is gone.
+**Do** Queue the return of area tokens and guarded heap blocks while a private root is active. Keep all state required for cleanup available even when no frame can be allocated. Check the exact owner before accepting a return and reject duplicates while queued. Drain at the first safe point when the kernel root is restored. Guard against recursive draining.
 
-Preserve exact ownership validation during deferral. Reject a second release of a queued token. Keep all state required for cleanup available even when no frame can be allocated. Cover guarded heap blocks as well as area tokens. Guard against recursive draining.
+Unmap areas in bundles, with one flush for a full gather. Never release a frame before its translation is gone. Keep the token slot and the virtual address out of circulation until invalidation has completed. Keep ordinary allocations and explicit area owners under the M2.9 rules.
 
-**Done when** all cleanup paths of M2.9 still pass. A drop in a nested interrupt or under a spin lock stays pending through the inner return. At the first safe point the mappings disappear, a batch of eight single pages has one flush, and the host inventory agrees after draining. Check that frames and addresses cannot be reused while a translation survives. Repeat with a private root active until the kernel root is restored.
+**Done when** all cleanup paths of M2.9 still pass. A return with a private root active stays pending until the kernel root is restored. A batch of eight single pages has one flush for the batch. Check that frames and addresses cannot be reused while a translation survives. The host inventory must agree after draining.
 
 **Must catch** returning a detached frame before invalidation. The flush probe must still see it owned.
+
+**State** done (#43)
+
+**As built** An [area descriptor](../../src/nucleus/areas.npk) links both kinds of pending return. This lets guarded heap blocks use the same queue without a token. The token's spare link remains available for other kinds. An accepted return keeps the mapping, exact owner, poison policy and any token slot alive. A second return fails. The private heap interface still refuses a direct release or resize under a private root.
+
+[The root switch](../../src/nucleus/edits.npk) calls the registered Nitpick function on a nonempty queue. The table guard excludes reentry. With interrupts masked, the first pass detaches pages in groups of eight. A final global flush also evicts any private globals. The second pass looks up each predecessor again before retiring the descriptor and releasing the slot or decrementing the large allocation count.
+
+[The hold tests](../../src/nucleus/hold_probe.npk) warm a private global mapping and queue 1, 8, 17 and 65 single-page returns. The flush observer sees 1, 1, 3 and 9 operations respectively. It samples frame ownership at both ends of the eight-page batch. All old addresses fault after the switch. [The heap test](../../src/nucleus/heap_probe.npk) consumes the last free frame before dropping a guarded block and checks its poison on reacquisition.
+
+Moving recycling before invalidation failed the single-page probe in both memory sizes at both levels under KVM and emulation. Replacing the final global flush with a per-page flush failed the same checks. Interrupts and spin locks follow in M2.31.
+
+### M2.31 Releases in interrupts and under locks
+
+**After** M2.30
+
+**Files** `src/nucleus/{tokens,areas,spin}.npk`, `src/floor/x86_64/{entry.asm,floor.ll}`, `tests/kernel/hold_test.npk`
+
+**Do** The end of a hold can come anywhere, including under a lock and in an interrupt. Extend the deferred area returns of M2.30 to these contexts. Keep the exact ownership checks even on reentry. Never wait or allocate during enqueue. Only the innermost locks (level 9000 and up) may be taken and none may be taken recursively. Guard against recursive draining and preserve interrupt state.
+
+Until there are threads, drain deferred work at the first safe point outside interrupts, spin locks and the table guard, with the kernel root active. From M3.10 on, hand work that can wait to a kernel thread.
+
+**Done when** all M2.9 and M2.30 checks still pass. A drop in a nested interrupt or under a spin lock stays pending through the inner return. At the first safe point the mappings disappear, a batch of eight single pages has one flush and the host inventory agrees after draining. Cover guarded heap blocks as well as area tokens. Check interruptions of a registry operation and of a drain.
+
+**Must catch** draining at an inner return. The outer handler or lock holder must still see all pending mappings.
 
 **State** open

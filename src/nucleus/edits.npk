@@ -5,7 +5,7 @@ mod:edits;
 use "./external.npk".{External};
 use "./pat.npk".{Cache, cache_bits};
 use "./door.npk".{
-    KernelState, kernel_state, Root, load64, store64, read_cr3, read_cr4, install_root,
+    KernelState, kernel_state, Root, PendingAreas, load64, store64, read_cr3, read_cr4, install_root,
     interrupts_save, interrupts_restore, invalidate_page, invalidate_all
 };
 use "./tables.npk".{WINDOW, AREAS, PAGE, PS, WRITE, NX, ADDRESS, OWNED, EXTERNAL, entry_index};
@@ -110,17 +110,29 @@ pub func:inactive_finish = NIL(Batch->:b) never fails {
 // Only the boot CPU edits live tables. A caller must finish before
 // accessing modified addresses or reusing their data. A detached table
 // stays out of the allocator until every invalidation has completed.
-pub func:gather_finish = NIL(Tree->:t) never fails {
+func:finish = NIL(Tree->:t, bool:all) never fails {
     Gather->:g = @t.pending;
-    if (g.count == 0i64) { pass NIL; }
+    if (g.count == 0i64 && !all) { pass NIL; }
     if (!t.live || (raw read_cr3() =>! uint64) != t.root) { !!! Unreachable; }
-    if (g.count == g.items.len) {
+    if (all || g.count == g.items.len) {
         drop invalidate_all();
     } else {
         for (int64:i in 0i64...g.count) { drop invalidate_page(g.items[i].virtual); }
     }
     for (int64:i in 0i64...g.count) { drop inactive_finish(@g.items[i]); }
     g.count = 0i64;
+    pass NIL;
+};
+
+pub func:gather_finish = NIL(Tree->:t) never fails {
+    drop finish(t, false);
+    pass NIL;
+};
+
+// The final batch after restoring the kernel root also has to evict
+// every private global translation, even for a single pending page.
+pub func:gather_global = NIL(Tree->:t) never fails {
+    drop finish(t, true);
     pass NIL;
 };
 
@@ -158,7 +170,13 @@ pub func:stop_private = NIL(Tree->:t) never fails {
     KernelState->:s = raw kernel_state();
     Root->:kernel = @s.root;
     drop install_root(kernel.physical, raw read_cr4());
-    drop invalidate_all();                 // no private global survives the switch
+    // Only shared upper addresses may be touched before the flush.
+    PendingAreas->:q = @s.pending_areas;
+    if (q.count == 0u64) { drop invalidate_all(); }
+    else {
+        func NIL() never fails:drain = q.finish;
+        drop drain();
+    }
     t.live = false;
     drop interrupts_restore(t.enabled);
     pass NIL;

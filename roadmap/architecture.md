@@ -112,7 +112,7 @@ These are the boot kinds and the kinds planned for later owners.
 
 The frame record's order byte selects the size, the flags count live blocks and two words hold the free bits. Only complete blocks have a bit. A return must name an occupied slot of the right kind at its exact start. Only the current owner can make that call. The address can be reused immediately.
 
-**The [private heap](../src/nucleus/heap.npk)** uses ordinary slabs for requests through 4 KiB. Larger blocks use the smallest fitting run of 2ⁿ frames up to 4 MiB. The head has kind `large` and records the requested length. If the frames are scattered, the area registry holds the complete owner of a guarded allocation with purpose `Large`. Only the exact base of such an allocation is a heap block. The boot CPU must have the kernel root active and be outside interrupt context for this path.
+**The [private heap](../src/nucleus/heap.npk)** uses ordinary slabs for requests through 4 KiB. Larger blocks use the smallest fitting run of 2ⁿ frames up to 4 MiB. The head has kind `large` and records the requested length. If the frames are scattered, the area registry holds the complete owner of a guarded allocation with purpose `Large`. Only the exact base of such an allocation is a heap block. Allocation, resizing and explicit heap returns on this path require the boot CPU with the kernel root active and outside interrupt context.
 
 A resize validates the old block, takes the replacement and copies before releasing the original. Ordinary slabs clear the unused tail on allocation. Guarded areas start zeroed. This lets the heap copy through the old capacity when growing without exposing a previous owner's bytes. Run allocations have an exact length, so no run padding is copied.
 
@@ -130,7 +130,11 @@ A [hold](../src/nucleus/hold.npk) wraps one hidden Nitpick string. Its data poin
 
 [The dispatcher](../src/nucleus/tokens.npk) tries an ordinary heap return first. Otherwise it checks for an occupied 48-byte token slot before inspecting its contents. The area token contains a kind, a reserved link and a ticket with the address, page count, length and serial. The registry keeps the whole area owner and the exact slot that can return it. The slab lock is free during unmapping. Only after invalidation may the token slot be reused.
 
-Today only the hold test creates these owners. [M2.30](steps/02-memory.md#m230-deferred-area-release) must make cleanup work in interrupts, under locks and with a private root active before the following types can use it.
+Under a private root the [area registry](../src/nucleus/areas.npk) accepts compiler returns for both tokens and guarded heap allocations. A queued descriptor stays on its live chain and refuses another return. It also supplies a separate queue link, so no allocation is needed. The ordinary heap count includes pending guarded heap blocks until the drain.
+
+[Restoring the kernel root](../src/nucleus/edits.npk) drains the list with interrupts masked. Each full gather of eight pages shares a global flush. The final gather always flushes global mappings, even for one page, because the previous root may have private global translations. Detached frames can return after their own flush. The registry waits for the final flush before retiring descriptors or releasing token slots.
+
+Today only the hold test creates these owners. [M2.31](steps/02-memory.md#m231-releases-in-interrupts-and-under-locks) must cover interrupts and spin locks before the following types can use them.
 
 | Type | Is | Goes into |
 | :--- | :--- | :--- |

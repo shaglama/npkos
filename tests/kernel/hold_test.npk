@@ -14,7 +14,7 @@ use "../../src/nucleus/tables.npk".{build_root, activate};
 use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
 use "../../src/nucleus/hold_probe.npk".{
     scope_exit, failure, overwrite, moved, collection, invalid_slots, rollback, recovered,
-    bad_hold, Planned
+    deferred, bad_hold, Planned
 };
 use "../../src/formats/reservations.npk".{Plan};
 
@@ -36,6 +36,21 @@ func:main = int32(cstring[]:_~argv) {
     if (ok) { ok = raw collection(); drop check(@t, "growing list releases all areas", ok); }
     if (ok) { ok = raw invalid_slots(); drop check(@t, "exact token and area", ok); }
     if (ok) { ok = raw rollback(); drop check(@t, "allocation rollback", ok); }
+    if (ok) {
+        ok = raw deferred(1i64, 1u64);
+        drop check(@t, "one pending page and root flush", ok);
+    }
+    if (ok) {
+        ok = raw deferred(8i64, 1u64);
+        drop check(@t, "eight pending pages and one flush", ok);
+    }
+    if (ok) {
+        ok = raw deferred(17i64, 3u64);
+        drop check(@t, "seventeen pending pages and three flushes", ok);
+    }
+    if (ok) {
+        drop check(@t, "colliding descriptors across batches", raw deferred(65i64, 9u64));
+    }
     drop check(@t, "root and free lists", raw recovered());
     exit raw checks_finish(@t);
 };

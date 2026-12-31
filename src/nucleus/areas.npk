@@ -1,13 +1,14 @@
 mod:areas;
 
 // Only the nucleus owns areas. Inspection never produces a release key.
-use "./door.npk".{KernelState, kernel_state, AreaClass, AreaPool};
+use "./door.npk".{KernelState, kernel_state, AreaClass, AreaPool, PendingAreas, Root, read_cr3};
+use "./slabs.npk".{SlabKind, slab_give};
 use "./percpu.npk".{cpu_number, in_interrupt};
 use "./tables.npk".{AREAS, PAGE, WINDOW};
 use "./pat.npk".{Cache};
 use "./external.npk".{External, device, firmware};
 use "./edits.npk".{
-    Rights, Tree, area_tree, table_fresh, table_external, table_remove, gather_finish
+    Rights, Tree, area_tree, table_fresh, table_external, table_remove, gather_finish, gather_global
 };
 use "./buddy.npk".{Zone, Record, record, frames_take, frames_give, ALLOCATED};
 use "../formats/frame_map.npk".{RECORDS};
@@ -25,7 +26,10 @@ struct:Entry = {
     uint64:link;
     uint64:physical;                       // zero for owned RAM or an empty reservation
     uint64:holder;                         // exact token slot, or zero for other owners
+    uint64:pending;                        // next queued descriptor, separate from the hash
     Cache:cache;
+    bool:queued;
+    bool:poison;
     Area:item;
 };
 struct:Found = { uint64:at; uint64:previous; };
@@ -88,10 +92,15 @@ func:unused = uint64(AreaClass->:c) never fails {
     !!! Unreachable;
 };
 
-func:unmap = NIL(Tree->:t, uint64:v, uint64:pages) never fails {
+func:detach = NIL(Tree->:t, uint64:v, uint64:pages) never fails {
     for (uint64:i in 0u64...pages) {
         if (!(raw table_remove(t, v + i * PAGE)).ok) { !!! Unreachable; }
     }
+    pass NIL;
+};
+
+func:unmap = NIL(Tree->:t, uint64:v, uint64:pages) never fails {
+    drop detach(t, v, pages);
     drop gather_finish(t);
     pass NIL;
 };
@@ -175,7 +184,7 @@ func:create = Area?(AreaClass->:c, int64:index, uint64:pages, Purpose:what,
     Entry->:e = raw entry(at);
     Area:item = raw owner(v + physical % PAGE, pages, length, what, <-serial);
     <-e = Entry{ number: number, link: c.heads[bucket], physical: physical, cache: cache,
-        holder: holder, item: item };
+        holder: holder, pending: 0u64, queued: false, poison: false, item: item };
     c.heads[bucket] = at;
     p.live += 1u64;
     pass item;
@@ -258,21 +267,11 @@ pub func:area_of = View?(uint64:v) never fails {
     pass view;
 };
 
-func:destroy = bool(AreaClass->:c, Found:f, Area:a, bool:poison) never fails {
+// The last invalidation must precede both unlinking and quarantine.
+func:retire = NIL(AreaClass->:c, Found:f) never fails {
     AreaPool->:p = @c.pool;
-    if (f.at == 0u64) { pass false; }
     Entry->:e = raw entry(f.at);
-    if (!(raw matches(a, e.item))) { pass false; }
     uint64:number = e.number;
-    if (a.what != Purpose.Device || e.physical != 0u64) {
-        Tree?:current = raw area_tree();
-        if (current == NIL) { pass false; }
-        Tree:t = current ??! Unreachable;
-        if (poison && a.what == Purpose.Large) {
-            discard(memset(#wild_ptr<int8>(a.address =>! int64), 0DDhexi64, a.length =>! int64));
-        }
-        drop unmap(@t, a.address - a.address % PAGE, a.pages);
-    }
     if (f.previous == 0u64) { c.heads[(number % 64u64) =>! int64] = e.link; }
     else {
         Entry->:previous = raw entry(f.previous);
@@ -293,6 +292,29 @@ func:destroy = bool(AreaClass->:c, Found:f, Area:a, bool:poison) never fails {
         e.link = p.spares;
         p.spares = f.at;
     }
+    pass NIL;
+};
+
+func:remove_pages = NIL(Tree->:t, Area:a, bool:poison) never fails {
+    if (poison && a.what == Purpose.Large) {
+        discard(memset(#wild_ptr<int8>(a.address =>! int64), 0DDhexi64, a.length =>! int64));
+    }
+    drop detach(t, a.address - a.address % PAGE, a.pages);
+    pass NIL;
+};
+
+func:destroy = bool(AreaClass->:c, Found:f, Area:a, bool:poison) never fails {
+    if (f.at == 0u64) { pass false; }
+    Entry->:e = raw entry(f.at);
+    if (e.queued || !(raw matches(a, e.item))) { pass false; }
+    if (a.what != Purpose.Device || e.physical != 0u64) {
+        Tree?:current = raw area_tree();
+        if (current == NIL) { pass false; }
+        Tree:t = current ??! Unreachable;
+        drop remove_pages(@t, a, poison);
+        drop gather_finish(@t);
+    }
+    drop retire(c, f);
     pass true;
 };
 
@@ -318,9 +340,54 @@ pub func:area_for_hold = Ticket?(uint64:pages, uint64:slot) never fails {
     pass raw ticket_for(a ??! Unreachable);
 };
 
-pub func:release_held = bool(Ticket:t, uint64:slot) never fails {
-    uint64:v = t.address;
-    if (v < AREAS || v >= RECORDS || raw cpu_number() != 0i64 || raw in_interrupt()) {
+func:return_slot = NIL(uint64:slot, bool:poison) never fails {
+    if (!(raw slab_give(SlabKind.Tokens, slot, poison))) { !!! Unreachable; }
+    pass NIL;
+};
+
+// Called with interrupts masked after installing the kernel root.
+// The guard excludes recursive draining. Keep entries on the live
+// chains throughout the gather so neither a slot nor a key can recur.
+func:restore_areas = NIL() never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { !!! Unreachable; }
+    Tree:t = (raw area_tree()) ??! Unreachable;
+    PendingAreas->:q = @s.pending_areas;
+    uint64:at = q.head;
+    for (uint64:i in 0u64...q.count) {
+        if (at == 0u64) { !!! Unreachable; }
+        Entry->:e = raw entry(at);
+        if (!e.queued) { !!! Unreachable; }
+        drop remove_pages(@t, e.item, e.poison);
+        at = e.pending;
+    }
+    if (at != 0u64) { !!! Unreachable; }
+    drop gather_global(@t);
+
+    // Unlinking may change the predecessor of any other queued entry.
+    while (q.count != 0u64) decreases q.count {
+        Entry->:e = raw entry(q.head);
+        int64:index = ((e.item.address - AREAS) / REGION) =>! int64;
+        AreaClass->:c = @s.areas[index];
+        Found:f = raw find(c, e.number);
+        if (f.at != q.head) { !!! Unreachable; }
+        q.head = e.pending;
+        q.count -= 1u64;
+        uint64:slot = e.holder;
+        bool:poison = e.poison;
+        drop retire(c, f);
+        if (slot != 0u64) { drop return_slot(slot, poison); }
+        else { discard(s.large_live.fetch_add(-1i64)); }
+    }
+    s.early_busy.store(0i64);
+    pass NIL;
+};
+
+// Only compiler cleanup can defer a guarded heap return. The explicit
+// heap operations still refuse to access it under a private root.
+pub func:release_held = bool(uint64:v, Ticket?:ticket, uint64:slot, bool:poison) never fails {
+    if (v < AREAS || v >= RECORDS || v % PAGE != 0u64
+        || raw cpu_number() != 0i64 || raw in_interrupt()) {
         pass false;
     }
     KernelState->:s = raw kernel_state();
@@ -331,8 +398,27 @@ pub func:release_held = bool(Ticket:t, uint64:slot) never fails {
     bool:ok = false;
     if (f.at != 0u64) {
         Entry->:e = raw entry(f.at);
-        if (e.holder == slot && raw ticket_matches(t, e.item)) {
-            ok = raw destroy(c, f, e.item, false);
+        Root->:kernel = @s.root;
+        bool:other = (raw read_cr3() =>! uint64) != kernel.physical;
+        bool:valid = ticket == NIL && slot == 0u64 && other
+            && e.item.what == Purpose.Large && v == e.item.address;
+        if (ticket != NIL && slot != 0u64 && e.holder == slot && v == e.item.address) {
+            valid = raw ticket_matches(ticket ??! Unreachable, e.item);
+        }
+        if (valid && !e.queued) {
+            if (other) {
+                PendingAreas->:q = @s.pending_areas;
+                e.queued = true;
+                e.poison = poison;
+                e.pending = q.head;
+                q.head = f.at;
+                q.finish = restore_areas;
+                q.count += 1u64;
+                ok = true;
+            } else if (raw destroy(c, f, e.item, false)) {
+                drop return_slot(slot, poison);
+                ok = true;
+            }
         }
     }
     s.early_busy.store(0i64);
@@ -363,7 +449,7 @@ pub func:large_access = uint64(uint64:v, bool:returning, bool:poison) never fail
     if (f.at != 0u64) {
         Entry->:e = raw entry(f.at);
         Area:a = e.item;
-        if (a.what == Purpose.Large && a.address == v) {
+        if (!e.queued && a.what == Purpose.Large && a.address == v) {
             if (returning) {
                 if (raw destroy(c, f, a, poison)) { size = a.length; }
             } else if (raw area_tree() != NIL) { size = a.length; }

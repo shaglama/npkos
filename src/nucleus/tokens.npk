@@ -1,12 +1,14 @@
 mod:tokens;
 
 use "./hold.npk".{Hold, hold_new, hold_slot};
+use "./tables.npk".{AREAS};
 use "./heap.npk".{heap_give};
 use "./slabs.npk".{SlabKind, slab_take, slab_size, slab_give};
 use "./areas.npk".{Ticket, area_for_hold, release_held};
 
 // Only this module pairs a kind with its four words of payload.
-// Reserve the link for deferred returns without another allocation.
+// Area returns link the descriptors shared with guarded heap storage.
+// Other token kinds can use the reserved link for their own queues.
 fixed uint64:AREA = 1u64;
 fixed uint64:WIDTH = 48u64;
 struct:Token = { uint64:kind; uint64:link; Ticket:item; };
@@ -46,9 +48,9 @@ pub func:let_go = bool(uint64:v, bool:poison) never fails {
 // current owner can return a token. Leave it live, with the slab lock
 // free, until the registry has accepted it and finished invalidation.
 noinline func:return_token = bool(uint64:v, bool:poison) never fails {
+    if (v >= AREAS) { pass raw release_held(v, NIL, 0u64, poison); }
     if (raw slab_size(SlabKind.Tokens, v) != WIDTH) { pass false; }
     Token->:t = raw token(v);
-    if (t.kind != AREA || t.link != 0u64 || !(raw release_held(t.item, v))) { pass false; }
-    if (!(raw slab_give(SlabKind.Tokens, v, poison))) { !!! Unreachable; }
-    pass true;
+    if (t.kind != AREA || t.link != 0u64) { pass false; }
+    pass raw release_held(t.item.address, t.item, v, poison);
 };

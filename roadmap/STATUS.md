@@ -32,7 +32,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.9](steps/02-memory.md#m29-holds) checks the compiler's string layout and releases guarded areas automatically at safe points. Run `scripts/boot-test.py 'area hold'` for all six cleanup paths and the invalid returns.
 
-Start [M2.30](steps/02-memory.md#m230-deferred-area-release) with deferred returns for area tokens and guarded heap blocks. Keep the exact owner until invalidation and test nested interrupts, spin locks and private roots before letting other modules create holds.
+[M2.30](steps/02-memory.md#m230-deferred-area-release) queues area tokens and guarded heap returns under a private root. Run `scripts/boot-test.py 'area holds' 'heap storage'` for batched invalidation and cleanup without free memory.
+
+Start [M2.31](steps/02-memory.md#m231-releases-in-interrupts-and-under-locks) with nested interrupt and spin lock return paths. Handle interruptions of a registry operation and recursive cleanup before letting other modules create holds.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 
