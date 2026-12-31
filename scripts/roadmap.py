@@ -86,7 +86,7 @@ def read_steps():
     return cards, titles
 
 
-def check_card(card, cards):
+def check_card(card):
     names = [field.strip("[]") for field in FIELDS]
     found = []
     for line in card.lines:
@@ -109,6 +109,11 @@ def check_card(card, cards):
         card.after = re.findall(CARD, after)
         if not re.fullmatch(LIST, after):
             complain(card.path, card.line, f"{card.name}: **After** is `nothing` or a list like `M1.2, M1.5`")
+
+
+def check_dependencies(card, cards):
+    # A prerequisite in the same milestone can have a higher number.
+    # Read every State before deciding whether a prerequisite is done.
     for name in card.after:
         if name not in cards:
             complain(card.path, card.line, f"{card.name} comes after {name}, which does not exist")
@@ -221,7 +226,9 @@ def startable(cards):
 def main():
     cards, titles = read_steps()
     for card in cards.values():
-        check_card(card, cards)
+        check_card(card)
+    for card in cards.values():
+        check_dependencies(card, cards)
     check_circles(cards)
     check_mentions(cards)
     check_calls(cards)
