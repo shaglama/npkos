@@ -46,6 +46,8 @@ fixed int64:OP_SYMBOLS = 35i64;
 fixed int64:OP_STACK_RANGES = 36i64;
 fixed int64:OP_IMAGE_BOUNDS = 37i64;
 fixed int64:OP_IMAGE_SECTIONS = 38i64;
+fixed int64:OP_BOOTSTRAP_ROOT = 39i64;
+fixed int64:OP_INSTALL_ROOT = 40i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 
@@ -138,6 +140,20 @@ pub func:read_cr2 = int64() never fails {
     pass value;
 };
 
+pub func:bootstrap_root = uint64() never fails {
+    Result<int64>:r = sys(OP_BOOTSTRAP_ROOT);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value =>! uint64;
+};
+
+pub func:install_root = NIL(uint64:physical, int64:control) never fails {
+    Result<int64>:r = sys(OP_INSTALL_ROOT, physical =>! int64, control);
+    if (r.is_error || (raw read_cr3() =>! uint64) != physical || raw read_cr4() != control) {
+        !!! DoorMismatch;
+    }
+    pass NIL;
+};
+
 pub func:read_cr3 = int64() never fails {
     int64:value = 0i64;
     Result<int64>:r = sys(OP_READ_CR3, @value);
@@ -227,7 +243,7 @@ pub struct:KernelState = {
     atomic<int64>:early_busy;
     int64:early_count;
     Grant[2048]:grants;                         // sorted, adjacent grants of one purpose merged
-    atomic<int64>:table_stage;
+    atomic<int64>:table_stage;                  // 0 initial, 1 building, 2 ready, 3 active
     Root:root;
 };
 
@@ -246,6 +262,8 @@ pub func:image_bounds = Span() never fails {
 };
 
 pub struct:Root = { uint64:physical; uint64:ceiling; bool:huge; };
+pub fixed uint64:RAM_BASE = 0u64 -% 140737488355328u64;
+pub fixed int64:ACTIVE = 3i64;
 pub struct:Sections = { uint64:text; uint64:constants; uint64:data; };
 
 pub func:image_sections = Sections() never fails {

@@ -7,10 +7,14 @@ probes: dq      fault_read, fault_write, non_canonical, undefined, breakpoint, b
 PROBE_COUNT equ ($ - probes) / 8
         section .bss nobits alloc noexec write align=8
 chosen: resq    1
+live_data: resb 1
+        section .data progbits alloc noexec write align=8
+operand: dq     -1
 
         section .text progbits alloc exec nowrite align=16
         bits    64
         extern  npk.exceptions.registers, npk.faults.outer
+        extern  text_start, constants_start
 ; End the chain here so that the test has a known caller of the outer frame.
 trace_start:
         xor     ebp, ebp
@@ -23,6 +27,8 @@ trace_leaf:
 
         global  test_sys6
 test_sys6:
+        cmp     rsi, 15
+        jae     .live
         cmp     esi, 9
         jb      .ordinary
         cmp     esi, 11
@@ -50,6 +56,35 @@ test_sys6:
         jae     missed
         lea     rax, [rel probes]
         mov     rax, [rax + rsi * 8]
+        jmp     .selected
+.live:
+        xor     edx, edx
+        lea     rax, [rel live_read]
+        cmp     esi, 15
+        je      .ready
+        mov     rcx, 0xffff800000000000
+        cmp     rsi, 20
+        jae     .execute
+        lea     rax, [rel live_write]
+        lea     rdx, [rel text_start]
+        test    esi, 1
+        jz      .alias
+        lea     rdx, [rel constants_start]
+.alias: cmp     esi, 18
+        jb      .ready
+        and     edx, 0x7fffffff
+        add     rdx, rcx
+        jmp     .ready
+.execute:
+        lea     rdx, [rel live_data]
+        je      .fetch
+        lea     rdx, [rcx + rsi]
+.fetch: mov     byte [rdx], 0xc3                ; RET must reach missed if NX is broken
+        lea     rax, [rel missed]
+        push    rax
+        mov     rax, rdx
+.ready: mov     [rel operand], rdx
+        xor     esi, esi                        ; ordinary register sample below
 .selected:
         mov     [rel chosen], rax
         cmp     esi, 12
@@ -60,7 +95,7 @@ test_sys6:
         mov     cr2, rax
         mov     rax, rsp                        ; before the fault, independent of the frame
         call    debug_word
-        mov     rax, -1
+        mov     rax, [rel operand]
         mov     rbx, -2
         mov     rcx, -3
         mov     rdx, -4
@@ -84,6 +119,12 @@ during_report:
         mov     dr7, rax
         ud2
 
+live_read:
+        mov     rax, [rax]
+        jmp     missed
+live_write:
+        mov     [rax], al
+        jmp     missed
 fault_read:
         mov     rax, [abs 0x60000000]
         jmp     missed

@@ -21,6 +21,14 @@ pub noinline func:processor_test = int64(int64:part) never fails {
     pass r.value;
 };
 
+// Only a test image supplies the implementation. The space probe
+// checks both endpoints against the expected Q35 layout.
+pub func:test_range = bool(int64:part, uint64:first, uint64:stop) never fails {
+    Result<int64>:r = sys(OP_TEST, part, first, stop);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value == 1i64;
+};
+
 // The controller is masked and IF is clear when the kernel enters main.
 pub func:processor_ready = bool() never fails {
     bool:enabled = raw interrupts_save();

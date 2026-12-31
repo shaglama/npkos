@@ -30,6 +30,7 @@ declare extern_weak dso_local void @test_handoff(i32)
 declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 
 @start_info = internal global i64 0
+declare i64 @boot_root()
 @boot_cpuid = external dso_local global [8 x i32]
 @stack_ranges = external dso_local constant i8
 @stack_ranges_end = external dso_local constant i8
@@ -63,6 +64,7 @@ prepare:
   br label %capture
 capture:
   %handoff = call { i8, i32 } @"npk.startup.boot_ready"()
+  store i64 0, ptr @start_info
   %ready = extractvalue { i8, i32 } %handoff, 0
   %valid = icmp ne i8 %ready, 0
   br i1 %valid, label %run, label %reject
@@ -298,6 +300,8 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 36, label %stack_ranges
     i64 37, label %image_bounds
     i64 38, label %image_sections
+    i64 39, label %bootstrap_root
+    i64 40, label %install_root
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -339,6 +343,13 @@ write_msr:
   %upper = lshr i64 %b, 32
   %top = trunc i64 %upper to i32
   call void asm sideeffect "wrmsr", "{cx},{ax},{dx},~{memory}"(i32 %msr, i32 %bottom, i32 %top)
+  ret i64 0
+bootstrap_root:
+  %initial = call i64 @boot_root()
+  ret i64 %initial
+install_root:
+  call void asm sideeffect "mov $0, %cr3", "r,~{memory}"(i64 %a)
+  call void asm sideeffect "mov $0, %cr4", "r,~{memory}"(i64 %b)
   ret i64 0
 image_bounds:
   ; KBASE is -2 GiB. symbols.py checks both symbols against physical PT_LOAD bounds.

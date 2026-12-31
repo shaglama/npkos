@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SECONDS = 30
 FAULT_SAMPLE = struct.Struct("<QQQ")  # RSP before the fault, saved RFLAGS, CR2
 REQUIRED = {"name", "kernel", "command", "status"}
-OPTIONAL = {"serial", "checks", "cpus", "memory", "machine", "options", "module"}
+OPTIONAL = {"serial", "checks", "cpus", "memory", "machine", "options", "module", "full_sweep"}
 
 # A guest that resets itself after a triple fault ends QEMU with status 0.
 # The exit device always gives an odd one.
@@ -48,6 +48,8 @@ def validate(case):
         invalid("give exactly one of serial and checks")
     if type(case.get("module", False)) is not bool:
         invalid("module must be a boolean")
+    if type(case.get("full_sweep", False)) is not bool:
+        invalid("full_sweep must be a boolean")
     for key in ("name", "kernel", "command", "serial", "machine", "memory"):
         if key in case and not isinstance(case[key], str):
             invalid(f"{key} needs a string")
@@ -91,11 +93,11 @@ def source(kernel):
 
 
 @cache
-def symbols(image):
+def symbols(image, kinds="tT"):
     tool = Path(os.environ.get("LLVM_BIN", "/usr/lib/llvm-20/bin")) / "llvm-nm"
     listing = subprocess.check_output([tool, "--defined-only", image], text=True)
     return {name: address for address, name in re.findall(
-        r"^([0-9a-f]{16}) [tT] (\w+)$", listing, re.M
+        rf"^([0-9a-f]{{16}}) [{kinds}] (\w+)$", listing, re.M
     )}
 
 
@@ -145,7 +147,14 @@ def expected(case, image, kvm):
             sys.exit(f"boot-test: expected one call from {match[1]} to {match[2]} in {image}")
         return f"{match[1]}+{offsets[0]:#x}"
 
+    def target(match):
+        address = int(symbols(image, "tTrRbB")[match[2]], 16)
+        if match[1] == "window":
+            address = 0xffff800000000000 + (address - 0xffffffff80000000)
+        return f"{address:016x}"
+
     text = re.sub(r"\{at: (?:([\w./-]+\.npk)#)?(\w+)\}", number, case["serial"].removeprefix("\n"))
+    text = re.sub(r"\{(linked|window): (\w+)\}", target, text)
     text = re.sub(r"\{call: ([\w.]+) to ([\w.]+)\}", call, text)
     text = re.sub(r"\{symbol: (\w+)\}", symbol, text)
     for tag in ("{memory}", "{totals}", "{memory64}"):
@@ -186,6 +195,8 @@ def boot(level, case, kvm, cpu):
     wanted = expected(case, image, kvm)
     args = command(case, image, kvm, cpu)
     faults = case["kernel"] == "faults"
+    # The opt-in sweep faults in 6 GiB of host memory before the read pass.
+    timeout = 180 if case.get("full_sweep") else SECONDS
     tables = case["kernel"] == "tables_test" and case.get("memory") == "6G"
     problems = []
     try:
@@ -205,7 +216,7 @@ def boot(level, case, kvm, cpu):
                 port = stack.enter_context(tempfile.NamedTemporaryFile(dir=image.parent))
                 args.extend(["-debugcon", f"file:{port.name}"])
             run = subprocess.run(
-                args, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=SECONDS,
+                args, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
                 check=False,
             )
             sample = port.read(FAULT_SAMPLE.size + 1) if faults else None
@@ -217,7 +228,7 @@ def boot(level, case, kvm, cpu):
     except subprocess.TimeoutExpired as late:
         output = late.stdout or b""
         last = shown(output).splitlines()[-1] if output else "nothing"
-        return f"still running after {SECONDS} seconds, last serial line: {last}"
+        return f"still running after {timeout} seconds, last serial line: {last}"
     if run.returncode == 0:
         problems.append("the machine reset itself")
     elif run.returncode % 2 == 0 or run.returncode < 0:
@@ -240,6 +251,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("-O", choices=("0", "2"), action="append", dest="levels")
     parser.add_argument("--kvm", action="store_true", help="use KVM with the host CPU")
+    parser.add_argument("--full-sweep", action="store_true",
+                        help="run only the full 6 GiB RAM sweep, one guest at a time")
     parser.add_argument("--cpu", metavar="MODEL", help="default CPU for cases without -cpu")
     parser.add_argument("--repeat", type=int, default=1, metavar="N", help="run each boot N times")
     parser.add_argument("words", nargs="*", metavar="WORD")
@@ -256,6 +269,7 @@ def main():
         (f"O{level}", case)
         for level in args.levels or ("0", "2")
         for case in cases
+        if case.get("full_sweep", False) == args.full_sweep
         if not args.words or any(word in case["name"] for word in args.words)
     ]
     if not jobs:
@@ -271,7 +285,7 @@ def main():
         return f"{level}  {case['name']}{repeat}{duration}", problem
 
     failed = 0
-    workers = min(8, len(os.sched_getaffinity(0)))
+    workers = 1 if args.full_sweep else min(8, len(os.sched_getaffinity(0)))
     attempts = ((i, job) for i in range(1, args.repeat + 1) for job in jobs)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         # Keep the queue bounded even when repeating one case thousands of times.

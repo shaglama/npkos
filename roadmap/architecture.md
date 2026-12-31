@@ -52,7 +52,9 @@ Four levels of page tables, 48-bit addresses. Every program has the lower half t
 - The kernel touches a program's memory only through the copy functions, with SMAP on where the processor has it.
 - Five levels of page tables come with [M18.15](steps/18-real-machines.md), if a machine needs them.
 
-[The inactive root](../src/nucleus/tables.npk) has 256 permanent upper children and an empty lower half. The RAM window includes whole pages of available and occupied RAM below the address ceiling, including the tables themselves and the module payloads. A single firmware byte leaves the whole frame unmapped. The window uses the largest supported leaf that fits without crossing a change of use or permissions. The boot entry segment has only a read-only, non-executable window mapping. The high image begins at the start of the regular text segment.
+[The kernel root](../src/nucleus/tables.npk) has 256 permanent upper children and an empty lower half. The RAM window includes whole pages of available and occupied RAM below the address ceiling, including the tables themselves and the module payloads. A single firmware byte leaves the whole frame unmapped. The window uses the largest supported leaf that fits without crossing a change of use or permissions. The boot entry segment has only a read-only, non-executable window mapping. The high image begins at the start of the regular text segment.
+
+The boot processor checks the current tables for global translations and verifies both mappings of the image. It loads the kernel root once, keeps write protection and NX enabled, and sets SMEP and UMIP when the processor table permits them. Allocation and table walks share a guard with this switch. They use physical addresses below 1 GiB directly before it and the RAM window afterwards. The three old tables remain in the reserved image.
 
 ## Memory
 

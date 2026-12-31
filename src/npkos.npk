@@ -9,7 +9,8 @@ use "./nucleus/cpu.npk".{Processor};
 use "./kernel/processor.npk".{boot_processor, required_features};
 use "./kernel/words.npk".{console_level};
 use "./kernel/memory.npk".{memory_ready, report_memory};
-use "./kernel/log.npk".{INFO, log_text, log_put, log_drain};
+use "./kernel/log.npk".{EMERGENCY, INFO, log_text, log_put, log_drain};
+use "./nucleus/tables.npk".{build_root, activate};
 use "./kernel/write.npk".{Buffer, new_buffer, put_text};
 
 func:main = int32(cstring[]:_~argv) {
@@ -20,6 +21,11 @@ func:main = int32(cstring[]:_~argv) {
         exit 2i32;
     }
     if (!(raw memory_ready(@cpu, @console))) { exit 2i32; }
+    if (raw build_root(@cpu) == NIL || !(raw activate(@cpu))) {
+        discard(raw log_text(EMERGENCY, "cannot install kernel page tables"));
+        discard(raw log_drain(@console, 0i64, 8i64));
+        exit 2i32;
+    }
     discard(raw log_text(INFO, "npkos: Nitpick on the bare machine"));
     Buffer:b = raw new_buffer();
     drop put_text(@b, "command line: \"");

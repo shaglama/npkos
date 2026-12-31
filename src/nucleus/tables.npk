@@ -1,15 +1,18 @@
 mod:tables;
 
-use "./cpu.npk".{Processor, Feature, has};
+use "./cpu.npk".{Processor, Feature, has, REQUIRED_COUNT};
 use "./early.npk".{early_take};
 use "./physical.npk".{memory_regions, summary};
 use "./boot.npk".{boot_modules};
-use "./door.npk".{KernelState, kernel_state, Root, Sections, image_bounds, image_sections};
+use "./door.npk".{
+    KernelState, kernel_state, Root, Sections, image_bounds, image_sections, RAM_BASE, ACTIVE,
+    bootstrap_root, install_root, read_cr4, load64
+};
 use "../formats/memory_map.npk".{Span, Region, Kind};
 use "../formats/reservations.npk".{Summary};
 use "../formats/pvh.npk".{MAPPED, Module};
 
-pub fixed uint64:WINDOW = 0u64 -% 140737488355328u64;
+pub fixed uint64:WINDOW = RAM_BASE;
 pub fixed uint64:KBASE = 0u64 -% 2147483648u64;
 fixed uint64:PAGE = 4096u64;
 fixed uint64:LARGE = 2097152u64;
@@ -129,11 +132,11 @@ func:populate = bool(Root:r) never fails {
     if (!(raw window(r, image.start, s.data))) { pass false; }
     // The byte map proved the entire payload is RAM. Its edge frames
     // can still straddle firmware or the page-rounded address ceiling.
-    if (raw walk(r, WINDOW + stop - 1u64) == NIL) { pass false; }
+    if (raw walk(r, WINDOW + stop - 1u64, false) == NIL) { pass false; }
     for (Module:item in raw boot_modules()) {
         Span:p = item.payload;
-        if (raw walk(r, WINDOW + p.start) == NIL
-            || raw walk(r, WINDOW + p.start + p.length - 1u64) == NIL) { pass false; }
+        if (raw walk(r, WINDOW + p.start, false) == NIL
+            || raw walk(r, WINDOW + p.start + p.length - 1u64, false) == NIL) { pass false; }
     }
     pass raw cover(r, KBASE, s.text, s.constants, 0u64)
         && raw cover(r, KBASE, s.constants, s.data, NX)
@@ -145,7 +148,7 @@ func:populate = bool(Root:r) never fails {
 pub func:build_root = uint64?(Processor->:cpu) never fails {
     KernelState->:state = raw kernel_state();
     Root->:saved = @state.root;
-    if (state.table_stage.load() == 2i64) { pass saved.physical; }
+    if (state.table_stage.load() >= 2i64) { pass saved.physical; }
     Summary:info = raw summary();
     if (info.ceiling == 0u64 || cpu.physical_bits < 32i64 || cpu.physical_bits > 52i64
         || !(raw has(cpu, Feature.Nx)) || !(raw has(cpu, Feature.Pge))) { pass NIL; }
@@ -162,28 +165,35 @@ pub func:build_root = uint64?(Processor->:cpu) never fails {
 
 pub func:lookup = Mapping?(uint64:virtual) never fails {
     KernelState->:state = raw kernel_state();
-    if (state.table_stage.load() != 2i64) { pass NIL; }
+    if (state.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass NIL; }
+    int64:stage = state.table_stage.load();
     Root->:saved = @state.root;
-    pass raw walk(<-saved, virtual);
+    Mapping?:found = NIL;
+    if (stage >= 2i64) { found = raw walk(<-saved, virtual, stage == ACTIVE); }
+    state.early_busy.store(0i64);
+    pass found;
 };
 
-// This walker accepts only entries the inactive builder can emit. Reject
-// reserved address bits, misaligned leaves and any unrequested cache mode.
-// All ancestors are supervisor, writable and executable, so the leaf
-// determines effective write and execute access.
-func:walk = Mapping?(Root:r, uint64:virtual) never fails {
+// Only a live tree can gain accessed bits and, on leaves, dirty bits.
+// All ancestors are supervisor, writable and executable. The leaf
+// determines the effective write and execute permissions.
+func:walk = Mapping?(Root:r, uint64:virtual, bool:active) never fails {
     if (virtual < WINDOW) { pass NIL; }
+    uint64:base = 0u64;
+    if (active) { base = WINDOW; }
     uint64:table = r.physical;
     uint64:shift = 39u64;
     while (shift >= 12u64) decreases shift {
         if (!(raw reachable(r, table))) { pass NIL; }
-        wild uint64->:words = #wild_ptr<uint64>(table =>! int64);
-        uint64:e = words[((virtual >> shift) & 511u64) =>! int64];
+        uint64:index = (virtual >> shift) & 511u64;
+        uint64:e = raw load64((base + table + index * 8u64) =>! int64);
+        if (active) { e = e & (~20hexu64); }
         uint64:frame = e & ADDRESS;
         if (shift == 12u64 || (e & PS) != 0u64) {
             if (shift == 39u64 || (shift == 30u64 && !r.huge)) { pass NIL; }
             uint64:size = 1u64 << shift;
             uint64:flags = LEAF;
+            if (active) { e = e & (~40hexu64); }
             if (shift != 12u64) { flags = flags | PS; }
             if ((e & (~(NX | WRITE))) != (frame | flags) || frame % size != 0u64
                 || frame >= r.ceiling || size > r.ceiling - frame) { pass NIL; }
@@ -195,4 +205,77 @@ func:walk = Mapping?(Root:r, uint64:virtual) never fails {
         shift -= 9u64;
     }
     pass NIL;
+};
+
+// boot.asm shares a PDPT and a directory across the two mappings.
+// With PGE set a global translation could survive MOV to CR3. Check
+// all paths, including the two extra aliases from the shared PDPT.
+func:bootstrap = bool() never fails {
+    uint64:p = raw bootstrap_root();
+    if (p == 0u64) { pass false; }
+    for (uint64:i in 0u64...512u64) {
+        uint64:top = 0u64;
+        uint64:middle = 0u64;
+        if (i == 0u64 || i == 511u64) { top = (p + PAGE) | 3u64; }
+        if (i == 0u64 || i == 510u64) { middle = (p + 2u64 * PAGE) | 3u64; }
+        uint64:at = KBASE + p + i * 8u64;
+        if ((raw load64(at =>! int64) & (~20hexu64)) != top
+            || (raw load64((at + PAGE) =>! int64) & (~20hexu64)) != middle
+            || (raw load64((at + 2u64 * PAGE) =>! int64) & (~60hexu64))
+                != (i * LARGE | PS | 3u64)) { pass false; }
+    }
+    pass true;
+};
+
+func:matches = bool(Root:r, uint64:base, uint64:p, bool:write, bool:execute) never fails {
+    Mapping:m = (raw walk(r, base + p, false)) ?? Mapping{
+        physical: 0u64, size: 0u64, writable: false, executable: false };
+    pass m.size != 0u64 && m.physical == p && m.writable == write && m.executable == execute;
+};
+
+// Check every image page. This covers running code and trap stubs, the
+// symbols, descriptor tables, CPU state, and all stacks including panic.
+func:prepared = bool(Root:r) never fails {
+    // The software walker rejects low addresses without visiting the
+    // tables. Check their absence directly before trusting the hardware.
+    for (uint64:i in 0u64...256u64) {
+        if (raw load64((r.physical + i * 8u64) =>! int64) != 0u64) { pass false; }
+    }
+    Span:image = raw image_bounds();
+    Sections:s = raw image_sections();
+    uint64:stop = image.start + image.length;
+    uint64:p = image.start;
+    while (p < stop) decreases stop - p {
+        if (!(raw matches(r, WINDOW, p, p >= s.data, false))) { pass false; }
+        if (p >= s.text && !(raw matches(r, KBASE, p, p >= s.data, p < s.constants))) {
+            pass false;
+        }
+        p += PAGE;
+    }
+    pass raw matches(r, WINDOW, r.physical, true, false);
+};
+
+func:switch_root = bool(Processor->:cpu, Root:r) never fails {
+    uint32:required = (1u32 << (REQUIRED_COUNT =>! uint32)) - 1u32;
+    if ((cpu.features & required) != required || (r.huge && !(raw has(cpu, Feature.Pdpe1gb)))) {
+        pass false;
+    }
+    int64:control = raw read_cr4();
+    if ((control & 80hexi64) == 0i64 || !(raw bootstrap()) || !(raw prepared(r))) { pass false; }
+    if (raw has(cpu, Feature.Smep)) { control = control | (1i64 << 20i64); }
+    if (raw has(cpu, Feature.Umip)) { control = control | (1i64 << 11i64); }
+    drop install_root(r.physical, control);
+    pass true;
+};
+
+// Only the boot processor can cross this boundary. Keep out both
+// allocators and walkers until they can safely use the window.
+pub func:activate = bool(Processor->:cpu) never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass false; }
+    Root->:r = @s.root;
+    bool:ok = s.table_stage.load() == 2i64 && raw switch_root(cpu, <-r);
+    if (ok) { s.table_stage.store(ACTIVE); }
+    s.early_busy.store(0i64);
+    pass ok;
 };

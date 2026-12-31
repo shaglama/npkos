@@ -1,6 +1,6 @@
 mod:memory_probe;
 
-use "./door.npk".{DoorMismatch, OP_TEST, load8};
+use "./door.npk".{DoorMismatch, OP_TEST, load8, KernelState, kernel_state, ACTIVE, RAM_BASE};
 use "./physical.npk".{free_runs};
 use "./boot.npk".{boot_modules};
 use "../formats/memory_map.npk".{Span};
@@ -11,6 +11,8 @@ pub enum:Sweep = { Verified; BadRun; BadModule; };
 // Only memory_test links the fill operation. Its operands come exclusively
 // from the published map, while the bootstrap identity mapping is in place.
 pub func:sweep_small_guest = Sweep(bool:with_module) never fails {
+    KernelState->:state = raw kernel_state();
+    if (state.table_stage.load() != 0i64) { pass Sweep.BadRun; }
     fixed Span[]:runs = raw free_runs();
     if (runs.len == 0i64) { pass Sweep.BadRun; }
     for (Span:s in runs) {
@@ -19,18 +21,29 @@ pub func:sweep_small_guest = Sweep(bool:with_module) never fails {
         if (r.value != 1i64) { pass Sweep.BadRun; }
     }
 
-    // The test file in scripts/q35.py repeats 0 through 250 and ends in
-    // a partial page. Check after the last fill so even a late alias is visible.
     fixed Module[]:mods = raw boot_modules();
     if (!with_module && mods.len == 0i64) { pass Sweep.Verified; }
     if (!with_module || mods.len != 1i64) { pass Sweep.BadModule; }
     Span:p = mods[0].payload;
     if (p.length != 12345u64 || p.start < 1048576u64
         || p.start > 7FE0000hexu64 - p.length) { pass Sweep.BadModule; }
-    for (int64:i in 0i64...12345i64) {
-        if (raw load8((p.start =>! int64) + i) != (i % 251i64) =>! uint8) {
-            pass Sweep.BadModule;
-        }
-    }
+    if (!(raw payload(p.start))) { pass Sweep.BadModule; }
     pass Sweep.Verified;
+};
+
+// The test file in scripts/q35.py repeats 0 through 250 and ends in
+// a partial page. Check after the last fill so even a late alias is visible.
+func:payload = bool(uint64:address) never fails {
+    for (int64:i in 0i64...12345i64) {
+        if (raw load8((address =>! int64) + i) != (i % 251i64) =>! uint8) { pass false; }
+    }
+    pass true;
+};
+
+pub func:high_module = bool() never fails {
+    KernelState->:state = raw kernel_state();
+    fixed Module[]:mods = raw boot_modules();
+    pass state.table_stage.load() == ACTIVE && mods.len == 1i64
+        && mods[0].payload.start == 7FFD4000hexu64 && mods[0].payload.length == 12345u64
+        && raw payload(RAM_BASE + 7FFD4000hexu64);
 };

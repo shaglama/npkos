@@ -8,6 +8,7 @@
 #          carriage return, too. {at: X} stands for the number of the line that has the
 #          comment "at: X" in the root module. {at: src/path.npk#X} names another module.
 #          {symbol: NAME} gives the instruction address in this kernel image.
+#          {linked: NAME} and {window: NAME} give the two aliases of an image symbol.
 #          {call: F to G} gives F and the offset of the last byte of its call to G.
 #          {memory} checks the Q35 ranges and totals, {totals} the summary alone,
 #          {memory64} the same ranges and totals with a 64 MiB address ceiling.
@@ -19,6 +20,7 @@
 # Optional QEMU settings
 # cpus     number of processors (default 1)
 # module   supply the 12,345-byte test file with -initrd
+# full_sweep   only run with --full-sweep on a host with room to back all 6 GiB
 # memory   QEMU size such as "128M" (the default)
 # machine  machine name (default "q35")
 # options  extra arguments, one string each, e.g. ["-cpu", "qemu64"]
@@ -817,3 +819,192 @@ module = true
 command = "mem=2147315769 short"
 status = 0
 checks = ["no partial root"]
+
+[[case]]
+name = "live root null read"
+kernel = "faults"
+command = "null"
+status = 1
+serial = """
+panic: MachineFault
+exception 14: page fault
+error 0x0000000000000000 (not present, read, kernel)
+cr2 0x0000000000000000 rip 0x{symbol: live_read} rflags 0x{fault_flags}
+cs 0x0000000000000010 ss 0x0000000000000018
+rax 0x0000000000000000 rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{fault_rsp}
+r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
+r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
+  in live_read+0x0
+"""
+
+[[case]]
+name = "live root write to code"
+kernel = "faults"
+command = "code"
+status = 1
+serial = """
+panic: MachineFault
+exception 14: page fault
+error 0x0000000000000003 (protection violation, write, kernel)
+cr2 0x{linked: text_start} rip 0x{symbol: live_write} rflags 0x{fault_flags}
+cs 0x0000000000000010 ss 0x0000000000000018
+rax 0x{linked: text_start} rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{fault_rsp}
+r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
+r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
+  in live_write+0x0
+"""
+
+[[case]]
+name = "live root write to constants"
+kernel = "faults"
+command = "constants"
+status = 1
+serial = """
+panic: MachineFault
+exception 14: page fault
+error 0x0000000000000003 (protection violation, write, kernel)
+cr2 0x{linked: constants_start} rip 0x{symbol: live_write} rflags 0x{fault_flags}
+cs 0x0000000000000010 ss 0x0000000000000018
+rax 0x{linked: constants_start} rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{fault_rsp}
+r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
+r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
+  in live_write+0x0
+"""
+
+[[case]]
+name = "live root write to code through the window"
+kernel = "faults"
+command = "code-alias"
+status = 1
+serial = """
+panic: MachineFault
+exception 14: page fault
+error 0x0000000000000003 (protection violation, write, kernel)
+cr2 0x{window: text_start} rip 0x{symbol: live_write} rflags 0x{fault_flags}
+cs 0x0000000000000010 ss 0x0000000000000018
+rax 0x{window: text_start} rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{fault_rsp}
+r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
+r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
+  in live_write+0x0
+"""
+
+[[case]]
+name = "live root write to constants through the window"
+kernel = "faults"
+command = "constants-alias"
+status = 1
+serial = """
+panic: MachineFault
+exception 14: page fault
+error 0x0000000000000003 (protection violation, write, kernel)
+cr2 0x{window: constants_start} rip 0x{symbol: live_write} rflags 0x{fault_flags}
+cs 0x0000000000000010 ss 0x0000000000000018
+rax 0x{window: constants_start} rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{fault_rsp}
+r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
+r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
+  in live_write+0x0
+"""
+
+[[case]]
+name = "live root execute data"
+kernel = "faults"
+command = "data"
+status = 1
+serial = """
+panic: MachineFault
+exception 14: page fault
+error 0x0000000000000011 (protection violation, read, kernel, instruction fetch)
+cr2 0x{linked: live_data} rip 0x{linked: live_data} rflags 0x{fault_flags}
+cs 0x0000000000000010 ss 0x0000000000000018
+rax 0x{linked: live_data} rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{fault_rsp}
+r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
+r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
+"""
+
+[[case]]
+name = "live root execute a return instruction through the window"
+kernel = "faults"
+command = "window"
+memory = "6G"
+status = 1
+serial = """
+panic: MachineFault
+exception 14: page fault
+error 0x0000000000000011 (protection violation, read, kernel, instruction fetch)
+cr2 0xffff800100000000 rip 0xffff800100000000 rflags 0x{fault_flags}
+cs 0x0000000000000010 ss 0x0000000000000018
+rax 0xffff800100000000 rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{fault_rsp}
+r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
+r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
+"""
+
+[[case]]
+name = "live space sample"
+kernel = "space"
+command = "sample"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "refused global bootstrap leaf", "refused missing image", "one switch", "live controls",
+    "ends of every free run",
+    "high allocations", "live walk", "saved command and module",
+]
+
+[[case]]
+name = "live space clearcpuid=smep"
+kernel = "space"
+command = "clearcpuid=smep"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "refused global bootstrap leaf", "refused missing image", "one switch", "live controls",
+    "ends of every free run",
+    "high allocations", "live walk", "saved command and module",
+]
+
+[[case]]
+name = "live space clearcpuid=umip"
+kernel = "space"
+command = "clearcpuid=umip"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "refused global bootstrap leaf", "refused missing image", "one switch", "live controls",
+    "ends of every free run",
+    "high allocations", "live walk", "saved command and module",
+]
+
+[[case]]
+name = "live space sweep"
+kernel = "space"
+command = "sweep"
+memory = "6G"
+module = true
+full_sweep = true
+status = 0
+checks = [
+    "refused global bootstrap leaf", "refused missing image", "one switch", "live controls",
+    "all free frames",
+    "high allocations", "live walk", "saved command and module",
+]
+
+[[case]]
+name = "live root cannot cover a partial module frame"
+kernel = "npkos"
+memory = "3G"
+module = true
+command = "mem=2147315769"
+status = 2
+serial = """
+[    0.000000] cannot install kernel page tables
+"""

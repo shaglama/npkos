@@ -1,0 +1,140 @@
+mod:space;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/nucleus/cpu.npk".{Processor, Feature, has};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/testing.npk".{processor_test, test_range};
+use "../../src/nucleus/physical.npk".{prepare_memory, free_runs};
+use "../../src/nucleus/memory_probe.npk".{high_module};
+use "../../src/nucleus/boot.npk".{command_line};
+use "../../src/nucleus/early.npk".{early_take, early_run, early_grant};
+use "../../src/nucleus/tables.npk".{build_root, activate, lookup, Mapping, WINDOW};
+use "../../src/formats/early_frames.npk".{Grant, Purpose};
+use "../../src/formats/memory_map.npk".{Span};
+use "../../src/formats/reservations.npk".{Plan};
+
+fixed uint64:HIGH = 4294967296u64;
+fixed uint64:PAGE = 4096u64;
+fixed uint64:LARGE = 2097152u64;
+
+func:controls = bool(Processor->:cpu) never fails {
+    int64:expected = 80hexi64;
+    if (raw has(cpu, Feature.Smep)) { expected = expected | 100000hexi64; }
+    if (raw has(cpu, Feature.Umip)) { expected = expected | 800hexi64; }
+    pass raw processor_test(3i64) == expected;
+};
+
+func:grant = Grant(int64:index) never fails {
+    pass (raw early_grant(index)) ?? Grant{ start: 0u64, stop: 0u64, purpose: Purpose.PageTable };
+};
+
+// The first three grants after activation span 6 MiB. The next thousand
+// occupy the following frames, all in the largest gap above the PCI hole.
+func:allocations = bool() never fails {
+    uint64:split = HIGH + 3u64 * LARGE;
+    uint64:stop = split + 1000u64 * PAGE;
+    if (!(raw test_range(7i64, HIGH, stop))) { pass false; }
+    uint64:at = HIGH;
+    for (int64:i in 0i64...3i64) {
+        if (((raw early_run()) ?? 0u64) != at || !(raw test_range(8i64, at, at + LARGE))) {
+            pass false;
+        }
+        at += LARGE;
+    }
+    for (int64:i in 0i64...1000i64) {
+        if (((raw early_take()) ?? 0u64) != at || !(raw test_range(8i64, at, at + PAGE))) {
+            pass false;
+        }
+        at += PAGE;
+    }
+    Grant:a = raw grant(1i64);
+    Grant:b = raw grant(2i64);
+    pass a.start == HIGH && a.stop == split && a.purpose == Purpose.FrameTable
+        && b.start == split && b.stop == stop && b.purpose == Purpose.PageTable
+        && raw early_grant(3i64) == NIL && raw test_range(8i64, HIGH, stop);
+};
+
+// The Q35 layout gives an independent bound for every run. All tables
+// were allocated consecutively just above the image before the switch.
+func:sweep = bool(Grant:tables, bool:full) never fails {
+    fixed Span[]:runs = raw free_runs();
+    if (runs.len != 3i64 || runs[0].start != tables.start
+        || runs[0].start + runs[0].length != 7FFD4000hexu64
+        || runs[1].start != 7FFD8000hexu64 || runs[1].length != 8000hexu64
+        || runs[2].start != HIGH || runs[2].length != HIGH
+        || tables.stop <= tables.start || tables.stop >= HIGH / 4u64
+        || raw early_grant(1i64) != NIL) { pass false; }
+    for (int64:part in 5i64...7i64) {
+        for (Span:s in runs) {
+            uint64:first = s.start;
+            if (first == tables.start) { first = tables.stop; }
+            uint64:stop = s.start + s.length;
+            if (!full && stop - first > 2u64 * LARGE) {
+                if (!(raw test_range(part, first, first + LARGE))) { pass false; }
+                first = stop - LARGE;
+            }
+            if (!(raw test_range(part, first, stop))) { pass false; }
+        }
+    }
+    pass true;
+};
+
+// Save a value independent of the kernel's backing bytes.
+func:scenario = int64() never fails {
+    string:line = raw command_line();
+    if (raw line.eq("sweep")) { pass 1i64; }
+    if (raw line.eq("sample")) { pass 2i64; }
+    if (raw line.eq("clearcpuid=smep")) { pass 3i64; }
+    if (raw line.eq("clearcpuid=umip")) { pass 4i64; }
+    pass 0i64;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Checks:t = raw checks_start();
+    Processor:cpu = raw boot_processor();
+    int64:before = raw scenario();
+    bool:full = before == 1i64;
+    if (raw activate(@cpu) || raw prepare_memory(@cpu) != Plan.Ready) { exit 2i32; }
+    uint64:root = (raw build_root(@cpu)) ?? 0u64;
+    Grant:tables = raw grant(0i64);
+    if (root == 0u64 || root != (raw processor_test(4i64) =>! uint64)
+        || tables.start != root || tables.purpose != Purpose.PageTable) { exit 2i32; }
+    int64:original = raw processor_test(1i64);
+    if (raw activate(@cpu) || raw processor_test(0i64) != original) { exit 2i32; }
+    drop check(@t, "refused global bootstrap leaf", raw processor_test(2i64) == original);
+    discard(raw processor_test(9i64));
+    if (raw activate(@cpu) || raw processor_test(0i64) != original) { exit 2i32; }
+    drop check(@t, "refused missing image", raw processor_test(9i64) == (root =>! int64));
+    if (!(raw activate(@cpu))) { exit 2i32; }
+    drop check(@t, "one switch", !(raw activate(@cpu))
+        && raw processor_test(0i64) == (root =>! int64) && ((raw build_root(@cpu)) ?? 0u64) == root);
+    drop check(@t, "live controls", raw controls(@cpu));
+    bool:verified = raw sweep(tables, full);
+    if (full) { drop check(@t, "all free frames", verified); }
+    else { drop check(@t, "ends of every free run", verified); }
+    if (!verified) { exit 2i32; }
+    drop check(@t, "high allocations", raw allocations());
+    Grant:low = raw grant(0i64);
+    Mapping:m = (raw lookup(WINDOW + HIGH)) ?? Mapping{
+        physical: 0u64, size: 0u64, writable: false, executable: false };
+    drop check(@t, "live walk", m.physical == HIGH && !m.executable && m.writable
+        && low.start == root && low.stop == tables.stop && raw lookup(WINDOW + root) != NIL
+        && raw lookup(root) == NIL && raw lookup(WINDOW + 80000000hexu64) == NIL);
+    drop check(@t, "saved command and module", raw high_module() && before != 0i64
+        && before == raw scenario());
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

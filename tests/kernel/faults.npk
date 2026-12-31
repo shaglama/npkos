@@ -7,6 +7,12 @@ use "../../src/nucleus/door.npk".{DoorMismatch};
 use "../../src/nucleus/journal.npk".{journal_last};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/testing.npk".{processor_test};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/nucleus/physical.npk".{prepare_memory};
+use "../../src/formats/reservations.npk".{Plan};
+use "../../src/nucleus/tables.npk".{build_root, activate};
+use "../../src/nucleus/early.npk".{early_take};
 
 error:Planned;
 
@@ -49,6 +55,19 @@ func:main = int32(cstring[]:_~argv) {
     if (raw test.eq("trace")) { discard(raw processor_test(9i64)); }
     if (raw test.eq("loop")) { discard(raw processor_test(10i64)); }
     if (raw test.eq("across")) { discard(raw processor_test(11i64)); }
+    Processor:cpu = raw boot_processor();
+    if (raw prepare_memory(@cpu) != Plan.Ready || raw build_root(@cpu) == NIL
+        || !(raw activate(@cpu))) { exit 2i32; }
+    if (raw test.eq("null")) { discard(raw processor_test(15i64)); }
+    if (raw test.eq("code")) { discard(raw processor_test(16i64)); }
+    if (raw test.eq("constants")) { discard(raw processor_test(17i64)); }
+    if (raw test.eq("code-alias")) { discard(raw processor_test(18i64)); }
+    if (raw test.eq("constants-alias")) { discard(raw processor_test(19i64)); }
+    if (raw test.eq("data")) { discard(raw processor_test(20i64)); }
+    if (raw test.eq("window")) {
+        uint64:frame = (raw early_take()) ?? 0u64;
+        if (frame == 4294967296u64) { discard(raw processor_test(frame =>! int64)); }
+    }
     exit 2i32;
 };
 
