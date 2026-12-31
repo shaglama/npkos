@@ -11,10 +11,15 @@ For everyone who changes this repository, human or not. The [README](README.md) 
 5. **Do not carry anything over from Linux's source.** It is under the GPL, version 2, and npkos is under the Apache License 2.0. Work from manual pages, processor and device manuals, published standards, the constants and structures of the user-space headers, and from what a running Linux does.
 6. **Say what is true.** The README and the comments describe what the code does today. A measurement comes with the machine, the command and the date.
 
+## What to do
+
+The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roadmap/STATUS.md) says where we are, and [how to take a card](roadmap/README.md#how-to-take-a-card) goes through it step by step. Before you write code, read [patterns.md](roadmap/patterns.md): it has forms that are known to compile and work.
+
 ## Commands
 
 | | |
 | :--- | :--- |
+| `scripts/roadmap.py next` | the cards that can be started now; `show M1.1` prints one, `progress` counts |
 | `scripts/test.sh` | all checks, as in CI; about 5 seconds once the tools are built |
 | `scripts/build.sh -O2 src/npkos.npk` | one kernel, as `build/O2/npkos.elf` |
 | `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |

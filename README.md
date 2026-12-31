@@ -52,15 +52,18 @@ command line: "hello"
 | [src/nucleus/](src/nucleus) | The only Nitpick code that may use raw pointers and the machine's instructions. It gives the rest of the kernel a safe way to use them |
 | [src/kernel/](src/kernel), [src/drivers/](src/drivers) | Everything else. [A check](scripts/check-repo.py) refuses raw pointers here |
 | [tests/](tests) | Small kernels that make mistakes, and what each boot must print |
+| [roadmap/](roadmap/README.md) | The plan: architecture, decisions, code patterns, and what to do next |
 | [research/](research) | Measurements and experiments, and [what npkos found out about Nitpick](research/findings.md) |
 
 The assembly is NASM's language, so NASM and LLD can build the same kernel. CI does that, too, and compares every byte that the boot loader puts into memory.
 
 ## What comes next
 
-The next step is the plan: how npkos gets from here to a system that runs Linux's programs, in pieces that one person or agent can finish and test. It will be in [roadmap/](roadmap).
+[The plan](roadmap/README.md) goes from here to a system that runs Debian, a desktop, and Linux's own drivers for hardware that has no driver in Nitpick yet. It has 20 milestones with 304 cards. Each card is one piece of work that a person or an agent can finish and test.
 
-If you want to work on npkos, read [AGENTS.md](AGENTS.md) first. It has the rules and the pitfalls, for people as well as for agents.
+The milestones on the way: programs without files, a shell with processes and files in memory, distributions, disks and a network in QEMU, real hardware. None of the cards is done yet.
+
+If you want to work on npkos, read [AGENTS.md](AGENTS.md) first. It has the rules and the pitfalls, for people as well as for agents. Then `scripts/roadmap.py next` lists the cards that can be started.
 
 ## License
 
