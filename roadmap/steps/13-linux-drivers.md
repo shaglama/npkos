@@ -153,8 +153,8 @@ Small first step: the same network interface through TAP, as a comparison.
 
 - It is developed **on Linux** first, where everything it needs exists. Then a difference on npkos is a bug of npkos.
 - It runs without rights: no root, `seccomp`, no files, and namespaces of its own once [M14](14-containers.md) has them. Whoever starts it raises its limit for locked memory first (`RLIMIT_MEMLOCK`), or the device can't reach any.
-- The missing `__GFP_ZERO` ([note](../../research/2026-12-31-linux-drivers.md#linux-as-a-process)) goes to LKL's developers first. Which patches we carry is written down, with a link to where each was sent.
-- It is under the GPL, version 2, and is published with its complete source. It never becomes part of npkos's image without its license next to it. The maintainer decides whether it lives in a repository of its own.
+- Check whether the pinned LKL still needs `__GFP_ZERO` ([experiment](../../research/2026-12-31-linux-drivers.md#linux-as-a-process), [LKL issue 662](https://github.com/lkl/linux/issues/662)). Send fixes upstream first. List each patch we carry and link to where it was sent.
+- It is under the GPL, version 2, and is published with its complete source. It never becomes part of npkos's image without its license next to it. Its home is [npkos-linux-drivers](https://github.com/shaglama/npkos-linux-drivers).
 - Measure how little memory is enough, and how long the start takes.
 
 **Done when** `e1000e`, `igb`, `ahci` and `nvme` serve npkos in QEMU for a night under load, with the same program that works on Linux.

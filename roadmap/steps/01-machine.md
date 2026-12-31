@@ -14,13 +14,15 @@ Today npkos boots, prints a line and stops. An exception of the processor resets
 
 **Do** Split the assembly: `boot.asm` keeps the way from the loader to `floor_start`, a new `entry.asm` gets everything that runs later. `build.sh` and the reference build in `test.sh` take every `.asm` file in the folder, in the order of their names.
 
-Offsets that assembly, LLVM IR and Nitpick share are written in three languages by hand today. Describe them once, in `layout.toml`: the size of each structure, and its fields with offset, width, number of elements and purpose. Gaps are fields, too. `scripts/layout.py` writes
+Assembly and LLVM IR use offsets written by hand. Nitpick will need them too. Describe them once, in `layout.toml`: the size of each structure, and its fields with offset, width, number of elements and purpose. Gaps are fields, too. `scripts/layout.py` writes
 
 - `layout.inc` with `equ` lines, for `%include`,
 - `layout.ll` with one small `alwaysinline` function for each field of the per-processor block that IR code uses, returning its address in address space 256. It is linked in before LLVM optimizes, so an access is one instruction with `%gs:`,
 - `src/nucleus/layout.npk` with the `struct`, and with `fixed` offsets for fields that Nitpick reaches through the door.
 
 Commit what it writes. `scripts/layout.py --check` belongs to stage 1 of `test.sh` and fails if a file is out of date. Start with the block at `%gs`: panic flag at `0x40`, 4 bytes; error trail with its count at `0x44` and eight entries of 4 bytes from `0x48`; stack limit at `0x70`, 8 bytes. LLVM fixes that last one, so the script refuses to move it.
+
+A test kernel may need its own assembly, here for offsets and in [M1.4](#m14-all-256-vectors) for registers. Both builds add `tests/kernel/NAME.asm` when it exists. Reserve door operations from 1000 up for the test’s `test_sys6`. A normal kernel must still refuse unknown operations.
 
 **Done when** all boots of today pass, NASM and LLD still build the same image, and no number of an offset is left in `floor.ll` or in the assembly. A test kernel compares where Nitpick finds each field with where assembly finds it.
 
@@ -52,7 +54,7 @@ The code segment for 32 bits stays "not present" until [M15.20](15-screen-and-so
 
 The task state has 104 bytes: the stack for traps from user mode at +4, four interrupt stacks at `+0x24`, `+0x2c`, `+0x34` and `+0x3c` for NMI, double fault, machine check and debug exception, and 104 at `+0x66`, which means "no I/O bitmap". Each of the four has 16 KiB, like the stack for a panic: 8 KiB above its limit word, and below that the reserve for code without a stack check. The address in the task state is 16 bytes below the top; what lies above it belongs to the entry code ([M5.4](05-first-programs.md)).
 
-Set the control registers in one place, each bit with its name: `CR0` PE, MP, ET, NE, WP, AM and PG, without EM and TS (AM lets a program ask for alignment checks); `CR4` PAE, PGE, OSFXSR and OSXMMEXCPT; `EFER` SCE, LME and NXE.
+Set the control registers in one place, each bit with its name: `CR0` PE, MP, ET, NE, WP, AM and PG, without EM and TS (AM lets a program ask for alignment checks); `CR4` PAE, PGE, OSFXSR and OSXMMEXCPT; `EFER` SCE, LME and NXE. Check for optional bits before setting them. In particular, a machine without NX must reach the diagnostic of [M1.13](#m113-what-the-processor-can-do) without a fault at `wrmsr`.
 
 **Done when** all boots pass at both levels with `-cpu max` and with `-cpu qemu64`, and a kernel prints the selectors it runs with: `cs 0x10, ss 0x18, tr 0x40`.
 
@@ -71,6 +73,8 @@ Set the control registers in one place, each bit with its name: `CR0` PE, MP, ET
 **Do** Add the operations that the next cards need: ports with 16 and 32 bits; `read_msr`, `write_msr`; `cpuid(leaf, subleaf)` into four words; reading `cr2`, `cr3` and `cr4`; `interrupts_save`, which turns interrupts off and says whether they were on, and `interrupts_restore`; `wait_for_interrupt` (`sti; hlt` in one operation, so that no interrupt slips in between); `relax` (`pause`); `cycles` (`rdtsc`); loads and stores of registers with 8, 16, 32 and 64 bits, `volatile` in the IR; `address_of`; `state_address`; `stop`.
 
 A port or an MSR can break memory: some devices copy data where they are told. So the door is for the nucleus only: elsewhere `check-repo.py` refuses every import from `door.npk` but the error `DoorMismatch`. `ports.npk` gives safe code a value instead: `ports_claim(first, count)` returns `Ports { sealed first; sealed count }` or fails, and `read8(@p, offset)` checks the offset. The nucleus keeps what is dangerous to itself: `0x00`–`0x0f`, `0x20`, `0x21`, `0x80`–`0x8f`, `0xa0`, `0xa1`, `0xc0`–`0xdf` and `0xcf8`–`0xcff`. A range can be claimed once.
+
+Only hand out ports known to be safe for the device. A list of forbidden numbers alone would miss devices that can do DMA at an address assigned by the firmware. Check the whole width of each access. Keep a way for `panic` to write to COM1 after the first claim, since it opens the console again today.
 
 **Done when** `uart.npk` works with `Ports` and has no import from `door.npk`; a kernel claims a range twice, and one of the forbidden ranges, and is refused both times; at `-O2` two reads of a register whose values nobody uses are still two instructions (look for them with `llvm-objdump` in the test).
 
@@ -110,8 +114,6 @@ All gates are interrupt gates (`0x8e`). Vectors 2, 8, 18 and 1 (NMI, double faul
 **Files** `src/kernel/exceptions.npk`, `src/kernel/panic.npk`, `tests/kernel/faults.{npk,asm}`, `tests/boot/cases.toml`
 
 **Do** An exception in the kernel is a mistake, so it ends in a panic with everything that helps to find it: the exception's name and number, the error code in words (for a page fault: read or write, present or not, by a program or the kernel, a reserved bit, an instruction fetch), `cr2`, `rip`, the flags, all registers in hexadecimal, and the lines of the error trail if there are any. Then `failsafe` gets `MachineFault`. (Once there are programs, a debug exception in the kernel can be their doing: [M5.4](05-first-programs.md).)
-
-A test kernel can have assembly of its own: `build.sh` adds `tests/kernel/NAME.asm` if it exists. Operations of the door from 1000 on go to its function `test_sys6`, which `floor.ll` declares `extern_weak`.
 
 `faults.npk` makes the fault that the command line names: `read-nothing` and `write-nothing` (an address above the first GiB), `non-canonical` (a general protection fault), `undefined` (`ud2`), `breakpoint`, `bad-stack` (rsp points to nothing, then a push: a double fault). Reading address 0 or writing to code is no fault yet, because the start maps the first GiB for everything. Those two come with [M2.3](02-memory.md).
 
@@ -165,7 +167,7 @@ For the test, use timer 0: command `0x34` to port `0x43`, then the divisor of 1,
 
 More for the script: `cpus`, `memory`, `machine` and `options` in a case; `--kvm`; `--repeat N` for tests that depend on time; as many boots at once as the host has processors, but not more than 8; the time each took, if it was more than 5 seconds. A kernel that prints nothing for the time limit is reported with its last line.
 
-Each part of the kernel gets a small kernel for its tests, so that a change builds only a few of them. Compiling grows faster than the source: 2,000 lines take 1 second, 34,000 lines 44 seconds, and LLVM another 34.
+Keep helper modules such as `check.npk` out of the list of roots that `test.sh` builds. Each part of the kernel gets a small kernel for its tests, so that a change builds only a few of them. Compiling grows faster than the source: 2,000 lines take 1 second, 34,000 lines 44 seconds, and LLVM another 34.
 
 Host tests are programs in `tests/host/`. `host-test.sh` compiles each with `npkc`, links it with the compiler's own runtime, `.tools/npk/npkrt.o`, and runs it on the developer's Linux, at `-O0` and `-O2`. Status 0 is good. They are for code that doesn't need a kernel: `src/formats/` and `src/structures/`, which import nothing from the nucleus. `check-repo.py` makes sure of that.
 
