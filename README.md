@@ -31,6 +31,8 @@ A [test kernel](tests/kernel/interrupt_stack.npk) enters device vectors with sof
 
 The [timer test](tests/kernel/ticks.npk) enables the first hardware interrupt. It counts 4,000 ticks while checking a running sum and the source lines of errors raised in the interrupted code. A separate count checks the interrupt controller on every tick.
 
+The [kernel log](src/kernel/log.npk) holds the last 1,024 messages. A [test](tests/kernel/log_test.npk) checks every byte of 20,000 messages from the main loop and the timer interrupt handler. The clock counts delivered timer interrupts, so it reads zero during early boot.
+
 The serial driver uses a [range of eight ports](src/nucleus/ports.npk) granted once by the kernel. The panic handler can take over the console even if the driver failed during setup.
 
 ## Try it
@@ -46,8 +48,8 @@ scripts/run.sh hello
 The first run builds the Nitpick compiler, the assembler and the linker in `.tools/`, which takes a few minutes. Then you should see
 
 ```text
-npkos: Nitpick on the bare machine
-command line: "hello"
+[    0.000000] npkos: Nitpick on the bare machine
+[    0.000000] command line: "hello"
 ```
 
 `scripts/test.sh` runs all checks. CI runs the same script on every pull request.

@@ -1,10 +1,8 @@
 mod:exceptions;
 
-use "../drivers/uart.npk".{
-    Uart, uart_open, uart_write, uart_write_hex64, uart_write_number, uart_write_signed
-};
+use "./log.npk".{Emergency, emergency_console, emergency_text};
+use "./write.npk".{put_hex, put_number, put_text};
 use "../nucleus/layout.npk".{Frame, CPU_TRAIL_SITES_COUNT};
-use "../nucleus/ports.npk".{PortUnavailable, panic_ports};
 
 // Intel SDM volume 3A, chapter 7, and AMD64 APM volume 2, chapter 8.
 func:exception_name = string(int64:vector) never fails {
@@ -36,80 +34,81 @@ func:exception_name = string(int64:vector) never fails {
     pass "unexpected interrupt";
 };
 
-func:page_error = NIL(Uart->:u, uint64:code) never fails {
-    if ((code & 1u64) == 0u64) { drop uart_write(u, "not present"); }
-    else { drop uart_write(u, "protection violation"); }
-    if ((code & 2u64) == 0u64) { drop uart_write(u, ", read"); }
-    else { drop uart_write(u, ", write"); }
-    if ((code & 4u64) == 0u64) { drop uart_write(u, ", kernel"); }
-    else { drop uart_write(u, ", user"); }
-    if ((code & 8u64) != 0u64) { drop uart_write(u, ", reserved bit"); }
-    if ((code & 10hexu64) != 0u64) { drop uart_write(u, ", instruction fetch"); }
-    if ((code & 20hexu64) != 0u64) { drop uart_write(u, ", protection key"); }
-    if ((code & 40hexu64) != 0u64) { drop uart_write(u, ", shadow stack"); }
-    if ((code & 8000hexu64) != 0u64) { drop uart_write(u, ", SGX"); }
+func:page_error = NIL(Emergency->:u, uint64:code) never fails {
+    if ((code & 1u64) == 0u64) { drop emergency_text(u, "not present"); }
+    else { drop emergency_text(u, "protection violation"); }
+    if ((code & 2u64) == 0u64) { drop emergency_text(u, ", read"); }
+    else { drop emergency_text(u, ", write"); }
+    if ((code & 4u64) == 0u64) { drop emergency_text(u, ", kernel"); }
+    else { drop emergency_text(u, ", user"); }
+    if ((code & 8u64) != 0u64) { drop emergency_text(u, ", reserved bit"); }
+    if ((code & 10hexu64) != 0u64) { drop emergency_text(u, ", instruction fetch"); }
+    if ((code & 20hexu64) != 0u64) { drop emergency_text(u, ", protection key"); }
+    if ((code & 40hexu64) != 0u64) { drop emergency_text(u, ", shadow stack"); }
+    if ((code & 8000hexu64) != 0u64) { drop emergency_text(u, ", SGX"); }
     pass NIL;
 };
 
-func:selector_error = NIL(Uart->:u, uint64:code) never fails {
-    if ((code & 1u64) != 0u64) { drop uart_write(u, "external, "); }
+func:selector_error = NIL(Emergency->:u, uint64:code) never fails {
+    if ((code & 1u64) != 0u64) { drop emergency_text(u, "external, "); }
     if ((code & 0FFFEhexu64) == 0u64) {
-        drop uart_write(u, "no selector");
+        drop emergency_text(u, "no selector");
         pass NIL;
     }
-    if ((code & 2u64) != 0u64) { drop uart_write(u, "IDT"); }
-    else if ((code & 4u64) != 0u64) { drop uart_write(u, "LDT"); }
-    else { drop uart_write(u, "GDT"); }
-    drop uart_write(u, " entry ");
-    drop uart_write_number(u, ((code & 0FFFFhexu64) >> 3u64) =>! int64);
+    if ((code & 2u64) != 0u64) { drop emergency_text(u, "IDT"); }
+    else if ((code & 4u64) != 0u64) { drop emergency_text(u, "LDT"); }
+    else { drop emergency_text(u, "GDT"); }
+    drop emergency_text(u, " entry ");
+    drop put_number(@u.line, ((code & 0FFFFhexu64) >> 3u64) =>! int64);
     pass NIL;
 };
 
-func:control_error = NIL(Uart->:u, uint64:code) never fails {
+func:control_error = NIL(Emergency->:u, uint64:code) never fails {
     uint64:reason = code & 7FFFhexu64;
-    if (reason == 1u64) { drop uart_write(u, "near return"); }
-    else if (reason == 2u64) { drop uart_write(u, "far return or IRET"); }
-    else if (reason == 3u64) { drop uart_write(u, "missing ENDBRANCH"); }
-    else if (reason == 4u64) { drop uart_write(u, "RSTORSSP"); }
-    else if (reason == 5u64) { drop uart_write(u, "SETSSBSY"); }
-    else { drop uart_write(u, "unknown control protection error"); }
-    if ((code & 8000hexu64) != 0u64) { drop uart_write(u, ", enclave"); }
+    if (reason == 1u64) { drop emergency_text(u, "near return"); }
+    else if (reason == 2u64) { drop emergency_text(u, "far return or IRET"); }
+    else if (reason == 3u64) { drop emergency_text(u, "missing ENDBRANCH"); }
+    else if (reason == 4u64) { drop emergency_text(u, "RSTORSSP"); }
+    else if (reason == 5u64) { drop emergency_text(u, "SETSSBSY"); }
+    else { drop emergency_text(u, "unknown control protection error"); }
+    if ((code & 8000hexu64) != 0u64) { drop emergency_text(u, ", enclave"); }
     pass NIL;
 };
 
-func:explain = NIL(Uart->:u, int64:vector, uint64:code) never fails {
+func:explain = NIL(Emergency->:u, int64:vector, uint64:code) never fails {
     if (vector == 14i64) { drop page_error(u, code); }
     else if (vector >= 10i64 && vector <= 13i64) { drop selector_error(u, code); }
-    else if (vector == 8i64 || vector == 17i64) { drop uart_write(u, "always zero"); }
+    else if (vector == 8i64 || vector == 17i64) { drop emergency_text(u, "always zero"); }
     else if (vector == 21i64) { drop control_error(u, code); }
-    else if (vector == 29i64) { drop uart_write(u, "VM exit code"); }
-    else if (vector == 30i64) { drop uart_write(u, "security error code"); }
-    else { drop uart_write(u, "no error code"); }
+    else if (vector == 29i64) { drop emergency_text(u, "VM exit code"); }
+    else if (vector == 30i64) { drop emergency_text(u, "security error code"); }
+    else { drop emergency_text(u, "no error code"); }
     pass NIL;
 };
 
-pub func:write_trail = NIL(Uart->:console) never fails {
+pub func:write_trail = NIL(Emergency->:console) never fails {
     for (int32:i in 0i32...(CPU_TRAIL_SITES_COUNT =>! int32)) {
         int32:site = chain_site(i);
         if (site_line(site) > 0i32) {
-            drop uart_write(console, "  at ");
-            drop uart_write(console, site_path(site));
-            drop uart_write(console, ":");
-            drop uart_write_number(console, site_line(site) => int64);
-            drop uart_write(console, "\n");
+            drop emergency_text(console, "  at ");
+            drop emergency_text(console, site_path(site));
+            drop emergency_text(console, ":");
+            drop put_number(@console.line, site_line(site) => int64);
+            drop emergency_text(console, "\n");
         }
     }
     pass NIL;
 };
 
-func:field = NIL(Uart->:u, string:label, uint64:value) never fails {
-    drop uart_write(u, label);
-    drop uart_write_hex64(u, value);
+func:field = NIL(Emergency->:u, string:label, uint64:value) never fails {
+    drop emergency_text(u, label);
+    drop put_text(@u.line, "0x");
+    drop put_hex(@u.line, value, 16i64);
     pass NIL;
 };
 
 // The fault test stops at this boundary after the first three lines are on COM1.
-noinline func:registers = NIL(Uart->:u, Frame->:f, uint64:cr2) never fails {
+noinline func:registers = NIL(Emergency->:u, Frame->:f, uint64:cr2) never fails {
     drop field(u, "cr2 ", cr2);
     drop field(u, " rip ", f.rip);
     drop field(u, " rflags ", f.flags);
@@ -131,21 +130,21 @@ noinline func:registers = NIL(Uart->:u, Frame->:f, uint64:cr2) never fails {
     drop field(u, " r13 ", f.r13);
     drop field(u, " r14 ", f.r14);
     drop field(u, " r15 ", f.r15);
-    drop uart_write(u, "\n");
+    drop emergency_text(u, "\n");
     pass NIL;
 };
 
 // Called by floor_panic on a fresh stack with the panic flag already set.
 pub func:report = NIL(Frame->:f, int64:vector, uint64:cr2) never fails {
-    Uart:console = raw uart_open(panic_ports() ?! PortUnavailable);
-    drop uart_write(@console, "panic: MachineFault\nexception ");
-    drop uart_write_signed(@console, vector);
-    drop uart_write(@console, ": ");
-    drop uart_write(@console, raw exception_name(vector));
+    Emergency:console = raw emergency_console(true);
+    drop emergency_text(@console, "panic: MachineFault\nexception ");
+    drop put_number(@console.line, vector);
+    drop emergency_text(@console, ": ");
+    drop emergency_text(@console, raw exception_name(vector));
     drop field(@console, "\nerror ", f.number);
-    drop uart_write(@console, " (");
+    drop emergency_text(@console, " (");
     drop explain(@console, vector, f.number);
-    drop uart_write(@console, ")\n");
+    drop emergency_text(@console, ")\n");
     drop registers(@console, f, cr2);
     drop write_trail(@console);
     pass NIL;

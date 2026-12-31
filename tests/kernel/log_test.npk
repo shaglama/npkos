@@ -1,0 +1,165 @@
+mod:log_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/drivers/uart.npk".{Uart, uart_console};
+use "../../src/kernel/log.npk".{INFO, WARNING, log_text, log_put, log_drain};
+use "../../src/kernel/write.npk".{Buffer, new_buffer, put_number, put_text};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/pit.npk".{pit_start, pit_ticks, pit_finish};
+use "../../src/nucleus/boot.npk".{command_line};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/journal.npk".{Message, empty_message, journal_read, journal_last};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/testing.npk".{processor_test};
+
+error:BadLog;
+
+func:same = bool(Buffer->:a, Buffer->:b) never fails {
+    if (a.used != b.used) { pass false; }
+    for (int64:i in 0i64...a.used) {
+        if (a.bytes[i] != b.bytes[i]) { pass false; }
+    }
+    pass true;
+};
+
+// Called from the debug exception in the middle of copying message 1.
+pub func:replace = NIL() never fails {
+    if (raw log_text(WARNING, "bbbbbbbbbbbbbbbb") != 1025i64) { !!! BadLog; }
+    pass NIL;
+};
+
+pub func:crash = NIL() never fails {
+    !!! Unreachable;                                // at: writing
+};
+
+func:wrap = NIL(Checks->:t) never fails {
+    Message:m = raw empty_message();
+    drop check(t, "empty ring", raw journal_last() == 0i64 && !(raw journal_read(0i64, @m)));
+    drop check(t, "invalid levels", raw log_text(-1i64, "bad") == 0i64
+        && raw log_text(8i64, "bad") == 0i64);
+    for (int64:i in 0i64...1024i64) {
+        if (raw log_text(i & 7i64, "aaaaaaaaaaaaaaaa") != i + 1i64) { !!! BadLog; }
+    }
+    if (!(raw journal_read(1i64, @m))) { !!! BadLog; }
+    discard(raw processor_test(1i64));
+    bool:rejected = !(raw journal_read(1i64, @m));
+    Buffer:expected = raw new_buffer();
+    drop put_text(@expected, "aaaaaaaaaaaaaaaa");
+    drop check(t, "overwritten during copy", rejected && raw same(@m.text, @expected)
+        && raw journal_last() == 1025i64);
+    for (int64:i in 1026i64...3074i64) {
+        if (raw log_text(i & 7i64, "cccccccccccccccc") != i) { !!! BadLog; }
+    }
+    drop check(t, "old and future numbers", !(raw journal_read(2049i64, @m))
+        && !(raw journal_read(3074i64, @m)) && !(raw journal_read(-1i64, @m)));
+    expected = raw new_buffer();
+    drop put_text(@expected, "cccccccccccccccc");
+    for (int64:i in 2050i64...3074i64) {
+        if (!(raw journal_read(i, @m)) || m.number != i || m.level != (i & 7i64)
+            || m.ticks != 0i64 || !(raw same(@m.text, @expected))) { !!! BadLog; }
+    }
+    drop check(t, "all 1024 records after two more wraps", raw journal_last() == 3073i64);
+    discard(raw processor_test(3i64));
+    int64:largest = 9223372036854775807i64;
+    drop check(t, "no number reused", raw log_text(INFO, "last") == largest
+        && raw log_text(INFO, "full") == 0i64 && raw journal_last() == largest
+        && raw journal_read(largest, @m) && m.number == largest);
+    pass NIL;
+};
+
+func:line = Buffer(int64:level, int64:n) never fails {
+    Buffer:b = raw new_buffer();
+    if (level == INFO) { drop put_text(@b, "main "); }
+    else { drop put_text(@b, "interrupt "); }
+    drop put_number(@b, n);
+    drop put_text(@b, " complete");
+    pass b;
+};
+
+pub func:tick = NIL() never fails {
+    Buffer:b = raw line(WARNING, raw pit_ticks());
+    if (raw log_put(WARNING, @b) == 0i64) { !!! BadLog; }
+    pass NIL;
+};
+
+func:concurrent = NIL(Checks->:t) never fails {
+    Message:m = raw empty_message();
+    int64:sent = 0i64;
+    int64:checked = 0i64;
+    int64:main_count = 0i64;
+    int64:interrupt_count = 0i64;
+    int64:previous = 0i64;
+    if (!(raw pit_start(10000i64))) { !!! BadLog; }
+    // Keep up with the timer, verifying both streams before the next wrap.
+    // A missing interrupt is caught by the boot timeout.
+    while (checked < 20000i64) unbounded {
+        if (sent < 10000i64 && sent <= raw pit_ticks()) {
+            Buffer:b = raw line(INFO, sent);
+            if (raw log_put(INFO, @b) == 0i64) { !!! BadLog; }
+            sent += 1i64;
+        }
+        int64:through = raw journal_last();
+        while (checked < through) decreases through - checked {
+            checked += 1i64;
+            if (!(raw journal_read(checked, @m)) || m.number != checked || m.ticks < previous) {
+                !!! BadLog;
+            }
+            previous = m.ticks;
+            int64:n = main_count;
+            if (m.level == INFO) { main_count += 1i64; }
+            else {
+                n = interrupt_count;
+                if (m.level != WARNING || m.ticks != n) { !!! BadLog; }
+                interrupt_count += 1i64;
+            }
+            Buffer:expected = raw line(m.level, n);
+            if (!(raw same(@m.text, @expected))) { !!! BadLog; }
+        }
+    }
+    if (!(raw pit_finish())) { !!! BadLog; }
+    drop check(t, "10000 main and 10000 interrupt messages", main_count == 10000i64
+        && interrupt_count == 10000i64 && raw journal_last() == 20000i64);
+    pass NIL;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    string:test = raw command_line();
+    if (raw test.eq("console")) {
+        Uart:u = raw uart_console();
+        int64:after = raw log_text(INFO, "already read");
+        if (!(raw pit_start(1i64))) { !!! BadLog; }
+        // Wait for the interrupt's record. The boot runner bounds this wait.
+        while (raw pit_ticks() == 0i64) unbounded { }
+        if (!(raw pit_finish())) { !!! BadLog; }
+        discard(raw log_text(INFO, "after the tick"));
+        after = raw log_drain(@u, after);
+        if (after != 3i64 || raw log_drain(@u, after) != after) { !!! BadLog; }
+        exit 0i32;
+    }
+    Checks:t = raw checks_start();
+    if (raw test.eq("door")) {
+        discard(raw log_text(INFO, "unavailable"));
+        !!! DoorMismatch;                            // at: mismatch
+    }
+    if (raw test.eq("panic")) {
+        discard(raw log_text(INFO, "last whole message"));
+        discard(raw processor_test(2i64));
+        discard(raw log_text(INFO, "unfinished message"));
+        exit 2i32;
+    }
+    if (raw test.eq("wrap")) { drop wrap(@t); }
+    else { drop concurrent(@t); }
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    if (raw journal_last() != 1i64) { exit 2i32; }
+    pick (e) {
+        (BadLog, DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

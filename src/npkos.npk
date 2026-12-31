@@ -1,17 +1,22 @@
 mod:npkos;
 
-use "./drivers/uart.npk".{Uart, uart_console, uart_write};
+use "./drivers/uart.npk".{Uart, uart_console};
 use "./nucleus/boot.npk".{command_line};
 use "./nucleus/door.npk".{DoorMismatch};
 use "./nucleus/ports.npk".{PortUnavailable};
 use "./kernel/panic.npk".{panic};
+use "./kernel/log.npk".{INFO, log_text, log_put, log_drain};
+use "./kernel/write.npk".{Buffer, new_buffer, put_text};
 
 func:main = int32(cstring[]:_~argv) {
     Uart:console = raw uart_console();
-    drop uart_write(@console, "npkos: Nitpick on the bare machine\n");
-    drop uart_write(@console, "command line: \"");
-    drop uart_write(@console, raw command_line());
-    drop uart_write(@console, "\"\n");
+    discard(raw log_text(INFO, "npkos: Nitpick on the bare machine"));
+    Buffer:b = raw new_buffer();
+    drop put_text(@b, "command line: \"");
+    drop put_text(@b, raw command_line());
+    drop put_text(@b, "\"");
+    discard(raw log_put(INFO, @b));
+    discard(raw log_drain(@console, 0i64));
     exit 0i32;
 };
 

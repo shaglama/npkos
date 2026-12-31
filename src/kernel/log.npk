@@ -1,0 +1,80 @@
+mod:log;
+
+use "../nucleus/journal.npk".{Message, empty_message, journal_last, journal_store, journal_read};
+use "../nucleus/ports.npk".{PortUnavailable, panic_ports};
+use "../drivers/uart.npk".{Uart, uart_byte, uart_open};
+use "./write.npk".{Buffer, new_buffer, put_byte, put_text, put_time};
+use "./pit.npk".{pit_micros};
+
+pub fixed int64:EMERGENCY = 0i64;
+pub fixed int64:ALERT = 1i64;
+pub fixed int64:CRITICAL = 2i64;
+pub fixed int64:ERROR = 3i64;
+pub fixed int64:WARNING = 4i64;
+pub fixed int64:NOTICE = 5i64;
+pub fixed int64:INFO = 6i64;
+pub fixed int64:DEBUG = 7i64;
+
+pub func:log_put = int64(int64:level, Buffer->:b) never fails {
+    pass raw journal_store(level, b);
+};
+
+pub func:log_text = int64(int64:level, string:text) never fails {
+    Buffer:b = raw new_buffer();
+    drop put_text(@b, text);
+    pass raw log_put(level, @b);
+};
+
+func:send_buffer = NIL(Uart->:u, Buffer->:b) never fails {
+    for (int64:i in 0i64...b.used) { drop uart_byte(u, b.bytes[i]); }
+    pass NIL;
+};
+
+func:print_message = NIL(Uart->:u, Message->:m) never fails {
+    Buffer:b = raw new_buffer();
+    drop put_time(@b, raw pit_micros(m.ticks));
+    drop send_buffer(u, @b);
+    drop send_buffer(u, @m.text);
+    drop uart_byte(u, 10u8);
+    pass NIL;
+};
+
+// Each console keeps the last number it has seen. A drain ends at a fixed
+// number even if more messages arrive while the console catches up.
+pub func:log_drain = int64(Uart->:u, int64:after) never fails {
+    int64:last = raw journal_last();
+    if (after < 0i64) { after = 0i64; }
+    if (after < last - 1024i64) { after = last - 1024i64; }
+    Message:m = raw empty_message();
+    while (after < last) decreases last - after {
+        after += 1i64;
+        if (raw journal_read(after, @m)) { drop print_message(u, @m); }
+    }
+    pass last;
+};
+
+pub struct:Emergency = { hidden Uart:console; hidden bool:can_log; Buffer:line; };
+
+// A panic owns the UART. Bound the history to leave time for the register
+// dump. An interrupted writer may still hold the lock.
+pub func:emergency_console = Emergency(bool:can_log) never fails {
+    Uart:u = raw uart_open(panic_ports() ?! PortUnavailable);
+    if (can_log) { discard(raw log_drain(@u, raw journal_last() - 8i64)); }
+    pass Emergency{ console: u, can_log: can_log, line: raw new_buffer() };
+};
+
+// Try to preserve each diagnostic line. Send it directly even if the writer
+// was interrupted, keeping the original panic format on the serial port.
+pub func:emergency_text = NIL(Emergency->:u, string:text) never fails {
+    for (uint8:byte in string_bytes(text)) {
+        if (byte == 10u8) {
+            if (u.can_log) { discard(raw log_put(EMERGENCY, @u.line)); }
+            drop send_buffer(@u.console, @u.line);
+            drop uart_byte(@u.console, byte);
+            u.line = raw new_buffer();
+        } else {
+            drop put_byte(@u.line, byte);
+        }
+    }
+    pass NIL;
+};

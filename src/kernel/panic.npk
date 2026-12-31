@@ -4,9 +4,9 @@ mod:panic;
 use "../nucleus/trap.npk".{trap_handle, fault_reported};
 use "./exceptions.npk".{report, write_trail};
 
-use "../drivers/uart.npk".{Uart, uart_open, uart_write};
+use "./log.npk".{Emergency, emergency_console, emergency_text};
 use "../nucleus/door.npk".{DoorMismatch};
-use "../nucleus/ports.npk".{panic_ports, PortUnavailable};
+use "../nucleus/ports.npk".{PortUnavailable};
 
 // What went wrong, for a person: the error's name in the source.
 func:name = string(Error:e) never fails {
@@ -34,10 +34,16 @@ func:name = string(Error:e) never fails {
 // failed check and up to seven callers that passed its error on.
 pub func:panic = NIL(Error:e) never fails {
     if (raw fault_reported()) { pass NIL; }
-    Uart:console = raw uart_open(panic_ports() ?! PortUnavailable);
-    drop uart_write(@console, "panic: ");
-    drop uart_write(@console, raw name(e));
-    drop uart_write(@console, "\n");
+    // A layout mismatch can make even the address of the log unavailable.
+    bool:can_log = true;
+    pick (e) {
+        (DoorMismatch) { can_log = false; },
+        (*) { }
+    }
+    Emergency:console = raw emergency_console(can_log);
+    drop emergency_text(@console, "panic: ");
+    drop emergency_text(@console, raw name(e));
+    drop emergency_text(@console, "\n");
     drop write_trail(@console);
     pass NIL;
 };

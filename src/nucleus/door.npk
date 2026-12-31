@@ -176,12 +176,25 @@ pub func:address_of<T> = int64(T->:place) never fails {
     pass r.value | (-9223372036854775807i64 - 1i64);
 };
 
+// A reader can overlap a writer replacing the same entry. All shared fields,
+// including the payload, need atomic accesses while the reader checks its number.
+pub struct:LogSlot = {
+    atomic<int64>:number;
+    atomic<int64>:ticks;
+    atomic<int64>:level;
+    atomic<int64>:used;
+    atomic<uint8>[224]:bytes;
+};
+
 // The floor checks the compiled size against its storage before returning
 // the address. Only the nucleus can import this type.
 pub struct:KernelState = {
     atomic<int64>:console_claim;
     atomic<int64>:timer_goal;                   // zero before the run, -1 after it
     atomic<int64>:timer_ticks;
+    atomic<int64>:log_writer;
+    atomic<int64>:log_last;
+    LogSlot[1024]:messages;
 };
 
 pub func:kernel_state = KernelState->() never fails {

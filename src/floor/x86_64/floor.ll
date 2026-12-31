@@ -28,9 +28,9 @@ declare extern_weak dso_local i64 @test_trap(ptr, i64)
 declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 
 @start_info = internal global i64 0
-; The console claim and the timer's goal and count. See KernelState in door.npk.
-%KernelState = type [3 x i64]
-@kernel_state = internal global %KernelState zeroinitializer, align 8
+; Five words and a 256 KiB log. Only log_test keeps the symbol for a watchpoint.
+%KernelState = type { [5 x i64], [1024 x [256 x i8]] }
+@kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
 

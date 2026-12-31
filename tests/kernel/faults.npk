@@ -4,6 +4,7 @@ use "../../src/drivers/uart.npk".{uart_console};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/nucleus/boot.npk".{command_line};
 use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/journal.npk".{journal_last};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/testing.npk".{processor_test};
 
@@ -37,6 +38,8 @@ func:main = int32(cstring[]:_~argv) {
 
 func:failsafe = int32(Error:e) {
     drop panic(e);
+    // Nine complete lines, plus any interrupted error trail.
+    if (raw journal_last() < 9i64) { exit 2i32; }
     pick (e) {
         (MachineFault) { exit 1i32; },
         (Planned, DoorMismatch, PortUnavailable, DivByZero, DivOverflow, ShiftRange, OutOfBounds,

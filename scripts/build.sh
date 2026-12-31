@@ -23,6 +23,8 @@ attributes=(-force-attribute=noredzone)
 case "$2" in
     */interrupts.npk) entries+=,npk.interrupts.inspect ;;
     */ticks.npk) entries+=,npk.ticks.inside ;;
+    */log_test.npk)
+        entries+=,kernel_state,npk.log_test.replace,npk.log_test.crash,npk.log_test.tick ;;
     */interrupt_stack.npk)
         entries+=,npk.interrupt_stack.inspect
         attributes+=(-force-attribute=npk.interrupt_stack.twenty:noinline

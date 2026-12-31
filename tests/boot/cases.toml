@@ -25,8 +25,8 @@ kernel = "npkos"
 command = "hello from the boot loader"
 status = 0
 serial = """
-npkos: Nitpick on the bare machine
-command line: "hello from the boot loader"
+[    0.000000] npkos: Nitpick on the bare machine
+[    0.000000] command line: "hello from the boot loader"
 """
 
 [[case]]
@@ -35,8 +35,8 @@ kernel = "npkos"
 command = ""
 status = 0
 serial = """
-npkos: Nitpick on the bare machine
-command line: ""
+[    0.000000] npkos: Nitpick on the bare machine
+[    0.000000] command line: ""
 """
 
 [[case]]
@@ -388,3 +388,61 @@ checks = [
     "controllers masked at boot", "reject empty interval", "one in-service request",
     "controllers masked and idle",
 ]
+
+[[case]]
+name = "log wraps and a reader loses its record"
+kernel = "log_test"
+command = "wrap"
+status = 0
+checks = [
+    "empty ring", "invalid levels", "overwritten during copy", "old and future numbers",
+    "all 1024 records after two more wraps", "no number reused",
+]
+
+[[case]]
+name = "log truncates a long command line"
+kernel = "npkos"
+command = "123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890"
+status = 0
+serial = """
+[    0.000000] npkos: Nitpick on the bare machine
+[    0.000000] command line: "12345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456...
+"""
+
+[[case]]
+name = "log inaccessible after a door mismatch"
+kernel = "log_test"
+command = "door"
+status = 1
+serial = """
+panic: DoorMismatch
+  at log_test.npk:{at: mismatch}
+"""
+
+[[case]]
+name = "log console cursor and elapsed time"
+kernel = "log_test"
+command = "console"
+status = 0
+serial = """
+[    0.000000] interrupt 0 complete
+[    0.000249] after the tick
+"""
+
+[[case]]
+name = "panic inside the log writer"
+kernel = "log_test"
+command = "panic"
+status = 1
+serial = """
+[    0.000000] last whole message
+panic: Unreachable
+  at log_test.npk:{at: writing}
+"""
+
+[[case]]
+name = "log during timer interrupts"
+kernel = "log_test"
+command = "concurrent"
+status = 0
+checks = ["10000 main and 10000 interrupt messages"]
