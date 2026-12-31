@@ -390,7 +390,7 @@ Give a boot case a reproducible `-initrd` file. Print the normalized ranges and 
 
 **Must catch** using a writable large page across a single read-only image frame. The window check must find the writable alias.
 
-**State** open
+**State** in work (m2.18/inactive-root)
 
 ### M2.19 Page table operations on an inactive root
 
