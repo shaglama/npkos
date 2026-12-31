@@ -26,6 +26,7 @@ declare i32 @cpu_trail_sites_count()
 
 ; Only test kernels supply these. Bind locally to avoid an orphan .got in the image.
 declare extern_weak dso_local i64 @test_trap(ptr, i64)
+declare extern_weak dso_local void @test_handoff(i32)
 declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 
 @start_info = internal global i64 0
@@ -36,12 +37,15 @@ declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 @kernel_symbols_end = external dso_local constant i8
 @image_start = external dso_local constant i8
 @image_end = external dso_local constant i8
+@text_start = external dso_local constant i8
+@constants_start = external dso_local constant i8
+@data_start = external dso_local constant i8
 ; Keep the log first for log_test's watchpoint. The boot stage, snapshot,
 ; map entries, module descriptors and command lines follow in zeroed storage.
 %KernelState = type { [5 x i64], [1024 x [256 x i8]], i64, [88 x i8],
                       [1024 x [24 x i8]], [32 x [40 x i8]], [33 x [2048 x i8]],
                       i64, [80 x i8], [2188 x [16 x i8]], [2188 x [24 x i8]], [512 x [16 x i8]],
-                      i64, i64, [2048 x [24 x i8]] }
+                      i64, i64, [2048 x [24 x i8]], i64, i64, i64, i64 }
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
@@ -52,6 +56,12 @@ define void @floor_start(i32 %info) noreturn {
   store i64 %address, ptr @start_info
   ; All kernels enter main with the PICs remapped and masked, before any STI.
   call { i32 } @"npk.pic.initialize"()
+  %fixture = icmp ne ptr @test_handoff, null
+  br i1 %fixture, label %prepare, label %capture
+prepare:
+  call void @test_handoff(i32 %info)
+  br label %capture
+capture:
   %handoff = call { i8, i32 } @"npk.startup.boot_ready"()
   %ready = extractvalue { i8, i32 } %handoff, 0
   %valid = icmp ne i8 %ready, 0
@@ -287,6 +297,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 35, label %symbols
     i64 36, label %stack_ranges
     i64 37, label %image_bounds
+    i64 38, label %image_sections
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -336,6 +347,15 @@ image_bounds:
   store i64 %first, ptr %first_out
   %span = sub i64 ptrtoint (ptr @image_end to i64), ptrtoint (ptr @image_start to i64)
   ret i64 %span
+image_sections:
+  %text_out = inttoptr i64 %a to ptr
+  %constants_out = inttoptr i64 %b to ptr
+  %text_phys = add i64 ptrtoint (ptr @text_start to i64), 2147483648
+  %constants_phys = add i64 ptrtoint (ptr @constants_start to i64), 2147483648
+  %data_phys = add i64 ptrtoint (ptr @data_start to i64), 2147483648
+  store i64 %text_phys, ptr %text_out
+  store i64 %constants_phys, ptr %constants_out
+  ret i64 %data_phys
 symbols:
   %symbols_out = inttoptr i64 %a to ptr
   store ptr @kernel_symbols, ptr %symbols_out

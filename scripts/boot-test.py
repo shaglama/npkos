@@ -22,6 +22,7 @@ from itertools import islice
 from pathlib import Path
 
 from q35 import MODULE, memory_report
+from tables import verify_tables
 
 ROOT = Path(__file__).resolve().parent.parent
 SECONDS = 30
@@ -185,8 +186,16 @@ def boot(level, case, kvm, cpu):
     wanted = expected(case, image, kvm)
     args = command(case, image, kvm, cpu)
     faults = case["kernel"] == "faults"
+    tables = case["kernel"] == "tables_test" and case.get("memory") == "6G"
+    problems = []
     try:
         with ExitStack() as stack:
+            if tables:
+                # A sparse file keeps the guest's writes available after isa-debug-exit.
+                ram = stack.enter_context(tempfile.NamedTemporaryFile(dir=image.parent))
+                args[args.index("-machine") + 1] += ",memory-backend=guestmem"
+                args.extend(["-object", "memory-backend-file,id=guestmem,size=6G,share=on,"
+                             f"mem-path={ram.name.replace(',', ',,')}"])
             if case.get("module"):
                 module = stack.enter_context(tempfile.NamedTemporaryFile(dir=image.parent))
                 module.write(MODULE)
@@ -200,11 +209,15 @@ def boot(level, case, kvm, cpu):
                 check=False,
             )
             sample = port.read(FAULT_SAMPLE.size + 1) if faults else None
+            if tables and run.returncode in (1, 5):
+                try:
+                    verify_tables(image, ram, case["command"])
+                except ValueError as error:
+                    problems.append(f"page tables: {error}")
     except subprocess.TimeoutExpired as late:
         output = late.stdout or b""
         last = shown(output).splitlines()[-1] if output else "nothing"
         return f"still running after {SECONDS} seconds, last serial line: {last}"
-    problems = []
     if run.returncode == 0:
         problems.append("the machine reset itself")
     elif run.returncode % 2 == 0 or run.returncode < 0:
