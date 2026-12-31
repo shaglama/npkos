@@ -726,4 +726,4 @@ Until there are threads, drain deferred work at the first safe point outside int
 
 **Must catch** draining at an inner return. The outer handler or lock holder must still see all pending mappings.
 
-**State** open
+**State** in work (m2.31/interrupt-returns)
