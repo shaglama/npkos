@@ -1,0 +1,42 @@
+mod:memory_test;
+
+use "../../src/drivers/uart.npk".{Uart, uart_console, uart_write};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/memory_probe.npk".{Sweep, sweep_small_guest};
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/kernel/memory.npk".{memory_ready, report_memory};
+use "../../src/kernel/panic.npk".{panic};
+
+func:main = int32(cstring[]:_~argv) {
+    Uart:u = raw uart_console();
+    Processor:cpu = raw boot_processor();
+    if (!(raw memory_ready(@cpu, @u))) { exit 2i32; }
+    drop report_memory(@u, 8i64);
+    if (raw word_is("sweep")) {
+        Sweep:outcome = raw sweep_small_guest(raw word_is("module"));
+        if (outcome == Sweep.BadRun) {
+            drop uart_write(@u, "free memory sweep failed\n");
+            exit 2i32;
+        }
+        if (outcome == Sweep.BadModule) {
+            drop uart_write(@u, "module damaged\n");
+            exit 2i32;
+        }
+        drop uart_write(@u, "sweep verified\n");
+    }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

@@ -26,7 +26,7 @@ fixed string[11]:OPTIONS = [
     "panic",                                   // seconds before restart, -1 immediately
     "init",                                    // first program on the root file system
     "rdinit",                                  // first program in the initial archive
-    "mem",                                     // memory size cap
+    "mem",                                     // physical address ceiling
     "maxcpus",                                 // processor count cap
     "clearcpuid",                              // processor feature to disable
     "trace",                                   // log system calls

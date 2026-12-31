@@ -1,0 +1,132 @@
+mod:reservations_test;
+
+use "../../src/formats/memory_map.npk".{
+    Entry, Span, Region, Boundary, MemoryMap, Kind, memory_map
+};
+use "../../src/formats/pvh.npk".{Snapshot, Module};
+use "../../src/formats/reservations.npk".{Plan, reserve, address_ceiling};
+
+fixed uint64:MIB = 1048576u64;
+
+func:span = Span(uint64:start, uint64:length) never fails {
+    pass Span{ start: start, length: length };
+};
+
+func:limits = bool() never fails {
+    pass raw address_ceiling(65i64, string_bytes("")) == 0u64
+        && raw address_ceiling(0i64, string_bytes("")) == 0u64
+        && raw address_ceiling(52i64, string_bytes("")) == 17592186044416u64
+        && raw address_ceiling(36i64, string_bytes("mem=128G")) == 68719476736u64
+        && raw address_ceiling(40i64, string_bytes("mem=64M mem=bad -- mem=1")) == 64u64 * MIB
+        && raw address_ceiling(36i64, string_bytes("mem=6G mem=3G mem=5G")) == 3072u64 * MIB
+        && raw address_ceiling(44i64, string_bytes("mem=-1 mem=0 mem=8192K")) == 8u64 * MIB;
+};
+
+func:cases = int32(Boundary[]:w, MemoryMap->:m) never fails {
+    Entry[3]:input = [];
+    Entry[]:rows = input[0i64...3i64];
+    rows[0] = Entry{ start: 0u64, length: 6u64 * MIB, kind: 1u32 };
+    rows[1] = Entry{ start: 6u64 * MIB, length: 2u64 * MIB, kind: 1u32 };
+    Snapshot[1]:info = [];
+    Snapshot:h = info[0];
+    // Put each loader object in a separate frame above the blanket reservation.
+    h.record = raw span(3u64 * MIB, 56u64);
+    h.map = raw span(3u64 * MIB + 4096u64, 72u64);
+    h.modules = raw span(3u64 * MIB + 8192u64, 32u64);
+    h.command.source = raw span(3u64 * MIB + 12288u64, 20u64);
+    Module[1]:data = [];
+    Module[]:mods = data[0i64...1i64];
+    mods[0].command.source = raw span(3u64 * MIB + 16384u64, 3u64);
+    mods[0].payload = raw span(6u64 * MIB - 1u64, 2u64);
+    Span:image = raw span(MIB, MIB + 1u64);
+    uint64:cap = 7u64 * MIB;
+    if (raw reserve(w, m, rows, h, mods, image, cap) != Plan.Ready) { pass 2i32; }
+    if (m.run_count != 3i64 || m.runs[0].start != 2u64 * MIB + 4096u64
+        || m.runs[0].length != MIB - 4096u64 || m.runs[1].start != 3u64 * MIB + 20480u64
+        || m.runs[1].length != 3u64 * MIB - 24576u64 || m.runs[2].start != 6u64 * MIB + 4096u64
+        || m.runs[2].length != MIB - 4096u64 || m.totals.limited_bytes != MIB
+        || m.totals.occupied_bytes != 2u64 * MIB + 186u64) { pass 3i32; }
+    Region:last = m.regions[m.count - 1i64];
+    if (last.kind != Kind.Ram || !last.claimed || last.start + last.length != 8u64 * MIB) {
+        pass 4i32;
+    }
+    if (raw reserve(w, m, rows, h, mods, image, 2u64 * MIB) != Plan.ImageLimit
+        || raw reserve(w, m, rows, h, mods, image, 6u64 * MIB) != Plan.ModuleLimit) { pass 5i32; }
+    // A ceiling exactly at the exclusive end still keeps the complete module.
+    if (raw reserve(w, m, rows, h, mods, image, 6u64 * MIB + 1u64) != Plan.Ready
+        || m.run_count != 2i64 || m.totals.limited_bytes != 2u64 * MIB - 1u64) { pass 10i32; }
+    rows[2] = Entry{ start: 6u64 * MIB, length: 1u64, kind: 2u32 };
+    if (raw reserve(w, m, rows, h, mods, image, cap) != Plan.BadModule) { pass 6i32; }
+    mods[0].payload = raw span(2u64 * MIB, 2u64);
+    if (raw reserve(w, m, rows, h, mods, image, cap) != Plan.BadModule) { pass 7i32; }
+    mods[0].payload = raw span(8u64 * MIB - 1u64, 2u64);
+    if (raw reserve(w, m, rows, h, mods, image, 9u64 * MIB) != Plan.BadModule) { pass 8i32; }
+    rows[2] = Entry{ start: MIB, length: 1u64, kind: 3u32 };
+    if (raw reserve(w, m, rows, h, mods[0i64...0i64], image, cap) != Plan.BadImage) { pass 9i32; }
+    pass 0i32;
+};
+
+// Use every map slot and every reservation. A one-byte command line
+// consumes a frame just as a payload does. Keep the last page above the cap.
+func:full_map = bool(Boundary[]:points, MemoryMap->:m) never fails {
+    List<Entry>:rows = raw list_init::<Entry>(1024i64);
+    drop list_push(@rows, Entry{ start: 0u64, length: 2u64 * MIB, kind: 1u32 });
+    for (int64:i in 0i64...1023i64) {
+        uint64:at = 4u64 * MIB + (i =>! uint64) * 8192u64;
+        drop list_push(@rows, Entry{ start: at, length: 4096u64, kind: 1u32 });
+    }
+    Snapshot[1]:info = [];
+    Snapshot:h = info[0];
+    h.record = raw span(8192u64, 56u64);
+    h.map = raw span(16384u64, 24576u64);
+    h.modules = raw span(4096u64, 1024u64);
+    h.command.source = raw span(2048u64, 1u64);
+    Module[32]:data = [];
+    Module[]:mods = data[0i64...32i64];
+    for (int64:i in 0i64...32i64) {
+        uint64:at = 4u64 * MIB + (i =>! uint64) * 16384u64;
+        mods[i].payload = raw span(at, 4096u64);
+        mods[i].command.source = raw span(at + 8192u64, 1u64);
+    }
+    Span:image = raw span(MIB, MIB);
+    uint64:cap = 4u64 * MIB + 1022u64 * 8192u64;
+    Plan:p = raw reserve(points, m, rows[0i64...rows.count], h, mods, image, cap);
+    // Of 1,023 disjoint pages, 64 hold modules and their lines, one lies
+    // at the ceiling and 512 fit in the run table. That leaves 446 omitted.
+    pass p == Plan.Ready && m.run_count == 512i64
+        && m.runs[0].start == 4u64 * MIB + 64u64 * 8192u64
+        && m.totals.occupied_bytes == 2u64 * MIB + 32u64 * 4097u64
+        && m.totals.limited_bytes == 4096u64 && m.totals.alignment_bytes == 32u64 * 4095u64
+        && m.totals.omitted_runs == 446i64 && m.totals.omitted_bytes == 446u64 * 4096u64
+        && m.totals.free_bytes == 512u64 * 4096u64;
+};
+
+func:run_cases = int32(Boundary[]:work, Region[]:regions, Span[]:runs) never fails {
+    MemoryMap:m = raw memory_map(regions, runs);
+    if (!(raw full_map(work, @m))) { pass 11i32; }
+    pass raw cases(work, @m);
+};
+
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw limits())) { exit 1i32; }
+    List<Boundary>:work = raw list_init::<Boundary>(2188i64);
+    List<Region>:regions = raw list_init::<Region>(2188i64);
+    for (int64:i in 0i64...2188i64) {
+        drop list_push(@work, Boundary{ at: 0u64, kind: Kind.Gap, enter: false, claimed: false });
+        drop list_push(@regions, Region{ start: 0u64, length: 0u64, kind: Kind.Gap, claimed: false });
+    }
+    Span[512]:runs = [];
+    exit raw run_cases(work[0i64...work.count], regions[0i64...regions.count],
+        runs[0i64...512i64]);
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds) { exit 91i32; },
+        (DivByZero, DivOverflow, ShiftRange, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

@@ -340,7 +340,7 @@ Use storage in the kernel image. Copy the map, module descriptors, command lines
 
 **As built** All kernels call [the startup check](../../src/kernel/startup.npk) before `main`. A missing or unreadable map stops the machine with status 2 and a serial diagnostic. [The decoder](../../src/formats/pvh.npk) checks both complete tables before reading the first row. The [nucleus](../../src/nucleus/boot.npk) publishes the copy once. The image holds up to 1,024 map entries, 32 module descriptors and 2,048 bytes per command line. Larger tables stop the boot.
 
-Use `boot_info()` for the original extents and the ACPI root address, `boot_entries()` and `boot_modules()` for the copied records. A line's source extent includes the zero when seen. Its text ends at the zero, the mapping edge or the 2,048-byte cap. The module payload stays in place. M2.17 still has to check it against RAM, the image and the address ceiling.
+Use `boot_info()` for the original extents and the ACPI root address, `boot_entries()` and `boot_modules()` for the copied records. A line's source extent includes the zero when seen. Its text ends at the zero, the mapping edge or the 2,048-byte cap. The module payload stays in place. M2.17 checks it against RAM, the image and the address ceiling.
 
 [Host tests](../../tests/host/pvh_test.npk) overwrite the source. [The boot test](../../tests/kernel/boot_test.npk) removes the low mapping, repeats the startup request, then checks the saved data with a module above 1 GiB.
 
@@ -358,7 +358,13 @@ Give a boot case a reproducible `-initrd` file. Print the normalized ranges and 
 
 **Must catch** removing a module exclusion corrupts the file on the small guest. Also plant a rounded-down end that releases the partial last page.
 
-**State** in work (m2.17/boot-reservations)
+**State** done (#27)
+
+**As built** [The linker script](../../src/floor/x86_64/kernel.ld) defines `image_start` and `image_end`. [The image check](../../scripts/symbols.py) verifies both against the physical extent of the load segments, including zero-fill, on each link. [The reservations](../../src/formats/reservations.npk) take up to 70 slots alongside the 1,024 firmware entries. Each positive `mem=` before `--` can lower the exclusive ceiling. A failure stops boot before publication.
+
+[The nucleus](../../src/nucleus/physical.npk) keeps the initial map in the image. After `prepare_memory` succeeds, use `memory_regions()` for byte ranges, `free_runs()` for whole frames and `summary()` for counts, ceiling and totals. Both slices are read-only. The [boot report](../../src/kernel/memory.npk) gives individual ranges at debug level and totals at info level. Limited bytes lie at or above the address ceiling. Omitted bytes belong to runs dropped at the 512-run cap.
+
+[Host tests](../../tests/host/reservations_test.npk) put metadata above the first MiB and a module across two map entries. A full handoff uses all 1,024 entries and 32 modules and checks both limits together. [The Q35 checks](../../scripts/q35.py) reconcile the full map and RAM totals at all three sizes. [The 128 MiB test](../../tests/kernel/memory_test.npk) writes and reads every free frame before comparing all 12,345 module bytes. The larger guests check the high reservation now and its contents in M2.3.
 
 ### M2.18 Build the new root without switching
 

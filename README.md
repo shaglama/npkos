@@ -27,6 +27,8 @@ A division by zero, an overflow and an error that nobody handled end the same wa
 
 At startup the kernel [copies the loader’s memory map, module descriptors and command lines](src/nucleus/boot.npk) into its own storage. It requires a PVH memory map. A [boot test](tests/kernel/boot_test.npk) removes the low mapping before checking the saved data, including the address of a module beyond the first GiB.
 
+The kernel [reserves the memory in use at boot](src/formats/reservations.npk) and lists whole frames available for allocation. In a 128 MiB guest a [test](tests/kernel/memory_test.npk) fills every free frame and checks that a module still contains every byte of the file QEMU loaded.
+
 The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and 24 named features.
 
 The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers. The [stack trace](src/kernel/symbols.npk) gives function names and offsets for up to 16 kernel addresses, followed by any source lines from the interrupted error trail. The kernel then stops with `MachineFault`.
@@ -49,14 +51,16 @@ cd npkos
 scripts/run.sh hello
 ```
 
-The first run builds the Nitpick compiler, the assembler and the linker in `.tools/`, which takes a few minutes. Then you should see
+The first run builds the Nitpick compiler, the assembler and the linker in `.tools/`, which takes a few minutes. The first two lines from the kernel are
 
 ```text
 [    0.000000] npkos: Nitpick on the bare machine
 [    0.000000] command line: "hello"
 ```
 
-The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messages and `loglevel=N` to print levels below N, from 0 for silence to 8 for all messages. The last valid setting before `--` wins. Try `scripts/run.sh quiet loglevel=7` to show the two startup messages again. A panic still prints its report.
+The physical map follows, with a start and a length in hexadecimal for each range. The final line accounts for all RAM. Try `scripts/run.sh mem=64M` to see how much falls above the address limit. Each positive `mem=` before `--` can lower that limit. The kernel stops if the image or a module would extend past it.
+
+The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messages and `loglevel=N` to print levels below N, from 0 for silence to 8 for all messages. The last valid console setting before `--` wins. Try `scripts/run.sh quiet loglevel=7` to see the two startup messages and the RAM totals without the individual ranges. A panic still prints its report.
 
 `scripts/test.sh` runs all checks. CI runs the same script on every pull request.
 

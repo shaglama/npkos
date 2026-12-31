@@ -23,13 +23,17 @@ class Image:
         table, = struct.unpack_from("<Q", data, 32)
         size, count = struct.unpack_from("<HH", data, 54)
         self.loaded = 0
+        extents = []
         executable = {}
         readonly = {}
         for i in range(count):
-            kind, flags, offset, address, _, length = struct.unpack_from(
-                "<IIQQQQ", data, table + i * size
+            kind, flags, offset, address, physical, length, memory = struct.unpack_from(
+                "<IIQQQQQ", data, table + i * size
             )
-            if kind == 1:  # PT_LOAD, excluding zero-fill
+            if kind == 1:  # PT_LOAD
+                if length > memory or address != 0xffffffff80000000 + physical:
+                    sys.exit(f"{path}: invalid kernel load segment")
+                extents.append((physical, physical + memory))
                 self.loaded += length
                 if flags == 5:
                     executable[address] = address + length
@@ -48,6 +52,13 @@ class Image:
             if kind in ("t", "T"):
                 self.text.append((address, name, int(length, 16)))
         self.text.sort()
+        # p_memsz includes .bss. Reserving the whole span also covers alignment gaps.
+        first = min(start for start, _ in extents)
+        self.end = max(end for _, end in extents)
+        if (first != 0x100000 or self.end > 1 << 30
+                or names["image_start"] != names["KBASE"] + first
+                or names["image_end"] != names["KBASE"] + self.end):
+            sys.exit(f"{path}: image bounds disagree with physical load extent or boot mapping")
         # The boot segment runs before exception reporting is available.
         self.start = names["high_start"]
         self.stop = executable[self.start]

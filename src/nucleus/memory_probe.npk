@@ -1,0 +1,36 @@
+mod:memory_probe;
+
+use "./door.npk".{DoorMismatch, OP_TEST, load8};
+use "./physical.npk".{free_runs};
+use "./boot.npk".{boot_modules};
+use "../formats/memory_map.npk".{Span};
+use "../formats/pvh.npk".{Module};
+
+pub enum:Sweep = { Verified; BadRun; BadModule; };
+
+// Only memory_test links the fill operation. Its operands come exclusively
+// from the published map, while the bootstrap identity mapping is in place.
+pub func:sweep_small_guest = Sweep(bool:with_module) never fails {
+    fixed Span[]:runs = raw free_runs();
+    if (runs.len == 0i64) { pass Sweep.BadRun; }
+    for (Span:s in runs) {
+        Result<int64>:r = sys(OP_TEST, s.start, s.length, 128i64);
+        if (r.is_error) { !!! DoorMismatch; }
+        if (r.value != 1i64) { pass Sweep.BadRun; }
+    }
+
+    // The test file in scripts/q35.py repeats 0 through 250 and ends in
+    // a partial page. Check after the last fill so even a late alias is visible.
+    fixed Module[]:mods = raw boot_modules();
+    if (!with_module && mods.len == 0i64) { pass Sweep.Verified; }
+    if (!with_module || mods.len != 1i64) { pass Sweep.BadModule; }
+    Span:p = mods[0].payload;
+    if (p.length != 12345u64 || p.start < 1048576u64
+        || p.start > 7FE0000hexu64 - p.length) { pass Sweep.BadModule; }
+    for (int64:i in 0i64...12345i64) {
+        if (raw load8((p.start =>! int64) + i) != (i % 251i64) =>! uint8) {
+            pass Sweep.BadModule;
+        }
+    }
+    pass Sweep.Verified;
+};

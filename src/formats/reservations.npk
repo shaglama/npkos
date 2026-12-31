@@ -1,0 +1,81 @@
+mod:reservations;
+
+use "./memory_map.npk".{Entry, Span, Region, Boundary, Kind, MemoryMap, Totals, normalize};
+use "./pvh.npk".{Snapshot, Module};
+use "./words.npk".{Word, Words, Destination, words, next_word, named, parse_number};
+
+pub enum:Plan = { Ready; InvalidMap; ImageLimit; ModuleLimit; BadImage; BadModule; };
+pub struct:Summary = { uint64:ceiling; int64:regions; int64:runs; Totals:totals; };
+
+// On x86 mem= lowers the maximum address. Holes below it still consume
+// address space. Each valid option can only narrow the existing window.
+pub func:address_ceiling = uint64(int64:bits, fixed uint8[]:line) never fails {
+    if (bits <= 0i64 || bits > 64i64) { pass 0u64; }
+    if (bits > 44i64) { bits = 44i64; }              // 16 TiB, 2^32 frames
+    uint64:cap = 1u64 << (bits =>! uint64);
+    Words:s = raw words(line);
+    while (s.position < line.len) decreases line.len - s.position {
+        Word:w = raw next_word(@s);
+        if (w.destination == Destination.Separator) { break; }
+        if (raw named(w.name, "mem")) {
+            int64:n = (raw parse_number(w.value)) ?? 0i64;
+            if (n > 0i64 && (n =>! uint64) < cap) { cap = n =>! uint64; }
+        }
+    }
+    pass cap;
+};
+
+func:within = bool(Span:s, uint64:cap) never fails {
+    pass s.length != 0u64 && s.start < cap && s.length <= cap - s.start;
+};
+
+// Prove the full extent against the byte map. A reservation in a hole
+// is marked Reserved, so claiming an address cannot make it into RAM.
+func:in_ram = bool(MemoryMap->:m, Span:s) never fails {
+    for (int64:i in 0i64...m.count) {
+        Region:r = m.regions[i];
+        if (s.start < r.start) { pass false; }
+        uint64:offset = s.start - r.start;
+        if (offset < r.length) {
+            if (r.kind != Kind.Ram && r.kind != Kind.Occupied) { pass false; }
+            uint64:covered = r.length - offset;
+            if (s.length <= covered) { pass true; }
+            s.start += covered;
+            s.length -= covered;
+        }
+    }
+    pass false;
+};
+
+// Six fixed reservations and two per module. All addresses are physical.
+// The caller publishes the map only after the RAM checks succeed.
+pub func:reserve = Plan(Boundary[]:points, MemoryMap->:m, fixed Entry[]:rows, Snapshot:h,
+    fixed Module[]:mods, Span:image, uint64:cap) never fails {
+    if (cap == 0u64 || mods.len > 32i64) { pass Plan.InvalidMap; }
+    if (!(raw within(image, cap))) { pass Plan.ImageLimit; }
+    Span[70]:taken = [];
+    taken[0] = Span{ start: 0u64, length: 1048576u64 };
+    taken[1] = image;
+    taken[2] = h.record;
+    taken[3] = h.map;
+    taken[4] = h.command.source;
+    taken[5] = h.modules;
+    int64:n = 6i64;
+    for (Module:item in mods) {
+        Span:p = item.payload;
+        if (!(raw within(p, cap))) { pass Plan.ModuleLimit; }
+        // Both exclusive ends fit after the ceiling checks.
+        if (p.start < image.start + image.length && image.start < p.start + p.length) {
+            pass Plan.BadModule;
+        }
+        taken[n] = item.command.source;
+        taken[n + 1i64] = p;
+        n += 2i64;
+    }
+    if (!(raw normalize(points, m, rows, taken[0i64...n], cap))) { pass Plan.InvalidMap; }
+    if (!(raw in_ram(m, image))) { pass Plan.BadImage; }
+    for (Module:item in mods) {
+        if (!(raw in_ram(m, item.payload))) { pass Plan.BadModule; }
+    }
+    pass Plan.Ready;
+};

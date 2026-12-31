@@ -58,6 +58,8 @@ Four levels of page tables, 48-bit addresses. Every program has the lower half t
 
 **The physical map.** [The range resolver](../src/formats/memory_map.npk) keeps two answers. The byte map records the resolved firmware ranges and marks RAM occupied by the kernel and loader. A device mapper must check the entire requested range against the `claimed` flag, including memory above the address ceiling. The free list contains only whole available frames below the ceiling. If more than 512 runs survive, the longest win, with lower addresses first on ties. The result lists them in address order.
 
+[Boot reservations](../src/formats/reservations.npk) cover the first MiB, the whole image through the end of zero-filled storage, the loader's record, tables, command lines and module payloads. The exclusive ceiling starts at the smaller of the processor's address limit and 16 TiB. Each positive `mem=` before `--` can lower it. The image and every module must fit below the ceiling and lie entirely in RAM. [The nucleus](../src/nucleus/physical.npk) publishes the map once. Its free runs describe the starting state, before the first allocation.
+
 **Frames.** A frame is 4 KiB of physical memory. The frame table has a record of 32 bytes for each: a count of owners, the kind, the order or class, flags, and two words whose meaning depends on the kind. A buddy allocator hands out blocks of 2⁰ to 2¹⁰ frames, from two zones: below 4 GiB, for devices that can't reach further, and the rest.
 
 | Kind | Who owns it |
@@ -236,7 +238,7 @@ This is the whole list for version 1.0. For most lines a program gets the answer
 | Modules | none can be loaded. `modprobe` succeeds for what is built in, and fails for the rest ([M8.13](steps/08-linux-userland.md)) |
 | A mistake in the kernel | always stops the machine. There is no "oops" that kills one process and goes on |
 | `/dev/mem`, `/dev/port`, `/proc/kcore`, writing MSRs, `kexec` | don't exist, not even for user 0 |
-| Memory above 16 TiB | isn't used, and the log says so ([M2.4](steps/02-memory.md)) |
+| Memory at or above 16 TiB | stays out of the free runs and counts towards the address limit in the log ([M2.17](steps/02-memory.md#m217-memory-the-loader-and-kernel-occupy)) |
 | `kprobes`, BTF, live patches | don't exist, so most scripts for `bpftrace` don't work. Trace points and probes in programs do ([M16.3](steps/16-performance.md)) |
 | Extended BPF | only for groups, sockets and socket filters ([M14.17](steps/14-containers.md)). No `tc`, XDP or LSM programs, so systemd's `RestrictFileSystems=` has no effect |
 | AppArmor, SELinux | not there; [M17.12](steps/17-security.md) decides |

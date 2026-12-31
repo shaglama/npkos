@@ -1,0 +1,79 @@
+mod:memory;
+
+use "../drivers/uart.npk".{Uart};
+use "../formats/memory_map.npk".{Span, Kind, Region, Totals};
+use "../formats/reservations.npk".{Plan, Summary};
+use "../nucleus/cpu.npk".{Processor};
+use "../nucleus/physical.npk".{prepare_memory, summary, memory_regions, free_runs};
+use "./log.npk".{EMERGENCY, INFO, DEBUG, log_text, log_put, log_drain};
+use "./write.npk".{Buffer, new_buffer, put_text, put_number, put_hex};
+
+func:diagnosis = string(Plan:p) never fails {
+    if (p == Plan.ImageLimit) { pass "memory limit excludes the kernel image"; }
+    if (p == Plan.ModuleLimit) { pass "memory limit excludes a boot module"; }
+    if (p == Plan.BadImage) { pass "kernel image outside RAM"; }
+    if (p == Plan.BadModule) { pass "boot module outside RAM or overlapping the kernel"; }
+    pass "invalid physical memory map";
+};
+
+pub func:memory_ready = bool(Processor->:cpu, Uart->:console) never fails {
+    Plan:p = raw prepare_memory(cpu);
+    if (p == Plan.Ready) { pass true; }
+    discard(raw log_text(EMERGENCY, raw diagnosis(p)));
+    discard(raw log_drain(console, 0i64, 8i64));
+    pass false;
+};
+
+func:label = string(Kind:k) never fails {
+    if (k == Kind.Ram) { pass "ram"; }
+    if (k == Kind.Occupied) { pass "occupied"; }
+    if (k == Kind.Reclaim) { pass "ACPI reclaimable"; }
+    if (k == Kind.Nvs) { pass "ACPI NVS"; }
+    pass "reserved";
+};
+
+func:amount = NIL(Buffer->:b, string:name, uint64:size) never fails {
+    drop put_text(b, name);
+    drop put_text(b, "0x");
+    drop put_hex(b, size, 1i64);
+    pass NIL;
+};
+
+// Start and length can describe the last byte of the address space.
+func:describe = NIL(string:name, uint64:start, uint64:length) never fails {
+    Buffer:b = raw new_buffer();
+    drop put_text(@b, "memory ");
+    drop put_text(@b, name);
+    drop amount(@b, " ", start);
+    drop amount(@b, " +", length);
+    discard(raw log_put(DEBUG, @b));
+    pass NIL;
+};
+
+// A fragmented map can exceed the log. Drain as we go, including the
+// startup messages already waiting when the boot processor gets here.
+pub func:report_memory = NIL(Uart->:console, int64:level) never fails {
+    int64:after = 0i64;
+    for (Region:r in raw memory_regions()) {
+        drop describe(raw label(r.kind), r.start, r.length);
+        after = raw log_drain(console, after, level);
+    }
+    for (Span:s in raw free_runs()) {
+        drop describe("free", s.start, s.length);
+        after = raw log_drain(console, after, level);
+    }
+    Summary:info = raw summary();
+    Totals:t = info.totals;
+    Buffer:b = raw new_buffer();
+    drop amount(@b, "RAM ", t.ram_bytes);
+    drop amount(@b, " occupied ", t.occupied_bytes);
+    drop amount(@b, " limited ", t.limited_bytes);
+    drop amount(@b, " alignment ", t.alignment_bytes);
+    drop amount(@b, " omitted ", t.omitted_bytes);
+    drop put_text(@b, " in ");
+    drop put_number(@b, t.omitted_runs);
+    drop amount(@b, " runs free ", t.free_bytes);
+    discard(raw log_put(INFO, @b));
+    discard(raw log_drain(console, after, level));
+    pass NIL;
+};
