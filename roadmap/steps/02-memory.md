@@ -336,7 +336,7 @@ Use storage in the kernel image. Copy the map, module descriptors, command lines
 
 **Must catch** a table whose first record fits below 1 GiB but whose last record crosses the boundary. Reject it before the first out-of-range read.
 
-**State** open
+**State** in work (m2.16/pvh-handoff)
 
 ### M2.17 Memory the loader and kernel occupy
 
