@@ -618,4 +618,4 @@ Keep typed accessors inside the nucleus. Put the type and its accessor together 
 
 **Must catch** a device request that begins outside RAM but ends one byte inside an occupied RAM frame.
 
-**State** open
+**State** in work (m2.28/device-mappings)
