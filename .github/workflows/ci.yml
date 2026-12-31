@@ -1,0 +1,42 @@
+# Everything in scripts/test.sh, on a hosted runner. QEMU emulates the processor here, so
+# this says nothing about speed, KVM or real hardware. Those are checked by hand and
+# recorded in research/.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the compiler's commit
+        id: pins
+        run: |
+          source .github/ci/pins.env
+          echo "npkc=$NITPICK_COMMIT" >> "$GITHUB_OUTPUT"
+      - name: Cache verified tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools/debs
+            .tools/npk
+            .tools/bin
+          key: npkos-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
+      - name: Set up the tools
+        run: .github/ci/setup-tools.sh
+      - name: Check npkos
+        run: scripts/test.sh
