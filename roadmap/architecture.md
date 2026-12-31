@@ -66,9 +66,13 @@ The boot processor checks the current tables for global translations and verifie
 
 **Early frames.** [The early allocator](../src/nucleus/early.npk) walks those runs alongside its own sorted records of physical addresses and purposes. It chooses the largest mapped gap that can supply the entire request. Alignment can leave free space on both sides. Adjacent grants for the same purpose share one record. Up to 2,048 records fit in the image. The allocator reserves a record before zeroing memory and returns only a physical address. The bootstrap mapping limits it to the first GiB until the window is ready.
 
-**Frames.** Each 4 KiB frame of mapped RAM has a [32-byte record](../src/nucleus/frames.npk). A bit per 256 MiB chunk says whether its 2 MiB of records exist. A hole inside a backed chunk has kind zero. Only the whole available runs retained by the physical map can become free. Once all backing and directory frames have been granted, the boot processor freezes early allocation and accounts for each grant before publishing the records.
+**Frames.** Each 4 KiB frame of mapped RAM has a [32-byte record](../src/nucleus/buddy.npk). A bit per 256 MiB chunk says whether its 2 MiB of records exist. A hole inside a backed chunk has kind zero. Only the whole available runs retained by the physical map can become free. Once all backing and directory frames have been granted, the boot processor freezes early allocation and accounts for each grant before publishing the records.
 
-The record holds an atomic owner count, kind, order or class, flags, two words whose meaning depends on the kind, and two 32-bit links. The first four kinds below exist today. [M2.5](steps/02-memory.md#m25-blocks-of-frames) will give the free frames to the buddy allocator in two zones, below 4 GiB and above it.
+The record holds an atomic owner count, an atomic kind, an order or class, flags, two words whose meaning depends on the kind, and two 32-bit links. The kind can change during a lookup. A mapped frame always has a nonzero kind.
+
+[The buddy allocator](../src/nucleus/buddy.npk) keeps 11 doubly linked free lists per zone. A block begins on a multiple of its size, from 1 to 1,024 frames. Its head records the order. Every other frame has kind `tail`. An unrestricted request tries every usable order above 4 GiB before taking low memory. The allocator checks the entire proposed join before changing the lists. A single [spin lock](../src/nucleus/spin.npk) protects them with local interrupts masked.
+
+These are the boot kinds and the kinds planned for later owners.
 
 | Kind | Who owns it |
 | :--- | :--- |
@@ -76,12 +80,13 @@ The record holds an atomic owner count, kind, order or class, flags, two words w
 | `free` | available to the allocator |
 | `table` | a page table |
 | `frame table` | permanent storage for the records |
+| `allocated` | one block held by the nucleus |
 | `page` | one owner in the kernel, a `Page` |
 | `blocks`, `cells`, `tokens`, `locks` | the heap: a slab of equal blocks. The kind says what it means to give one back |
 | `large` | the heap: one block of more than 4 KiB, whose frames lie in a row |
 | `program` | as many owners as page tables show it: memory of programs |
 | `cached` | a file's pages in memory, and the page tables that show them |
-| `tail` | the frame in front of it |
+| `tail` | the head of its block |
 
 **The heap** has slabs with blocks of 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1,024, 1,360, 2,048 and 4,096 bytes. Above that a block is 2ⁿ frames, up to 4 MiB: in a row if there are some, else in an area. A slab is always a single frame. So the heap never fails because free memory is in small pieces. A bitmap in the slab's record says which blocks are taken, so giving a block back twice is found at once. Ordinary memory, shared objects, tokens (for areas, ports, interrupts and other rare things) and the lists of held locks are in slabs of different kinds, so the address alone tells what is being given back.
 

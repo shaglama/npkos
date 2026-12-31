@@ -41,6 +41,8 @@ LLVM 20.1.8 is expected in `/usr/lib/llvm-20/bin`; set `LLVM_BIN` for another pl
 
 A new operation of the machine gets a number in `src/nucleus/door.npk`, a case in `npk_sys6` in `src/floor/x86_64/floor.ll`, and a function in the nucleus. The check compares the numbers. Only the nucleus may import from the door, except for the error `DoorMismatch`. Drivers use [ports.npk](src/nucleus/ports.npk). Add a range there only for a known device, with its permitted widths and a check that every byte belongs to the claim.
 
+[The raw frame operations](src/nucleus/buddy.npk) and [spin locks](src/nucleus/spin.npk) are private to the nucleus. The repository check rejects imports from outside and public re-exports. A frame number alone cannot authorize a public release. Keep the frame lock innermost and never call an allocator or another subsystem while holding it.
+
 ## Tests
 
 - A kernel in `tests/kernel/` can use [check.npk](tests/kernel/check.npk). Start with `Checks:t = raw checks_start();` and end with `exit raw checks_finish(@t);`. Put the names in order in `checks` in [cases.toml](tests/boot/cases.toml). Use `serial` for exact output such as a panic. Use `{symbol: NAME}` for an instruction address. [faults.asm](tests/kernel/faults.asm) sends values that vary between builds or processors through a separate debug port for comparison.

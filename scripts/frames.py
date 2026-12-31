@@ -2,6 +2,7 @@
 
 import struct
 
+from buddy import BlockModel
 from q35 import GIB, MIB, MODULE
 from symbols import Image
 
@@ -14,8 +15,9 @@ NX = 1 << 63
 RECORD = struct.Struct("<IBBHQQII")
 
 
-def verify_frames(path, ram, size):
+def verify_frames(path, ram, size, blocks=False):
     image = Image(path)
+    model = BlockModel() if blocks else None
     low = {"128M": 128 * MIB, "6G": 2 * GIB}[size]
     first = (image.end + PAGE - 1) & -PAGE
     module = low - 0x2c000
@@ -23,8 +25,10 @@ def verify_frames(path, ram, size):
     usable = [(first, module), (after, low - 0x20000)]
     chunks = {0}
     if size == "6G":
-        usable.append((4 * GIB, 8 * GIB))
-        chunks = set(range(8)) | set(range(16, 32))
+        # The two-zone stress guest uses mem=4 GiB + 32 MiB.
+        stop = 4 * GIB + 32 * MIB if blocks else 8 * GIB
+        usable.append((4 * GIB, stop))
+        chunks = set(range(8)) | set(range(16, (stop + CHUNK - 1) // CHUNK))
 
     def read(physical, length):
         # Q35 places consecutive file bytes on either side of the PCI hole.
@@ -67,7 +71,7 @@ def verify_frames(path, ram, size):
         raise ValueError(f"unexpected frame table backing {backing}")
     if any((table & -LARGE) in backing.values() for table in tables):
         raise ValueError("a page table overlaps the frame table")
-    if size == "6G" and max(tables) < 4 * GIB:
+    if size == "6G" and not blocks and max(tables) < 4 * GIB:
         raise ValueError("expected the new directory in high RAM")
 
     # Compare whole records, including zeroed gaps, links, order and flags.
@@ -98,6 +102,8 @@ def verify_frames(path, ram, size):
         for address in backing.values():
             mark(address, address + LARGE, 4)
         actual = read(storage, LARGE)
+        if model:
+            model.chunk(start // PAGE, expected, actual, RECORD)
         if actual != expected:
             byte = next(i for i, (x, y) in enumerate(zip(expected, actual)) if x != y)
             frame = start // PAGE + byte // RECORD.size
@@ -106,6 +112,10 @@ def verify_frames(path, ram, size):
         kinds = actual[4::RECORD.size]
         for kind in range(5):
             totals[kind] += kinds.count(kind)
+        if model:
+            totals[2] += kinds.count(6)  # tails of free blocks after the drain
+    if model:
+        model.check(image, read)
     free = sum((b - a) // PAGE for a, b in usable)
     reserved = (0x9f000 + first - MIB + after - module) // PAGE
     if (totals[1] != reserved or sum(totals[2:]) != free or totals[3] != len(tables)

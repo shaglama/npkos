@@ -8,7 +8,7 @@ use "./exceptions.npk".{report, write_trail};
 use "./log.npk".{Emergency, emergency_console, emergency_text};
 use "../nucleus/door.npk".{DoorMismatch};
 use "../nucleus/ports.npk".{PortUnavailable};
-use "../nucleus/frame_errors.npk".{EarlyClosed};
+use "../nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
 
 // What went wrong, for a person: the error's name in the source.
 func:name = string(Error:e) never fails {
@@ -29,6 +29,7 @@ func:name = string(Error:e) never fails {
         (DoorMismatch)      { pass "DoorMismatch"; },
         (PortUnavailable)   { pass "PortUnavailable"; },
         (EarlyClosed)       { pass "EarlyClosed"; },
+        (FrameBadGive)      { pass "FrameBadGive"; },
         (*)                 { pass "another error"; }
     }
 };

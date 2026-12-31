@@ -47,7 +47,7 @@ declare i64 @boot_root()
                       [1024 x [24 x i8]], [32 x [40 x i8]], [33 x [2048 x i8]],
                       i64, [80 x i8], [2188 x [16 x i8]], [2188 x [24 x i8]], [512 x [16 x i8]],
                       i64, i64, [2048 x [24 x i8]], i64, i64, i64, i64,
-                      i64, [1024 x i64] }
+                      i64, [1024 x i64], i64, i64, [22 x i32] }
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------

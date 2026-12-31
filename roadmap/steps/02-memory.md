@@ -122,7 +122,7 @@ Account for all early allocations, including the last backing pages. Freeze the 
 
 **After** M2.4
 
-**Files** `src/nucleus/{frames,spin}.npk`, `tests/kernel/frames_test.npk`
+**Files** `src/nucleus/{frames,buddy,spin}.npk`, `tests/kernel/buddy_test.npk`, `scripts/buddy.py`
 
 **Read** Knowlton, "A Fast Storage Allocator", 1965, or any description of buddy allocation
 
@@ -136,7 +136,13 @@ Keep the raw operations private to the nucleus. A public operation that releases
 
 **Must catch** two halves that aren't joined.
 
-**State** open
+**State** done (#32)
+
+**As built** [The allocator](../../src/nucleus/buddy.npk) seeds the two zones from the records after M2.4. Early grants break runs. Orders 0 through 10 fit inside one 256 MiB chunk and one zone when aligned. The buddy differs in the order bit of the frame number ([Douglas Jones, Operating Systems, lecture 27](https://homepage.cs.uiowa.edu/~jones/opsys/notes/27.shtml)). Only the heads carry links and orders. A successful take returns the first frame number and one owner. The frames retain their contents. A failed take returns zero.
+
+[The spin lock](../../src/nucleus/spin.npk) saves and clears IF before acquisition and restores it after unlocking. [The repository check](../../scripts/check-repo.py) keeps both raw modules inside the nucleus and restricts [the probes](../../src/nucleus/frame_probe.npk) to their own test image. Only code that owns a complete block may return it. A bad return drops the lock before raising `FrameBadGive`.
+
+[The guest](../../tests/kernel/buddy_test.npk) records 100,000 requests and returns followed by the drain. [The host](../../scripts/buddy.py) replays them against a bitmap built from the independent M2.4 inventory. The 128 MiB guest must see exhaustion. A 6 GiB guest capped at 4 GiB plus 32 MiB must use high memory and fall back to low. The host reconstructs maximal free blocks, compares the records, and checks both directions of every list from the saved heads. Stopping merges at order 9 left pairs of order-9 blocks where order 10 was possible. Both guests failed the comparison at both levels.
 
 ### M2.6 Changing page tables
 

@@ -1,0 +1,21 @@
+mod:spin;
+
+use "./door.npk".{interrupts_save, interrupts_restore, relax};
+
+// Innermost lock. Its holder cannot be interrupted by a local user of
+// the same lock. Never acquire it from a non-maskable handler.
+pub func:spin_take = bool(atomic<int64>->:word) never fails {
+    bool:enabled = raw interrupts_save();
+    // Only another processor can hold the word. Its critical section
+    // cannot sleep or wait on another lock.
+    while (word.compare_exchange(0i64, 1i64) != 0i64) unbounded {
+        drop relax();
+    }
+    pass enabled;
+};
+
+pub func:spin_give = NIL(atomic<int64>->:word, bool:enabled) never fails {
+    word.store(0i64);
+    drop interrupts_restore(enabled);
+    pass NIL;
+};

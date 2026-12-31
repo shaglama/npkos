@@ -37,6 +37,8 @@ The main kernel [changes page tables](src/nucleus/tables.npk) after checking the
 
 After switching, the kernel builds a [frame table](src/nucleus/frames.npk) with 32 bytes per frame. It skips empty 256 MiB ranges, accounts for the frames used to build the table itself, and closes the early allocator. A [host check](scripts/frames.py) compares every record against the Q35 memory map and the live page tables.
 
+A [buddy allocator](src/nucleus/buddy.npk) splits and rejoins aligned blocks from 4 KiB to 4 MiB. It keeps the first 4 GiB available for devices with a limited address range by preferring higher memory for other requests. [The host model](scripts/buddy.py) checks 100,000 operations per test guest and the final free lists.
+
 The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and 24 named features.
 
 The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers. The [stack trace](src/kernel/symbols.npk) gives function names and offsets for up to 16 kernel addresses, followed by any source lines from the interrupted error trail. The kernel then stops with `MachineFault`.

@@ -199,7 +199,7 @@ def boot(level, case, kvm, cpu):
     # The opt-in sweep faults in 6 GiB of host memory before the read pass.
     timeout = 180 if case.get("full_sweep") else SECONDS
     tables = case["kernel"] == "tables_test" and case.get("memory") == "6G"
-    frames = case["kernel"] == "frames_test" and case.get("module", False)
+    frames = case["kernel"] in ("frames_test", "buddy_test") and case.get("module", False)
     problems = []
     try:
         with ExitStack() as stack:
@@ -229,7 +229,7 @@ def boot(level, case, kvm, cpu):
                     problems.append(f"page tables: {error}")
             if frames and run.returncode in (1, 5):
                 try:
-                    verify_frames(image, ram, case["memory"])
+                    verify_frames(image, ram, case["memory"], case["kernel"] == "buddy_test")
                 except ValueError as error:
                     problems.append(f"frame inventory: {error}")
     except subprocess.TimeoutExpired as late:

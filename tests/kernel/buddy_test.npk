@@ -1,0 +1,40 @@
+mod:buddy_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/nucleus/physical.npk".{prepare_memory};
+use "../../src/nucleus/tables.npk".{build_root, activate};
+use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
+use "../../src/nucleus/frame_probe.npk".{bad_return, exercise, interrupt_state};
+use "../../src/formats/reservations.npk".{Plan};
+
+func:main = int32(cstring[]:_~argv) {
+    Processor:cpu = raw boot_processor();
+    if (raw prepare_blocks() || raw prepare_memory(@cpu) != Plan.Ready
+        || raw build_root(@cpu) == NIL || !(raw activate(@cpu)) || !(raw prepare_frames())
+        || !(raw prepare_blocks())) { exit 2i32; }
+    if (raw word_is("tail")) { drop bad_return(1i64); exit 2i32; }
+    if (raw word_is("wrong")) { drop bad_return(2i64); exit 2i32; }
+    if (raw word_is("twice")) { drop bad_return(3i64); exit 2i32; }
+    Checks:t = raw checks_start();
+    drop check(@t, "interrupt state", raw interrupt_state());
+    drop check(@t, "100000 operations and drain", raw exercise());
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};
