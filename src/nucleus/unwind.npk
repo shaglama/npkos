@@ -1,10 +1,47 @@
 mod:unwind;
 
-use "./door.npk".{panic_stage, stack_top, symbol_bytes};
+use "./door.npk".{KernelState, kernel_state, panic_stage, original_top, symbol_bytes};
+use "./area_owner.npk".{Area};
 use "./layout.npk".{Frame};
 
 pub func:symbol_table = fixed uint8[]() never fails {
     pass raw symbol_bytes();
+};
+
+// Stages zero and one use the original image. Stage two spans all
+// changes to the TSS, stack limits and RSP. No lock is safe here.
+pub func:stack_top = uint64(uint64:rsp) never fails {
+    KernelState->:s = raw kernel_state();
+    int64:stage = s.stack_stage.load();
+    if (stage >= 2i64) {
+        for (int64:i in 0i64...6i64) {
+            Area:a = s.stacks[i] ??! Unreachable;
+            uint64:top = a.address + a.length;
+            if (i != 5i64) { top -= 16u64; }
+            if (rsp >= a.address && rsp < top) { pass top; }
+        }
+    }
+    if (stage < 3i64) { pass raw original_top(rsp); }
+    pass 0u64;
+};
+
+pub func:stack_guard = string(uint64:address) never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.stack_stage.load() < 2i64) { pass ""; }
+    for (int64:i in 0i64...6i64) {
+        Area:a = s.stacks[i] ??! Unreachable;
+        uint64:stop = a.address + a.length;
+        if ((address >= a.address - 4096u64 && address < a.address)
+            || (address >= stop && address < stop + 4096u64)) {
+            if (i == 0i64) { pass "normal"; }
+            if (i == 1i64) { pass "NMI"; }
+            if (i == 2i64) { pass "double fault"; }
+            if (i == 3i64) { pass "machine check"; }
+            if (i == 4i64) { pass "debug"; }
+            pass "interrupt";
+        }
+    }
+    pass "";
 };
 
 // The interrupted stack is idle while the reporter runs on the panic stack.

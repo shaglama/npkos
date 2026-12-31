@@ -15,13 +15,14 @@ rm -f "$out.elf"
 
 # What the assembly calls, and what LLVM may call by name. Everything else is private to the
 # image, so that LLVM can drop and inline it.
-entries=floor_start,floor_trap,floor_panic,floor_stack_exhausted,memcpy,memmove,memset,memcmp,bcmp
+entries=floor_start,floor_resume,floor_trap,floor_panic,floor_stack_exhausted,memcpy,memmove,memset,memcmp,bcmp
 # Test assembly calls several functions by name. npkc accepts noinline but
 # omits it from IR (N15). Keep real calls for the two stack sizes, the
 # register dump's breakpoint and the trace's three Nitpick callers.
 attributes=(-force-attribute=noredzone)
 case "$2" in
     */interrupts.npk) entries+=,npk.interrupts.inspect ;;
+    */stack_areas.npk) entries+=,npk.stack_probe.bounds ;;
     */ticks.npk) entries+=,npk.ticks.inside ;;
     */log_test.npk)
         entries+=,kernel_state,npk.log_test.replace,npk.log_test.crash,npk.log_test.tick ;;

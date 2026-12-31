@@ -176,7 +176,7 @@ Omitting invalidation on table detachment failed both mapping tests on both gues
 
 **After** M1.6, M1.14, M2.28
 
-**Files** `src/nucleus/{areas,unwind}.npk`, `src/floor/x86_64/{boot.asm,entry.asm,floor.ll}`, `tests/kernel/stack_areas.npk`
+**Files** `src/nucleus/{stacks,area_owner,areas,door,unwind,stack_probe}.npk`, `src/floor/x86_64/{boot.asm,floor.ll}`, `src/npkos.npk`, `src/kernel/exceptions.npk`, `tests/kernel/stack_areas.{npk,asm}`
 
 **Do** Use guarded areas for the boot processor's normal stack, interrupt stack and four exception stacks. [M2.20](#m220-guarded-kernel-areas) builds the allocator and [M2.28](#m228-device-mappings-and-firmware-reads) adds device and firmware access. Keep the independent panic stack usable throughout.
 
@@ -186,7 +186,13 @@ Enter the new normal stack at a continuation that never returns through the old 
 
 **Must catch** a missing lower guard on an interrupt stack. The test must notice the missing fault.
 
-**State** open
+**State** done (#38)
+
+**As built** [The boot CPU](../../src/nucleus/stacks.npk) claims all six areas before touching live pointers. The owners stay in kernel state. Allocation failure releases all earlier areas and leaves the original stacks active. The [switch](../../src/floor/x86_64/boot.asm) writes each header before publishing the corresponding TSS pointer. It updates the interrupt top, normal top, RSP0 and limit, clears the frame pointer and calls the [continuation](../../src/floor/x86_64/floor.ll) on the new normal stack. The initial image stays reserved. The kernel claims the console on the new stack or on an earlier failure path.
+
+[The unwinder](../../src/nucleus/unwind.npk) accepts both sets between publication and the first call on the new stack. It needs neither the registry lock nor a page table walk. [The test](../../tests/kernel/stack_areas.asm) uses execution breakpoints at both ends of the switch, enters the NMI gate from each debug handler and checks the live TSS and headers. A separate boot exhausts area serials after the fifth allocation.
+
+Cases marked `replay_guarded` also run on the new stacks, including the 4,000 timer interrupts and checked overflow. The two unchecked pushes trigger double faults. The panic report identifies the guard and preserves the register dump. A saved frame pointer into the upper guard must stop the walk. Letting it through caused a second fault and status 70 at both levels. Mapping the interrupt stack's lower guard made that push succeed and the test fail with status 2 at both optimization levels on TCG and KVM.
 
 ### M2.8 The heap
 

@@ -1,0 +1,65 @@
+mod:stack_probe;
+
+use "./areas.npk".{Area, Purpose, area_drain};
+use "./stacks.npk".{enter_stacks};
+use "./door.npk".{KernelState, kernel_state, original_top};
+use "./unwind.npk".{stack_top, stack_guard};
+use "./tables.npk".{PAGE, Mapping, lookup};
+use "./testing.npk".{test_range};
+use "./table_probe.npk".{available};
+
+func:unexpected = int32() never fails { pass 2i32; };
+
+// The serial space runs out on the sixth area. This guest ends here
+// without ever reusing a serial or installing any of the first five.
+pub func:rollback = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    uint64:before = raw available();
+    uint64->:serial = @s.area_serial;
+    <-serial = (~0u64) - 5u64;
+    drop enter_stacks(unexpected);
+    for (int64:i in 0i64...6i64) {
+        if (s.stacks[i] != NIL) { pass false; }
+    }
+    pass (<-serial) == ~0u64 && s.stack_stage.load() == 0i64
+        && raw area_drain() && raw available() == before;
+};
+
+// Called on IST4 at both execution breakpoints and once on the new
+// normal stack. A panic at either breakpoint must recognize both sets.
+pub func:bounds = int64(uint64:original, int64:stage) never fails {
+    KernelState->:s = raw kernel_state();
+    uint64:prior = raw original_top(original);
+    if (s.stack_stage.load() != stage || prior == 0u64) { pass 0i64; }
+    if (stage == 3i64) { prior = 0u64; }
+    if (raw stack_top(original) != prior) { pass 0i64; }
+    Area:a = s.stacks[0] ??! Unreachable;
+    if (raw stack_top(a.address) != a.address + 65520u64) { pass 0i64; }
+    pass 1i64;
+};
+
+pub func:live = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.stack_stage.load() != 3i64) { pass false; }
+    drop enter_stacks(unexpected);
+    for (int64:i in 0i64...6i64) {
+        Area:a = s.stacks[i] ??! Unreachable;
+        uint64:stop = a.address + a.length;
+        uint64:top = stop - 16u64;
+        uint64:count = 4u64;
+        if (i == 0i64) { count = 16u64; }
+        if (i == 5i64) { top = stop; count = 8u64; }
+        if (a.pages != count || a.what != Purpose.Stack || a.length != count * PAGE
+            || !(raw test_range(1i64, i =>! uint64, top))
+            || raw stack_top(a.address) != top || raw stack_top(top - 1u64) != top
+            || raw stack_top(top) != 0u64 || raw stack_top(a.address - 1u64) != 0u64
+            || (raw stack_guard(a.address - 1u64)).len == 0i64
+            || (raw stack_guard(stop)).len == 0i64 || (raw stack_guard(a.address)).len != 0i64
+            || raw lookup(a.address - PAGE) != NIL || raw lookup(stop) != NIL) { pass false; }
+        for (uint64:j in 0u64...count) {
+            Mapping:m = (raw lookup(a.address + j * PAGE)) ??! Unreachable;
+            if (!m.writable || m.executable || m.size != PAGE) { pass false; }
+        }
+    }
+    pass true;
+};

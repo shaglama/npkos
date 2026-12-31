@@ -7,6 +7,7 @@ probes: dq      fault_read, fault_write, non_canonical, undefined, breakpoint, b
 PROBE_COUNT equ ($ - probes) / 8
         section .bss nobits alloc noexec write align=8
 chosen: resq    1
+bottom: resq    1
 live_data: resb 1
         section .data progbits alloc noexec write align=8
 operand: dq     -1
@@ -57,7 +58,30 @@ test_sys6:
         lea     rax, [rel probes]
         mov     rax, [rax + rsi * 8]
         jmp     .selected
+; Skip the compiler's check. The first push below the stack must fault.
+; With no room even for the page fault frame, IST2 receives a double fault.
 .live:
+        cmp     esi, 21
+        je      .normal
+        cmp     esi, 22
+        jne     .memory
+        ; Point a plausible, aligned frame at the upper guard. Following
+        ; it would cause a second fault during the symbolic trace.
+        mov     rax, [gs:CPU_INTERRUPT_TOP]
+        mov     rbp, rax
+        sub     rax, 32 * 1024
+        jmp     .guard
+.normal:
+        mov     rax, [gs:CPU_KERNEL_TOP]
+        lea     rbp, [rax + 16]
+        sub     rax, 64 * 1024 - 16
+.guard: mov     [rel bottom], rax
+        lea     rax, [rel guard_push]
+        mov     [rel chosen], rax
+        xor     ecx, ecx
+        mov     cr2, rcx
+        jmp     .sample
+.memory:
         xor     edx, edx
         lea     rax, [rel live_read]
         cmp     esi, 15
@@ -94,6 +118,7 @@ test_sys6:
         xor     eax, eax
         mov     cr2, rax
         mov     rax, rsp                        ; before the fault, independent of the frame
+.sample:
         call    debug_word
         mov     rax, [rel operand]
         mov     rbx, -2
@@ -151,6 +176,11 @@ fault_selector:
 fetch_nothing:
         mov     eax, 0x60000000
         jmp     rax
+guard_push:
+        mov     rsp, [rel bottom]
+guard_store:
+        push    rax
+        jmp     missed
 bad_stack:
         mov     rsp, 0x60000000
 fault_push:

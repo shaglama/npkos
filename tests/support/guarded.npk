@@ -1,0 +1,22 @@
+mod:guarded;
+
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/nucleus/physical.npk".{prepare_memory};
+use "../../src/nucleus/tables.npk".{build_root, activate};
+use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
+use "../../src/nucleus/stacks.npk".{enter_stacks};
+use "../../src/formats/reservations.npk".{Plan};
+
+// Run the very same body on the original stacks and on the guarded set.
+pub func:exercise = int32(func int32() never fails:body) never fails {
+    if (!(raw word_is("guarded"))) { pass raw body(); }
+    Processor:cpu = raw boot_processor();
+    if (raw prepare_memory(@cpu) != Plan.Ready || raw build_root(@cpu) == NIL
+        || !(raw activate(@cpu)) || !(raw prepare_frames()) || !(raw prepare_blocks())) {
+        pass 2i32;
+    }
+    drop enter_stacks(body);
+    pass 2i32;
+};

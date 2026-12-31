@@ -11,12 +11,11 @@ use "./edits.npk".{
 use "./buddy.npk".{Zone, Record, record, frames_take, frames_give, ALLOCATED};
 use "../formats/frame_map.npk".{RECORDS};
 
-pub enum:Purpose = { Stack; Heap; Table; Device; Firmware; };
+pub use "./area_owner.npk".{Area, Purpose};
+use "./area_owner.npk".{owner, matches};
+
 // The page count includes both partial ends. Only length bytes starting
 // at address belong to the caller.
-pub struct:Area = {
-    uint64:address; uint64:pages; uint64:length; Purpose:what; hidden uint64:serial;
-};
 pub struct:View = { uint64:address; uint64:pages; uint64:length; Purpose:what; };
 // The slot number identifies the same address on the live chain and
 // on the free list. The largest class has fewer than 2^18 pages per slot.
@@ -179,8 +178,7 @@ func:create = Area?(AreaClass->:c, int64:index, uint64:pages, Purpose:what,
         physical: physical, length: length, cache: cache, pages: pages =>! uint32, what: what };
     c.heads[bucket] = at;
     p.live += 1u64;
-    pass Area{ address: v + physical % PAGE, pages: pages, length: length,
-        what: what, serial: <-serial };
+    pass raw owner(v + physical % PAGE, pages, length, what, <-serial);
 };
 
 // Share the boot CPU's table-walk guard. A reentrant request cannot
@@ -265,7 +263,7 @@ func:destroy = bool(AreaClass->:c, uint64:number, Area:a) never fails {
     Found:f = raw find(c, number);
     if (f.at == 0u64) { pass false; }
     Entry->:e = raw entry(f.at);
-    if (e.serial != a.serial || e.what != a.what || (e.pages => uint64) != a.pages
+    if (!(raw matches(a, e.serial)) || e.what != a.what || (e.pages => uint64) != a.pages
         || e.length != a.length || e.physical % PAGE != a.address % PAGE) {
         pass false;
     }

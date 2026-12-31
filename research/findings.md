@@ -223,6 +223,8 @@ Reading `t.count` through a pointer to a table gives LLVM a load of the entire t
 - **What npkos does** is keep counts beside slices in [the map](../src/formats/memory_map.npk). The caller supplies storage. The host test fills lists and passes slices to `run_cases`. Constructing the map from those slices there also avoids `NITPICK-BORROW-015` when the compiler sees a write through the map and the original list in the same scope.
 - **What would help** is to address the field first and load only that field.
 
+On 2026-12-31 on an Intel Xeon Gold 6146, the larger case in [the stack test](../src/nucleus/stack_probe.npk) reached an LLVM 20.1.8 crash. Replacing `(<-serial) == ~0u64` with `s.area_serial == ~0u64` in `rollback` and running `scripts/build.sh -O0 tests/kernel/stack_areas.npk` produced a whole `KernelState` load. `llc` stopped in X86 instruction selection for `npk.stack_probe.rollback`. Taking the field address first passes at both optimization levels.
+
 ## N17 An uncalled function can add an error to failsafe
 
 The pinned compiler includes a panic from an uncalled function in a module imported only for its error name. This is a conservative result from the reachability check. It affects which errors a kernel must acknowledge, even if LLVM will remove the function.
@@ -273,3 +275,22 @@ func:main = int32(cstring[]:_~argv) {
 On 2026-12-31 on an Intel Xeon Gold 6146, `.tools/npk/npkc build/m219/zeros.npk -o build/m219/zeros.ll` reported `NITPICK-TYPE-118`. Initializing `items` with `[raw make_token()]` compiled.
 
 An array of optionals can start empty. In the same example `Token?[1]:items = [];` starts with `items[0] == NIL`. Assign `items[0] = raw make_token();` before taking the value. [The area test](../src/nucleus/area_probe.npk) uses this form for 200 live owners at both optimization levels.
+
+## N19 A pointer to a function value in a generic call
+
+Save this as `build/parameter.npk` and append the `failsafe` from [the frame map test](../tests/host/frame_map_test.npk).
+
+```nitpick
+mod:parameter;
+func:accept<T> = NIL(T->:place) never fails { pass NIL; };
+func:callable = NIL(func int32() never fails:resume) never fails {
+    drop accept(@resume);
+    pass NIL;
+};
+func:done = int32() never fails { pass 0i32; };
+func:main = int32(cstring[]:_~argv) { drop callable(done); exit 0i32; };
+```
+
+On 2026-12-31 on an Intel Xeon Gold 6146, `.tools/npk/npkc build/parameter.npk -o build/parameter.ll` reported `NITPICK-TYPE-007`. Both the expected and actual types print as `func int32() never fails->`. Supplying the type argument explicitly has the same result.
+
+[The stack switch](../src/nucleus/door.npk) gives `@resume` directly to `sys` and uses the generic `address_of` for the array of integer addresses. The floor loads the function pointer before it changes stacks.

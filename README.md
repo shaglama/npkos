@@ -53,6 +53,8 @@ The [area tests](src/nucleus/external_probe.npk) map QEMU's display memory twice
 
 The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers. The [stack trace](src/kernel/symbols.npk) gives function names and offsets for up to 16 kernel addresses, followed by any source lines from the interrupted error trail. The kernel then stops with `MachineFault`.
 
+Once the frame allocator is running, the boot processor [switches to six guarded stacks](src/nucleus/stacks.npk). A separate panic stack remains available. The [fault tests](tests/kernel/faults.asm) push past the ends of the normal and device interrupt stacks and check the reported stack name and registers.
+
 A [test kernel](tests/kernel/interrupt_stack.npk) enters device vectors with software interrupts. A 20 KiB handler runs on the processor's own stack even when the interrupted code has only 16 KiB left. A 40 KiB handler stops with `StackExhausted`. The main kernel leaves devices masked.
 
 The [timer test](tests/kernel/ticks.npk) enables the first hardware interrupt. It counts 4,000 ticks while checking a running sum and the source lines of errors raised in the interrupted code. A separate count checks the interrupt controller on every tick.

@@ -1,0 +1,46 @@
+mod:stacks;
+
+use "./areas.npk".{Area, Purpose, area_new, area_free};
+use "./door.npk".{
+    KernelState, kernel_state, install_stacks, interrupts_save, interrupts_restore, address_of
+};
+use "./percpu.npk".{in_interrupt, cpu_number};
+
+// The boot stack and four ISTs have two header words. The device
+// interrupt stack starts at its exclusive end. All include the reserve.
+func:pages = uint64(int64:i) never fails {
+    if (i == 0i64) { pass 16u64; }
+    if (i == 5i64) { pass 8u64; }
+    pass 4u64;
+};
+
+// Only boot code may abandon its caller. No borrowed storage or pending
+// cleanup may be carried into the continuation. Returning means failure.
+pub func:enter_stacks = NIL(func int32() never fails:resume) never fails {
+    KernelState->:s = raw kernel_state();
+    if (raw in_interrupt() || raw cpu_number() != 0i64 || s.buddy_stage.load() != 2i64) {
+        pass NIL;
+    }
+    if (raw interrupts_save()) { drop interrupts_restore(true); pass NIL; }
+    if (s.stack_stage.compare_exchange(0i64, 1i64) != 0i64) { pass NIL; }
+    uint64[6]:bases = [];
+    for (int64:i in 0i64...6i64) {
+        Area?:item = raw area_new(raw pages(i), Purpose.Stack);
+        if (item == NIL) {
+            for (int64:j in 0i64...i) {
+                if (!(raw area_free(s.stacks[j] ??! Unreachable))) { !!! Unreachable; }
+                s.stacks[j] = NIL;
+            }
+            s.stack_stage.store(0i64);
+            pass NIL;
+        }
+        s.stacks[i] = item;
+        bases[i] = (item ??! Unreachable).address;
+    }
+    // An NMI can interrupt any instruction that changes the live tops.
+    // Publish every owner before switching the first one.
+    int64:stage = raw address_of(@s.stack_stage);
+    s.stack_stage.store(2i64);
+    drop install_stacks(@bases[0], resume, stage);
+    !!! Unreachable;
+};

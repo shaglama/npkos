@@ -310,6 +310,43 @@ boot_root:
 .bad:   xor     eax, eax
         ret
 
+; RDI points to six page-aligned bases on the old stack. RSI and RDX
+; carry the continuation and the persistent stage word. IF is clear,
+; but an NMI can still use either IST1. Finish each header before
+; publishing its top with a single store to this CPU's TSS.
+        global  floor_install_stacks
+        extern  floor_resume
+floor_install_stacks:
+        mov     r8, [gs:CPU_OWN_ADDRESS]
+        xor     ecx, ecx
+.ist:   mov     rax, [rdi + rcx * 8 + 8]
+        lea     r9, [rax + RESERVE]
+        add     rax, FAULT_STACK - STACK_HEADER
+        mov     [rax], r8
+        mov     [rax + 8], r9
+        mov     [r8 + rcx * 8 + CPU_TASK_STATE + TSS_IST1], rax
+        inc     ecx
+        cmp     ecx, FAULT_STACKS
+        jb      .ist
+        mov     rax, [rdi + 40]
+        add     rax, INTERRUPT_STACK
+        mov     [gs:CPU_INTERRUPT_TOP], rax
+
+        mov     rax, [rdi]
+        lea     r9, [rax + RESERVE]
+        add     rax, BOOT_STACK - STACK_HEADER
+        mov     [rax], r8
+        mov     [rax + 8], r9
+        mov     [gs:CPU_KERNEL_TOP], rax
+        mov     [gs:CPU_TASK_STATE + TSS_RSP0], rax
+        mov     rdi, rsi
+        mov     rsi, rdx
+        xor     ebp, ebp
+        mov     [gs:CPU_STACK_LIMIT], r9
+        mov     rsp, rax
+        call    floor_resume
+        ud2
+
 ; Half-open ranges for the panic unwinder. Exclude the headers, and keep
 ; separate bounds even for adjacent stacks in the same allocation.
         section .rodata progbits alloc noexec nowrite align=8

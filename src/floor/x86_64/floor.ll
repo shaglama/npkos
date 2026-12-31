@@ -30,6 +30,7 @@ declare extern_weak dso_local void @test_handoff(i32)
 declare extern_weak dso_local void @test_flush(i64)
 declare extern_weak dso_local void @test_msr(i64, i64)
 declare void @floor_install_pat(i64)
+declare void @floor_install_stacks(ptr, ptr, ptr) noreturn
 declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 
 @start_info = internal global i64 0
@@ -51,7 +52,8 @@ declare i64 @boot_root()
                       i64, [80 x i8], [2188 x [16 x i8]], [2188 x [24 x i8]], [512 x [16 x i8]],
                       i64, i64, [2048 x [24 x i8]], i64, i64, i64, i64,
                       i64, [1024 x i64], i64, i64, [22 x i32],
-                      i64, [16 x { [7 x i64], [256 x i32], [64 x i64] }], i64 }
+                      i64, [16 x { [7 x i64], [256 x i32], [64 x i64] }], i64,
+                      i64, [6 x [48 x i8]] }
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
@@ -78,6 +80,16 @@ reject:
   unreachable
 run:
   %status = call i32 @main({ ptr, i64 } zeroinitializer)
+  call void @floor_stop(i32 %status)
+  unreachable
+}
+
+; No old frame remains in the call chain. The six new ranges alone
+; now suffice for an interrupted unwinder. resume is int32() never fails.
+define void @floor_resume(ptr %resume, ptr %stage) noreturn {
+  store atomic i64 3, ptr %stage seq_cst, align 8
+  %answer = call { i32, i32 } %resume()
+  %status = extractvalue { i32, i32 } %answer, 0
   call void @floor_stop(i32 %status)
   unreachable
 }
@@ -321,6 +333,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 41, label %invalidate_page
     i64 42, label %invalidate_all
     i64 43, label %install_pat
+    i64 44, label %install_stacks
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -372,6 +385,13 @@ install_root:
   call void asm sideeffect "mov $0, %cr3", "r,~{memory}"(i64 %a)
   call void asm sideeffect "mov $0, %cr4", "r,~{memory}"(i64 %b)
   ret i64 0
+install_stacks:
+  %bases = inttoptr i64 %a to ptr
+  %target_slot = inttoptr i64 %b to ptr
+  %continuation = load ptr, ptr %target_slot
+  %stack_stage = inttoptr i64 %c to ptr
+  call void @floor_install_stacks(ptr %bases, ptr %continuation, ptr %stack_stage)
+  unreachable
 install_pat:
   call void @observe_msr(i64 631, i64 3)
   call void @floor_install_pat(i64 %a)

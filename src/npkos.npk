@@ -6,6 +6,7 @@ use "./nucleus/door.npk".{DoorMismatch};
 use "./nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
 use "./nucleus/ports.npk".{PortUnavailable};
 use "./kernel/panic.npk".{panic};
+use "./nucleus/stacks.npk".{enter_stacks};
 use "./nucleus/cpu.npk".{Processor};
 use "./kernel/processor.npk".{boot_processor, required_features};
 use "./kernel/words.npk".{console_level};
@@ -15,24 +16,32 @@ use "./nucleus/tables.npk".{build_root, activate};
 use "./nucleus/frames.npk".{prepare_frames, prepare_blocks};
 use "./kernel/write.npk".{Buffer, new_buffer, put_text};
 
-func:main = int32(cstring[]:_~argv) {
+func:reject = int32() never fails {
     Uart:console = raw uart_console();
+    discard(raw log_drain(@console, 0i64, 8i64));
+    pass 2i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
     Processor:cpu = raw boot_processor();
-    if (!(raw required_features(@cpu))) {
-        discard(raw log_drain(@console, 0i64, 8i64));
-        exit 2i32;
-    }
-    if (!(raw memory_ready(@cpu, @console))) { exit 2i32; }
+    if (!(raw required_features(@cpu))) { exit raw reject(); }
+    if (!(raw memory_ready(@cpu))) { exit 2i32; }
     if (raw build_root(@cpu) == NIL || !(raw activate(@cpu))) {
         discard(raw log_text(EMERGENCY, "cannot install kernel page tables"));
-        discard(raw log_drain(@console, 0i64, 8i64));
-        exit 2i32;
+        exit raw reject();
     }
     if (!(raw prepare_frames()) || !(raw prepare_blocks())) {
         discard(raw log_text(EMERGENCY, "cannot build frame table"));
-        discard(raw log_drain(@console, 0i64, 8i64));
-        exit 2i32;
+        exit raw reject();
     }
+    drop enter_stacks(start_kernel);
+    discard(raw log_text(EMERGENCY, "cannot install guarded stacks"));
+    exit raw reject();
+};
+
+// No reference into main survives the switch. Claim the console here.
+func:start_kernel = int32() never fails {
+    Uart:console = raw uart_console();
     discard(raw log_text(INFO, "npkos: Nitpick on the bare machine"));
     Buffer:b = raw new_buffer();
     drop put_text(@b, "command line: \"");
@@ -40,7 +49,7 @@ func:main = int32(cstring[]:_~argv) {
     drop put_text(@b, "\"");
     discard(raw log_put(INFO, @b));
     drop report_memory(@console, raw console_level());
-    exit 0i32;
+    pass 0i32;
 };
 
 func:failsafe = int32(Error:e) {
