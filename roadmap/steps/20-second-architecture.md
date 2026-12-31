@@ -1,0 +1,133 @@
+# M20: Other processors
+
+npkos on 64-bit ARM, later on RISC-V, and programs for 32-bit x86 on the machines it already runs on.
+
+**Ends with**: the same tests pass on ARM in QEMU and on one board; Steam's 32-bit programs and old games start on x86-64.
+
+**Read first**: decision [D02](../decisions.md#d02-linuxs-x86-64-interface-as-of-618-and-70). This milestone waits for the compiler: today it has one target. Only M20.1 and M20.7 can be done before that.
+
+### M20.1 What belongs to the processor
+
+**After** M4.11
+
+**Files** `src/nucleus/`, `src/floor/x86_64/`, `scripts/check-repo.py`
+
+**Do** Go through the kernel and find everything that is only true on x86-64: page-table bits, the frame of registers, `rflags`, MSRs, ports, the order of memory, the size of the red zone, `cpuid`. Move it to `src/nucleus/x86_64/` behind functions with the same names for each processor. Order of memory is the most dangerous one: x86 forgives what ARM doesn't. Mark each place where one processor tells another something, and use atomics with a named order there.
+
+It is cheap to do this early and to keep it with a check: no name of an x86 register outside of these folders.
+
+**Done when** the check is in place, and the kernel's image is the same to the byte as before.
+
+**Must catch** a file outside of the folders that names a bit of `cr4`.
+
+**State** open
+
+### M20.2 The tools
+
+**After** M20.1
+
+**Files** `scripts/{toolchain,build}.sh`, `research/findings.md`
+
+**Do** When `npkc` can compile for `aarch64`: what does it call at run time, where does it expect the stack limit, which system registers may its code use (`tpidr_el0`, `x18`), does it use vector registers for copies, what about `sys`? The same questions as in the first research for x86-64. Assembly by LLVM if npkasm has no ARM; the reference image as before.
+
+**Done when** a program without a runtime prints a letter in `qemu-system-aarch64 -M virt`.
+
+**Must catch** a wrong place of the stack limit: a deep recursion must stop.
+
+**State** open
+
+### M20.3 The floor for ARM
+
+**After** M20.2
+
+**Files** `src/floor/aarch64/`, `src/nucleus/aarch64/`
+
+**Read** the "Arm Architecture Reference Manual" for A-profile, parts D1, D5, D7 and D8; Linux's [boot protocol for arm64](https://docs.kernel.org/arch/arm64/booting.html)
+
+**Do** Start at exception level 1 or 2, page tables with 4 KiB and 48 bits, attributes of memory, the 16 entries of the vector table, switching threads, system calls by `svc`, user access without privileges (`ldtr`), PAN, breaking before making when an entry changes, cleaning the instruction cache after code is written.
+
+**Done when** the tests of M1 to M3 pass, those of x86 left out.
+
+**Must catch** code that was loaded and is run before the instruction cache knows about it.
+
+**State** open
+
+### M20.4 Interrupts, time and the other processors
+
+**After** M20.3
+
+**Files** `src/nucleus/aarch64/{gic,timer,psci}.npk`
+
+**Read** Arm's GICv3 and v4 architecture specification; "Power State Coordination Interface"
+
+**Do** The interrupt controller with messages (ITS), the architecture's timer, starting and stopping processors by PSCI, messages between them, IOMMU (SMMUv3).
+
+**Done when** the torture test of M4 passes with 8 processors on a real ARM machine, because QEMU hides wrong orders of memory.
+
+**Must catch** a missing barrier: with one planted, the test must fail on the real machine.
+
+**State** open
+
+### M20.5 Machines that describe themselves
+
+**After** M20.4
+
+**Files** `src/formats/device_tree.npk`, `src/drivers/`
+
+**Read** the [Devicetree Specification](https://www.devicetree.org/specifications/)
+
+**Do** ARM boards have a device tree instead of ACPI; servers have ACPI. Parse it as input from outside, find the serial port (PL011), the memory, the processors, PCI. Virtio over MMIO. Then one board that is easy to get.
+
+**Done when** npkos starts on QEMU's `virt`, on a virtual machine in a cloud, and on a board.
+
+**Must catch** a node whose size cells don't fit its parent.
+
+**State** open
+
+### M20.6 Linux's interface for ARM
+
+**After** M20.4, M8.4
+
+**Files** `abi/`, `src/linux/table_generic.npk`
+
+**Do** Another table of numbers (the generic one, without the old calls), another layout for some structures (`stat`, `sigcontext`, registers for `ptrace`), `AT_HWCAP` with other bits, vDSO with `__kernel_clock_gettime`, vector registers of variable length (SVE), signals. `scripts/abi.py` checks against the headers for this target.
+
+**Done when** Debian for arm64 starts, and the suites have the same results as on x86-64.
+
+**Must catch** a structure that has the x86 layout by mistake.
+
+**State** open
+
+### M20.7 32-bit programs on x86-64
+
+**After** M8.11, M14.13
+
+**Files** `src/linux/i386/*.npk`, `src/floor/x86_64/entry_32.asm`, `abi/i386/*.toml`
+
+**Do** Wine's older programs, Steam and many games are 32-bit x86. They need code segments of 32 bits, `int 0x80` and `sysenter` through a vDSO, a table of about 440 calls with their own numbers, structures with 32-bit pointers and times, 64-bit values in two registers, `set_thread_area`, `modify_ldt`, signal frames, `ptrace` and core files, `ioctl`s with structures of other sizes (sound and graphics have many).
+
+Each of these is one more way into the kernel. So it is a part of its own that a setting can turn off, and it only translates: it calls the same functions as the 64-bit table, never does anything itself.
+
+Until then `qemu-user` runs such programs ([M8.11](08-linux-userland.md)).
+
+**Done when** Debian's `i386` programs run in a `chroot`, LTP built for 32 bits has a list, and Wine starts a 32-bit program.
+
+**Must catch** a pointer whose upper half isn't zero.
+
+**State** open
+
+### M20.8 RISC-V
+
+**After** M20.6
+
+**Files** `src/floor/riscv64/`, `src/nucleus/riscv64/`
+
+**Read** the RISC-V privileged specification; the SBI and AIA specifications
+
+**Do** The third one shows whether the division of M20.1 is right. The same steps: tools, floor, interrupts (PLIC, then AIA), device tree, table of calls (the generic one, again).
+
+**Done when** Debian for riscv64 starts in QEMU and on one board; what had to be changed outside of the folders for this processor is written down, and is less than 100 lines.
+
+**Must catch** an extension that is used without asking whether the processor has it.
+
+**State** open

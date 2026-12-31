@@ -1,0 +1,53 @@
+# How npkos is tested
+
+A kernel's mistakes show up late, far from their cause, and often only on one machine in a hundred. So a card isn't finished when the code works. It is finished when a test would notice that it stopped working.
+
+## The rule of the planted fault
+
+Each card names a fault to plant, under **Must catch**. Before the pull request, put the fault into the code, run the test, and see it fail. A test that has never failed proves nothing. After [M1.10](steps/01-machine.md) these faults are kept in `tests/faults/`, and a script plants them again.
+
+## Kinds of tests
+
+| Kind | Folder | Runs | What it is |
+| :--- | :--- | :--- | :--- |
+| Rules | `scripts/` | always | `check-repo.py`, `roadmap.py`, sizes of stack frames, tables compared with the headers of the system |
+| Host tests | `tests/host/` | always | Parsers and pure logic from `src/formats/` and others, compiled as a Linux program. Thousands of cases in a second |
+| Kernel tests | `tests/kernel/` | always | Small kernels that test one part from the inside, and kernels that must stop in the right way |
+| Program tests | `tests/linux/` | always | One program, run on Linux and on npkos. Both outputs must be the same |
+| Suites | `tests/suites/` | nightly | Other people's tests at pinned versions: LTP, gVisor's, libc-test, packetdrill, test suites of the programs themselves |
+| Crash tests | `tests/crash/` | nightly | A disk is cut off after each write, then checked and read |
+| Fuzzing | `tests/fuzz/` | nightly, some minutes each | Random and broken input for parsers, system calls and devices |
+| Proofs | `proofs/` | always, once they are fast enough | What z3 proves about the nucleus. The number may only grow |
+| Speed | `tests/speed/` | by hand | Measurements against Linux on the same machine, recorded in `research/` |
+| Machines | `tests/machines/` | by hand | What works on which real computer |
+
+Every kernel is built at `-O0` and `-O2`, and again with NASM and LLD, whose image must be the same to the byte. A pull request should be checked in less than ten minutes. If it takes longer, split the slowest part into jobs that run side by side, or move it to the night. Don't make it test less.
+
+## Rules
+
+- **Test the behaviour, not the code.** A test names what a user of the function can see.
+- **Both answers.** Whatever can refuse has a test in which it does.
+- **The edges**: nothing, one, the last, one too many, the largest number, a wrong order, twice.
+- **No test may fail now and then.** Such a test has found a race, in the kernel or in itself. Find out which. Don't run it again until it is green.
+- **Tests with several processors** run with 1, 2 and 4 of them, and with QEMU's `-accel tcg,thread=multi`. The machine that runs CI may have only two real ones.
+- **Time limits are generous**, ten times what is normal, because runners are slow. A test never measures time on a runner.
+- **Suites have a list of expected failures**, with a reason and a card for each. A test on the list that passes is an error, too, until it is taken off the list. So the list can only get shorter.
+- **Each bug that is fixed gets a test** that fails without the fix.
+
+## A test on Linux and npkos
+
+1. The program is in Nitpick or C, static, and prints what it sees: results, error numbers, structures field by field.
+2. What is different on every run, such as times and process numbers, is printed as a relation: "later than the first", "the same as `getpid`".
+3. `scripts/linux-test.py` runs it on the host, boots npkos with it, and compares the outputs line by line.
+4. If they differ on purpose, the test says why, next to the line.
+
+The host is whatever Linux the developer or CI has. If two versions of Linux differ, npkos does what the newer one does.
+
+## When something is wrong
+
+- `scripts/run.sh` shows the serial port. A panic prints the error, the lines it came through and the registers.
+- Two kernels that differ only in their optimization behave differently: look for a value that the hardware or another processor changes, and that the code reads without a door operation or an atomic.
+- `qemu-system-x86_64 … -d int,cpu_reset -D log` with `-accel tcg` lists each interrupt and what the processor looked like when it reset.
+- `-s -S` makes QEMU wait for a debugger on port 1234. `gdb build/O0/NAME.elf -ex 'target remote :1234'` shows assembly and names of functions.
+- `trace` on the kernel's command line lists each system call ([M5.14](steps/05-first-programs.md)). The same program under `strace` on Linux shows where the two part ways.
+- `-icount shift=auto,rr=record,rrfile=FILE` records a run in QEMU, and `rr=replay` repeats it exactly, for faults that show up once in a hundred runs.

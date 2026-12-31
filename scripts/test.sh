@@ -6,8 +6,9 @@ source scripts/common.sh
 
 roots=(src/npkos.npk tests/kernel/*.npk)
 
-echo "[1/5] Rules of the repository"
+echo "[1/5] Rules of the repository, and the plan"
 scripts/check-repo.py
+scripts/roadmap.py
 
 echo "[2/5] Pinned tools"
 for tool in nasm qemu-system-x86_64; do

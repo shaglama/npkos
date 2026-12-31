@@ -1,0 +1,202 @@
+# Patterns
+
+Forms of Nitpick that work in a kernel today, found by trying. All of them ran at `-O0` and `-O2`, together in [`tests/kernel/patterns.npk`](https://github.com/shaglama/npkos/blob/prototype-2/tests/kernel/patterns.npk) of the tag `prototype-2` unless another file is named. The tag has the code that they need, too: `git show prototype-2:src/nucleus/ref.npk`.
+
+When real code in `src/` shows a pattern better, replace the excerpt with a link to it.
+
+## A shared object
+
+Three lines belong to each type that several owners share: the type, the mark that it may be shared, and the accessor.
+
+```nitpick
+struct:FileState = { int64:position; List<int64>:marks; };
+struct:OpenFile = { fixed string:name; fixed Kept<Ops>:ops; Lock<FileState>:state; };
+impl:OpenFile:Shared = { };
+func:open_file = OpenFile->(Ref<OpenFile>->:r) never fails { if (r.place == 0i64) { pass raw none(r); } pass #wild_ptr<OpenFile>(r.place) =>! OpenFile->; };
+```
+
+- Everything that changes is in one structure behind the lock. The other fields are `fixed`.
+- The accessor always looks like this, on one line, with the type's name three times. The first branch never runs. It tells the compiler that the pointer lives as long as the reference ([why](../research/2026-12-31-a-kernel-in-nitpick.md#three-rules-that-follow-from-the-compiler)).
+
+```nitpick
+Ref<OpenFile>:f = raw ref_new(OpenFile{
+    name: "zeros", ops: raw keep(@zeros),
+    state: raw lock_new(LEVEL_FILE, FileState{ position: 0i64, marks: raw list_init::<int64>(1i64) })
+});
+```
+
+## A trait object
+
+Different kinds of files, devices and jobs share a trait. The object sits alone in a small shared type, never beside a lock or a list.
+
+```nitpick
+trait:NodeOps = {
+    func:read = int64(Self->:self, int64:position, uint8[]:into);
+    func:size = int64(Self->:self) never fails;
+};
+struct:Ops = { dyn NodeOps:node; };
+impl:Ops:Shared = { };
+func:ops = Ops->(Ref<Ops>->:r) never fails { if (r.place == 0i64) { pass raw none(r); } pass #wild_ptr<Ops>(r.place) =>! Ops->; };
+
+struct:Zeros = { fixed int64:length; };
+impl:Zeros:NodeOps = {
+    func:read = int64(Zeros->:self, int64:position, uint8[]:into) { … };
+    func:size = int64(Zeros->:self) never fails { pass self.length; };
+};
+
+Ref<Ops>:zeros = raw ref_new(Ops{ node: Zeros{ length: 100i64 } => dyn NodeOps });
+```
+
+A trait whose functions have no `self` can't be used this way (`NITPICK-TYPE-015`).
+
+## Look up, let go, then work
+
+A table's lock is held only while something is looked up. The reference that comes out keeps the object alive.
+
+```nitpick
+struct:Table = { List<Kept<OpenFile>>:files; };
+func:find = Ref<OpenFile>(Lock<Table>->:table, int64:number) {
+    Held<Table>:h = raw lock_take(table);
+    Table->:t = raw data(@h);
+    if (number < 0i64 || number >= t.files.count) { fail EBADF; }
+    pass raw ref_from(t.files[number]);
+};
+```
+
+The caller then takes the object's own lock. `Held` ends with its block, also after `fail` and `relay`. To let go earlier, open a block inside the function.
+
+```nitpick
+func:read_next = int64(Lock<Table>->:table, int64:number, uint8[]:into) {
+    Ref<OpenFile>:r = relay find(table, number);
+    OpenFile->:f = raw open_file(@r);
+    Ref<Ops>:o = raw ref_from(f.ops);
+    Ops->:node = raw ops(@o);
+    Held<FileState>:h = raw lock_take(@f.state);
+    FileState->:s = raw data(@h);
+    discard(relay behind(s.position, into.len));
+    int64:n = relay node.node.read(s.position, into);
+    drop advance(s, n);
+    pass n;
+};
+```
+
+## A function for the state
+
+Changes to a list or to several fields go into a function that takes a pointer to the state. The compiler follows a pointer only a few steps deep, and refuses when it loses track (`NITPICK-BORROW-015`). A parameter starts the count again.
+
+```nitpick
+func:advance = NIL(FileState->:s, int64:n) never fails {
+    s.position += n;
+    drop list_push(@s.marks, s.position);
+    pass NIL;
+};
+```
+
+## Numbers from outside
+
+`+` stops the kernel when a sum doesn't fit. In `tbb64` it becomes the marker `ERR` instead, and stays that through all further steps. Compiled, this is an addition and a few comparisons.
+
+```nitpick
+func:behind = int64(int64:offset, int64:count) {
+    if (offset < 0i64 || count < 0i64) { fail EINVAL; }
+    tbb64:sum = (offset =>! tbb64) + (count =>! tbb64);
+    if (is_err(sum)) { fail EOVERFLOW; }
+    pass sum => int64;
+};
+```
+
+- Convert with `=>!`: it turns the one value that `tbb64` can't hold into `ERR`. With `=>` it would stop the kernel.
+- Test with `is_err` before anything else. Comparing an `ERR` stops the kernel, too.
+
+## Bytes from outside
+
+A parser has one function that reads a number and fails at the end of the bytes. Everything else is built on it. This one is in `src/kernel/elf.npk` of the prototype.
+
+```nitpick
+func:get = int64(uint8[]:bytes, int64:at, int64:size) {
+    if (at < 0i64 || at > bytes.len - size) { fail NotAProgram; }
+    uint64:value = 0u64;
+    for (int64:i in 0i64...size) {
+        value = value | ((bytes[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    if (value > 7FFFFFFFFFFFFFFFhexu64) { fail NotAProgram; }
+    pass value =>! int64;
+};
+```
+
+Here `bytes.len - size` can't overflow, and `at + i` is below `bytes.len`. Write the comparison this way round, not `at + size > bytes.len`.
+
+## An error becomes a number
+
+```nitpick
+func:answer = int64(Lock<Table>->:table, int64:number, uint8[]:into) never fails {
+    Result<int64>:r = read_next(table, number, into);
+    if (r.is_error) { pass -(raw errno_of(r.err)); }
+    pass r.value;
+};
+```
+
+Keep the `Result` in a local, and read `.err` and `.value` only in the branches of `if (r.is_error)`. Everywhere else the compiler refuses it (`NITPICK-TAINT-001`).
+
+## An operation of the machine
+
+It has three parts, and `scripts/check-repo.py` compares the numbers. In the nucleus:
+
+```nitpick
+fixed int64:OP_READ_MSR = 4i64;
+pub func:read_msr = int64(int64:msr) never fails {
+    int64:value = 0i64;
+    Result<int64>:r = sys(OP_READ_MSR, msr, @value);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass value;
+};
+```
+
+In `floor.ll`, a line `i64 4, label %read_msr` in the `switch`, and the code:
+
+```llvm
+read_msr:
+  %rm = trunc i64 %a to i32
+  %rmr = call { i32, i32 } asm sideeffect "rdmsr", "={ax},={dx},{cx}"(i32 %rm)
+  …
+  %rmo = inttoptr i64 %b to ptr
+  store i64 %rmv, ptr %rmo
+  ret i64 0
+```
+
+The value travels through a pointer because it can be negative ([N11](../research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero)). The function is inlined, so what remains is the instruction.
+
+## A kernel for a test
+
+```nitpick
+func:main = int32(cstring[]:_~argv) {
+    …
+    if (a != 64i64) { !!! Wrong; }
+    drop uart_write(@console, "patterns fine\n");
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    drop interrupts_off();
+    drop panic(e);
+    pick (e) {
+        (EBADF, Wrong, DoorMismatch, OutOfBounds, IntOverflow, …) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};
+```
+
+`failsafe` has to name every error that the program contains, handled or not. `npkc FILE --reach OUT` writes the list.
+
+## What is refused, and what to write
+
+| Refused | Write |
+| :--- | :--- |
+| `t.files[n]` as a value | `ref_from(t.files[n])` for a `Kept`; `move`, or a copy, for others |
+| A pointer to a `List` element, kept while the list may grow | the index, or a `Kept` |
+| `at<T>(…)` in generic code for a `T` with a `List` in it (`TYPE-107`) | the type's own accessor line |
+| Holding `data(@h)` in a variable outside of the guard's block (`BORROW-002`) | do the work inside, and return a value |
+| `Mutex`, `Channel`, `spawn` | the nucleus's locks and threads: the language's need `async` |
+| A function named `read`, `write`, `open`, `close`, `barrier` or like another builtin | another name; methods in a trait may have them |
+| `pick` on an enum with a payload, through a pointer to a local (`BORROW-009`) | a function that takes the enum as its parameter |

@@ -1,0 +1,30 @@
+# Detours
+
+Places where npkos does something in a roundabout way because Nitpick or its tools can't do it directly yet. Each one says when it can go. Whoever updates the compiler in `.github/ci/pins.env` goes through this list ([M19.8](steps/19-self-hosting.md)).
+
+Add a line with each new detour, in the same pull request. The findings have the reasons and a small program for each.
+
+## In the code today
+
+| | Detour | Where | Costs | Can go when |
+| :--- | :--- | :--- | :--- | :--- |
+| W01 | The stack check's `%fs` becomes `%gs` in LLVM's assembly text | `scripts/build.sh` | a step of the build | [N01](../research/findings.md#n01-a-program-cannot-say-where-its-stack-limit-is): `npkc` has an option for it |
+| W02 | A script looks for the words that belong to raw memory | `scripts/check-repo.py` | it reads text, not meaning | [N02](../research/findings.md#n02---extra-pickyno-wild-and-no-sys-are-specified-but-not-built): `--extra-picky=no-wild` and `no-sys` work for each module |
+| W03 | Every name is imported by itself | all modules | long import lines | [N04](../research/findings.md#n04-a-wildcard-import-costs-time-that-grows-with-the-square-of-the-names): wildcards are fast. Even then, names say more |
+
+## Planned
+
+These come with the cards that need them. Move a line up when its code is merged, and correct it if it turned out differently.
+
+| | Detour | Comes with | Can go when |
+| :--- | :--- | :--- | :--- |
+| W04 | Owners are strings whose text is the thing they hold | [M2.9](steps/02-memory.md) | [N07](../research/findings.md#n07-a-type-cannot-say-what-happens-when-a-value-goes-away): a type can name a function for its end |
+| W05 | Each shared type has an accessor line with `#wild_ptr` | [M2.11](steps/02-memory.md) | [N08](../research/findings.md#n08-generic-code-cannot-point-to-a-type-that-holds-a-list): generic code may point to types with a `List` |
+| W06 | Types are flat, and trait objects sit alone behind a `Kept` | [M2.11](steps/02-memory.md) | [N09](../research/findings.md#n09-a-type-that-is-nested-too-deeply-is-refused-as-if-it-held-a-list): the compiler looks deeper |
+| W07 | A reserve for allocations that can't fail | [M2.12](steps/02-memory.md) | [N10](../research/findings.md#n10-memory-that-runs-out-is-always-the-end): lists and strings that can refuse |
+| W08 | Results that can be negative go through a pointer | [M1.3](steps/01-machine.md) | [N11](../research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero): a form of `sys` that returns the plain value |
+| W09 | Each access to a device's register is an operation of the door | [M1.3](steps/01-machine.md) | [N06](../research/findings.md#n06-a-read-from-a-device-can-disappear): volatile loads and stores |
+| W10 | `raw data(@h)` instead of `h.data()` | [M2.10](steps/02-memory.md) | [N12](../research/findings.md#n12-a-generic-function-cannot-be-called-with-a-dot): generic functions with a dot |
+| W11 | Functions for strings are taken out of the compiler's runtime with `llvm-extract` | [M2.13](steps/02-memory.md) | the compiler ships them as a part of their own |
+| W12 | Every test kernel lists all errors in its `failsafe`; a script writes the list | [M1.9](steps/01-machine.md) | one module can handle errors for several roots |
+| W13 | Many small test kernels instead of one large one | [M1.8](steps/01-machine.md) | compiling 30,000 lines takes seconds, not 40 |
