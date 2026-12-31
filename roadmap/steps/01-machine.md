@@ -251,7 +251,7 @@ It must work in an interrupt handler, before memory management exists, and in a 
 
 **Must catch** a reader that doesn't look at the message's number again after copying: a message that is overwritten in the meantime comes out half old, half new.
 
-**State** open
+**State** in work (m1.11/kernel-log)
 
 ### M1.12 The command line
 
