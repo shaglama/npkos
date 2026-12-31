@@ -37,7 +37,7 @@ The order of locks here: table of numbers, then `Process`, then `Handlers`, then
 **Do** All five calls (`fork`, `vfork`, `clone`, `clone3`, and starting a thread of the kernel) become one function with a value that says what is shared. Objects that aren't shared are copied: `Files`, `Where`, `Handlers`, and `Space`, which is the [next card](#m63-fork-a-copy-of-the-memory).
 
 - `clone3` takes a structure with its size, which says how much of it the program knows. 64, 80 and 88 bytes were published. Any size from 64 to 4,096 is accepted: bytes that are missing count as zero, and those beyond the 88 have to be zero, else `E2BIG`. Less than 64 is `EINVAL`, more than 4,096 is `E2BIG` (tried on Linux 7.0). Write `copy_in_growing` for this. Other calls with such a structure use it with their own smallest size.
-- Combinations that Linux refuses with `EINVAL`: `THREAD` without `SIGHAND`, `SIGHAND` without `VM`, `NEWNS` with `FS`, and more; the test tries all pairs of flags on both systems.
+- Combinations that Linux refuses with `EINVAL`: `THREAD` without `SIGHAND`, `SIGHAND` without `VM`, `NEWNS` with `FS`, and more; the test tries all pairs of flags on both systems, those without `VM` as soon as the [next card](#m63-fork-a-copy-of-the-memory) can copy memory.
 - `PARENT_SETTID`, `CHILD_SETTID`, `CHILD_CLEARTID`, `SETTLS`, `PIDFD` (a descriptor comes with M6.18). `VFORK`: the parent waits until the child has started another program or ended.
 - The child returns from the same call with 0. Its registers, vector registers and mask are the parent's; not its pending signals and timers. It has the parent's alternate stack, too, but not if it shares the memory and the parent doesn't wait (`VM` without `VFORK`).
 
@@ -71,7 +71,7 @@ Then the parent's own translations are flushed on all processors where it runs. 
 
 If anything fails half way, everything made so far goes away, and the caller gets `ENOMEM`.
 
-**Done when** the tests agree with Linux, among them a change made before the `fork` in a private mapping of a file, which the child sees, and a write of the child into shared memory, which the parent sees; 10,000 forks leave no memory behind, also if every second child changes its memory; a program with 1 GiB of touched memory forks in at most twice the time that Linux needs on the same machine; failure of the n-th allocation, for each n, does no harm.
+**Done when** the tests agree with Linux, among them a write of the child into shared memory, which the parent sees (mappings of files are tried in [M7.10](07-files.md), when there are files); 10,000 forks leave no memory behind, also if every second child changes its memory; a program with 1 GiB of touched memory forks in at most twice the time that Linux needs on the same machine; failure of the n-th allocation, for each n, does no harm.
 
 **Must catch** the flush that is left out: the parent goes on writing into frames it shares with the child.
 
@@ -102,7 +102,7 @@ If anything fails half way, everything made so far goes away, and the caller get
 
 ### M6.5 `execve`
 
-**After** M6.4
+**After** M6.6
 
 **Files** `src/kernel/start.npk`, `src/linux/calls_process.npk`, `tests/linux/exec.c`
 
@@ -110,7 +110,7 @@ If anything fails half way, everything made so far goes away, and the caller get
 
 **Do** In two halves. The first can fail and leaves the caller as it was: open the file, read its headers, follow `#!` up to five times (one more is `ELOOP`), copy the arguments and the environment into the new address space. Limits: one string 131,072 bytes with its zero, all together a quarter of the stack limit, at least 128 KiB and at most 6 MiB: `E2BIG`. An empty list of arguments becomes one empty string.
 
-Then the point of no return. If two threads call `execve` at once, one wins, and the other one ends like all the rest. The winner waits for them without holding a lock that they need to end, and gets the process's number.
+Then the point of no return. If two threads call `execve` at once, one wins, and the other one ends like all the rest. The winner ends the others, also those that a signal or a tracer has stopped, waits for them without holding a lock that they need to end, and gets the process's number. If another process uses the same address space, `CLEARTID` is dealt with as at a thread's end ([M6.4](#m64-ending-and-waiting-for-the-end)), before the old memory is let go (tried).
 
 - **New**: the memory, the name (the file's, 15 bytes), and the rights as in M6.13.
 - **Gone**: the robust list, after it was worked off as at a thread's end; the alternate stack, `rseq`, and timers made with `timer_create`.
@@ -126,7 +126,7 @@ Until M7 has files, the programs of the boot modules can be started by their nam
 
 **Done when** a chain of 1,000 programs, each starting the next, leaves no memory behind; a process with 8 busy threads starts another program from any of them, and from two of them at once.
 
-**Must catch** a descriptor with close-on-exec that stays open; a handler of another process that is reset, because both shared the table.
+**Must catch** a thread that a tracer or `SIGSTOP` holds, and for which `execve` waits forever; a handler of another process that is reset, because both shared the table.
 
 **State** open
 
@@ -162,7 +162,7 @@ A thread that waits is woken. One that is running on another processor gets a me
 
 **Do** Before a thread returns to its program with a signal waiting, build on its stack, from high to low: the vector registers in the layout of `xsave`, aligned to 64 bytes, with Linux's marks (`0x46505853` in the reserved words, `0x46505845` behind the end); `siginfo`, 128 bytes; `ucontext` with all registers and the old mask; the address of the restorer. The kernel's `ucontext` isn't glibc's type of that name. It has 304 bytes: the registers at +40, a pointer to the vector registers among them, and the mask of 8 bytes at +296. `siginfo` follows at +304. On the host the vector registers have 2,696 bytes in the standard form ([M5.9](05-first-programs.md)), and 4 for the mark behind them.
 
-Skip the 128 bytes below the stack pointer. If the handler wants the alternate stack, and the thread isn't on it yet, begin at its top instead. A nested handler goes on below the last one. The whole frame has to fit. The handler starts with the signal in `rdi`, the addresses of both structures in `rsi` and `rdx`, 0 in `rax`, and `rsp` 8 off a multiple of 16.
+Skip the 128 bytes below the stack pointer. If the handler wants the alternate stack, and the thread isn't on it yet, begin at its top instead. A nested handler goes on below the last one. The whole frame has to fit. The handler starts with the signal in `rdi`, the addresses of both structures in `rsi` and `rdx`, 0 in `rax`, and `rsp` 8 off a multiple of 16. The direction and trap flags are cleared, and the others stay as the program had them. The vector registers are those of a new program: `0x37f`, `0x1f80`, and zeros (tried).
 
 `SA_ONSTACK`, `SA_NODEFER`, `SA_RESETHAND`, `SA_SIGINFO`, `SS_AUTODISARM`. If the frame can't be written, the thread gets `SIGSEGV`, and if that is what it was, the process ends.
 
@@ -226,11 +226,13 @@ Two buckets are locked with `lock_two`. Two different keys can lead to the same 
 
 **Do** A thread that ends, or that calls `execve`, walks its robust list in the program's memory, at most 2,048 entries, any of which can be nonsense. If a word still has the thread's number, it is replaced, in one atomic step, by `(word & 0x80000000) | 0x40000000`: the number goes, the bit for waiters stays, and the bit for "owner died" comes. Then one waiter wakes up. The entry in `list_op_pending` is handled last, and only once.
 
+An entry whose pointer has bit 0 set is a lock with priority. It isn't only marked, but handed on: the waiter with the highest priority gets it, and finds the bit for "owner died" next to its own number.
+
 With priority: `LOCK_PI`, `LOCK_PI2`, `TRYLOCK_PI`, `UNLOCK_PI`, `WAIT_REQUEUE_PI`, `CMP_REQUEUE_PI`. The word holds the owner's number and the bit for waiters, and the kernel lends the waiter's priority as `SleepLock` does. A circle answers `EDEADLK`.
 
 The newer calls: `futex_waitv` for up to 128 words, `futex_wake`, `futex_wait`, `futex_requeue`, with words of 32 bits only, as on Linux.
 
-**Done when** a process that is killed while it holds robust locks leaves them usable (`EOWNERDEAD`); the three-thread inversion is solved with PI locks; a list that points to itself ends.
+**Done when** a process that is killed while it holds robust locks, with and without priority, leaves them usable (`EOWNERDEAD`); the three-thread inversion is solved with PI locks; a list that points to itself ends.
 
 **Must catch** the bit for "owner died" on a lock that another thread has taken in the meantime.
 
@@ -244,9 +246,9 @@ The newer calls: `futex_waitv` for up to 128 words, `futex_wake`, `futex_wait`, 
 
 **Read** `membarrier(2)`, `linux/rseq.h`
 
-**Do** glibc registers an area for each thread with `rseq`. The auxiliary vector says how large it is: `AT_RSEQ_FEATURE_SIZE` is 28 for all fields up to `mm_cid`, and `AT_RSEQ_ALIGN` is 32. With that, glibc registers 32 bytes. (Linux 7.0 says 33 and 64, because of one more field.) Accept 32 bytes, or the size that we announce with our alignment.
+**Do** glibc registers an area for each thread with `rseq`. The auxiliary vector says how large it is: `AT_RSEQ_FEATURE_SIZE` is 28 for all fields up to `mm_cid`, and `AT_RSEQ_ALIGN` is 32. With that, glibc registers 32 bytes. (Linux 7.0 says 33 and 64, because of one more field.) Accept 32 bytes at a multiple of 32, and more at a multiple of what we announce. Less than 32 is `EINVAL`, also the 28 of our own answer (tried).
 
-Before each return to the program after a switch, a move to another processor or a signal, write the processor's number, the node, and `mm_cid`, a small number that no other running thread of this address space has. If `rseq_cs` points to a sequence and the thread was inside it, it goes on at the abort address, but only if the four bytes in front of that are the signature it registered. In both cases the pointer is cleared. This comes before the frame of a signal is built, so that the handler returns to the abort address. If the area can't be read, the thread gets `SIGSEGV`.
+Before each return to the program after a switch, a move to another processor or a signal, write the processor's number, the node, and `mm_cid`, a small number that no other running thread of this address space has. If `rseq_cs` points to a sequence and the thread was inside it, it goes on at the abort address. The four bytes in front of that have to be the signature that it registered, else it gets `SIGSEGV` (tried). Inside or not, the pointer is cleared. This comes before the frame of a signal is built, so that the handler returns to the abort address. If the area can't be read, the thread gets `SIGSEGV`.
 
 The newest part of `rseq`, a longer time slice on request (`rseq_slice_yield`), can wait: Ubuntu's Linux 7.0 answers `ENOSYS`, too.
 
@@ -382,11 +384,11 @@ Who may do what depends on the user, `CAP_SYS_NICE` and two limits. `SCHED_EXT` 
 
 **Do** A minimal table of open files comes with this card: numbers, close-on-exec, reading and writing through a trait. [M7.4](07-files.md) makes it complete.
 
-`pidfd_open` with `PIDFD_THREAD` and `PIDFD_NONBLOCK`, `CLONE_PIDFD`, `pidfd_send_signal` with its scopes, `pidfd_getfd`, `waitid(P_PIDFD)`, `process_mrelease`. The descriptor can be waited for with `poll` when the process ends, and `ioctl(PIDFD_GET_INFO)` tells about it, also after its end. A process that is gone is never confused with a new one of the same number: the descriptor holds the object, not the number.
+`pidfd_open` with `PIDFD_THREAD` and `PIDFD_NONBLOCK`, `CLONE_PIDFD`, `pidfd_send_signal` with its scopes, `pidfd_getfd`, `waitid(P_PIDFD)`, `process_mrelease`, `process_madvise`. The descriptor can be waited for with `poll` when the process ends, and `ioctl(PIDFD_GET_INFO)` tells about it, also after its end. A process that is gone is never confused with a new one of the same number: the descriptor holds the object, not the number.
 
 **Done when** the tests agree with Linux for each of these calls, also for a process that has ended and for one whose number was given out again. (`CLONE_INTO_CGROUP` comes with [M14.5](14-containers.md).)
 
-**Must catch** a signal through an old descriptor that reaches a new process.
+**Must catch** a signal through an old descriptor that reaches a new process; a descriptor with close-on-exec that is still open after `execve`.
 
 **State** open
 
@@ -433,7 +435,7 @@ Who may trace whom: the rules in "Ptrace access mode checking", `yama.ptrace_sco
 
 **Do** What debuggers need.
 
-- `SINGLESTEP` sets the trap flag in the thread's frame. A step over `syscall` stops after it, and the flag doesn't show in what the program itself reads with `pushf`. `SINGLEBLOCK`, `SYSEMU_SINGLESTEP`.
+- `SINGLESTEP` sets the trap flag in the thread's frame, and remembers that this wasn't the program's wish. `GETREGS` and signal frames don't show it; the program sees it with `pushf`, on Linux, too (tried). A step over `syscall` has to stop at the next instruction. The processor would run that one first, so the way back from the call brings the `SIGTRAP`. `SINGLEBLOCK`, `SYSEMU_SINGLESTEP`.
 - The debug registers are at +848 of `struct user`, for `PEEKUSER` and `POKEUSER`. Addresses only in the program's half, no stop on I/O, no reserved bits. They are switched with the thread if it uses them.
 - Events, with `GETEVENTMSG`: `fork`, `vfork`, `clone`, `exec`, `vfork` done, `exit`, and `seccomp`. A new child is traced from its first instruction on.
 - `execve` by a thread that isn't the first one: the thread takes over the process's number, and the event's message says which number it had.
@@ -455,7 +457,7 @@ Who may trace whom: the rules in "Ptrace access mode checking", `yama.ptrace_sco
 
 **Do** Classic BPF is a small language: 32-bit numbers, two registers, 16 cells, jumps only forward. The checker accepts a program of up to 4,096 instructions if every instruction is known, every jump lands inside, every cell is written before it is read on every way, no constant divides by 0 or shifts by more than 31, and the last instruction returns. Then running it can't fail, and it ends. A division by a register that is 0 ends the program with the answer 0. The interpreter is a pure function over the data: `seccomp_data` here, a packet in [M11.18](11-network.md).
 
-For `seccomp` there is more: the only loads are whole words of 32 bits from the 64 bytes of `seccomp_data`, at multiples of 4. And all filters of a thread together have at most 32,768 instructions, where each filter counts 4 more than it has.
+For `seccomp` there is more: from the data it may load only whole words of 32 bits, out of the 64 bytes of `seccomp_data` and at multiples of 4, never through the index register. Constants, cells and the length are fine. The remainder (`BPF_MOD`) is refused here, but not in socket filters (tried). And all filters of a thread together have at most 32,768 instructions, where each filter counts 4 more than it has.
 
 Strict mode; filters with `TSYNC`, `LOG`, `NEW_LISTENER`, `TSYNC_ESRCH`, `WAIT_KILLABLE_RECV`. All filters of a thread run, and the strictest answer wins, in the documented order. `RET_TRAP` sends `SIGSYS`, `RET_TRACE` asks the tracer, `RET_USER_NOTIF` asks another process through a descriptor. If a tracer has changed the call, all filters run again with the new one, without asking the tracer a second time. Setting a filter needs "no new privileges" or a capability.
 
@@ -495,7 +497,7 @@ Files and pipes come with M7. Until then a kernel for tests sends the bytes over
 
 **Read** `uname(2)`, `sysinfo(2)`, `syslog(2)`, `reboot(2)`, `sethostname(2)`
 
-**Do** `uname`, `sethostname`, `setdomainname`; `sysinfo`; `syslog` with its actions over the log of [M1.11](01-machine.md); `reboot` with its two magic numbers: restart, halt, power off (`0x2000` to the port that ACPI names; the full way is [M18.6](18-real-machines.md)), and switching off the key combination; `iopl` and `ioperm`, which only `CAP_SYS_RAWIO` may use, and which answer `EPERM` in any case; `lsm_get_self_attr` and its relatives. `modify_ldt` answers `ENOSYS`, as on a Linux with that option turned off, until [M15.20](15-screen-and-sound.md) needs it for Wine.
+**Do** `uname`, `sethostname`, `setdomainname`; `sysinfo`; `syslog` with its actions over the log of [M1.11](01-machine.md); `reboot` with its two magic numbers: restart, halt, power off (`0x2000` to the port that ACPI names; the full way is [M18.6](18-real-machines.md)), and switching off the key combination; `iopl` and `ioperm`, which only `CAP_SYS_RAWIO` may use, and which answer `EPERM` in any case. `modify_ldt` answers `ENOSYS`, as on a Linux with that option turned off, until [M15.20](15-screen-and-sound.md) needs it for Wine.
 
 Calls that Linux itself no longer has, such as `_sysctl` and `create_module`, answer `ENOSYS`. [syscalls.tsv](../syscalls.tsv) lists them.
 

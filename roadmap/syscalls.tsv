@@ -352,7 +352,7 @@ number	name	programs	card	note
 437	openat2	1	M7.4
 438	pidfd_getfd	0	M6.18
 439	faccessat2	8	M7.8
-440	process_madvise	0	M5.17
+440	process_madvise	0	M6.18
 441	epoll_pwait2	1	M7.12
 442	mount_setattr	0	M7.23
 443	quotactl_fd	0	M10.19	ENOSYS, as on a Linux built without quotas

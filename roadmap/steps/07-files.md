@@ -244,7 +244,7 @@ Programs are now mapped from the cache instead of copied. So 100 shells share on
 
 Reading ahead: if a file is read in order, get more than was asked, up to 128 KiB.
 
-**Done when** a write through one mapping is seen by `read` at once, and the other way round; a test with `ftruncate` and four threads that touch the end never sees old data; a write through a mapping into a hole of a full tmpfs is `SIGBUS`; two copies of a program take the memory of one.
+**Done when** a write through one mapping is seen by `read` at once, and the other way round; a test with `ftruncate` and four threads that touch the end never sees old data; a write through a mapping into a hole of a full tmpfs is `SIGBUS`; a child sees what its parent had changed in a private mapping before the `fork` ([M6.3](06-processes.md)); two copies of a program take the memory of one.
 
 **Must catch** a page that was changed through a mapping and isn't marked.
 

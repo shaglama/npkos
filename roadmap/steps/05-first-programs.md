@@ -53,7 +53,7 @@ From that the script writes Nitpick: `pub fixed` constants, and structures whose
 - `copy_in(@o, bytes)`, `copy_out(@o, bytes)`: in assembly, `stac`, `rep movsb`, `clac`. If the page isn't there, the fault is handled as usual, and may wait for a disk. If there is nothing to be had, the handler sees that the address of the instruction lies in the copy function and goes on at its exit, which reports how many bytes were left.
 - `copy_in_as<T>` and `copy_out_as` for types from `abi/`.
 - `copy_in_text(address, most)`: up to a zero byte, for paths; `ENAMETOOLONG` if there is none.
-- `outside_peek` and `outside_exchange` for the 32-bit words of futexes: an atomic read, and an atomic comparison with exchange, in the program's memory. They never wait. If the page isn't there, they fail at once, so they are the only ones allowed under a spin lock.
+- `outside_peek` and `outside_exchange` for the 32-bit words of futexes: an atomic read, and an atomic comparison with exchange, in the program's memory. They never wait. If the page isn't there, or can't be written right now because it is shared after a `fork` or is the common page of zeros, they fail at once. So they are the only ones allowed under a spin lock. The caller lets go of its lock, brings the page with an ordinary access of the same kind, and tries again.
 
 Turn on SMAP where the processor has it, so that any other access to a program's memory is a fault. The flag that allows it (`AC`) is cleared at each entry into the kernel, and a switch of threads in the middle of a copy keeps it with the thread.
 
@@ -81,18 +81,18 @@ Everything else happens with no spin lock held, because it may wait. The nucleus
 
 - `sysret` with an address that isn't canonical faults in the kernel, on the program's stack. It also takes `rip` from `rcx` and the flags from `r11`, and a signal handler or a tracer may have changed one without the other. So use it only if all of this is true: `rcx` equals the frame's `rip`, `r11` equals its flags, the selectors are `0x33` and `0x2b`, `rip` is below `0x7ffffffff000`, and neither the trap nor the resume flag is set. Everything else goes back with `iretq`.
 - `iretq` faults in the kernel as well, if the frame is wrong. So the last step before it checks the frame: these two selectors ([M15.20](15-screen-and-sound.md) adds those of 32-bit code), only flags that a program may have, an address in the lower half. If the address isn't, don't try it. The program gets its `SIGSEGV`.
-- An NMI, a debug exception or a machine check can hit between `syscall` and `swapgs`, or after the `swapgs` on the way out. Then the code segment says "kernel", but `%gs` is still the program's. These three have stacks of their own ([M1.2](01-machine.md)), with the address of the processor's block at the top of each. They read the base that they find, write ours, and put back exactly what they found. They never use `swapgs`, and never switch threads.
-- A debug exception can be delayed by the program until the first instruction of the kernel (`mov ss`, then `syscall`). So vector 1 gets a stack of its own, too.
+- An NMI, a debug exception or a machine check can hit between `syscall` and `swapgs`, or after the `swapgs` on the way out. Then the code segment says "kernel", but `%gs` is still the program's. These three have stacks of their own ([M1.2](01-machine.md)), with the address of the processor's block at the top of each. If they hit the kernel, they read the base that they find, write ours, and put back exactly what they found. They don't use `swapgs`, and never switch threads. If they hit a program, they are traps like all others: `swapgs`, and the frame moves to the thread's stack, because a signal or a tracer can make the thread wait.
+- A debug exception in the kernel isn't always a mistake of the kernel. A program can cause one, by a watchpoint on memory that the kernel copies, or on the word that `mov ss` loads: the processor reports that one only after the next instruction, and if this is `syscall`, it hits the first instruction of the kernel, on the program's stack. That's why vector 1 has a stack of its own. The kernel clears `DR6` and goes on, and nobody is told, as on Linux (tried on 7.0).
 - After `swapgs` on the way in from a program, an `lfence` keeps the processor from guessing with the wrong base.
 - There are two more ways in that nobody should use. `CSTAR`, for `syscall` in 32-bit code on AMD's processors, leads to an entry that ends the program. The MSR with the selector for `sysenter` is 0, which makes that instruction a fault.
 
 A program can use vectors 3 and 4 itself (`int3`, `int 4`). All others with `int` give it a general protection fault.
 
-The other registers a program sees: `fs` and `gs` bases are switched with the thread; `ds` and `es` are 0. `fsgsbase` is turned on if the processor has it.
+The other registers a program sees: `fs` and `gs` bases are switched with the thread; `ds` and `es` are 0. `fsgsbase` is turned on if the processor has it. Then a program can change both bases without a call. So a switch saves those that the processor has, not those that `arch_prctl` was told.
 
 **Done when** a program of a few lines of assembly calls the kernel 1,000,000 times and finds all its registers unchanged but `rax`, `rcx` and `r11`; it is interrupted by the timer while it does so; it returns to an address that isn't canonical, and gets a fault of its own; NMIs that arrive all the time, by QEMU's monitor command `nmi`, change nothing.
 
-**Must catch** `sysret` used in every case: the test with the bad address must end in a kernel panic, not in a passed test.
+**Must catch** `sysret` used in every case: the test with the bad address must end in a kernel panic, not in a passed test; a base that a program has set with `wrfsbase` and that is lost at the next switch.
 
 **State** open
 
@@ -116,11 +116,11 @@ An argument is an `Arg` with a hidden number. It can only be converted: `arg_fd`
 
 ### M5.6 Address spaces
 
-**After** M2.14, M4.5, M5.4
+**After** M2.14, M4.5, M4.6, M5.4
 
 **Files** `src/nucleus/space.npk`, `src/kernel/space.npk`
 
-**Do** A `Space` owns a root table whose upper 256 entries are the kernel's, and whose lower half starts empty. Switching to a thread with another space loads `cr3`. If the processor has `pcid`, each processor remembers the last six spaces it used under numbers 1 to 6, each with the generation that it has seen ([M4.5](04-all-processors.md)). It switches back without a flush if the generation is still the same. A processor with only a remembered number needs no message. A new space that gets a number begins with a flush of it.
+**Do** A `Space` owns a root table whose upper 256 entries are the kernel's, and whose lower half starts empty. Switching to a thread with another space loads `cr3`. If the processor has `pcid`, each processor remembers the last six spaces it used under numbers 1 to 6, each with the generation that it has seen ([M4.5](04-all-processors.md)). It remembers a space by a number of 64 bits that is never used for another one, not by its address, which a new space can get. It switches back without a flush if the generation is still the same. A processor with only a remembered number needs no message. A new space that gets a number begins with a flush of it.
 
 The nucleus offers `space_enter(space, address, page, rights)`, `space_remove(range)` and `space_change`. It refuses addresses outside of the lower half and pages that belong to the kernel. A thread of the kernel keeps the space that was there before, but may not use it. As long as any processor has a root loaded, the space stays alive.
 
@@ -128,7 +128,7 @@ When the last owner of a space goes, its tables and frames are given back piece 
 
 **Done when** 1,000 spaces with different content at the same address are entered in random order from 4 processors, and each sees its own; all frames are back at the end.
 
-**Must catch** a number (`pcid`) used for a new space without a flush.
+**Must catch** a number (`pcid`) used for a new space without a flush, also if the new space lies where an old one was.
 
 **State** open
 
@@ -182,7 +182,7 @@ A fault in the kernel's copy functions comes here, too, but every other fault in
 
 ### M5.9 Vector registers
 
-**After** M5.4
+**After** M5.6
 
 **Files** `src/nucleus/vector.npk`, `src/floor/x86_64/{entry.asm,floor.ll}`, `tests/linux/vector.c`
 
@@ -232,7 +232,7 @@ npkos follows what Linux does with odd files, not what the ABI says about them. 
 
 ### M5.11 Random numbers
 
-**After** M1.13, M3.5
+**After** M1.13, M3.5, M5.5
 
 **Files** `src/kernel/random.npk`, `src/structures/chacha.npk`, `src/linux/calls_first.npk`
 
@@ -353,7 +353,7 @@ Then the opposite test: a program that makes random system calls with random arg
 
 **Files** `src/kernel/mappings.npk`, `src/linux/calls_memory.npk`, `tests/linux/memory.c`
 
-**Do** `mremap` with all three flags; `madvise`: `DONTNEED`, `FREE`, `WILLNEED`, `POPULATE_READ` and `_WRITE`, `DONTFORK`, `WIPEONFORK`, `DONTDUMP`, `COLD` and `PAGEOUT`, `HUGEPAGE` and `NOHUGEPAGE` (accepted, without effect until M16), `GUARD_INSTALL` and `_REMOVE`, `HWPOISON` refused; `mincore`; `mlock`, `mlock2`, `munlock`, `mlockall`, `munlockall` with their limit; `mseal`; `pkey_alloc`, `pkey_free`, `pkey_mprotect`; `process_madvise`; `map_shadow_stack` answers `EOPNOTSUPP` until [M17.8](17-security.md); `memfd_secret` and `remap_file_pages`: see [syscalls.tsv](../syscalls.tsv).
+**Do** `mremap` with all three flags; `madvise`: `DONTNEED`, `FREE`, `WILLNEED`, `POPULATE_READ` and `_WRITE`, `DONTFORK`, `WIPEONFORK`, `DONTDUMP`, `COLD` and `PAGEOUT`, `HUGEPAGE` and `NOHUGEPAGE` (accepted, without effect until M16), `GUARD_INSTALL` and `_REMOVE`, `HWPOISON` refused; `mincore`; `mlock`, `mlock2`, `munlock`, `mlockall`, `munlockall` with their limit; `mseal`; `pkey_alloc`, `pkey_free`, `pkey_mprotect`; `map_shadow_stack` answers `EOPNOTSUPP` until [M17.8](17-security.md); `memfd_secret` and `remap_file_pages`: see [syscalls.tsv](../syscalls.tsv).
 
 **Done when** the tests on both systems agree, including the errors for each wrong argument.
 

@@ -145,7 +145,7 @@ Addresses are handed out in sizes of powers of two, each with its own part of th
 
 `firmware_copy(physical, into)` reads what firmware left behind, such as ACPI's tables: it maps the pages for a moment, only for reading, and copies them. It refuses memory of our own above 1 MiB, so it is no way around the rights of the window. With QEMU 10.2.1 the first table is at `0xf5290` and the next one in the last 128 KiB of memory, both in ranges that the map calls reserved. So the type of the range says nothing about what is in it.
 
-Move the boot stack, the interrupt stack and the three fault stacks into areas.
+Move the boot stack, the interrupt stack and the four stacks of [M1.2](01-machine.md) into areas.
 
 **Done when** a stack that runs past its end, with a frame that skips the limit check (assembly in the test), ends in a report that says "past the end of a stack"; 10,000 areas can be made and dropped; and `firmware_copy` finds the letters `RSD PTR ` in the first MiB, and refuses an address in the middle of memory.
 
@@ -165,14 +165,14 @@ Even the largest size has slabs of one frame. So the heap never needs several fr
 
 - Taking: the first slab of the size that has a free block, else a new one. Slabs are of the kinds `blocks`, `cells`, `tokens` or `locks`, each with lists of its own.
 - Above 4,096 bytes: 2ⁿ frames of kind `large` in a row, up to 4 MiB. If there are none in a row, an area of single frames. More than 4 MiB, a negative size, or an overflow in `npk_calloc` stops the kernel (`HeapBadRequest`).
-- Giving back: the address leads to the record, and the record to the size. Then all of this is checked: the kind, that the address is the beginning of a block, that the block's number is below the number of blocks, and that it isn't free already. If anything is wrong, the kernel stops (`HeapBadHold`). So does giving back address 0.
+- Giving back: an address in the window leads to the frame's record, and the record to the size. One in the areas leads to its area ([M2.7](#m27-areas)), which must be one of the heap's, and the address its beginning. Then all of this is checked: the kind, that the address is the beginning of a block, that the block's number is below the number of blocks, and that it isn't free already. If anything is wrong, the kernel stops (`HeapBadHold`). So does giving back address 0.
 - The compiler counts on the rest of its own runtime's behaviour: a request for 0 bytes gets a block of its own. `npk_ralloc` of address 0 is a plain request, a new size below 1 is refused, and otherwise it keeps the smaller of the two sizes in bytes. `npk_calloc` gives zeros.
 - An empty slab is given back if its size has more than two of them.
 - `heap_live()` counts blocks for tests.
 
 A freed block is filled with `0xdd` when the command line says `poison`.
 
-**Done when** random work against a model, 200,000 steps, ends with nothing alive; a second `dalloc`, one with address 0, one with an address in the middle, one behind the last block of a slab, and one with an address that isn't in the heap are refused; a block that grows and shrinks through all sizes with `npk_ralloc` keeps what was in it; with every second frame taken, a block of 1 MiB is still possible; at `-O2` a pair of alloc and free takes less than 150 cycles under KVM (the prototype needed 96).
+**Done when** random work against a model, 200,000 steps, ends with nothing alive; a second `dalloc`, one with address 0, one with an address in the middle, one behind the last block of a slab, one with an address that isn't in the heap, and one with the address of a stack are refused; a block that grows and shrinks through all sizes with `npk_ralloc` keeps what was in it; with every second frame taken, a block of 1 MiB is still possible; at `-O2` a pair of alloc and free takes less than 150 cycles under KVM (the prototype needed 96).
 
 **Must catch** a bitmap that marks the wrong block, which the model finds as two owners of one address.
 
@@ -186,7 +186,7 @@ A freed block is filled with `0xdd` when the command line says `poison`.
 
 **Read** [Owners that give something back](../../research/2026-12-31-a-kernel-in-nitpick.md#owners-that-give-something-back); `git show prototype-2:src/nucleus/hold.npk`
 
-**Do** A hold is a `string` that owns: its text is the address of the thing, its capacity is 1, and its length is the address without the top bit, so that it can be read back. When it goes away, the compiler calls `npk_dalloc` with the address. The floor passes that to `let_go(address)` in `tokens.npk`, which looks up the kind of the frame and calls the module it belongs to.
+**Do** A hold is a `string` that owns: its text is the address of the thing, its capacity is 1, and its length is the address without the top bit, so that it can be read back. When it goes away, the compiler calls `npk_dalloc` with the address. The floor passes that to `let_go(address)` in `tokens.npk`, which looks up the kind of the frame and calls the module it belongs to. An address outside of the window is a large block of the heap, which lies in an area.
 
 For rare things there are **tokens**: blocks of 48 bytes in a slab of that kind, with a number that says what it is, and four words. `token_new(what, a, b, c, d)` returns the hold. Areas are the first users; ports, interrupts, timers and memory for devices follow. The list of what a token can be is in `tokens.npk`, in one place.
 
@@ -235,7 +235,7 @@ Holds are only made in the nucleus. The types that contain one keep it `hidden`.
 
 **Do** `Kept<T>`, `Ref<T>`, `ref_new`, `ref_copy`, `ref_from`, `keep`, `owners`, `none`, as in the prototype, with cells in slabs of their own.
 
-When the last owner goes, the cell joins the thread's list of dying objects, whose head is in the header of its list of locks. If no spin lock is held, a loop takes them apart, one after the other. Otherwise that happens when the last spin lock ends. So a long chain needs no deep stack, and taking apart never happens under a spin lock. The list belongs to the thread, so nobody else sees it half done, even if the thread is interrupted or moves to another processor. An interrupt has a list, too, and hands it to a thread of the kernel (M3.10).
+When the last owner goes, the cell joins the thread's list of dying objects, whose head is in the header of its list of locks. If no spin lock is held and this is no interrupt, a loop takes them apart, one after the other. Otherwise that happens when the last spin lock ends. So a long chain needs no deep stack, and taking apart never happens under a spin lock. The list belongs to the thread, so nobody else sees it half done, even if the thread is interrupted or moves to another processor. An interrupt has a list, too, and hands it to a thread of the kernel (M3.10).
 
 A count that would pass 2³¹ stops the kernel, so it can't wrap to zero.
 
@@ -261,13 +261,13 @@ New rules for `check-repo.py`:
 
 **Do** The last frames are kept for small blocks of the heap. `min` is 1/256 of memory, at least 2 MiB and at most 64 MiB. Below `min`, `frames_take` answers 0 to everybody except the heap's slabs, the thread that reclaims memory, and threads that are being killed.
 
-- `reserve_check()` compares the number of free frames with `min`. It is called before each system call, before each page fault is handled, and in every loop that allocates for each item of a list a user controls. If there is too little, it wakes the thread that reclaims, waits, and in the end kills a program. Reclaiming and killing come later ([M10.2](10-storage.md)); until then it stops the kernel with a clear message.
+- `reserve_check()` compares the number of free frames with `min`. It is called before each system call, before each page fault is handled, and in every loop that allocates for each item of a list a user controls. If there is too little, it wakes the thread that reclaims, waits, and in the end kills a program. Reclaiming and killing come later ([M10.2](10-storage.md)). Until then it fails with `NoMemory`: a system call answers `ENOMEM`, and a page fault ends the program.
 - The heap makes the same check by itself when it needs a new slab, if the thread holds no lock and this is no interrupt. So a loop that somebody forgot waits, too, and doesn't eat the reserve.
-- `heap_keep(size)` takes a block of this size, or fails with `NoMemory`. The thread's next request for this size gets exactly this block. To ask first and take later would leave a gap, in which another thread takes the last one.
-- `list_try::<T>(count)` keeps a block, and only then calls `list_init`, which allocates exactly once (tried with `2ab8d2c4`). `list_grow_try(@list, count)` does the same before `list_reserve`. Both fail instead of stopping.
+- `heap_keep(size)` takes a block of this size, or fails with `NoMemory`. The thread's next request for this size gets exactly this block. To ask first and take later would leave a gap, in which another thread takes the last one. What it returns is an owner: if nobody has asked for the block when that goes away, the heap gets it back.
+- `list_try::<T>(count)` keeps a block, and only then calls `list_init`, which allocates exactly once (tried with `2ab8d2c4`). `list_grow_try(@list, count)` does the same before `list_reserve`. It has to compute the size that `list_reserve` will ask for: nothing if there is room; exactly `count` elements if the list has no block yet; else the capacity, doubled until it is enough. Both refuse a size that overflows, and fail instead of stopping.
 - `Bytes` is a block of up to 4 MiB with an owner, from `bytes_new(size)`, which can fail. It has a slice view.
 
-**Done when** a kernel with `-m 64M` asks for `Bytes` until it is refused, and can then still make 10,000 small shared objects; asking for a list of 2⁶⁰ elements is refused, not a panic; and a list that keeps growing by `list_grow_try` is refused at some point, and is still whole.
+**Done when** a kernel with `-m 64M` asks for `Bytes` until it is refused, and can then still make 10,000 small shared objects; asking for a list of 2⁶⁰ elements is refused, not a panic; a list that keeps growing by `list_grow_try` is refused at some point, and is still whole; and no kept block is left over after 100,000 random requests.
 
 **Must catch** `min` set to 0: the small objects end in `HeapOom`.
 
@@ -326,7 +326,7 @@ Text in backquotes, `string_concat`, `string_slice`, comparisons and `List` then
 
 An owner can be moved from one place of a `T?[32]` into the next, also in generic code, so nodes can keep their values in arrays (tried with `2ab8d2c4`).
 
-These modules import nothing from the nucleus, so they can't ask whether there is memory. Instead, `room(@c)` says how many bytes the next growth takes, always as one block, and 0 if there is still a free place. `grow(@c)` allocates them. An insertion into a full container fails with `Full`. The kernel calls `room`, `heap_keep` ([M2.12](#m212-when-memory-runs-out)) and `grow`, in this order.
+These modules import nothing from the nucleus, so they can't ask whether there is memory. Instead, `room(@c)` says how many bytes the next growth takes, always as one block, and 0 if there is still a free place. `grow(@c)` allocates them. An insertion into a full container fails with `Full`. The kernel calls `room`, `heap_keep` ([M2.12](#m212-when-memory-runs-out)) and `grow`, in this order, and again until `room` says 0: `Ids<T>` has two lists, and each call of `grow` lets one of them grow.
 
 **Done when** each container passes 1,000,000 random steps against a simple model on the host, at both levels, with a hash that gives only four different values in one of the runs; no container allocates outside of `grow`; and SipHash passes the vectors of its paper.
 

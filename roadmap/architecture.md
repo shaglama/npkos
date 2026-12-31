@@ -133,7 +133,7 @@ The guards end with their block, in the reverse order. A thread that fails in th
 
 - **Threads** have a stack of 32 KiB, and below it 8 KiB for code without a stack check and a guard page. A thread can be interrupted by another one whenever it holds no spin lock.
 - **Interrupts** run on a stack of their own, one per processor, with interrupts off. A handler does the least possible: it quiets the device, and wakes a thread. The real work is in **interrupt threads**, which can take any lock and can wait.
-- **Double faults, NMIs and machine checks** have their own stacks.
+- **Double faults, NMIs, machine checks and debug exceptions** have their own stacks.
 - **Waiting**: a thread puts itself on a `Waiters` list, looks at the condition again, and sleeps. So no wake-up is lost. Waiting can end by a wake-up, a deadline, or a signal, and the caller learns which.
 - **Deferred work** goes to threads of the kernel. Their functions are objects with a trait, `Job`, because Nitpick has no closures. `Ending`s that a program's thread has caused run on that thread before it returns, so a closed file is really closed.
 - **The scheduler** shares time fairly, by the published EEVDF algorithm, one queue per processor. Linux's real-time classes come before it.

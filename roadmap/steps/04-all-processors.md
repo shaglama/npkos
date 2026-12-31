@@ -192,16 +192,16 @@ The HPET's first register has the length of a tick in femtoseconds in its upper 
 
 **Do** `Published<T>` holds one `T` that never changes. `seen(@p)` returns a guard `Seen<T>` that reads without a lock and without writing to shared memory. `publish(@p, move new)` replaces the value, and the old one goes away when nobody can be reading it any more.
 
-- A reader first marks its processor with the current epoch, and only then loads the pointer. It may not wait or be switched while it has the guard. So the guard counts as a spin lock for the checks.
-- Guards nest: a function that has one calls another that takes one, and an interrupt reads while the interrupted thread does. So a processor counts its guards, and its mark stays the one of the first until the last has ended.
-- The epoch moves on when every processor was seen without a guard, or in a newer epoch. What was replaced two epochs ago is dropped, by a job.
+- A reader first marks its processor with the current epoch, then comes a full barrier, and only then it loads the pointer. It may not wait or be switched while it has the guard. So the guard counts as a spin lock for the checks.
+- Guards nest: a function that has one calls another that takes one, and an interrupt reads while the interrupted thread does. So a processor counts its guards, and its mark stays the one of the first until the last has ended. Count and mark are one word, which is written at once. If they were two, an interrupt in between could clear the mark that the thread has just set.
+- The epoch moves on when every processor was seen without a guard, or marked with the current epoch. What was replaced two epochs ago is dropped, by a job.
 - Writers use a lock of their own: take the lock, build the new value from the old one, publish.
 
 `published_new`, `seen`, `value(@s)`, `publish`. The pointer from `value` is tied to the guard, like `data` of a lock; add its misuses to `tests/refuse/`.
 
 **Done when** 3 processors read a table of 1,000 entries that a fourth replaces 100,000 times, and each reader always sees one complete version; memory stays bounded; reading costs less than 40 cycles at `-O2`.
 
-**Must catch** a value dropped one epoch too early, and a second guard that sets the mark anew. With `poison` the reader sees `0xdd`.
+**Must catch** a value dropped one epoch too early, a second guard that sets the mark anew, and an interrupt between the count and the mark. With `poison` the reader sees `0xdd`.
 
 **State** open
 

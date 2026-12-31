@@ -50,7 +50,7 @@ Commit what it writes. `scripts/layout.py --check` belongs to stage 1 of `test.s
 
 The code segment for 32 bits stays "not present" until [M15.20](15-screen-and-sound.md), which needs it for Wine. A program that could jump there would have ways into the kernel that nobody has written yet: on AMD's processors `syscall` in 32-bit code goes to an entry of its own.
 
-The task state has 104 bytes: the stack for traps from user mode at +4, three interrupt stacks at `+0x24`, `+0x2c` and `+0x34` for NMI, double fault and machine check, and 104 at `+0x66`, which means "no I/O bitmap". Give each of the three 8 KiB with a limit word of its own.
+The task state has 104 bytes: the stack for traps from user mode at +4, four interrupt stacks at `+0x24`, `+0x2c`, `+0x34` and `+0x3c` for NMI, double fault, machine check and debug exception, and 104 at `+0x66`, which means "no I/O bitmap". Each of the four has 16 KiB, like the stack for a panic: 8 KiB above its limit word, and below that the reserve for code without a stack check. The address in the task state is 16 bytes below the top; what lies above it belongs to the entry code ([M5.4](05-first-programs.md)).
 
 Set the control registers in one place, each bit with its name: `CR0` PE, MP, ET, NE, WP, AM and PG, without EM and TS (AM lets a program ask for alignment checks); `CR4` PAE, PGE, OSFXSR and OSXMMEXCPT; `EFER` SCE, LME and NXE.
 
@@ -95,7 +95,7 @@ A port or an MSR can break memory: some devices copy data where they are told. S
 
 These 21 words are the first 168 bytes of `user_regs_struct`; the rest, the segment registers and their bases, belongs to the thread. The one word between `rdi` and `rip` is the error code, or 0. For a system call it is the call's number, `orig_rax`. The stub has pushed two words, so `trap_entry` exchanges the vector with `rdi`: `xchg rdi, [rsp]`. From then on the vector is in the register, and `rdi` in its place.
 
-All gates are interrupt gates (`0x8e`). NMI, double fault and machine check use their own stacks, and the limit word changes with the stack. `swapgs` when the interrupted code was a program: write it now, test it in [M5.4](05-first-programs.md).
+All gates are interrupt gates (`0x8e`). Vectors 2, 8, 18 and 1 (NMI, double fault, machine check, debug exception) use their own stacks, and the limit word changes with the stack. `swapgs` when the interrupted code was a program: write it now, test it in [M5.4](05-first-programs.md).
 
 **Done when** `int3` in the middle of a computation returns to it with all registers as before. The test kernel puts a known number into each register, and compares after the interrupt; this part is assembly in `tests/kernel/`.
 
@@ -109,7 +109,7 @@ All gates are interrupt gates (`0x8e`). NMI, double fault and machine check use 
 
 **Files** `src/kernel/exceptions.npk`, `src/kernel/panic.npk`, `tests/kernel/faults.{npk,asm}`, `tests/boot/cases.toml`
 
-**Do** An exception in the kernel is a mistake, so it ends in a panic with everything that helps to find it: the exception's name and number, the error code in words (for a page fault: read or write, present or not, by a program or the kernel, a reserved bit, an instruction fetch), `cr2`, `rip`, the flags, all registers in hexadecimal, and the lines of the error trail if there are any. Then `failsafe` gets `MachineFault`.
+**Do** An exception in the kernel is a mistake, so it ends in a panic with everything that helps to find it: the exception's name and number, the error code in words (for a page fault: read or write, present or not, by a program or the kernel, a reserved bit, an instruction fetch), `cr2`, `rip`, the flags, all registers in hexadecimal, and the lines of the error trail if there are any. Then `failsafe` gets `MachineFault`. (Once there are programs, a debug exception in the kernel can be their doing: [M5.4](05-first-programs.md).)
 
 A test kernel can have assembly of its own: `build.sh` adds `tests/kernel/NAME.asm` if it exists. Operations of the door from 1000 on go to its function `test_sys6`, which `floor.ll` declares `extern_weak`.
 
