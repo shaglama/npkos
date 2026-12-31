@@ -526,7 +526,7 @@ Keep the bitmap in the two available words of the frame record. Mark only comple
 
 **Must catch** changing the wrong bitmap bit. The model must see the same address handed to two owners.
 
-**State** open
+**State** in work (m2.22/single-frame-slabs)
 
 ### M2.23 Rules for owners and shared types
 
