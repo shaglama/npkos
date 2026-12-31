@@ -20,10 +20,12 @@ A mistake in the kernel stops it with the error's name and the line. It never go
 
 ```text
 panic: OutOfBounds
-  at traps.npk:19
+  at traps.npk:20
 ```
 
 A division by zero, an overflow and an error that nobody handled end the same way. A stack that runs full does too, but without a line. Each of these is [a test](tests/boot/cases.toml) that boots a kernel, with and without optimization.
+
+The serial driver uses a [range of eight ports](src/nucleus/ports.npk) granted once by the kernel. The panic handler can take over the console even if the driver failed during setup.
 
 ## Try it
 

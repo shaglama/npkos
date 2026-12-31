@@ -1,7 +1,8 @@
 mod:panic;
 
-use "../drivers/uart.npk".{COM1, Uart, uart_open, uart_write, uart_write_number};
+use "../drivers/uart.npk".{Uart, uart_open, uart_write, uart_write_number};
 use "../nucleus/door.npk".{DoorMismatch};
+use "../nucleus/ports.npk".{panic_ports, PortUnavailable};
 use "../nucleus/layout.npk".{CPU_TRAIL_SITES_COUNT};
 
 // What went wrong, for a person: the error's name in the source.
@@ -21,6 +22,7 @@ func:name = string(Error:e) never fails {
         (DecreasesViolated) { pass "DecreasesViolated"; },
         (MachineFault)      { pass "MachineFault"; },
         (DoorMismatch)      { pass "DoorMismatch"; },
+        (PortUnavailable)   { pass "PortUnavailable"; },
         (*)                 { pass "another error"; }
     }
 };
@@ -28,7 +30,7 @@ func:name = string(Error:e) never fails {
 // Tells the serial console what failed and where. The compiler records the place of the
 // failed check and up to seven callers that passed its error on.
 pub func:panic = NIL(Error:e) never fails {
-    Uart:console = raw uart_open(COM1);
+    Uart:console = raw uart_open(panic_ports() ?! PortUnavailable);
     drop uart_write(@console, "panic: ");
     drop uart_write(@console, raw name(e));
     drop uart_write(@console, "\n");

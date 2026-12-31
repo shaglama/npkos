@@ -1,0 +1,47 @@
+mod:ports;
+
+use "./door.npk".{state_address, panicking, port_in8, port_out8};
+
+pub error:PortUnavailable;
+pub struct:Ports = { sealed int64:first; sealed int64:count; };
+
+pub fixed int64:COM1 = 3F8hexi64;
+fixed int64:UART_SIZE = 8i64;
+
+// Only the boot console has a known device at a fixed address. Even an otherwise
+// unused range could be a DMA controller assigned by firmware. Claim the whole UART
+// for the life of the kernel, with one atomic word shared by all processors.
+pub func:ports_claim = Ports(int64:first, int64:count) {
+    if (first != COM1 || count != UART_SIZE) { fail PortUnavailable; }
+    wild int64->:claimed = #wild_ptr<int64>(raw state_address());
+    if (atomic_from_ptr::<int64>(claimed).compare_exchange(0i64, 1i64) != 0i64) {
+        fail PortUnavailable;
+    }
+    pass Ports{ first: first, count: count };
+};
+
+// Only the terminal path through floor_panic may take over the console. A panic
+// can arrive before the first claim or in the middle of programming the UART.
+pub func:panic_ports = Ports() {
+    if (!(raw panicking())) { fail PortUnavailable; }
+    pass Ports{ first: COM1, count: UART_SIZE };
+};
+
+// A 16550 accepts byte accesses only. The wider instructions stay in the nucleus.
+func:port_number = int64(Ports->:p, int64:offset) {
+    if (p.first != COM1 || p.count != UART_SIZE || offset < 0i64 || offset >= p.count) {
+        fail PortUnavailable;
+    }
+    pass p.first + offset;
+};
+
+pub func:read8 = uint8(Ports->:p, int64:offset) {
+    int64:number = relay port_number(p, offset);
+    pass raw port_in8(number);
+};
+
+pub func:write8 = NIL(Ports->:p, int64:offset, uint8:value) {
+    int64:number = relay port_number(p, offset);
+    drop port_out8(number, value);
+    pass NIL;
+};

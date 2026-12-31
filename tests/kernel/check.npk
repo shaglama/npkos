@@ -1,11 +1,15 @@
 mod:check;
 
-use "../../src/drivers/uart.npk".{COM1, Uart, uart_open, uart_write, uart_write_signed};
+use "../../src/drivers/uart.npk".{Uart, uart_console, uart_write, uart_write_signed};
 
 pub struct:Checks = { hidden Uart:console; hidden bool:failed; };
 
 pub func:checks_start = Checks() never fails {
-    pass Checks{ console: raw uart_open(COM1), failed: false };
+    pass raw checks_on(raw uart_console());
+};
+
+pub func:checks_on = Checks(Uart:console) never fails {
+    pass Checks{ console: console, failed: false };
 };
 
 pub func:check = NIL(Checks->:t, string:name, bool:condition) never fails {

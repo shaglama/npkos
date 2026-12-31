@@ -6,7 +6,37 @@ mod:door;
 fixed int64:OP_PORT_IN8 = 1i64;
 fixed int64:OP_PORT_OUT8 = 2i64;
 fixed int64:OP_START_INFO = 3i64;
+fixed int64:OP_READ_MSR = 4i64;
+fixed int64:OP_WRITE_MSR = 5i64;
+fixed int64:OP_CPUID = 6i64;
+fixed int64:OP_READ_CR2 = 7i64;
+fixed int64:OP_READ_CR3 = 8i64;
+fixed int64:OP_READ_CR4 = 9i64;
+fixed int64:OP_INTERRUPTS_SAVE = 10i64;
+fixed int64:OP_INTERRUPTS_RESTORE = 11i64;
+fixed int64:OP_WAIT_FOR_INTERRUPT = 12i64;
+fixed int64:OP_RELAX = 13i64;
+fixed int64:OP_CYCLES = 14i64;
+fixed int64:OP_ADDRESS_OF = 15i64;
+fixed int64:OP_STATE_ADDRESS = 16i64;
+fixed int64:OP_STOP = 17i64;
+fixed int64:OP_PANICKING = 18i64;
+fixed int64:OP_PORT_IN16 = 19i64;
+fixed int64:OP_PORT_OUT16 = 20i64;
+fixed int64:OP_PORT_IN32 = 21i64;
+fixed int64:OP_PORT_OUT32 = 22i64;
+fixed int64:OP_LOAD8 = 23i64;
+fixed int64:OP_STORE8 = 24i64;
+fixed int64:OP_LOAD16 = 25i64;
+fixed int64:OP_STORE16 = 26i64;
+fixed int64:OP_LOAD32 = 27i64;
+fixed int64:OP_STORE32 = 28i64;
+fixed int64:OP_LOAD64 = 29i64;
+fixed int64:OP_STORE64 = 30i64;
 pub fixed int64:OP_TEST = 1000i64;
+
+// This module is private to the nucleus. Check the device, addresses, offsets and
+// supported processor features before calling. Outside, only DoorMismatch is visible.
 
 // The floor refused an operation that this file names.
 pub error:DoorMismatch;
@@ -28,4 +58,185 @@ pub func:start_info_address = int64() never fails {
     Result<int64>:r = sys(OP_START_INFO);
     if (r.is_error) { !!! DoorMismatch; }
     pass r.value;
+};
+
+pub func:port_in16 = uint16(int64:port) never fails {
+    Result<int64>:r = sys(OP_PORT_IN16, port);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value =>! uint16;
+};
+
+pub func:port_out16 = NIL(int64:port, uint16:value) never fails {
+    Result<int64>:r = sys(OP_PORT_OUT16, port, value => int64);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+pub func:port_in32 = uint32(int64:port) never fails {
+    Result<int64>:r = sys(OP_PORT_IN32, port);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value =>! uint32;
+};
+
+pub func:port_out32 = NIL(int64:port, uint32:value) never fails {
+    Result<int64>:r = sys(OP_PORT_OUT32, port, value => int64);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+// Values with all 64 bits in use travel through a pointer. sys takes negative returns
+// for errors, including every high kernel address (N11).
+pub func:read_msr = int64(int64:msr) never fails {
+    int64:value = 0i64;
+    Result<int64>:r = sys(OP_READ_MSR, msr, @value);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass value;
+};
+
+pub func:write_msr = NIL(int64:msr, int64:value) never fails {
+    Result<int64>:r = sys(OP_WRITE_MSR, msr, value);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+pub struct:CpuId = { uint32:eax; uint32:ebx; uint32:ecx; uint32:edx; };
+
+pub func:cpuid = CpuId(uint32:leaf, uint32:subleaf) never fails {
+    CpuId:words = CpuId{ eax: 0u32, ebx: 0u32, ecx: 0u32, edx: 0u32 };
+    Result<int64>:r = sys(OP_CPUID, leaf => int64, subleaf => int64, @words);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass words;
+};
+
+pub func:read_cr2 = int64() never fails {
+    int64:value = 0i64;
+    Result<int64>:r = sys(OP_READ_CR2, @value);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass value;
+};
+
+pub func:read_cr3 = int64() never fails {
+    int64:value = 0i64;
+    Result<int64>:r = sys(OP_READ_CR3, @value);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass value;
+};
+
+pub func:read_cr4 = int64() never fails {
+    int64:value = 0i64;
+    Result<int64>:r = sys(OP_READ_CR4, @value);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass value;
+};
+
+pub func:interrupts_save = bool() never fails {
+    Result<int64>:r = sys(OP_INTERRUPTS_SAVE);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value != 0i64;
+};
+
+pub func:interrupts_restore = NIL(bool:enabled) never fails {
+    int64:flag = 0i64;
+    if (enabled) { flag = 1i64; }
+    Result<int64>:r = sys(OP_INTERRUPTS_RESTORE, flag);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+// Call with interrupts disabled, after checking that there is no work.
+pub func:wait_for_interrupt = NIL() never fails {
+    Result<int64>:r = sys(OP_WAIT_FOR_INTERRUPT);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+pub func:relax = NIL() never fails {
+    Result<int64>:r = sys(OP_RELAX);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+// An unordered timestamp, with all 64 bits of the counter.
+pub func:cycles = uint64() never fails {
+    uint64:value = 0u64;
+    Result<int64>:r = sys(OP_CYCLES, @value);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass value;
+};
+
+// Kernel pointers only. The floor checks the top bit and leaves it off the result.
+// Giving sys both place and a local output pointer is refused (NITPICK-BORROW-002).
+pub func:address_of<T> = int64(T->:place) never fails {
+    Result<int64>:r = sys(OP_ADDRESS_OF, place);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value | (-9223372036854775807i64 - 1i64);
+};
+
+pub func:state_address = int64() never fails {
+    int64:value = 0i64;
+    Result<int64>:r = sys(OP_STATE_ADDRESS, @value);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass value;
+};
+
+pub func:stop = NIL(int64:status) never fails {
+    Result<int64>:r = sys(OP_STOP, status);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+pub func:panicking = bool() never fails {
+    Result<int64>:r = sys(OP_PANICKING);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value != 0i64;
+};
+
+// Only naturally aligned registers, mapped with the device's required memory type.
+pub func:load8 = uint8(int64:address) never fails {
+    Result<int64>:r = sys(OP_LOAD8, address);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value =>! uint8;
+};
+
+pub func:store8 = NIL(int64:address, uint8:value) never fails {
+    Result<int64>:r = sys(OP_STORE8, address, value => int64);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+pub func:load16 = uint16(int64:address) never fails {
+    Result<int64>:r = sys(OP_LOAD16, address);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value =>! uint16;
+};
+
+pub func:store16 = NIL(int64:address, uint16:value) never fails {
+    Result<int64>:r = sys(OP_STORE16, address, value => int64);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+pub func:load32 = uint32(int64:address) never fails {
+    Result<int64>:r = sys(OP_LOAD32, address);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value =>! uint32;
+};
+
+pub func:store32 = NIL(int64:address, uint32:value) never fails {
+    Result<int64>:r = sys(OP_STORE32, address, value => int64);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+pub func:load64 = uint64(int64:address) never fails {
+    uint64:value = 0u64;
+    Result<int64>:r = sys(OP_LOAD64, address, @value);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass value;
+};
+
+pub func:store64 = NIL(int64:address, uint64:value) never fails {
+    Result<int64>:r = sys(OP_STORE64, address, value =>! int64);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
 };

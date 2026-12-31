@@ -1,12 +1,13 @@
 mod:npkos;
 
-use "./drivers/uart.npk".{COM1, Uart, uart_open, uart_write};
+use "./drivers/uart.npk".{Uart, uart_console, uart_write};
 use "./nucleus/boot.npk".{command_line};
 use "./nucleus/door.npk".{DoorMismatch};
+use "./nucleus/ports.npk".{PortUnavailable};
 use "./kernel/panic.npk".{panic};
 
 func:main = int32(cstring[]:_~argv) {
-    Uart:console = raw uart_open(COM1);
+    Uart:console = raw uart_console();
     drop uart_write(@console, "npkos: Nitpick on the bare machine\n");
     drop uart_write(@console, "command line: \"");
     drop uart_write(@console, raw command_line());
@@ -19,7 +20,7 @@ func:failsafe = int32(Error:e) {
     pick (e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
-         WildLeak, DoorMismatch) { exit 1i32; },
+         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;

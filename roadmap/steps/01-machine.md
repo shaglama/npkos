@@ -84,7 +84,9 @@ Only hand out ports known to be safe for the device. A list of forbidden numbers
 
 **Must catch** a load of a register without `volatile`: the instruction disappears.
 
-**State** in work (m1.3/machine-operations)
+**State** done (#15)
+
+**As built** [ports.npk](../../src/nucleus/ports.npk) hands out only COM1, all eight ports together, with byte access. The first and so far only word at `state_address()` is its atomic claim. Only a processor already in `floor_panic` can take the console over. [machine.npk](../../tests/kernel/machine.npk) exercises the checks, and [check-registers.py](../../scripts/check-registers.py) counts two loads of each width after optimization. Interrupts stay off until there are gates and handlers.
 
 ### M1.4 All 256 vectors
 

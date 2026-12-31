@@ -2,9 +2,9 @@
 
 Whoever stops working brings this page up to date. It is for the one who comes next, and it is short: what is finished is in the cards and in the history.
 
-**2026-12-31.** [M1.1, M1.2 and M1.8](steps/01-machine.md) are done. The first processor has a task state and four fault stacks. The interrupt gates still have to be installed. Tests can run on the host or report named checks in QEMU.
+**2026-12-31.** [M1.1 through M1.3 and M1.8](steps/01-machine.md) are done. The first processor has a task state and four fault stacks. The nucleus owns machine operations and gives the serial driver checked ports. Tests can run on the host or report named checks in QEMU.
 
-The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Take M1.3 next for machine operations and port ownership, then M1.4 for the interrupt gates. Run `scripts/roadmap.py next` for the full list.
+The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Take M1.4 next for the interrupt gates, then M1.5 for exception reports. Run `scripts/roadmap.py next` for the full list.
 
 ## In work
 

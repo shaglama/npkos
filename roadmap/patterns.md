@@ -158,31 +158,9 @@ Keep the `Result` in a local, and read `.err` and `.value` only in the branches 
 
 ## An operation of the machine
 
-It has three parts, and `scripts/check-repo.py` compares the numbers. In the nucleus:
+See `read_msr` in [door.npk](../src/nucleus/door.npk) and [floor.ll](../src/floor/x86_64/floor.ll). The operation number, the switch label and the Nitpick wrapper belong together. `scripts/check-repo.py` compares the numbers and names. The value travels through a pointer because it can be negative ([N11](../research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero)).
 
-```nitpick
-fixed int64:OP_READ_MSR = 4i64;
-pub func:read_msr = int64(int64:msr) never fails {
-    int64:value = 0i64;
-    Result<int64>:r = sys(OP_READ_MSR, msr, @value);
-    if (r.is_error) { !!! DoorMismatch; }
-    pass value;
-};
-```
-
-In `floor.ll`, a line `i64 4, label %read_msr` in the `switch`, and the code:
-
-```llvm
-read_msr:
-  %rm = trunc i64 %a to i32
-  %rmr = call { i32, i32 } asm sideeffect "rdmsr", "={ax},={dx},{cx}"(i32 %rm)
-  …
-  %rmo = inttoptr i64 %b to ptr
-  store i64 %rmv, ptr %rmo
-  ret i64 0
-```
-
-The value travels through a pointer because it can be negative ([N11](../research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero)). The function is inlined, so what remains is the instruction.
+Keep these operations in the nucleus. [ports.npk](../src/nucleus/ports.npk) checks the device and offset before calling them. [uart.npk](../src/drivers/uart.npk) accepts only a range that the nucleus has granted.
 
 ## A kernel for a test
 
@@ -195,7 +173,6 @@ func:main = int32(cstring[]:_~argv) {
 };
 
 func:failsafe = int32(Error:e) {
-    drop interrupts_off();
     drop panic(e);
     pick (e) {
         (EBADF, Wrong, DoorMismatch, OutOfBounds, IntOverflow, …) { exit 1i32; },

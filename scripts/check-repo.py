@@ -4,6 +4,7 @@
 - Text files end with one newline and have no trailing blanks.
 - Links between Markdown files, and to headings in them, lead somewhere.
 - Only src/nucleus/ uses the parts of Nitpick that can break memory safety.
+- Only the nucleus imports machine operations. Other code can name DoorMismatch.
 - Host tests, formats and data structures have no dependency on the nucleus.
 - Nitpick modules import by name, not with a wildcard.
 - src/nucleus/door.npk and the floor agree on the numbers of the machine's operations.
@@ -104,16 +105,31 @@ def check_boundary(name, text):
             complain(name, number, f"`{word}` belongs in {NUCLEUS}")
 
 
+# Consume strings and comments too, so a quoted example is never an import.
+IMPORT = re.compile(
+    r'\b(?:(pub)\b(?:\s|//[^\n]*)*)?use\b(?:\s|//[^\n]*)*"([^"\n]+)"|'
+    + STRING_OR_COMMENT.pattern
+)
+
+
 def check_imports(name, text):
-    for number, line in enumerate(text.split("\n"), 1):
-        if re.match(r'\s*(?:pub\s+)?use\s+"[^"]*"\s*\.\s*\*', line):
-            complain(name, number, "import by name: a wildcard makes the compiler slow (N04)")
+    for match in IMPORT.finditer(text):
+        if match[2] is None:
+            continue
+        line = text.count("\n", 0, match.start()) + 1
+        if "\\" in match[2]:
+            complain(name, line, "use a literal file path without escapes")
+        target = ((ROOT / name).parent / match[2]).resolve()
+        after = re.sub(r"//[^\n]*", "", text[match.end():])
+        if re.match(r"\s*\.\s*\*", after):
+            complain(name, line, "import by name: a wildcard makes the compiler slow (N04)")
+        if target == ROOT / DOOR and (match[1] or not name.startswith(NUCLEUS)):
+            if not re.match(r"\s*\.\s*(?:DoorMismatch|\{\s*DoorMismatch\s*,?\s*\})\s*;", after):
+                complain(name, line, "only DoorMismatch may leave the nucleus through door.npk")
 
 
 def check_host_imports(texts):
     """Follow local imports, including re-exports and paths through other layers."""
-    # Consume strings and comments too, so a quoted example is never an import.
-    imports = re.compile(r'\buse(?:\s|//[^\n]*)+"([^"\n]+)"|' + STRING_OR_COMMENT.pattern)
     seen = set()
 
     def visit(name, parents):
@@ -121,10 +137,10 @@ def check_host_imports(texts):
             return
         seen.add(name)
         text = texts[name]
-        for match in imports.finditer(text):
-            if match[1] is None:
+        for match in IMPORT.finditer(text):
+            if match[2] is None:
                 continue
-            target = ((ROOT / name).parent / match[1]).resolve()
+            target = ((ROOT / name).parent / match[2]).resolve()
             if not target.is_relative_to(ROOT):
                 continue
             relative = str(target.relative_to(ROOT))
@@ -142,10 +158,13 @@ def check_host_imports(texts):
 
 
 def check_door(door, floor):
-    named = {
-        int(number): name.lower()
-        for name, number in re.findall(r"^(?:pub )?fixed int64:OP_(\w+) = (\d+)i64;", door, re.M)
-    }
+    named = {}
+    pattern = r"^(?:pub )?fixed int64:OP_(\w+) = (\d+)i64;"
+    for match in re.finditer(pattern, door, re.M):
+        number = int(match[2])
+        if number in named:
+            complain(DOOR, door.count("\n", 0, match.start()) + 1, f"duplicate operation {number}")
+        named[number] = match[1].lower()
     switch = re.search(r"switch i64 %op, label %unknown \[(.*?)\]", floor, re.S)
     if not switch:
         complain(FLOOR, 1, "npk_sys6 has no switch over %op")
@@ -174,8 +193,8 @@ def main():
             check_links(name, text, texts)
         if name.endswith(".npk"):
             check_imports(name, text)
-        if name.startswith("src/") and name.endswith(".npk") and not name.startswith(NUCLEUS):
-            check_boundary(name, text)
+            if name.startswith(("src/", "tests/")) and not name.startswith(NUCLEUS):
+                check_boundary(name, text)
     check_host_imports(texts)
     check_door(texts[DOOR], texts[FLOOR])
     if problems:

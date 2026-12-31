@@ -1,6 +1,10 @@
 mod:testing;
 
-use "./door.npk".{DoorMismatch, OP_TEST};
+use "./door.npk".{
+    DoorMismatch, OP_TEST, CpuId, cpuid, read_msr, read_cr2, read_cr3, read_cr4,
+    interrupts_save, interrupts_restore, cycles, relax, address_of,
+    load8, load16, load32, load64, store8, store16, store32, store64
+};
 
 // Only the layout test links the assembly that compares these two addresses.
 pub func:field_matches<T, U> = bool(T->:base, U->:field, int64:index) never fails {
@@ -14,4 +18,50 @@ pub func:processor_test = int64(int64:part) never fails {
     Result<int64>:r = sys(OP_TEST, part);
     if (r.is_error) { !!! DoorMismatch; }
     pass r.value;
+};
+
+// Entry still has interrupts off. Leave them off until there is a gate for every vector.
+pub func:processor_ready = bool() never fails {
+    bool:enabled = raw interrupts_save();
+    drop interrupts_restore(false);
+    bool:after = raw interrupts_save();
+    drop interrupts_restore(enabled);
+    if (enabled || after) { pass false; }
+    CpuId:vendor = raw cpuid(0u32, 0u32);
+    if (vendor.eax == 0u32 || vendor.ebx == 0u32 || vendor.ecx == 0u32 || vendor.edx == 0u32) {
+        pass false;
+    }
+    CpuId:features = raw cpuid(1u32, 0u32);
+    if ((features.edx & 30hexu32) != 30hexu32) { pass false; }  // TSC and MSR
+    if ((raw read_cr4() & 20hexi64) == 0i64 || raw read_cr3() == 0i64) { pass false; }
+    discard(raw read_cr2());
+    if (raw read_msr(0C0000101hexi64) >= 0i64) { pass false; }  // high GS base
+    uint64:before = raw cycles();
+    drop relax();
+    pass raw cycles() != before;
+};
+
+pub func:register_access = bool() never fails {
+    // The first bytes of the loaded image stand in for read-to-clear registers.
+    // scripts/check-registers.py counts the instructions even though no value is used.
+    discard(raw load8(100000hexi64));
+    discard(raw load8(100000hexi64));
+    discard(raw load16(100002hexi64));
+    discard(raw load16(100002hexi64));
+    discard(raw load32(100004hexi64));
+    discard(raw load32(100004hexi64));
+    discard(raw load64(100008hexi64));
+    discard(raw load64(100008hexi64));
+
+    uint64:cell = 0u64;
+    int64:place = raw address_of(@cell);
+    if (place >= 0i64) { pass false; }
+    uint64:full = 0u64 -% 1u64;
+    drop store64(place, full);
+    if (raw load64(place) != full || cell != full) { pass false; }
+    drop store32(place, 0ABCDEF01hexu32);
+    drop store16(place, 8123hexu16);
+    drop store8(place, 0A5hexu8);
+    pass raw load32(place) == 0ABCD81A5hexu32 && raw load16(place) == 81A5hexu16
+        && raw load8(place) == 0A5hexu8 && (cell >> 32u64) == 0FFFFFFFFhexu64;
 };

@@ -21,6 +21,8 @@ declare i32 @cpu_trail_sites_count()
 declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 
 @start_info = internal global i64 0
+; The only system-wide state so far is the atomic COM1 claim in ports.npk.
+@kernel_state = internal global i64 0, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
 
@@ -180,21 +182,195 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 1, label %port_in8
     i64 2, label %port_out8
     i64 3, label %start_info
+    i64 4, label %read_msr
+    i64 5, label %write_msr
+    i64 6, label %cpuid
+    i64 7, label %read_cr2
+    i64 8, label %read_cr3
+    i64 9, label %read_cr4
+    i64 10, label %interrupts_save
+    i64 11, label %interrupts_restore
+    i64 12, label %wait_for_interrupt
+    i64 13, label %relax
+    i64 14, label %cycles
+    i64 15, label %address_of
+    i64 16, label %state_address
+    i64 17, label %stop
+    i64 18, label %panicking
+    i64 19, label %port_in16
+    i64 20, label %port_out16
+    i64 21, label %port_in32
+    i64 22, label %port_out32
+    i64 23, label %load8
+    i64 24, label %store8
+    i64 25, label %load16
+    i64 26, label %store16
+    i64 27, label %load32
+    i64 28, label %store32
+    i64 29, label %load64
+    i64 30, label %store64
     i64 1000, label %test
   ]
 port_in8:
   %in_port = trunc i64 %a to i16
-  %in = call i8 asm sideeffect "inb $1, $0", "={al},{dx}"(i16 %in_port)
+  %in = call i8 asm sideeffect "inb $1, $0", "={al},{dx},~{memory}"(i16 %in_port)
   %in_wide = zext i8 %in to i64
   ret i64 %in_wide
 port_out8:
   %out_port = trunc i64 %a to i16
   %out = trunc i64 %b to i8
-  call void asm sideeffect "outb $0, $1", "{al},{dx}"(i8 %out, i16 %out_port)
+  call void asm sideeffect "outb $0, $1", "{al},{dx},~{memory}"(i8 %out, i16 %out_port)
   ret i64 0
 start_info:
   %address = load i64, ptr @start_info
   ret i64 %address
+read_msr:
+  %number = trunc i64 %a to i32
+  %parts = call { i32, i32 } asm sideeffect "rdmsr", "={ax},={dx},{cx},~{memory}"(i32 %number)
+  br label %combine
+cycles:
+  %ticks = call { i32, i32 } asm sideeffect "rdtsc", "={ax},={dx}"()
+  br label %combine
+combine:
+  %pair = phi { i32, i32 } [ %parts, %read_msr ], [ %ticks, %cycles ]
+  %where = phi i64 [ %b, %read_msr ], [ %a, %cycles ]
+  %low = extractvalue { i32, i32 } %pair, 0
+  %high = extractvalue { i32, i32 } %pair, 1
+  %low64 = zext i32 %low to i64
+  %high64 = zext i32 %high to i64
+  %shifted = shl i64 %high64, 32
+  %whole = or i64 %shifted, %low64
+  %place = inttoptr i64 %where to ptr
+  store i64 %whole, ptr %place
+  ret i64 0
+write_msr:
+  %msr = trunc i64 %a to i32
+  %bottom = trunc i64 %b to i32
+  %upper = lshr i64 %b, 32
+  %top = trunc i64 %upper to i32
+  call void asm sideeffect "wrmsr", "{cx},{ax},{dx},~{memory}"(i32 %msr, i32 %bottom, i32 %top)
+  ret i64 0
+cpuid:
+  %leaf = trunc i64 %a to i32
+  %subleaf = trunc i64 %b to i32
+  %words = call { i32, i32, i32, i32 } asm sideeffect "cpuid",
+      "={ax},={bx},={cx},={dx},0,2,~{memory}"(i32 %leaf, i32 %subleaf)
+  %id = inttoptr i64 %c to ptr
+  store { i32, i32, i32, i32 } %words, ptr %id
+  ret i64 0
+read_cr2:
+  %fault = call i64 asm sideeffect "mov %cr2, $0", "=r,~{memory}"()
+  %cr2_out = inttoptr i64 %a to ptr
+  store i64 %fault, ptr %cr2_out
+  ret i64 0
+read_cr3:
+  %root = call i64 asm sideeffect "mov %cr3, $0", "=r,~{memory}"()
+  %cr3_out = inttoptr i64 %a to ptr
+  store i64 %root, ptr %cr3_out
+  ret i64 0
+read_cr4:
+  %features = call i64 asm sideeffect "mov %cr4, $0", "=r,~{memory}"()
+  %cr4_out = inttoptr i64 %a to ptr
+  store i64 %features, ptr %cr4_out
+  ret i64 0
+interrupts_save:
+  %flags = call i64 asm sideeffect "pushfq; cli; popq $0", "=r,~{memory},~{flags}"()
+  %if = and i64 %flags, 512
+  ret i64 %if
+interrupts_restore:
+  %enable = icmp ne i64 %a, 0
+  br i1 %enable, label %sti, label %cli
+sti:
+  call void asm sideeffect "sti", "~{memory},~{flags}"()
+  ret i64 0
+cli:
+  call void asm sideeffect "cli", "~{memory},~{flags}"()
+  ret i64 0
+wait_for_interrupt:
+  call void asm sideeffect "sti; hlt", "~{memory},~{flags}"()
+  ret i64 0
+relax:
+  call void asm sideeffect "pause", "~{memory}"()
+  ret i64 0
+address_of:
+  %kernel = icmp slt i64 %a, 0
+  %lower = and i64 %a, 9223372036854775807
+  %encoded = select i1 %kernel, i64 %lower, i64 -38
+  ret i64 %encoded
+state_address:
+  %state = ptrtoint ptr @kernel_state to i64
+  %state_out = inttoptr i64 %a to ptr
+  store i64 %state, ptr %state_out
+  ret i64 0
+stop:
+  %status = trunc i64 %a to i32
+  call void @floor_stop(i32 %status)
+  unreachable
+panicking:
+  %flag = call ptr addrspace(256) @cpu_panic_flag()
+  %active = load i32, ptr addrspace(256) %flag
+  %active64 = zext i32 %active to i64
+  ret i64 %active64
+port_in16:
+  %in_port16 = trunc i64 %a to i16
+  %in16 = call i16 asm sideeffect "inw $1, $0", "={ax},{dx},~{memory}"(i16 %in_port16)
+  %in_wide16 = zext i16 %in16 to i64
+  ret i64 %in_wide16
+port_out16:
+  %out_port16 = trunc i64 %a to i16
+  %out16 = trunc i64 %b to i16
+  call void asm sideeffect "outw $0, $1", "{ax},{dx},~{memory}"(i16 %out16, i16 %out_port16)
+  ret i64 0
+port_in32:
+  %in_port32 = trunc i64 %a to i16
+  %in32 = call i32 asm sideeffect "inl $1, $0", "={ax},{dx},~{memory}"(i16 %in_port32)
+  %in_wide32 = zext i32 %in32 to i64
+  ret i64 %in_wide32
+port_out32:
+  %out_port32 = trunc i64 %a to i16
+  %out32 = trunc i64 %b to i32
+  call void asm sideeffect "outl $0, $1", "{ax},{dx},~{memory}"(i32 %out32, i16 %out_port32)
+  ret i64 0
+load8:
+  %from8 = inttoptr i64 %a to ptr
+  %got8 = load volatile i8, ptr %from8
+  %wide8 = zext i8 %got8 to i64
+  ret i64 %wide8
+store8:
+  %to8 = inttoptr i64 %a to ptr
+  %value8 = trunc i64 %b to i8
+  store volatile i8 %value8, ptr %to8
+  ret i64 0
+load16:
+  %from16 = inttoptr i64 %a to ptr
+  %got16 = load volatile i16, ptr %from16
+  %wide16 = zext i16 %got16 to i64
+  ret i64 %wide16
+store16:
+  %to16 = inttoptr i64 %a to ptr
+  %value16 = trunc i64 %b to i16
+  store volatile i16 %value16, ptr %to16
+  ret i64 0
+load32:
+  %from32 = inttoptr i64 %a to ptr
+  %got32 = load volatile i32, ptr %from32
+  %wide32 = zext i32 %got32 to i64
+  ret i64 %wide32
+store32:
+  %to32 = inttoptr i64 %a to ptr
+  %value32 = trunc i64 %b to i32
+  store volatile i32 %value32, ptr %to32
+  ret i64 0
+load64:
+  %from64 = inttoptr i64 %a to ptr
+  %got64 = load volatile i64, ptr %from64
+  %result64 = inttoptr i64 %b to ptr
+  store i64 %got64, ptr %result64
+  ret i64 0
+store64:
+  %to64 = inttoptr i64 %a to ptr
+  store volatile i64 %b, ptr %to64
+  ret i64 0
 test:
   %present = icmp ne ptr @test_sys6, null
   br i1 %present, label %run_test, label %unknown

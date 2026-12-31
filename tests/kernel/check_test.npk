@@ -4,6 +4,7 @@ use "./check.npk".{Checks, checks_start, check, check_equal, check_equal_text, c
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/nucleus/boot.npk".{command_line};
 use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
 
 func:main = int32(cstring[]:_~argv) {
     Checks:t = raw checks_start();
@@ -26,7 +27,7 @@ func:failsafe = int32(Error:e) {
     pick (e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
-         WildLeak, DoorMismatch) { exit 1i32; },
+         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;

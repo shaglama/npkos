@@ -147,6 +147,7 @@ To know whether a change can move something that a pointer points to, the compil
 `sys` takes every negative result for an error, as Linux's system calls mean it. Addresses in a kernel are negative numbers, and so is every second random or 64-bit value of the hardware.
 
 - **What npkos does**: such an operation writes its result through a pointer to a local variable, or leaves out the top bit, which the caller puts back.
+- **Kernel addresses** have a further constraint. In `address_of<T>(T->:place)`, giving `sys` both the pointer parameter and `@value` for a local output is refused (`NITPICK-BORROW-002`). The compiler cannot tell that the operation never stores the local pointer through the parameter. The [floor](../src/floor/x86_64/floor.ll) checks bit 63 before clearing it, and [the caller](../src/nucleus/door.npk) sets it again.
 - **What would help**: a second form that returns the plain value.
 
 ## N12: a generic function cannot be called with a dot
