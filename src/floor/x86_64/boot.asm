@@ -64,7 +64,6 @@ pvh_start:
         mov     cr3, eax
         mov     ecx, MSR_EFER
         rdmsr
-        or      eax, EFER_LME
         wrmsr
         mov     eax, cr0
         or      eax, CR0_PG + CR0_WP + CR0_PE
