@@ -11,6 +11,7 @@ target triple = "x86_64-unknown-linux-gnu"
 declare i32 @main({ ptr, i64 })
 declare i32 @npk_failsafe(i32)
 declare { i32 } @"npk.pic.initialize"()
+declare { i8, i32 } @"npk.startup.boot_ready"()
 declare { i8, i32 } @"npk.trap.trap_handle"(ptr, i64)
 declare { i32 } @"npk.exceptions.report"(ptr, i64, i64)
 declare void @floor_panic_stack(i32, ptr, i64, i64) noreturn
@@ -33,8 +34,10 @@ declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 @stack_ranges_end = external dso_local constant i8
 @kernel_symbols = external dso_local constant i8
 @kernel_symbols_end = external dso_local constant i8
-; Five words and a 256 KiB log. Only log_test keeps the symbol for a watchpoint.
-%KernelState = type { [5 x i64], [1024 x [256 x i8]] }
+; Keep the log first for log_test's watchpoint. The boot stage, snapshot,
+; map entries, module descriptors and command lines follow in zeroed storage.
+%KernelState = type { [5 x i64], [1024 x [256 x i8]], i64, [88 x i8],
+                      [1024 x [24 x i8]], [32 x [40 x i8]], [33 x [2048 x i8]] }
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
@@ -45,6 +48,14 @@ define void @floor_start(i32 %info) noreturn {
   store i64 %address, ptr @start_info
   ; All kernels enter main with the PICs remapped and masked, before any STI.
   call { i32 } @"npk.pic.initialize"()
+  %handoff = call { i8, i32 } @"npk.startup.boot_ready"()
+  %ready = extractvalue { i8, i32 } %handoff, 0
+  %valid = icmp ne i8 %ready, 0
+  br i1 %valid, label %run, label %reject
+reject:
+  call void @floor_stop(i32 2)
+  unreachable
+run:
   %status = call i32 @main({ ptr, i64 } zeroinitializer)
   call void @floor_stop(i32 %status)
   unreachable

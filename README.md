@@ -25,6 +25,8 @@ panic: OutOfBounds
 
 A division by zero, an overflow and an error that nobody handled end the same way. A stack that runs full does too, but without a line. Each of these is [a test](tests/boot/cases.toml) that boots a kernel, with and without optimization.
 
+At startup the kernel [copies the loader’s memory map, module descriptors and command lines](src/nucleus/boot.npk) into its own storage. It requires a PVH memory map. A [boot test](tests/kernel/boot_test.npk) removes the low mapping before checking the saved data, including the address of a module beyond the first GiB.
+
 The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and 24 named features.
 
 The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers. The [stack trace](src/kernel/symbols.npk) gives function names and offsets for up to 16 kernel addresses, followed by any source lines from the interrupted error trail. The kernel then stops with `MachineFault`.

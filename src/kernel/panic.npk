@@ -1,6 +1,7 @@
 mod:panic;
 
-// Keep both floor entry points in every kernel that imports panic.
+// Keep the floor entry points in every kernel that imports panic.
+use "./startup.npk".{boot_ready};
 use "../nucleus/trap.npk".{trap_handle, fault_reported};
 use "./exceptions.npk".{report, write_trail};
 

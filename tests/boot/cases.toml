@@ -643,3 +643,15 @@ stepping: 1
 address sizes: 40 bits physical, 48 bits virtual
 flags: nx syscall fxsr sse2 cx8 pge
 """
+
+[[case]]
+name = "PVH handoff with a high module"
+kernel = "boot_test"
+command = "handoff test"
+memory = "3G"
+options = ["-initrd", "tests/boot/module.txt"]
+status = 0
+checks = [
+    "low mapping removed", "one capture", "PVH record", "physical map", "kernel line", "kernel bytes",
+    "module above the boot mapping", "module lines",
+]

@@ -336,7 +336,13 @@ Use storage in the kernel image. Copy the map, module descriptors, command lines
 
 **Must catch** a table whose first record fits below 1 GiB but whose last record crosses the boundary. Reject it before the first out-of-range read.
 
-**State** in work (m2.16/pvh-handoff)
+**State** done (#26)
+
+**As built** All kernels call [the startup check](../../src/kernel/startup.npk) before `main`. A missing or unreadable map stops the machine with status 2 and a serial diagnostic. [The decoder](../../src/formats/pvh.npk) checks both complete tables before reading the first row. The [nucleus](../../src/nucleus/boot.npk) publishes the copy once. The image holds up to 1,024 map entries, 32 module descriptors and 2,048 bytes per command line. Larger tables stop the boot.
+
+Use `boot_info()` for the original extents and the ACPI root address, `boot_entries()` and `boot_modules()` for the copied records. A line's source extent includes the zero when seen. Its text ends at the zero, the mapping edge or the 2,048-byte cap. The module payload stays in place. M2.17 still has to check it against RAM, the image and the address ceiling.
+
+[Host tests](../../tests/host/pvh_test.npk) overwrite the source. [The boot test](../../tests/kernel/boot_test.npk) removes the low mapping, repeats the startup request, then checks the saved data with a module above 1 GiB.
 
 ### M2.17 Memory the loader and kernel occupy
 
