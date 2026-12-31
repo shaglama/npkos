@@ -8,3 +8,10 @@ pub func:field_matches<T, U> = bool(T->:base, U->:field, int64:index) never fail
     if (r.is_error) { !!! DoorMismatch; }
     pass r.value == 1i64;
 };
+
+// The selectors kernel returns the active selectors or the outcome of a register check.
+pub func:processor_test = int64(int64:part) never fails {
+    Result<int64>:r = sys(OP_TEST, part);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value;
+};

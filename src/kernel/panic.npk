@@ -9,6 +9,7 @@ func:name = string(Error:e) never fails {
     pick (e) {
         (DivByZero)         { pass "DivByZero"; },
         (DivOverflow)       { pass "DivOverflow"; },
+        (ShiftRange)        { pass "ShiftRange"; },
         (OutOfBounds)       { pass "OutOfBounds"; },
         (Unreachable)       { pass "Unreachable"; },
         (HeapOom)           { pass "HeapOom"; },

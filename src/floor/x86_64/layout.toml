@@ -49,8 +49,36 @@ count = 1
 purpose = "Lowest stack pointer allowed by LLVM's split stack check"
 
 [[Cpu.fields]]
-name = "tail"
+name = "before_task_state"
 offset = 0x78
 width = 1
-count = 3976
+count = 904
+purpose = "Space for per-processor state"
+
+[[Cpu.fields]]
+name = "task_state"
+offset = 0x400
+width = 1
+count = 104
+purpose = "64-bit TSS, whose stack pointers are unaligned"
+
+[[Cpu.fields]]
+name = "before_gdt"
+offset = 0x468
+width = 1
+count = 24
+purpose = "Align the descriptor table to a cache line"
+
+[[Cpu.fields]]
+name = "gdt"
+offset = 0x480
+width = 8
+count = 10
+purpose = "Descriptors for this processor, including both words of its TSS descriptor"
+
+[[Cpu.fields]]
+name = "tail"
+offset = 0x4d0
+width = 1
+count = 2864
 purpose = "Reserved to the end of the processor's page"

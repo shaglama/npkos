@@ -159,3 +159,12 @@ FAIL text
   expected "hello"
   got "world"
 """
+
+[[case]]
+name = "active selectors, control registers and fault stacks"
+kernel = "selectors"
+command = ""
+status = 0
+serial = """
+cs 0x10, ss 0x18, tr 0x40
+"""

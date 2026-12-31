@@ -61,8 +61,9 @@ func:failsafe = int32(Error:e) {
     if (raw test.eq("twice")) { !!! e; }
     drop panic(e);
     pick (e) {
-        (Planned, DoorMismatch, DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated,
-         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest, WildLeak) { exit 1i32; },
+        (Planned, DoorMismatch, DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow,
+         RequiresViolated, DecreasesViolated, StackExhausted, MachineFault, Unreachable,
+         HeapOom, HeapBadRequest, WildLeak) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;

@@ -6,7 +6,8 @@
 offsets:
         dq      CPU_PREFIX, CPU_PANIC_FLAG, CPU_TRAIL_COUNT, CPU_TRAIL_SITES
         dq      CPU_TRAIL_SITES + (CPU_TRAIL_SITES_COUNT - 1) * CPU_TRAIL_SITES_WIDTH
-        dq      CPU_SPARE, CPU_STACK_LIMIT, CPU_TAIL, CPU_SIZE
+        dq      CPU_SPARE, CPU_STACK_LIMIT, CPU_BEFORE_TASK_STATE, CPU_TASK_STATE
+        dq      CPU_BEFORE_GDT, CPU_GDT, CPU_TAIL, CPU_SIZE
 FIELDS  equ     ($ - offsets) / 8
 
         section .text progbits alloc exec nowrite align=16

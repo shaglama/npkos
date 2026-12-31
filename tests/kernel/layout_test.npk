@@ -19,8 +19,12 @@ func:main = int32(cstring[]:_~argv) {
     if (!(raw field_matches(cpu, @cpu.trail_sites[last], 4i64))) { !!! DoorMismatch; }
     if (!(raw field_matches(cpu, @cpu.spare, 5i64))) { !!! DoorMismatch; }
     if (!(raw field_matches(cpu, @cpu.stack_limit, 6i64))) { !!! DoorMismatch; }
-    if (!(raw field_matches(cpu, @cpu.tail[0i64], 7i64))) { !!! DoorMismatch; }
-    if (!(raw field_matches(cpu, @blocks[1i64], 8i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.before_task_state[0i64], 7i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.task_state[0i64], 8i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.before_gdt[0i64], 9i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.gdt[0i64], 10i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.tail[0i64], 11i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @blocks[1i64], 12i64))) { !!! DoorMismatch; }
 
     Uart:console = raw uart_open(COM1);
     drop uart_write(@console, "processor layout fine\n");
@@ -30,8 +34,9 @@ func:main = int32(cstring[]:_~argv) {
 func:failsafe = int32(Error:e) {
     drop panic(e);
     pick (e) {
-        (DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, DecreasesViolated,
-         StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest, WildLeak, DoorMismatch) { exit 1i32; },
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, DoorMismatch) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;
