@@ -1,0 +1,186 @@
+mod:linux;
+
+use "../drivers/uart.npk".{COM1, Uart, uart_open, uart_write, uart_write_number};
+use "../nucleus/door.npk".{cycles, enter_user, stop, write_msr};
+use "../nucleus/memory.npk".{USER, WRITABLE, map_fresh};
+use "../nucleus/state.npk".{Frame, State, state};
+use "./elf.npk".{Image, Segment, elf_read};
+
+fixed int64:ENOENT = 2i64;
+fixed int64:EBADF = 9i64;
+fixed int64:EINVAL = 22i64;
+fixed int64:ENOTTY = 25i64;
+fixed int64:ENOSYS = 38i64;
+
+func:put64 = NIL(int64:at, int64:value) never fails { <-(#wild_ptr<int64>(at)) = value; pass NIL; };
+func:put32 = NIL(int64:at, int64:value) never fails { <-(#wild_ptr<int32>(at)) = value =>! int32; pass NIL; };
+func:get64 = int64(int64:at) never fails { pass <-(#wild_ptr<int64>(at)); };
+func:put_text = NIL(int64:at, string:text) never fails {
+    int64:i = 0i64;
+    for (uint8:b in string_bytes(text)) { <-(#wild_ptr<uint8>(at + i)) = b; i += 1i64; }
+    <-(#wild_ptr<uint8>(at + i)) = 0u8;
+    pass NIL;
+};
+
+func:write_out = int64(int64:at, int64:n) never fails {
+    Uart:console = raw uart_open(COM1);
+    drop uart_write(@console, string_from_bytes(#wild_ptr<uint8>(at), n));
+    pass n;
+};
+
+func:write_vector = int64(int64:at, int64:n) never fails {
+    int64:total = 0i64;
+    for (int64:i in 0i64...n) {
+        total += raw write_out(raw get64(at + i * 16i64), raw get64(at + i * 16i64 + 8i64));
+    }
+    pass total;
+};
+
+func:describe_terminal = int64(int64:at) never fails {
+    for (int64:i in 0i64...18i64) { drop put64(at + i * 8i64, 0i64); }
+    drop put64(at + 16i64, 1i64);
+    drop put32(at + 24i64, 2190hexi64);
+    drop put64(at + 40i64, 440hexi64);
+    drop put64(at + 56i64, 1024i64);
+    pass 0i64;
+};
+
+func:move_break = int64(State->:s, int64:to) never fails {
+    if (to >= s.break_start && to < s.break_start + 268435456i64) { s.break_now = to; }
+    pass s.break_now;
+};
+
+func:map_anonymous = int64(State->:s, int64:size) never fails {
+    int64:pages = (size + 4095i64) / 4096i64;
+    s.map_low -= pages * 4096i64;
+    pass s.map_low;
+};
+
+func:unhandled = int64(int64:number) never fails {
+    Uart:console = raw uart_open(COM1);
+    drop uart_write(@console, "[no system call ");
+    drop uart_write_number(@console, number);
+    drop uart_write(@console, "]\n");
+    pass -ENOSYS;
+};
+
+pub func:linux_call = int64(int64:n, int64:a, int64:b, int64:c, int64:_~d) never fails {
+    State->:s = raw state();
+    s.calls += 1i64;
+    if (s.trace) {
+        Uart:console = raw uart_open(COM1);
+        drop uart_write(@console, "[");
+        drop uart_write_number(@console, n);
+        drop uart_write(@console, "]");
+    }
+    pick (n) {
+        (1i64) { if (a < 1i64 || a > 2i64) { pass -EBADF; } pass raw write_out(b, c); },
+        (20i64) { if (a < 1i64 || a > 2i64) { pass -EBADF; } pass raw write_vector(b, c); },
+        (0i64) { pass 0i64; },
+        (5i64) { if (a > 2i64) { pass -EBADF; } pass raw describe_terminal(b); },
+        (262i64) { if (a > 2i64) { pass -EBADF; } pass raw describe_terminal(c); },
+        (9i64) { pass raw map_anonymous(s, b); },
+        (12i64) { pass raw move_break(s, a); },
+        (10i64, 11i64, 13i64, 14i64, 131i64, 273i64, 28i64, 157i64) { pass 0i64; },
+        (158i64) {
+            if (a == 1002hexi64) { drop write_msr(0C0000100hexi64, b); pass 0i64; }
+            pass -EINVAL;
+        },
+        (218i64, 39i64, 186i64) { pass 1i64; },
+        (110i64, 102i64, 104i64, 107i64, 108i64) { pass 0i64; },
+        (334i64) { pass -ENOSYS; },
+        (318i64) { for (int64:i in 0i64...b) { <-(#wild_ptr<uint8>(a + i)) = (raw cycles()) =>! uint8; } pass b; },
+        (16i64) { pass -ENOTTY; },
+        (89i64, 267i64, 2i64, 257i64, 21i64, 439i64, 4i64, 6i64) { pass -ENOENT; },
+        (3i64, 72i64) { pass 0i64; },
+        (63i64) {
+            for (int64:i in 0i64...49i64) { drop put64(a + i * 8i64, 0i64); }
+            drop put_text(a, "Linux"); drop put_text(a + 65i64, "npkos"); drop put_text(a + 130i64, "6.18.0-npkos");
+            drop put_text(a + 195i64, "#1 Nitpick on the bare machine"); drop put_text(a + 260i64, "x86_64");
+            pass 0i64;
+        },
+        (60i64, 231i64) {
+            Uart:console = raw uart_open(COM1);
+            drop uart_write(@console, "[exit ");
+            drop uart_write_number(@console, a & 255i64);
+            drop uart_write(@console, " after ");
+            drop uart_write_number(@console, s.calls);
+            drop uart_write(@console, " system calls and ");
+            drop uart_write_number(@console, s.faults);
+            drop uart_write(@console, " page faults]\n");
+            drop stop(a & 255i64);
+            pass 0i64;
+        },
+        (*) { pass raw unhandled(n); }
+    }
+};
+
+// True if a page of a program's memory was made for this address.
+pub func:page_in = bool(int64:address) never fails {
+    State->:s = raw state();
+    bool:known = (address >= s.break_start && address < s.break_now + 4096i64)
+        || (address >= s.map_low && address < s.map_high) || (address >= s.stack_low && address < s.stack_high);
+    if (!known) { pass false; }
+    s.faults += 1i64;
+    pass (raw map_fresh(@s.frames, address & -4096i64, WRITABLE | USER)) != 0i64;
+};
+
+fixed int64:STACK_TOP = 7FFFFFFFE000hexi64;
+
+// Loads a program and starts it with the words of a command line as its arguments.
+pub func:run = NIL(uint8[]:program, string:words) {
+    State->:s = raw state();
+    Image:image = relay elf_read(program);
+    int64:end_of_data = 0i64;
+    for (int64:i in 0i64...image.count) {
+        Segment:g = image.segments[i];
+        int64:page = g.address & -4096i64;
+        while (page < g.address + g.size) unbounded {       // ends: elf_read keeps the segment below USER_END
+            discard(raw map_fresh(@s.frames, page, WRITABLE | USER));
+            page += 4096i64;
+        }
+        if (g.file_size > 0i64) {
+            for (int64:k in 0i64...g.file_size) { <-(#wild_ptr<uint8>(g.address + k)) = program[g.offset + k]; }
+        }
+        if (g.address + g.size > end_of_data) { end_of_data = g.address + g.size; }
+    }
+    s.break_start = (end_of_data + 4095i64) & -4096i64;
+    s.break_now = s.break_start;
+    s.map_high = 7FFFF0000000hexi64;
+    s.map_low = s.map_high;
+    s.stack_high = STACK_TOP;
+    s.stack_low = STACK_TOP - 8388608i64;
+
+    int64:strings = STACK_TOP - 4096i64;
+    int64[16]:argument = [];
+    int64:argc = 0i64;
+    int64:out = strings;
+    bool:inside = false;
+    for (uint8:b in string_bytes(words)) {
+        if (b == 20hexu8) {
+            if (inside) { <-(#wild_ptr<uint8>(out)) = 0u8; out += 1i64; }
+            inside = false;
+        } else {
+            if (!inside && argc < 15i64) { argument[argc] = out; argc += 1i64; inside = true; }
+            <-(#wild_ptr<uint8>(out)) = b; out += 1i64;
+        }
+    }
+    int64:sp = (strings - 1024i64) & -16i64;
+    int64:at = sp;
+    drop put64(at, argc);
+    for (int64:i in 0i64...argc) { drop put64(at + 8i64 + i * 8i64, argument[i]); }
+    at = at + 8i64 + argc * 8i64 + 8i64;                    // the NULL after argv
+    at += 8i64;                                             // an empty environment
+    int64[24]:aux = [6i64, 4096i64, 3i64, image.headers, 4i64, 56i64, 5i64, image.header_count,
+        9i64, image.start, 11i64, 0i64, 12i64, 0i64, 13i64, 0i64, 14i64, 0i64, 23i64, 0i64,
+        25i64, strings - 64i64, 0i64, 0i64];
+    for (int64:i in 0i64...24i64) { drop put64(at + i * 8i64, aux[i]); }
+
+    Frame:first = Frame{
+        r15: 0i64, r14: 0i64, r13: 0i64, r12: 0i64, rbp: 0i64, rbx: 0i64, r11: 0i64, r10: 0i64, r9: 0i64, r8: 0i64,
+        rax: 0i64, rcx: 0i64, rdx: 0i64, rsi: 0i64, rdi: 0i64, number: 0i64,
+        rip: image.start, cs: 33hexi64, flags: 202hexi64, rsp: sp, ss: 2Bhexi64
+    };
+    drop enter_user((@first) =>! wild Frame->);
+    pass NIL;
+};

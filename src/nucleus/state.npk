@@ -1,0 +1,28 @@
+mod:state;
+
+use "./door.npk".{state_address};
+use "./memory.npk".{Frames};
+
+// The registers of what was interrupted, in the order of Linux's user_regs_struct.
+pub struct:Frame = {
+    int64:r15; int64:r14; int64:r13; int64:r12; int64:rbp; int64:rbx; int64:r11; int64:r10;
+    int64:r9; int64:r8; int64:rax; int64:rcx; int64:rdx; int64:rsi; int64:rdi; int64:number;
+    int64:rip; int64:cs; int64:flags; int64:rsp; int64:ss;
+};
+
+pub struct:Start = { func NIL(int64) never fails:entry; int64:argument; };
+pub struct:Thread = { int64:stack_pointer; int64:limit_word; Start:start; };
+
+pub struct:State = {
+    atomic<int64>:ticks; atomic<int64>:odd;
+    Frames:frames;
+    int64:break_start; int64:break_now; int64:map_low; int64:map_high; int64:stack_low; int64:stack_high;
+    int64:calls; int64:faults; bool:trace;
+    atomic<int64>:heap_word; int64[9]:heap_free; int64:heap_live;
+    int64:running; int64:threads; int64:switches; bool:may_switch; Thread[8]:list;
+    int64:held; int64[16]:held_word; int64[16]:held_level;
+};
+
+pub func:state = State->() never fails {
+    pass #wild_ptr<State>(raw state_address()) =>! State->;
+};

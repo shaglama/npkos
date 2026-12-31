@@ -1,0 +1,79 @@
+mod:threads_test;
+
+use "../../src/drivers/uart.npk".{COM1, Uart, uart_open, uart_write, uart_write_number};
+use "../../src/kernel/elf.npk".{NotAProgram};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/door.npk".{DoorMismatch, cycles, interrupts_off, interrupts_on, port_out8};
+use "../../src/nucleus/lock.npk".{LockOrder};
+use "../../src/nucleus/memory.npk".{frames_set};
+use "../../src/nucleus/state.npk".{State, state};
+use "../../src/nucleus/threads.npk".{thread_new, yield_now};
+use "../../src/nucleus/trap.npk".{Inner};
+
+error:Outer;
+error:Wrong;
+
+func:start_timer = NIL() never fails {
+    drop port_out8(20hexi64, 11hexu8); drop port_out8(0A0hexi64, 11hexu8);
+    drop port_out8(21hexi64, 20hexu8); drop port_out8(0A1hexi64, 28hexu8);
+    drop port_out8(21hexi64, 04hexu8); drop port_out8(0A1hexi64, 02hexu8);
+    drop port_out8(21hexi64, 01hexu8); drop port_out8(0A1hexi64, 01hexu8);
+    drop port_out8(21hexi64, 0FEhexu8); drop port_out8(0A1hexi64, 0FFhexu8);
+    drop port_out8(43hexi64, 34hexu8);
+    drop port_out8(40hexi64, 2Ahexu8); drop port_out8(40hexi64, 01hexu8);
+    pass NIL;
+};
+
+func:deep = int64(int64:n) { if (n == 0i64) { fail Outer; } int64:x = relay deep(n - 1i64); pass x + 1i64; };
+
+// Counts for good, and checks its own arithmetic and its own errors all the time.
+func:worker = NIL(int64:n) never fails {
+    State->:s = raw state();
+    int64:round = 0i64;
+    while (true) unbounded {
+        int64:sum = 0i64;
+        for (int64:i in 0i64...1000i64) { sum = sum + i * i + n; }
+        if (sum != 332833500i64 + 1000i64 * n) { !!! Wrong; }
+        int64:r = deep(n) ?| 7i64;
+        if (r != 7i64) { !!! Wrong; }
+        round += 1i64;
+        s.list[n].start.argument = round;
+    }
+    pass NIL;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Uart:console = raw uart_open(COM1);
+    State->:s = raw state();
+    drop frames_set(@s.frames, 33554432i64, 100663296i64);
+    s.threads = 1i64;
+    s.list[0i64].limit_word = 0i64;
+    for (int64:i in 1i64...4i64) { drop thread_new(worker, i); }
+    drop start_timer();
+    s.may_switch = true;
+    drop interrupts_on();
+    int64:from = raw cycles();
+    int64:turns = 0i64;
+    while (s.ticks.load() < 4000i64) unbounded { turns += 1i64; }
+    drop interrupts_off();
+    s.may_switch = false;
+    drop uart_write(@console, "switches ");
+    drop uart_write_number(@console, s.switches);
+    for (int64:i in 1i64...4i64) {
+        if (s.list[i].start.argument < 100i64) { !!! Wrong; }
+    }
+    drop uart_write(@console, ", every thread worked\n");
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    drop interrupts_off();
+    drop panic(e);
+    pick (e) {
+        (Outer, Wrong, LockOrder, NotAProgram, Inner, DoorMismatch, DivByZero, DivOverflow, OutOfBounds, IntOverflow,
+         RequiresViolated, ShiftRange, CastRange, DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

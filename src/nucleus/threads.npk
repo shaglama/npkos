@@ -1,0 +1,54 @@
+mod:threads;
+
+use "./door.npk".{address_of, interrupts_off, interrupts_on, switch_to, thread_entry};
+use "./memory.npk".{KBASE, frame_take};
+use "./state.npk".{Start, State, Thread, state};
+
+fixed int64:STACK_PAGES = 8i64;
+fixed int64:RESERVE = 8192i64;
+
+// Makes a thread that will call entry(argument), which must never return.
+pub func:thread_new = NIL(func NIL(int64) never fails:entry, int64:argument) never fails {
+    State->:s = raw state();
+    int64:low = raw frame_take(@s.frames);
+    for (int64:i in 1i64...STACK_PAGES) { discard(raw frame_take(@s.frames)); }    // the frames follow one another
+    int64:top = low + STACK_PAGES * 4096i64 + KBASE;
+    int64:i = s.threads;
+    s.list[i].start.entry = entry;
+    s.list[i].start.argument = argument;
+    int64:block = raw address_of((@s.list[i].start) =>! wild Start->);
+    int64:sp = top - 64i64;
+    wild int64->:words = #wild_ptr<int64>(sp);
+    words[5i64] = block;                            // rbx, the last that floor_switch takes
+    words[6i64] = raw thread_entry();
+    s.list[i].stack_pointer = sp;
+    s.list[i].limit_word = low + KBASE + RESERVE;
+    s.threads = i + 1i64;
+    pass NIL;
+};
+
+// Lets the next thread run. The caller goes on when its turn comes again.
+pub func:yield_now = NIL() never fails {
+    drop interrupts_off();
+    drop change();
+    drop interrupts_on();
+    pass NIL;
+};
+
+func:change = NIL() never fails {
+    State->:s = raw state();
+    int64:from = s.running;
+    int64:to = (from + 1i64) % s.threads;
+    if (to == from) { pass NIL; }
+    s.running = to;
+    s.switches += 1i64;
+    drop switch_to((@s.list[from].stack_pointer) =>! wild int64->, s.list[to].stack_pointer, s.list[to].limit_word);
+    pass NIL;
+};
+
+// The floor calls this at the end of a device interrupt that came from the kernel.
+pub func:preempt = NIL() never fails {
+    State->:s = raw state();
+    if (s.may_switch) { drop change(); }
+    pass NIL;
+};

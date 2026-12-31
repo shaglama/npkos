@@ -1,0 +1,59 @@
+mod:elf;
+
+// Reads the headers of a program. Every number in them can be wrong, and is checked.
+
+pub error:NotAProgram;
+
+pub struct:Segment = {
+    int64:address; int64:size; int64:offset; int64:file_size; bool:writable; bool:runs;
+};
+impl:Segment:Copy = { };
+
+pub struct:Image = {
+    int64:start; int64:headers; int64:header_count;
+    Segment[8]:segments; int64:count;
+};
+
+func:get = int64(uint8[]:bytes, int64:at, int64:size) {
+    if (at < 0i64 || at > bytes.len - size) { fail NotAProgram; }
+    uint64:value = 0u64;
+    for (int64:i in 0i64...size) {
+        value = value | ((bytes[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    if (value > 7FFFFFFFFFFFFFFFhexu64) { fail NotAProgram; }
+    pass value =>! int64;
+};
+
+pub fixed int64:USER_END = 7FFFFFFFF000hexi64;
+
+pub func:elf_read = Image(uint8[]:bytes) {
+    if (relay get(bytes, 0i64, 4i64) != 464C457Fhexi64) { fail NotAProgram; }
+    if (relay get(bytes, 4i64, 2i64) != 0102hexi64) { fail NotAProgram; }        // 64-bit, little-endian
+    if (relay get(bytes, 16i64, 4i64) != 003E0002hexi64) { fail NotAProgram; }   // ET_EXEC, x86-64
+    int64:table = relay get(bytes, 32i64, 8i64);
+    int64:entries = relay get(bytes, 56i64, 2i64);
+    if (relay get(bytes, 54i64, 2i64) != 56i64 || entries > 64i64) { fail NotAProgram; }
+    Image:image = Image{
+        start: relay get(bytes, 24i64, 8i64), headers: 0i64, header_count: entries,
+        segments: [], count: 0i64
+    };
+    for (int64:i in 0i64...entries) {
+        if (table > bytes.len) { fail NotAProgram; }
+        int64:at = table + i * 56i64;
+        if (relay get(bytes, at, 4i64) == 1i64) {
+            int64:flags = relay get(bytes, at + 4i64, 4i64);
+            Segment:s = Segment{
+                address: relay get(bytes, at + 16i64, 8i64), size: relay get(bytes, at + 40i64, 8i64),
+                offset: relay get(bytes, at + 8i64, 8i64), file_size: relay get(bytes, at + 32i64, 8i64),
+                writable: (flags & 2i64) != 0i64, runs: (flags & 1i64) != 0i64
+            };
+            if (s.file_size > s.size || s.size > USER_END || s.address > USER_END - s.size) { fail NotAProgram; }
+            if (s.offset > bytes.len - s.file_size) { fail NotAProgram; }
+            if (image.count == 8i64) { fail NotAProgram; }
+            image.segments[image.count] = s;
+            image.count += 1i64;
+            if (table >= s.offset && table < s.offset + s.file_size) { image.headers = s.address + (table - s.offset); }
+        }
+    }
+    pass image;
+};

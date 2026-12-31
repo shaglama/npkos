@@ -15,10 +15,10 @@ rm -f "$out.elf"
 
 # What boot.asm calls, and what LLVM may call by name. Everything else is private to the
 # image, so that LLVM can drop and inline it.
-entries=floor_start,floor_panic,floor_stack_exhausted,memcpy,memmove,memset,memcmp
+entries=floor_start,floor_panic,floor_stack_exhausted,floor_trap,floor_syscall,floor_preempt,floor_thread,memcpy,memmove,memset,memcmp
 
 .tools/npk/npkc "$2" --extra-picky=no-wildx -o "$out.ll"
-"$LLVM_BIN/llvm-link" "$out.ll" "$floor/floor.ll" -o "$out.bc"
+"$LLVM_BIN/llvm-link" "$out.ll" "$floor/floor.ll" "$floor/strings.ll" -o "$out.bc"
 # Interrupts use the stack below the pointer, so no function may keep data there.
 "$LLVM_BIN/opt" -passes="internalize,forceattrs,default<${1#-}>,globaldce" \
     -internalize-public-api-list="$entries" -force-attribute=noredzone "$out.bc" -o "$out.opt.bc"

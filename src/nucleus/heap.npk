@@ -1,0 +1,63 @@
+mod:heap;
+
+use "./memory.npk".{frame_take, KBASE};
+use "./state.npk".{State, state};
+use "./lock.npk".{word_lock, word_unlock};
+
+// Blocks of 32 bytes to 4 KiB in powers of two. The 16 bytes before each block say its class.
+fixed int64:HEADER = 16i64;
+fixed int64:LIVE = 6E706B6C697665hexi64;
+fixed int64:DEAD = 6E706B64656164hexi64;
+
+func:class_of = int64(int64:size) never fails {
+    int64:class = 0i64;
+    while (class < 8i64 && (32i64 << class) < size) decreases 8i64 - class { class += 1i64; }
+    pass class;
+};
+
+pub func:heap_alloc = wild int8->(int64:n) never fails {
+    State->:s = raw state();
+    if (n < 0i64 || n > 4096i64 - HEADER) { !!! HeapBadRequest; }
+    int64:class = raw class_of(n + HEADER);
+    int64:size = 32i64 << class;
+    drop word_lock(@s.heap_word);
+    int64:block = s.heap_free[class];
+    if (block != 0i64) {
+        s.heap_free[class] = <-(#wild_ptr<int64>(block + 16i64));
+    } else {
+        int64:frame = raw frame_take(@s.frames);
+        if (frame == 0i64) { !!! HeapOom; }
+        block = frame + KBASE;
+        int64:next = block + size;
+        while (next < block + 4096i64) decreases block + 4096i64 - next {
+            <-(#wild_ptr<int64>(next)) = DEAD;
+            <-(#wild_ptr<int64>(next + 16i64)) = s.heap_free[class];
+            s.heap_free[class] = next;
+            next += size;
+        }
+    }
+    s.heap_live += 1i64;
+    drop word_unlock(@s.heap_word);
+    <-(#wild_ptr<int64>(block)) = LIVE;
+    <-(#wild_ptr<int64>(block + 8i64)) = class;
+    pass #wild_ptr<int8>(block + HEADER);
+};
+
+pub func:heap_free = NIL(int64:address) never fails {
+    State->:s = raw state();
+    int64:block = address - HEADER;
+    if (<-(#wild_ptr<int64>(block)) != LIVE) { !!! HeapBadRequest; }
+    int64:class = <-(#wild_ptr<int64>(block + 8i64));
+    <-(#wild_ptr<int64>(block)) = DEAD;
+    drop word_lock(@s.heap_word);
+    <-(#wild_ptr<int64>(block + 16i64)) = s.heap_free[class];
+    s.heap_free[class] = block;
+    s.heap_live -= 1i64;
+    drop word_unlock(@s.heap_word);
+    pass NIL;
+};
+
+pub func:heap_size = int64(int64:address) never fails {
+    int64:class = <-(#wild_ptr<int64>(address - 8i64));
+    pass (32i64 << class) - HEADER;
+};

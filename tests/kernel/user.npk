@@ -1,0 +1,33 @@
+mod:user;
+
+use "../../src/drivers/uart.npk".{COM1, Uart, uart_open, uart_write, uart_write_number};
+use "../../src/kernel/elf.npk".{NotAProgram};
+use "../../src/kernel/linux.npk".{run};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/boot.npk".{command_line, first_module};
+use "../../src/nucleus/door.npk".{DoorMismatch, interrupts_off, port_out8};
+use "../../src/nucleus/memory.npk".{drop_identity_map, frames_set};
+use "../../src/nucleus/trap.npk".{Inner};
+use "../../src/nucleus/lock.npk".{LockOrder};
+use "../../src/nucleus/state.npk".{State, state};
+
+func:main = int32(cstring[]:_~argv) {
+    State->:s = raw state();
+    drop port_out8(21hexi64, 0FFhexu8);
+    drop port_out8(0A1hexi64, 0FFhexu8);
+    drop drop_identity_map();
+    drop frames_set(@s.frames, 33554432i64, 134217728i64);
+    run(raw first_module(), raw command_line()) ?! NotAProgram;
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    drop interrupts_off();
+    drop panic(e);
+    pick (e) {
+        (LockOrder, NotAProgram, Inner, DoorMismatch, DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, ShiftRange,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest, WildLeak) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

@@ -1,0 +1,52 @@
+mod:trap;
+
+use "../drivers/uart.npk".{COM1, Uart, uart_open, uart_write, uart_write_number};
+use "./door.npk".{port_out8, read_cr2, stop};
+use "./state.npk".{Frame, State, state};
+use "./heap.npk".{heap_alloc};
+use "./lock.npk".{let_go};
+use "./threads.npk".{preempt};
+use "../kernel/linux.npk".{linux_call, page_in};
+
+pub error:Inner;
+func:sometimes = int64(int64:n) { if (n % 2i64 == 1i64) { fail Inner; } pass n; };
+
+pub func:trap_handle = NIL(wild Frame->:frame, int64:vector) never fails {
+    State->:s = raw state();
+    if (vector == 32i64) {
+        int64:n = s.ticks.fetch_add(1i64);
+        int64:v = sometimes(n) ?| -1i64;
+        if (v < 0i64) { discard(s.odd.fetch_add(1i64)); }
+        drop port_out8(20hexi64, 20hexu8);
+        pass NIL;
+    }
+    if (vector == 14i64) {
+        if (raw page_in(raw read_cr2())) { pass NIL; }
+    }
+    Uart:console = raw uart_open(COM1);
+    drop uart_write(@console, "trap ");
+    drop uart_write_number(@console, vector);
+    drop uart_write(@console, " at ");
+    drop write_hex(@console, frame.rip);
+    drop uart_write(@console, " error ");
+    drop write_hex(@console, frame.number);
+    drop uart_write(@console, " address ");
+    drop write_hex(@console, raw read_cr2());
+    drop uart_write(@console, "\n");
+    drop stop(3i64);
+    pass NIL;
+};
+
+pub func:write_hex = NIL(Uart->:u, int64:value) never fails {
+    fixed string[16]:digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"];
+    for (int64:i in 0i64...16i64) {
+        int64:nibble = (value >> (60i64 - i * 4i64)) & 15i64;
+        drop uart_write(u, digits[nibble]);
+    }
+    pass NIL;
+};
+
+pub func:syscall_handle = NIL(wild Frame->:f) never fails {
+    f.rax = raw linux_call(f.number, f.rdi, f.rsi, f.rdx, f.r10);
+    pass NIL;
+};

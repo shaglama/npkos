@@ -18,6 +18,11 @@ target triple = "x86_64-unknown-linux-gnu"
 declare i32 @main({ ptr, i64 })
 declare i32 @npk_failsafe(i32)
 declare void @floor_panic_stack(i32) noreturn
+declare void @floor_enter_user(ptr) noreturn
+declare { i32 } @"npk.trap.trap_handle"(ptr, i64)
+declare { i32 } @"npk.trap.syscall_handle"(ptr)
+@kernel_state = external global [65536 x i8]
+@pml4 = external global [512 x i64]
 
 @start_info = internal global i64 0
 
@@ -85,37 +90,50 @@ define void @floor_stack_exhausted() noreturn {
   unreachable
 }
 
-; ---- strings and the heap ---------------------------------------------------------
+; ---- traps and system calls -------------------------------------------------------
 
-; A string that only looks at bytes which belong to someone else: its capacity is 0.
-define { ptr, i64, i64 } @npk_string_from_bytes(ptr %bytes, i64 %n) alwaysinline {
-  %with_bytes = insertvalue { ptr, i64, i64 } zeroinitializer, ptr %bytes, 0
-  %with_length = insertvalue { ptr, i64, i64 } %with_bytes, i64 %n, 1
-  ret { ptr, i64, i64 } %with_length
+; The interrupted code may be in the middle of reporting an error, so its trail is kept.
+define void @floor_trap(ptr %frame, i64 %vector) {
+  %keep = alloca [36 x i8]
+  call void @llvm.memcpy.p0.p256.i64(ptr %keep, ptr addrspace(256) inttoptr (i64 68 to ptr addrspace(256)), i64 36, i1 false)
+  %r = call { i32 } @"npk.trap.trap_handle"(ptr %frame, i64 %vector)
+  call void @llvm.memcpy.p256.p0.i64(ptr addrspace(256) inttoptr (i64 68 to ptr addrspace(256)), ptr %keep, i64 36, i1 false)
+  ret void
 }
+declare void @llvm.memcpy.p0.p256.i64(ptr, ptr addrspace(256), i64, i1)
+declare void @llvm.memcpy.p256.p0.i64(ptr addrspace(256), ptr, i64, i1)
 
-define i8 @npk_string_equals({ ptr, i64, i64 } %a, { ptr, i64, i64 } %b) {
-  %length_a = extractvalue { ptr, i64, i64 } %a, 1
-  %length_b = extractvalue { ptr, i64, i64 } %b, 1
-  %fits = icmp eq i64 %length_a, %length_b
-  br i1 %fits, label %compare, label %no
-compare:
-  %bytes_a = extractvalue { ptr, i64, i64 } %a, 0
-  %bytes_b = extractvalue { ptr, i64, i64 } %b, 0
-  %order = call i32 @memcmp(ptr %bytes_a, ptr %bytes_b, i64 %length_a)
-  %same = icmp eq i32 %order, 0
-  %yes = zext i1 %same to i8
-  ret i8 %yes
-no:
-  ret i8 0
+declare { i32 } @"npk.threads.preempt"()
+define void @floor_preempt() {
+  %keep = alloca [36 x i8]
+  call void @llvm.memcpy.p0.p256.i64(ptr %keep, ptr addrspace(256) inttoptr (i64 68 to ptr addrspace(256)), i64 36, i1 false)
+  %r = call { i32 } @"npk.threads.preempt"()
+  call void @llvm.memcpy.p256.p0.i64(ptr addrspace(256) inttoptr (i64 68 to ptr addrspace(256)), ptr %keep, i64 36, i1 false)
+  ret void
 }
-
-; There is no heap yet, so no block can be given back.
-define void @npk_dalloc(ptr %block) {
-  call void @npk_chain_reset(i32 0)
+declare void @floor_switch(ptr, i64, i64)
+declare void @floor_thread_start()
+; A start block is { function, argument }.
+define void @floor_thread(ptr %block) noreturn {
+  %entry = load ptr, ptr %block
+  %place = getelementptr i64, ptr %block, i64 1
+  %argument = load i64, ptr %place
+  %r = call { i32 } %entry(i64 %argument)
   call void @npk_trap(i32 -4102)
   unreachable
 }
+
+define void @floor_syscall(ptr %frame) {
+  %r = call { i32 } @"npk.trap.syscall_handle"(ptr %frame)
+  ret void
+}
+
+; ---- strings and the heap ---------------------------------------------------------
+
+; A string that only looks at bytes which belong to someone else: its capacity is 0.
+
+
+; There is no heap yet, so no block can be given back.
 
 ; ---- where an error came from -----------------------------------------------------
 
@@ -170,7 +188,97 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 1, label %port_in8
     i64 2, label %port_out8
     i64 3, label %start_info
+    i64 4, label %read_msr
+    i64 5, label %write_msr
+    i64 6, label %interrupts_on
+    i64 7, label %interrupts_off
+    i64 8, label %wait_for_interrupt
+    i64 9, label %read_cr2
+    i64 10, label %flush_page
+    i64 11, label %cycles
+    i64 12, label %state
+    i64 13, label %root_table
+    i64 14, label %enter_user
+    i64 15, label %stop
+    i64 16, label %address_of
+    i64 17, label %switch_to
+    i64 18, label %thread_entry
   ]
+switch_to:
+  %sw = inttoptr i64 %a to ptr
+  call void @floor_switch(ptr %sw, i64 %b, i64 %c)
+  ret i64 0
+thread_entry:
+  %te = ptrtoint ptr @floor_thread_start to i64
+  %tel = and i64 %te, 9223372036854775807
+  ret i64 %tel
+address_of:
+  %ao = and i64 %a, 9223372036854775807
+  ret i64 %ao
+read_msr:
+  %rm = trunc i64 %a to i32
+  %rmr = call { i32, i32 } asm sideeffect "rdmsr", "={ax},={dx},{cx}"(i32 %rm)
+  %rml = extractvalue { i32, i32 } %rmr, 0
+  %rmh = extractvalue { i32, i32 } %rmr, 1
+  %rmlw = zext i32 %rml to i64
+  %rmhw = zext i32 %rmh to i64
+  %rmhs = shl i64 %rmhw, 32
+  %rmv = or i64 %rmlw, %rmhs
+  %rmo = inttoptr i64 %b to ptr
+  store i64 %rmv, ptr %rmo
+  ret i64 0
+write_msr:
+  %wm = trunc i64 %a to i32
+  %wml = trunc i64 %b to i32
+  %wmhs = lshr i64 %b, 32
+  %wmh = trunc i64 %wmhs to i32
+  call void asm sideeffect "wrmsr", "{cx},{ax},{dx}"(i32 %wm, i32 %wml, i32 %wmh)
+  ret i64 0
+interrupts_on:
+  call void asm sideeffect "sti", "~{memory}"()
+  ret i64 0
+interrupts_off:
+  call void asm sideeffect "cli", "~{memory}"()
+  ret i64 0
+wait_for_interrupt:
+  call void asm sideeffect "sti; hlt", "~{memory}"()
+  ret i64 0
+read_cr2:
+  %cr2 = call i64 asm sideeffect "mov %cr2, $0", "=r"()
+  %cr2o = inttoptr i64 %a to ptr
+  store i64 %cr2, ptr %cr2o
+  ret i64 0
+flush_page:
+  %fp = inttoptr i64 %a to ptr
+  call void asm sideeffect "invlpg ($0)", "r,~{memory}"(ptr %fp)
+  ret i64 0
+cycles:
+  %tsc = call { i32, i32 } asm sideeffect "rdtsc", "={ax},={dx}"()
+  %tl = extractvalue { i32, i32 } %tsc, 0
+  %th = extractvalue { i32, i32 } %tsc, 1
+  %tlw = zext i32 %tl to i64
+  %thw = zext i32 %th to i64
+  %ths = shl i64 %thw, 32
+  %tv = or i64 %tlw, %ths
+  ret i64 %tv
+state:
+  %st = ptrtoint ptr @kernel_state to i64
+  %sto = inttoptr i64 %a to ptr
+  store i64 %st, ptr %sto
+  ret i64 0
+root_table:
+  %rt = ptrtoint ptr @pml4 to i64
+  %rto = inttoptr i64 %a to ptr
+  store i64 %rt, ptr %rto
+  ret i64 0
+enter_user:
+  %uf = inttoptr i64 %a to ptr
+  call void @floor_enter_user(ptr %uf)
+  unreachable
+stop:
+  %code = trunc i64 %a to i32
+  call void @floor_stop(i32 %code)
+  unreachable
 port_in8:
   %in_port = trunc i64 %a to i16
   %in = call i8 asm sideeffect "inb $1, $0", "={al},{dx}"(i16 %in_port)
@@ -244,4 +352,70 @@ differ:
   ret i32 %order
 equal:
   ret i32 0
+}
+
+; ---- the heap ---------------------------------------------------------------------
+declare { ptr, i32 } @"npk.heap.heap_alloc"(i64)
+declare { i32 } @"npk.heap.heap_free"(i64)
+declare { i64, i32 } @"npk.heap.heap_size"(i64)
+declare { i32 } @"npk.lock.let_go"(i64)
+
+define ptr @npk_alloc_internal(i64 %n) {
+  %r = call { ptr, i32 } @"npk.heap.heap_alloc"(i64 %n)
+  %p = extractvalue { ptr, i32 } %r, 0
+  ret ptr %p
+}
+define ptr @npk_alloc(i64 %n) { 
+  %p = call ptr @npk_alloc_internal(i64 %n)
+  ret ptr %p
+}
+define ptr @npk_alloc_managed(i64 %n) { 
+  %p = call ptr @npk_alloc_internal(i64 %n)
+  ret ptr %p
+}
+define ptr @npk_calloc(i64 %count, i64 %size) {
+  %n = mul i64 %count, %size
+  %p = call ptr @npk_alloc_internal(i64 %n)
+  %q = call ptr @memset(ptr %p, i32 0, i64 %n)
+  ret ptr %p
+}
+define ptr @npk_ralloc(ptr %old, i64 %n) {
+  %p = call ptr @npk_alloc_internal(i64 %n)
+  %none = icmp eq ptr %old, null
+  br i1 %none, label %done, label %move
+move:
+  %a = ptrtoint ptr %old to i64
+  %r = call { i64, i32 } @"npk.heap.heap_size"(i64 %a)
+  %had = extractvalue { i64, i32 } %r, 0
+  %small = icmp ult i64 %had, %n
+  %copy = select i1 %small, i64 %had, i64 %n
+  %q = call ptr @memcpy(ptr %p, ptr %old, i64 %copy)
+  call void @npk_dalloc(ptr %old)
+  br label %done
+done:
+  ret ptr %p
+}
+define void @npk_dalloc(ptr %block) {
+  %none = icmp eq ptr %block, null
+  br i1 %none, label %done, label %free
+free:
+  %a = ptrtoint ptr %block to i64
+  %r = call { i32 } @"npk.heap.heap_free"(i64 %a)
+  br label %done
+done:
+  ret void
+}
+define void @npk_heap_bad() { 
+  call void @npk_trap(i32 -4102)
+  unreachable
+}
+define void @npk_heap_badreq() { 
+  call void @npk_trap(i32 -4104)
+  unreachable
+}
+; The destructor hook: the drop of every OwnedFd ends here.
+define void @npk_ofd_close(i32 %token) {
+  %wide = zext i32 %token to i64
+  %r = call { i32 } @"npk.lock.let_go"(i64 %wide)
+  ret void
 }

@@ -1,0 +1,70 @@
+mod:ticks;
+
+use "../../src/drivers/uart.npk".{COM1, Uart, uart_open, uart_write, uart_write_number};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/boot.npk".{command_line};
+use "../../src/nucleus/door.npk".{DoorMismatch, cycles, interrupts_off, interrupts_on, port_out8};
+use "../../src/nucleus/trap.npk".{Inner};
+use "../../src/nucleus/state.npk".{State, state};
+
+error:Outer;
+error:Wrong;
+
+func:deep = int64(int64:n) { if (n == 0i64) { fail Outer; } int64:x = relay deep(n - 1i64); pass x + 1i64; };
+
+func:start_timer = NIL() never fails {
+    drop port_out8(20hexi64, 11hexu8); drop port_out8(0A0hexi64, 11hexu8);
+    drop port_out8(21hexi64, 20hexu8); drop port_out8(0A1hexi64, 28hexu8);
+    drop port_out8(21hexi64, 04hexu8); drop port_out8(0A1hexi64, 02hexu8);
+    drop port_out8(21hexi64, 01hexu8); drop port_out8(0A1hexi64, 01hexu8);
+    drop port_out8(21hexi64, 0FEhexu8); drop port_out8(0A1hexi64, 0FFhexu8);
+    int64:divisor = 1193182i64 / 4000i64;
+    drop port_out8(43hexi64, 34hexu8);
+    drop port_out8(40hexi64, divisor =>! uint8);
+    drop port_out8(40hexi64, (divisor >> 8i64) =>! uint8);
+    pass NIL;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Uart:console = raw uart_open(COM1);
+    State->:s = raw state();
+    drop start_timer();
+    drop interrupts_on();
+    int64:rounds = 0i64;
+    while (s.ticks.load() < 4000i64) unbounded {
+        int64:sum = 0i64;
+        for (int64:i in 0i64...1000i64) { sum = sum + i * i; }
+        if (sum != 332833500i64) { !!! Wrong; }
+        int64:r = deep(6i64) ?| 7i64;
+        if (r != 7i64) { !!! Wrong; }
+        rounds += 1i64;
+    }
+    drop interrupts_off();
+    drop uart_write(@console, "ticks ");
+    drop uart_write_number(@console, s.ticks.load());
+    drop uart_write(@console, " odd ");
+    drop uart_write_number(@console, s.odd.load());
+    drop uart_write(@console, "\n");
+    drop interrupts_on();
+    if (raw (raw command_line()).eq("fault")) {
+        discard(raw read_far(123456789012i64));
+    }
+    int64:x = deep(5i64) ?! Outer;
+    exit x =>! int32;
+};
+
+func:read_far = int64(int64:address) never fails {
+    wild int64->:p = #wild_ptr<int64>(address);
+    pass <-p;
+};
+
+func:failsafe = int32(Error:e) {
+    drop interrupts_off();
+    drop panic(e);
+    pick (e) {
+        (Outer, Wrong, Inner, DoorMismatch, DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, ShiftRange,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest, WildLeak) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

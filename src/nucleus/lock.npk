@@ -1,0 +1,51 @@
+mod:lock;
+
+use "./door.npk".{address_of};
+use "./state.npk".{State, state};
+
+pub error:LockOrder;
+
+pub func:word_lock = NIL(atomic<int64>->:word) never fails {
+    int64:seen = word.compare_exchange(0i64, 1i64);
+    while (seen != 0i64) unbounded { seen = word.compare_exchange(0i64, 1i64); }
+    pass NIL;
+};
+pub func:word_unlock = NIL(atomic<int64>->:word) never fails { word.store(0i64); pass NIL; };
+
+// A lock that owns what it protects.
+pub struct:Lock<T> = { hidden int64:level; hidden atomic<int64>:word; hidden T:value; };
+
+// The right to use it, until the end of the block.
+pub struct:Held<T> = { hidden OwnedFd:hold; hidden wild T->:value; };
+
+pub func:lock_new<T> = Lock<T>(int64:level, move T:value) never fails {
+    pass Lock{ level: level, word: 0i64, value: move(value) };
+};
+
+pub func:lock_take<T> = Held<T>(Lock<T>->:l) never fails {
+    State->:s = raw state();
+    int64:depth = s.held;
+    if (depth > 0i64 && s.held_level[depth - 1i64] >= l.level) { !!! LockOrder; }
+    drop word_lock(@l.word);
+    s.held_word[depth] = raw address_of((@l.word) =>! wild atomic<int64>->);
+    s.held_level[depth] = l.level;
+    s.held = depth + 1i64;
+    pass Held{ hold: own_fd((LOCK + depth) =>! fd), value: (@l.value) =>! wild T-> };
+};
+
+pub func:data<T> = T->(Held<T>->:h) never fails { pass h.value =>! T->; };
+
+fixed int64:LOCK = 268435456i64;
+fixed int64:REF = 536870912i64;
+
+pub func:ref_token = int64(int64:address, int64:base) never fails { pass REF + (address - base) / 16i64; };
+
+// The floor calls this for every OwnedFd that is dropped.
+pub func:let_go = NIL(int64:token) never fails {
+    State->:s = raw state();
+    if (token >= REF) { pass NIL; }
+    int64:depth = token - LOCK;
+    drop word_unlock(#wild_ptr<atomic<int64>>(s.held_word[depth]) =>! atomic<int64>->);
+    s.held = depth;
+    pass NIL;
+};

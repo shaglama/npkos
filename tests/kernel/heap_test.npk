@@ -1,0 +1,89 @@
+mod:heap_test;
+
+use "../../src/drivers/uart.npk".{COM1, Uart, uart_open, uart_write, uart_write_number};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/boot.npk".{command_line};
+use "../../src/nucleus/door.npk".{DoorMismatch, cycles, interrupts_off};
+use "../../src/nucleus/lock.npk".{Held, Lock, LockOrder, data, lock_new, lock_take};
+use "../../src/nucleus/memory.npk".{frames_set};
+use "../../src/nucleus/state.npk".{State, state};
+use "../../src/nucleus/trap.npk".{Inner};
+use "../../src/kernel/elf.npk".{NotAProgram};
+
+error:TooMany;
+error:Wrong;
+
+struct:Counter = { int64:n; int64:max; };
+
+func:bump = int64(Lock<Counter>->:l, int64:by) {
+    Held<Counter>:h = raw lock_take(l);
+    Counter->:c = raw data(@h);
+    if (c.n + by > c.max) { fail TooMany; }
+    c.n += by;
+    pass c.n;
+};
+
+trait:Shape = { func:area = int64(Self->:self) never fails; };
+struct:Square = { int64:side; };
+struct:Rectangle = { int64:a; int64:b; string:name; };
+impl:Square:Shape = { func:area = int64(Square->:self) never fails { pass self.side * self.side; }; };
+impl:Rectangle:Shape = { func:area = int64(Rectangle->:self) never fails { pass self.a * self.b; }; };
+
+func:work = int64(Lock<Counter>->:l) {
+    string:text = `n=&{ 41i64 + 1i64 }`;
+    if (!(raw text.eq("n=42"))) { !!! Wrong; }
+    List<int64>:list = raw list_init::<int64>(2i64);
+    for (int64:i in 0i64...100i64) { drop list_push(@list, i * i); }
+    int64:sum = 0i64;
+    for (int64:i in 0i64...100i64) { sum += list[i]; }
+    if (sum != 328350i64) { !!! Wrong; }
+    dyn Shape:first = Square{ side: 5i64 };
+    dyn Shape:second = Rectangle{ a: 3i64, b: 4i64, name: string_concat("rect", "angle") };
+    if ((raw first.area()) + (raw second.area()) != 37i64) { !!! Wrong; }
+    int64:n = relay bump(l, 1i64);
+    pass n;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Uart:console = raw uart_open(COM1);
+    State->:s = raw state();
+    drop frames_set(@s.frames, 33554432i64, 100663296i64);
+    Lock<Counter>:l = raw lock_new(10i64, Counter{ n: 0i64, max: 1000i64 });
+    int64:failed = 0i64;
+    for (int64:i in 0i64...1500i64) {
+        int64:n = work(@l) ?| -1i64;
+        if (n < 0i64) { failed += 1i64; }
+    }
+    {
+        Held<Counter>:h = raw lock_take(@l);
+        Counter->:c = raw data(@h);
+        drop uart_write(@console, `count &{c.n}, refused &{failed}, live blocks &{s.heap_live}\n`);
+    }
+    int64:from = raw cycles();
+    for (int64:i in 0i64...1000000i64) { Held<Counter>:h = raw lock_take(@l); Counter->:c = raw data(@h); c.n = i; }
+    int64:lock_cost = (raw cycles()) - from;
+    from = raw cycles();
+    for (int64:i in 0i64...1000000i64) { wild int8->:p = alloc(100i64); dalloc(p); }
+    int64:heap_cost = (raw cycles()) - from;
+    drop uart_write(@console, `cycles: lock &{lock_cost / 1000000i64}, heap &{heap_cost / 1000000i64}, held &{s.held}\n`);
+    if (raw (raw command_line()).eq("order")) {
+        Lock<Counter>:m = raw lock_new(5i64, Counter{ n: 0i64, max: 10i64 });
+        Held<Counter>:h = raw lock_take(@l);
+        Held<Counter>:g = raw lock_take(@m);
+        Counter->:c = raw data(@g);
+        c.n = 1i64;
+    }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    drop interrupts_off();
+    drop panic(e);
+    pick (e) {
+        (LockOrder, TooMany, Wrong, NotAProgram, Inner, DoorMismatch, DivByZero, DivOverflow, OutOfBounds, IntOverflow,
+         RequiresViolated, ShiftRange, CastRange, DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

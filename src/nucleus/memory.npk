@@ -1,0 +1,74 @@
+mod:memory;
+
+use "./door.npk".{flush_page, root_table_address};
+
+// boot.asm maps the first 1 GiB of physical memory from here on.
+pub fixed int64:KBASE = -2147483648i64;
+
+pub fixed uint64:WRITABLE = 2u64;
+pub fixed uint64:USER = 4u64;
+fixed uint64:PRESENT = 1u64;
+fixed uint64:FRAME_BITS = 000FFFFFFFFFF000hexu64;
+
+pub struct:Frames = { hidden int64:next; hidden int64:last; };
+
+pub func:frames_set = NIL(Frames->:f, int64:first, int64:last) never fails {
+    f.next = first;
+    f.last = last;
+    pass NIL;
+};
+
+// The physical address of a zeroed 4 KiB frame, or 0 if there is none left.
+pub func:frame_take = int64(Frames->:f) never fails {
+    if (f.next >= f.last) { pass 0i64; }
+    int64:frame = f.next;
+    f.next += 4096i64;
+    discard(memset(#wild_ptr<int8>(frame + KBASE), 0i64, 4096i64));
+    pass frame;
+};
+
+// The entry for a page in the lowest table. The tables above it are made as needed.
+func:entry = wild uint64->(Frames->:f, int64:address) never fails {
+    int64:table = raw root_table_address();
+    int64:shift = 39i64;
+    while (shift > 12i64) decreases shift {
+        wild uint64->:entries = #wild_ptr<uint64>(table);
+        int64:i = (address >> shift) & 511i64;
+        uint64:e = entries[i];
+        if ((e & PRESENT) == 0u64) {
+            int64:new = raw frame_take(f);
+            if (new == 0i64) { pass NULL; }
+            e = (new =>! uint64) | PRESENT | WRITABLE | USER;
+            entries[i] = e;
+        }
+        table = ((e & FRAME_BITS) =>! int64) + KBASE;
+        shift -= 9i64;
+    }
+    pass #wild_ptr<uint64>(table + ((address >> 12i64) & 511i64) * 8i64);
+};
+
+pub func:is_mapped = bool(Frames->:f, int64:address) never fails {
+    wild uint64->:e = raw entry(f, address);
+    if (e == NULL) { pass false; }
+    pass (<-e & PRESENT) != 0u64;
+};
+
+// Maps a fresh frame at a page and returns the frame's address in the kernel, or 0.
+pub func:map_fresh = int64(Frames->:f, int64:address, uint64:flags) never fails {
+    wild uint64->:e = raw entry(f, address);
+    if (e == NULL) { pass 0i64; }
+    if ((<-e & PRESENT) == 0u64) {
+        int64:frame = raw frame_take(f);
+        if (frame == 0i64) { pass 0i64; }
+        <-e = (frame =>! uint64) | PRESENT | flags;
+        drop flush_page(address);
+    }
+    pass ((<-e & FRAME_BITS) =>! int64) + KBASE;
+};
+
+pub func:drop_identity_map = NIL() never fails {
+    wild uint64->:root = #wild_ptr<uint64>(raw root_table_address());
+    root[0i64] = 0u64;
+    for (int64:i in 0i64...512i64) { drop flush_page(i * 2097152i64); }
+    pass NIL;
+};
