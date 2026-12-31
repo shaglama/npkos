@@ -45,7 +45,7 @@ The test gives up root first. Then it starts Linux in its own process, with one 
 | Intel 82576 network card | `igb` | 2,000 blocks of 4 KiB to an echo service and back over TCP | 8 of 8 |
 | Intel 82574L network card | `e1000e` | the same | 8 of 8 |
 
-**This needed one word changed in LKL.** Linux promises its drivers that `dma_alloc_coherent` returns zeroed memory, and LKL's `lkl_dma_alloc` in `arch/lkl/drivers/pci.c` returns pages as it finds them. So a driver sometimes found leftovers in its queues and waited forever: NVMe finished only 1 of 6 runs, and `e1000e` got stuck in an earlier build, probably for the same reason. With `gfp | __GFP_ZERO` in the call of `alloc_pages`, all 40 runs finished. LKL hasn't been told yet.
+**This needed one word changed in LKL.** Linux promises its drivers that `dma_alloc_coherent` returns zeroed memory, and LKL's `lkl_dma_alloc` in `arch/lkl/drivers/pci.c` returns pages as it finds them. So a driver sometimes found leftovers in its queues and waited forever: NVMe finished only 1 of 6 runs, and `e1000e` got stuck in an earlier build, probably for the same reason. With `gfp | __GFP_ZERO` in the call of `alloc_pages`, all 40 runs finished. The setup and the results are in [LKL issue 662](https://github.com/lkl/linux/issues/662).
 
 The guest's own drivers took about as long as the ones in a process: between 0.1 and 1.3 seconds for the disks, between 1.6 and 3 seconds for the network. The machine was busy and the devices were emulated, so this says only that nothing is terribly slow. (There is no comparison for AHCI. The guest's own driver made QEMU itself stop with a failed assertion.)
 

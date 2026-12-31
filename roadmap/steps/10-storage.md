@@ -381,7 +381,7 @@ RAID 4, 5 and 6 are refused with a message that says so. Linux in a process ([M1
 
 **Do** Btrfs, XFS and NTFS come from Linux itself: its code runs as a library in a process and serves the file system through FUSE. The [Linux Kernel Library](https://github.com/lkl/linux) has a program for that, `lklfuse`. So data on such disks can be read and written before somebody writes a native version.
 
-The process is under the GPL and stays a program of its own, with its source, outside of npkos's code. The maintainer decides in which repository. The same rule holds for [M13.8](13-linux-drivers.md).
+The process is under the GPL and stays a program of its own, with its source, outside of npkos's code. Its home is [npkos-linux-drivers](https://github.com/shaglama/npkos-linux-drivers). The same rule holds for [M13.8](13-linux-drivers.md).
 
 `mount -t btrfs` finds it through a helper, `/sbin/mount.btrfs`, so nothing in the kernel knows about it. The root itself can't be such a file system: a Fedora has to be installed on ext4 instead of Btrfs. Folders on servers (NFS, SMB) take the same way, and need the network as well: [M11.26](11-network.md).
 

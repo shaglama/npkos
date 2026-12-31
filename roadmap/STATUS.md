@@ -14,8 +14,4 @@ Nothing.
 
 - **The prototype.** Before the plan was written, its riskiest parts were tried out: interrupts, page tables, threads, a heap, owners that free themselves, system calls, and three unchanged Linux programs. This code isn't in `main`. It was written quickly, only some of its mistakes were looked for, and the plan does several things differently. But it runs, and it answers the question "how do I say this in Nitpick?". Look at a file with `git show prototype-2:src/nucleus/ref.npk`, or try it all in a second folder: `git worktree add ../npkos-prototype prototype-2`. [PROTOTYPE.md](https://github.com/shaglama/npkos/blob/prototype-2/PROTOTYPE.md) says what is where.
 - **CI** has to be green before GitHub allows a merge, for everybody.
-
-## Questions for the maintainer
-
-- Drivers from Linux are under the GPL and stay outside of the kernel ([M13.8](steps/13-linux-drivers.md)). In a repository of their own, or in a folder of this one?
-- [LKL](https://github.com/lkl/linux) hands its drivers memory that isn't zeroed. [Changing one word](../research/2026-12-31-linux-drivers.md#linux-as-a-process) repairs it, and the project hasn't been told yet. Who writes to them?
+- **Linux drivers** will live in [npkos-linux-drivers](https://github.com/shaglama/npkos-linux-drivers), including the file system drivers. The repository has its README and GPLv2 license. The DMA allocation problem from the [experiment](../research/2026-12-31-linux-drivers.md#linux-as-a-process) is reported in [LKL issue 662](https://github.com/lkl/linux/issues/662).
