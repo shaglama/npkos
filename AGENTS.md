@@ -45,6 +45,8 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 
 [Slabs](src/nucleus/slabs.npk) are also private. Only the current owner may return a block. `slab_size` gives the block capacity. Refill and reclamation take the slab lock before the frame lock. Neither lock may be taken in a non-maskable handler.
 
+Keep [heap storage](src/nucleus/heap.npk) private. An owner may write only the bytes requested. `heap_extent` includes zeroed padding on slabs and guarded areas so a resize can safely copy through the end of the extent. Only the heap uses `large_area` and `large_access`. These need the boot CPU and kernel root outside interrupt context.
+
 While a private root is active, finish its gather before accessing changed addresses or reusing loaned pages. `inactive_finish` is only for edits made while the root is inactive. The editor owns pages from `table_fresh`. Only supervisor mappings can be global.
 
 Create and free areas on the boot CPU with the kernel root active. Retain the whole `Area` until its last use. The view from `area_of` neither authorizes a release nor keeps the area alive. For a device, `address` can be unaligned. Access only `length` bytes through the door. The page count includes both partial ends.

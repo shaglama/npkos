@@ -1,0 +1,308 @@
+mod:heap_probe;
+
+use "./heap.npk".{heap_take, heap_give, heap_resize, heap_extent, heap_live};
+use "./slabs.npk".{SlabKind, slab_take, slab_give, slab_drain};
+use "./areas.npk".{Area, Purpose, area_new, area_free, area_of, area_drain};
+use "./buddy.npk".{Zone, Record, record, frames_take, frames_give};
+use "./tables.npk".{PAGE, WINDOW, AREAS, Mapping, lookup};
+use "./table_probe.npk".{available, inventory};
+use "./door.npk".{address_of, load64, store64};
+use "./edits.npk".{Tree, private_root, start_private, stop_private, table_drop};
+
+fixed uint64:MIB = 1048576u64;
+fixed uint64[14]:WIDTHS = [
+    32u64, 48u64, 64u64, 96u64, 128u64, 192u64, 256u64, 384u64,
+    512u64, 768u64, 1024u64, 1360u64, 2048u64, 4096u64
+];
+
+func:fill = NIL(uint64:v, uint64:n, int64:byte) never fails {
+    discard(memset(#wild_ptr<int8>(v =>! int64), byte, n =>! int64));
+    pass NIL;
+};
+
+func:uniform = bool(uint64:v, uint64:n, uint8:byte) never fails {
+    wild uint8->:p = #wild_ptr<uint8>(v =>! int64);
+    for (int64:i in 0i64...(n =>! int64)) {
+        if (p[i] != byte) { pass false; }
+    }
+    pass true;
+};
+
+// Seed the entire slot with nonzero bytes. A subsequent short request
+// may use its first 33 bytes only. Growth must never reveal the rest.
+pub func:resize_copy = bool() never fails {
+    uint64:seed = raw heap_take(48u64);
+    if (seed == 0u64) { pass false; }
+    drop fill(seed, 48u64, 99i64);
+    if (!(raw heap_give(seed, false))) { pass false; }
+    uint64:a = raw heap_resize(0u64, 33u64, true);
+    if (a != seed) { pass false; }
+    drop fill(a, 33u64, 71i64);
+    uint64:b = raw heap_resize(a, 91u64, true);
+    if (b == 0u64 || !(raw uniform(b, 33u64, 71u8))
+        || !(raw uniform(b + 33u64, 58u64, 0u8)) || raw heap_extent(a) != 0u64) { pass false; }
+    uint64:c = raw heap_resize(b, 9u64, true);
+    if (c == 0u64 || !(raw uniform(c, 9u64, 71u8))) { pass false; }
+    uint64:d = raw heap_resize(c, 31u64, true);
+    pass d != 0u64 && raw uniform(d, 9u64, 71u8) && raw uniform(d + 9u64, 22u64, 0u8)
+        && raw heap_live() == 1u64 && raw heap_give(d, true) && raw slab_drain();
+};
+
+// Use the frame count to check the selected order independently of
+// the record. Each pass starts with no cached slabs or other owners.
+func:run = bool(uint64:bytes, uint64:pages, bool:high) never fails {
+    uint64:before = raw available();
+    uint64:v = raw heap_take(bytes);
+    if (v < WINDOW || v >= AREAS || (v >= WINDOW + 4096u64 * MIB) != high
+        || v % (pages * PAGE) != 0u64 || raw heap_extent(v) != bytes
+        || raw available() + pages != before || raw heap_live() != 1u64) { pass false; }
+    drop store64(v =>! int64, 1234u64);
+    if (raw heap_give(v + PAGE, true) || raw heap_give(v + 16u64, true)
+        || raw heap_extent(v + PAGE) != 0u64 || raw load64(v =>! int64) != 1234u64
+        || !(raw heap_give(v, true)) || raw heap_give(v, true)) { pass false; }
+    pass raw available() == before && raw heap_live() == 0u64;
+};
+
+pub func:boundaries = bool(bool:high) never fails {
+    uint64:a = raw heap_take(0u64);
+    uint64:b = raw heap_take(0u64);
+    if (a == 0u64 || b == 0u64 || a == b || raw heap_live() != 2u64
+        || !(raw heap_give(a, true)) || !(raw heap_give(b, true))) { pass false; }
+    uint64:v = raw heap_take(1u64);
+    if (v == 0u64) { pass false; }
+    drop fill(v, 1u64, 55i64);
+    uint64:last = 1u64;
+    for (uint64:width in WIDTHS) {
+        v = raw heap_resize(v, last + 1u64, true);
+        if (v == 0u64 || raw heap_extent(v) != width || !(raw uniform(v, last, 55u8))) {
+            pass false;
+        }
+        v = raw heap_resize(v, width, true);
+        if (v == 0u64 || raw heap_extent(v) != width || !(raw uniform(v, last, 55u8))
+            || !(raw uniform(v + last, width - last, 0u8))) { pass false; }
+        drop fill(v, width, 55i64);
+        last = width;
+    }
+    v = raw heap_resize(v, PAGE + 1u64, true);
+    if (v == 0u64 || !(raw uniform(v, PAGE, 55u8)) || !(raw uniform(v + PAGE, 1u64, 0u8))) {
+        pass false;
+    }
+    v = raw heap_resize(v, PAGE * 2u64 + 31u64, true);
+    if (v == 0u64 || !(raw uniform(v, PAGE, 55u8))
+        || !(raw uniform(v + PAGE, PAGE + 31u64, 0u8))) { pass false; }
+    // Cross every higher buddy order in both directions. Leave a
+    // marker at each boundary for the descent to retrieve.
+    for (uint64:i in 2u64...11u64) {
+        uint64:n = PAGE << i;
+        v = raw heap_resize(v, n, true);
+        if (v == 0u64 || raw load64((v + n - 8u64) =>! int64) != 0u64) { pass false; }
+        drop store64((v + n - 8u64) =>! int64, n);
+    }
+    for (uint64:i in 1u64...9u64) {
+        uint64:n = PAGE << (10u64 - i);
+        v = raw heap_resize(v, n, true);
+        if (v == 0u64 || raw load64((v + n - 8u64) =>! int64) != n) { pass false; }
+    }
+    for (int64:i in 0i64...WIDTHS.len) {
+        uint64:n = WIDTHS[WIDTHS.len - i - 1i64];
+        v = raw heap_resize(v, n, true);
+        if (v == 0u64 || !(raw uniform(v, n, 55u8)) || raw heap_live() != 1u64) { pass false; }
+    }
+    if (!(raw heap_give(v, false)) || !(raw slab_drain())) { pass false; }
+    for (uint64:i in 1u64...11u64) {
+        uint64:pages = 1u64 << i;
+        if (!(raw run(pages * PAGE / 2u64 + 1u64, pages, high))
+            || !(raw run(pages * PAGE, pages, high))) { pass false; }
+    }
+    pass true;
+};
+
+func:refused = bool(uint64:v) never fails {
+    pass raw heap_extent(v) == 0u64 && !(raw heap_give(v, true))
+        && raw heap_resize(v, 4097u64, true) == 0u64;
+};
+
+pub func:rejected = bool() never fails {
+    uint64:local = 57u64;
+    uint64:a = raw heap_take(48u64);
+    if (a == 0u64 || raw heap_take(4u64 * MIB + 1u64) != 0u64 || raw heap_take(~0u64) != 0u64
+        || raw heap_resize(a, 0u64, true) != 0u64 || raw heap_resize(a, ~0u64, true) != 0u64
+        || raw heap_give(0u64, true) || !(raw refused(~0u64)) || !(raw refused(WINDOW))
+        || !(raw refused(raw address_of(@local) =>! uint64)) || local != 57u64
+        || !(raw refused(a + 16u64)) || !(raw refused(a + 4080u64))
+        || !(raw heap_give(a, true)) || !(raw refused(a))) { pass false; }
+    uint64:cell = raw slab_take(SlabKind.Cells, 32u64);
+    if (cell == 0u64 || !(raw refused(cell))
+        || !(raw slab_give(SlabKind.Cells, cell, false))) { pass false; }
+    if (raw area_new(2u64, Purpose.Large) != NIL) { pass false; }
+    Area:x = (raw area_new(2u64, Purpose.Heap)) ??! Unreachable;
+    if (!(raw refused(x.address)) || !(raw area_free(x))) { pass false; }
+    pass raw heap_live() == 0u64 && raw slab_drain() && raw area_drain();
+};
+
+// Each slot has a distinct byte pattern. Keep the requested lengths
+// independently of the allocator's size classes. A stale or overlapping
+// block will fail on its next use or during the final drain.
+pub func:model = bool() never fails {
+    uint64[64]:held = [];
+    uint64[64]:sizes = [];
+    uint64:live = 0u64;
+    uint64:random = 10451u64;
+    for (int64:step in 0i64...200000i64) {
+        random = random *% 6364136223846793005u64 +% 1u64;
+        int64:i = (random >> 58u64) =>! int64;
+        uint8:mark = (i + 1i64) =>! uint8;
+        uint64:v = held[i];
+        uint64:n = sizes[i];
+        if (v != 0u64 && !(raw uniform(v, n, mark))) { pass false; }
+        if (v != 0u64 && (random & (1u64 << 57u64)) != 0u64) {
+            if (!(raw heap_give(v, true))) { pass false; }
+            held[i] = 0u64;
+            live -= 1u64;
+        } else {
+            uint64:bytes = 1u64 + ((random >> 24u64) % 192u64);
+            if ((random & 31u64) == 0u64) { bytes = 1u64 + ((random >> 16u64) % 8192u64); }
+            uint64:next = raw heap_resize(v, bytes, true);
+            if (next == 0u64 || next % 16u64 != 0u64 || raw heap_extent(next) < bytes) {
+                pass false;
+            }
+            if (v == 0u64) { live += 1u64; }
+            else {
+                if (n > bytes) { n = bytes; }
+                if (!(raw uniform(next, n, mark))
+                    || !(raw uniform(next + n, bytes - n, 0u8))) { pass false; }
+            }
+            drop fill(next, bytes, mark => int64);
+            held[i] = next;
+            sizes[i] = bytes;
+        }
+        if (raw heap_live() != live) { pass false; }
+    }
+    for (int64:i in 0i64...held.len) {
+        if (held[i] != 0u64 && (!(raw uniform(held[i], sizes[i], (i + 1i64) =>! uint8))
+            || !(raw heap_give(held[i], true)))) { pass false; }
+    }
+    pass raw heap_live() == 0u64 && raw slab_drain();
+};
+
+// The guest has no other users of free RAM. Keep a chain in the
+// records of the held single frames, outside their payloads.
+func:restore = NIL(uint32:head, uint64:count) never fails {
+    while (head != 0u32) decreases count {
+        Record->:r = raw record(head => uint64);
+        uint32:next = r.first =>! uint32;
+        r.first = 0u64;
+        drop frames_give(head, 0i64);
+        head = next;
+        count -= 1u64;
+    }
+    pass NIL;
+};
+
+// Reacquire the former area page through the buddy allocator before
+// inspecting it. No access through a stale pointer or a freed frame.
+func:poisoned_page = bool(uint64:physical) never fails {
+    uint64:count = raw available();
+    uint32:held = 0u32;
+    bool:ok = false;
+    for (uint64:i in 0u64...count) {
+        uint32:n = raw frames_take(0i64, Zone.Any);
+        if (n == 0u32) { break; }
+        Record->:r = raw record(n => uint64);
+        r.first = held => uint64;
+        held = n;
+        if ((n => uint64) * PAGE == physical) {
+            ok = raw uniform(WINDOW + physical, PAGE, 0DDhexu8);
+            break;
+        }
+    }
+    drop restore(held, count);
+    pass ok && raw available() == count;
+};
+
+func:scattered = bool(uint64:v) never fails {
+    if (v < AREAS || raw lookup(v - PAGE) != NIL || raw lookup(v + MIB) != NIL
+        || !(raw refused(v - 1u64)) || !(raw refused(v + 16u64))
+        || !(raw refused(v + PAGE)) || !(raw refused(v + MIB))) { pass false; }
+    for (uint64:i in 0u64...256u64) {
+        Mapping:m = (raw lookup(v + i * PAGE)) ??! Unreachable;
+        if (!m.writable || m.executable || m.size != PAGE || m.physical % (2u64 * PAGE) != 0u64
+            || !(raw refused(WINDOW + m.physical))) { pass false; }
+        drop store64((v + i * PAGE) =>! int64, i + 19u64);
+    }
+    pass true;
+};
+
+pub func:fragments = bool() never fails {
+    uint64:before = raw available();
+    uint64:a = raw heap_take(95u64);
+    uint64:b = raw heap_take(4097u64);
+    if (a == 0u64 || b == 0u64) { pass false; }
+    drop fill(a, 95u64, 19i64);
+    drop fill(b, 4097u64, 29i64);
+    Tree:t = raw private_root(3i64);
+    if (t.root == 0u64) { pass false; }
+    uint32:odd = 0u32;
+    uint32:even = 0u32;
+    uint64:left = raw available();
+    for (uint64:i in 0u64...left) {
+        uint32:n = raw frames_take(0i64, Zone.Any);
+        if (n == 0u32) { pass false; }
+        Record->:r = raw record(n => uint64);
+        if (n % 2u32 == 0u32) { r.first = even => uint64; even = n; }
+        else { r.first = odd => uint64; odd = n; }
+    }
+    // 128 free frames run out during mapping. 258 suffice for all 256
+    // data pages and two directories, leaving none for a descriptor.
+    uint64:first = AREAS + 7u64 * (1u64 << 41u64) + PAGE;
+    for (uint64:i in 1u64...259u64) {
+        if (even == 0u32) { pass false; }
+        Record->:r = raw record(even => uint64);
+        uint32:next = r.first =>! uint32;
+        r.first = 0u64;
+        drop frames_give(even, 0i64);
+        even = next;
+        if (i == 128u64 || i == 258u64) {
+            if (raw heap_resize(a, MIB, true) != 0u64 || raw available() != i
+                || raw heap_live() != 2u64 || !(raw uniform(a, 95u64, 19u8))
+                || raw lookup(first) != NIL || raw area_of(first) != NIL) { pass false; }
+        }
+    }
+    drop restore(even, left);
+    if (raw frames_take(1i64, Zone.Any) != 0u32) { pass false; }
+    uint64:v = raw heap_resize(a, MIB, true);
+    if (v != first || !(raw uniform(v, 95u64, 19u8))
+        || !(raw uniform(v + 95u64, MIB - 95u64, 0u8)) || !(raw scattered(v))) { pass false; }
+    if (!(raw start_private(@t))) { pass false; }
+    bool:kept = !(raw heap_give(v, true)) && raw heap_resize(v, 32u64, true) == 0u64;
+    drop stop_private(@t);
+    if (!kept || raw heap_live() != 2u64) { pass false; }
+    Mapping:former = (raw lookup(v)) ??! Unreachable;
+    uint64:larger = raw heap_resize(v, MIB + 13u64, true);
+    if (larger < AREAS || raw lookup(v) != NIL || !(raw refused(v))
+        || !(raw poisoned_page(former.physical))
+        || !(raw uniform(larger + MIB, 13u64, 0u8))) { pass false; }
+    for (uint64:i in 0u64...256u64) {
+        if (raw load64((larger + i * PAGE) =>! int64) != i + 19u64) { pass false; }
+    }
+    uint64:other = raw heap_resize(b, MIB, true);
+    if (other < AREAS || !(raw uniform(other, 4097u64, 29u8))) { pass false; }
+    // The returned pair is the only aligned pair of free frames.
+    uint64:pair = raw heap_take(2u64 * PAGE);
+    if (pair != b || !(raw uniform(pair, 2u64 * PAGE, 0DDhexu8))
+        || !(raw heap_give(pair, false))) { pass false; }
+    uint64:small = raw heap_resize(larger, 8u64, true);
+    if (small == 0u64 || raw load64(small =>! int64) != 19u64
+        || !(raw heap_give(small, true))) { pass false; }
+    drop restore(odd, left);
+    drop table_drop(@t);
+    uint64:run = raw heap_resize(other, 4097u64, true);
+    if (run == 0u64 || run >= AREAS || !(raw uniform(run, 4097u64, 29u8))
+        || !(raw heap_give(run, true))) { pass false; }
+    pass raw heap_live() == 0u64 && raw slab_drain() && raw area_drain()
+        && raw available() == before;
+};
+
+pub func:recovered = bool() never fails {
+    pass raw inventory() && raw heap_live() == 0u64;
+};

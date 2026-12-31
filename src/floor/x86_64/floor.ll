@@ -53,7 +53,7 @@ declare i64 @boot_root()
                       i64, i64, [2048 x [24 x i8]], i64, i64, i64, i64,
                       i64, [1024 x i64], i64, i64, [22 x i32],
                       i64, [16 x { [7 x i64], [256 x i32], [64 x i64] }], i64,
-                      i64, [6 x [48 x i8]], i64, [56 x { i32, i32, i64 }] }
+                      i64, [6 x [48 x i8]], i64, [56 x { i32, i32, i64 }], i64 }
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
@@ -213,7 +213,7 @@ no:
   ret i8 0
 }
 
-; There is no heap yet, so no block can be given back.
+; The private heap has no compiler entry points until M2.29.
 define void @npk_dalloc(ptr %block) {
   call void @npk_chain_reset(i32 0)
   call void @npk_trap(i32 -4102)

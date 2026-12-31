@@ -198,25 +198,31 @@ Cases marked `replay_guarded` also run on the new stacks, including the 4,000 ti
 
 **After** M2.7, M2.22
 
-**Files** `src/nucleus/heap.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/heap_test.npk`
+**Files** `src/nucleus/{heap,heap_probe,slabs,areas,area_owner,door}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/heap_test.{npk,asm}`
 
 **Read** [The pinned runtime](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/runtime/npkrt.ll) and [M2.22](#m222-single-frame-slabs)
 
-**Do** Connect `npk_alloc`, `npk_alloc_managed`, `npk_calloc`, `npk_ralloc` and `npk_dalloc` to the slabs and large allocations. Keep the panic path independent of the heap. Track live blocks for `heap_live()`.
+**Do** Build private heap storage and resizing before [M2.29](#m229-the-compiler-heap-interface) connects the compiler calls. Use ordinary slabs through 4,096 bytes. Above that try the smallest fitting power-of-two run of frames of kind `large`, then a guarded area of individual frames. Retain its owner. Unwind partial allocations. Refuse requests above 4 MiB. Give each zero request a distinct block. Count live blocks.
 
-- Above 4,096 bytes, try the smallest fitting power-of-two run of frames of kind `large`. If unavailable, map single frames in a guarded area. Unwind on partial failure. Validate size and both factors of `npk_calloc` before multiplication. A negative, overflowing or larger than 4 MiB request traps with `HeapBadRequest`. A request for zero gets a distinct block. Zero every requested byte of a calloc.
-- `npk_ralloc` with a null pointer is a fresh request. Otherwise refuse a new size below one. Preserve the smaller of the old and new sizes. Check the old allocation first, secure the new one before releasing it and prevent stale padding from becoming initialized user data. Support the reserved replacement supplied by M2.24 when it arrives.
-- Find the exact live block through its frame record or area. Reject null, unknown, interior, tail, already freed and wrong-kind addresses with `HeapBadHold`. Check ownership before touching payload bytes. Register `poison` in [the option table](../../src/formats/words.npk) so it stays out of the first program’s arguments. Under that option fill freed storage with `0xdd` before reuse.
+Accept only the exact start of a live heap allocation. Check ownership before reading or poisoning any payload. When requested, fill freed storage with `0xdd` before reuse. Validate the old block before resizing, secure the replacement first and preserve the smaller length. Keep stale padding out of newly visible bytes. A failed resize leaves the original live.
 
-**Done when** 200,000 model steps end with no live blocks. Exercise all invalid frees, including a stack address, one past the last complete block and a second free. Grow and shrink through all sizes. Test negative operands, multiplication overflow and zero requests. With every other frame taken, allocate 1 MiB and recover from a failed partial allocation. Under KVM an allocation and free take fewer than 150 cycles at `-O2`. Record the machine, date, workload and command.
+**Done when** exercise every size boundary, grow and shrink across all backing types, reject interior, tail, wrong-kind, unknown and duplicate returns, and finish with no live blocks. With every other frame taken, allocate 1 MiB and recover from a failed partial allocation. The compiler interface, 200,000-step model, trap cases and KVM target remain required in M2.29.
 
 **Must catch** freeing the old block before copying its bytes. Reallocation with poisoning must fail the content comparison.
 
-**State** open
+**State** done (#40)
+
+**As built** [The private heap](../../src/nucleus/heap.npk) returns zero on refusal. A run keeps its buddy order and tails. The head takes kind 14 and stores the requested length in the first word. The [area registry](../../src/nucleus/areas.npk) keeps the entire owner in the descriptor. A heap fallback has a distinct purpose that ordinary `area_new` cannot request. The heap accepts only its exact base with the kernel root active on the boot CPU outside interrupts.
+
+Slab padding is cleared at allocation. Fresh mapped pages start at zero. For these two kinds a resize can copy the old capacity up to the new request. For a run the heap limits the copy to the old request. Growth beyond the copy is zeroed. Only after the copy can the old block be poisoned and released. The live count combines ordinary slab blocks with runs and guarded heap allocations.
+
+[The guest](../../src/nucleus/heap_probe.npk) keeps independent lengths and byte patterns through 200,000 steps. It grows and shrinks through all orders. With only even frames available, a 1 MiB replacement runs out during mapping at 128 free frames and at descriptor allocation with 258. Both leave the old block and the free count intact. Releasing the remaining even frames allows the guarded allocation. The test reacquires freed storage before checking poison. The [host](../../scripts/frames.py) checks every frame and both directions of the buddy lists after the drain.
+
+Moving the release before the copy caused the first content comparison to fail in both guests at both optimization levels on TCG and KVM. Changing the poison byte separately in the run and area paths failed the fragmentation test at both levels on KVM. [M2.29](#m229-the-compiler-heap-interface) repeats the model through the compiler interface and retains the trap and timing requirements.
 
 ### M2.9 Holds
 
-**After** M2.7, M2.8
+**After** M2.7, M2.29
 
 **Files** `src/nucleus/{hold,tokens}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/hold_test.npk`
 
@@ -305,7 +311,7 @@ Call `reserve_check` before user-controlled allocation loops and, once present, 
 
 ### M2.13 Text and lists
 
-**After** M2.8
+**After** M2.29
 
 **Files** `scripts/{build.sh,toolchain.sh}`, `.github/ci/pins.env`, `src/floor/{strings.txt,x86_64/floor.ll}`, `tests/kernel/text_test.npk`
 
@@ -641,3 +647,23 @@ Keep typed accessors inside the nucleus. Put the type and its accessor together 
 [The copy](../../src/nucleus/firmware.npk) accepts nonempty requests in the BIOS search interval from `0xe0000` through `0xfffff` or the 128 KiB reserved above Q35's low RAM run. It checks entire pages against the original loader records below 1 MiB. Above that, both the PVH entries and the resolved map must agree on the reservation. The mapping is supervisor, read-only and non-executable. The existing door provides byte reads and invalidations.
 
 [The probes](../../src/nucleus/external_probe.npk) scan for the root pointer and check both checksums through the RSDT, following [ACPI 6.5, section 5.2](https://uefi.org/specs/ACPI/6.5/05_ACPI_Software_Programming_Model.html). The location must agree with PVH. General ACPI decoding is [M4.1](04-all-processors.md#m41-the-firmwares-tables). The boots cover a missing display, `mem=64M`, `clearcpuid=pat`, conflicting and matching aliases, rollback with only two frames left, and faults after the temporary pages are gone. Checking just the first frame missed a one-byte crossing into occupied RAM and failed the edge test at both optimization levels. Comparing only equal starting frames failed the display test at both levels.
+
+### M2.29 The compiler heap interface
+
+**After** M2.8
+
+**Files** `src/nucleus/heap.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/heap_test.npk`
+
+**Read** [The pinned runtime](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/runtime/npkrt.ll) and [M2.22](#m222-single-frame-slabs)
+
+**Do** Use the storage and resizing rules of [M2.8](#m28-the-heap). Connect `npk_alloc`, `npk_alloc_managed`, `npk_calloc`, `npk_ralloc` and `npk_dalloc` to the slabs and large allocations. Keep the panic path independent of the heap. Track live blocks for `heap_live()`.
+
+- Above 4,096 bytes, try the smallest fitting power-of-two run of frames of kind `large`. If unavailable, map single frames in a guarded area. Unwind on partial failure. Validate size and both factors of `npk_calloc` before multiplication. A negative, overflowing or larger than 4 MiB request traps with `HeapBadRequest`. A request for zero gets a distinct block. Zero every requested byte of a calloc.
+- `npk_ralloc` with a null pointer is a fresh request. Otherwise refuse a new size below one. Preserve the smaller of the old and new sizes. Check the old allocation first, secure the new one before releasing it and prevent stale padding from becoming initialized user data. Support the reserved replacement supplied by M2.24 when it arrives.
+- Find the exact live block through its frame record or area. Reject null, unknown, interior, tail, already freed and wrong-kind addresses with `HeapBadHold`. Check ownership before touching payload bytes. Register `poison` in [the option table](../../src/formats/words.npk) so it stays out of the first program’s arguments. Under that option fill freed storage with `0xdd` before reuse.
+
+**Done when** 200,000 model steps end with no live blocks. Exercise all invalid frees, including a stack address, one past the last complete block and a second free. Grow and shrink through all sizes. Test negative operands, multiplication overflow and zero requests. With every other frame taken, allocate 1 MiB and recover from a failed partial allocation. Under KVM an allocation and free take fewer than 150 cycles at `-O2`. Record the machine, date, workload and command.
+
+**Must catch** freeing the old block before copying its bytes. Reallocation with poisoning must fail the content comparison.
+
+**State** open
