@@ -108,7 +108,7 @@ Account for all early allocations, including the last backing pages. Freeze the 
 
 **Must catch** a hole between two ranges that is counted as memory.
 
-**State** open
+**State** in work (m2.4/frame-table)
 
 ### M2.5 Blocks of frames
 
