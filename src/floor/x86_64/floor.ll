@@ -29,6 +29,10 @@ declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 
 @start_info = internal global i64 0
 @boot_cpuid = external dso_local global [8 x i32]
+@stack_ranges = external dso_local constant i8
+@stack_ranges_end = external dso_local constant i8
+@kernel_symbols = external dso_local constant i8
+@kernel_symbols_end = external dso_local constant i8
 ; Five words and a 256 KiB log. Only log_test keeps the symbol for a watchpoint.
 %KernelState = type { [5 x i64], [1024 x [256 x i8]] }
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
@@ -265,6 +269,8 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 32, label %interrupt_depth
     i64 33, label %current_thread
     i64 34, label %boot_leaves
+    i64 35, label %symbols
+    i64 36, label %stack_ranges
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -307,6 +313,18 @@ write_msr:
   %top = trunc i64 %upper to i32
   call void asm sideeffect "wrmsr", "{cx},{ax},{dx},~{memory}"(i32 %msr, i32 %bottom, i32 %top)
   ret i64 0
+symbols:
+  %symbols_out = inttoptr i64 %a to ptr
+  store ptr @kernel_symbols, ptr %symbols_out
+  %symbols_bytes = sub i64 ptrtoint (ptr @kernel_symbols_end to i64),
+                           ptrtoint (ptr @kernel_symbols to i64)
+  ret i64 %symbols_bytes
+stack_ranges:
+  %ranges_out = inttoptr i64 %a to ptr
+  store ptr @stack_ranges, ptr %ranges_out
+  %ranges_bytes = sub i64 ptrtoint (ptr @stack_ranges_end to i64),
+                          ptrtoint (ptr @stack_ranges to i64)
+  ret i64 %ranges_bytes
 boot_leaves:
   %saved = load [8 x i32], ptr @boot_cpuid, align 4
   %leaves = inttoptr i64 %a to ptr

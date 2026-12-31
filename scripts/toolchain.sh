@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/common.sh
 
-for tool in llc opt llvm-link llvm-mc ld.lld; do
+for tool in llc opt llvm-link llvm-mc llvm-nm llvm-objcopy llvm-objdump ld.lld; do
     [[ -x $LLVM_BIN/$tool ]] || die "need LLVM $LLVM_VERSION; set LLVM_BIN to the directory with $tool"
     version=$("$LLVM_BIN/$tool" --version)
     [[ $version == *" $LLVM_VERSION"* ]] || die "need $tool $LLVM_VERSION, found $version"

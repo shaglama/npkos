@@ -254,6 +254,20 @@ high_start:
         call    floor_start
         ud2
 
+; Half-open ranges for the panic unwinder. Exclude the headers, and keep
+; separate bounds even for adjacent stacks in the same allocation.
+        section .rodata progbits alloc noexec nowrite align=8
+        global  stack_ranges, stack_ranges_end
+stack_ranges:
+        dq      boot_stack, boot_stack_top - STACK_HEADER
+%assign offset 0
+%rep FAULT_STACKS
+        dq      fault_stacks + offset, fault_stacks + offset + FAULT_STACK - STACK_HEADER
+%assign offset offset + FAULT_STACK
+%endrep
+        dq      interrupt_stack, interrupt_stack + INTERRUPT_STACK
+stack_ranges_end:
+
         section .bss nobits alloc noexec write align=4096
 pml4:           resb    4096
 pdpt:           resb    4096

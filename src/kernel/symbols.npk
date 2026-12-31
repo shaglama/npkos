@@ -1,0 +1,55 @@
+mod:symbols;
+
+use "../nucleus/layout.npk".{Frame};
+use "../nucleus/unwind.npk".{symbol_table, trace};
+use "./log.npk".{Emergency, emergency_text};
+use "./write.npk".{put_byte, put_hex, put_text};
+
+func:low_word = uint64(fixed uint8[]:table, int64:at) never fails {
+    pass (table[at] => uint64)
+        | ((table[at + 1i64] => uint64) << 8u64)
+        | ((table[at + 2i64] => uint64) << 16u64)
+        | ((table[at + 3i64] => uint64) << 24u64);
+};
+
+// scripts/symbols.py stores the low half of the end of .text, then each
+// entry's low half, prefix length, suffix length and new bytes. Reconstruct
+// just one name at a time on the panic stack.
+func:describe = bool(Emergency->:u, fixed uint8[]:table, uint64:pc) never fails {
+    if ((pc >> 32u64) != 0FFFFFFFFhexu64 || table.len < 4i64) { pass false; }
+    uint64:low = pc & 0FFFFFFFFhexu64;
+    if (low >= raw low_word(table, 0i64)) { pass false; }
+    uint8[192]:name = [];
+    int64:used = 0i64;
+    uint64:base = 0u64;
+    int64:at = 4i64;
+    while (at < table.len) decreases table.len - at {
+        if (table.len - at < 6i64) { pass false; }
+        uint64:value = raw low_word(table, at);
+        if (value > low) { break; }
+        int64:keep = table[at + 4i64] => int64;
+        int64:more = table[at + 5i64] => int64;
+        at += 6i64;
+        if (keep > used || keep + more > name.len || more > table.len - at) { pass false; }
+        for (int64:i in 0i64...more) { name[keep + i] = table[at + i]; }
+        at += more;
+        used = keep + more;
+        base = value;
+    }
+    if (used == 0i64) { pass false; }
+    drop put_text(@u.line, "  in ");
+    for (int64:i in 0i64...used) { drop put_byte(@u.line, name[i]); }
+    drop put_text(@u.line, "+0x");
+    drop put_hex(@u.line, low - base, 1i64);
+    drop emergency_text(u, "\n");
+    pass true;
+};
+
+pub func:write_trace = NIL(Emergency->:u, Frame->:f) never fails {
+    fixed uint8[]:table = raw symbol_table();
+    uint64[16]:sites = raw trace(f);
+    for (uint64:pc in sites) {
+        if (!raw describe(u, table, pc)) { break; }
+    }
+    pass NIL;
+};

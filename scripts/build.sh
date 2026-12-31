@@ -16,9 +16,9 @@ rm -f "$out.elf"
 # What the assembly calls, and what LLVM may call by name. Everything else is private to the
 # image, so that LLVM can drop and inline it.
 entries=floor_start,floor_trap,floor_panic,floor_stack_exhausted,memcpy,memmove,memset,memcmp,bcmp
-# These tests call inspectors from assembly or set a breakpoint on the register
-# dump. npkc accepts noinline but omits it from IR (N15). Keep the two different
-# stack needs in separate functions and the breakpoint on a real call.
+# Test assembly calls several functions by name. npkc accepts noinline but
+# omits it from IR (N15). Keep real calls for the two stack sizes, the
+# register dump's breakpoint and the trace's three Nitpick callers.
 attributes=(-force-attribute=noredzone)
 case "$2" in
     */interrupts.npk) entries+=,npk.interrupts.inspect ;;
@@ -30,8 +30,11 @@ case "$2" in
         attributes+=(-force-attribute=npk.interrupt_stack.twenty:noinline
                      -force-attribute=npk.interrupt_stack.forty:noinline) ;;
     */faults.npk)
-        entries+=,npk.exceptions.registers
-        attributes+=(-force-attribute=npk.exceptions.registers:noinline) ;;
+        entries+=,npk.exceptions.registers,npk.faults.outer
+        for name in exceptions.registers faults.outer faults.middle faults.inner \
+                    testing.processor_test; do
+            attributes+=("-force-attribute=npk.$name:noinline")
+        done ;;
 esac
 
 .tools/npk/npkc "$2" --extra-picky=no-wildx -o "$out.ll"
@@ -40,8 +43,8 @@ esac
 # Interrupts use the stack below the pointer, so no function may keep data there.
 "$LLVM_BIN/opt" -passes="internalize,forceattrs,default<${1#-}>,globaldce,constmerge" \
     -internalize-public-api-list="$entries" "${attributes[@]}" "$out.bc" -o "$out.opt.bc"
-# The kernel leaves the vector registers to user programs.
-"$LLVM_BIN/llc" "$1" -filetype=asm -relocation-model=static -code-model=kernel \
+# Keep frames for fault reports. Leave the vector registers to user programs.
+"$LLVM_BIN/llc" "$1" --frame-pointer=all -filetype=asm -relocation-model=static -code-model=kernel \
     -mattr=-mmx,-sse,-sse2,-x87,+soft-float "$out.opt.bc" -o "$out.linux.s"
 # LLVM compares the stack pointer with the limit word at %fs:0x70, where a Linux program
 # has it. The kernel has it in the per-CPU block, at %gs:0x70. No other %fs may be left.
@@ -50,5 +53,11 @@ if grep -n '%fs' "$out.s"; then die "the compiler used %fs in a way that build.s
 "$LLVM_BIN/llvm-mc" -triple=x86_64-unknown-linux-gnu -filetype=obj "$out.s" -o "$out.o"
 
 assemble_kernel .tools/bin/npkasm "$2" "$out"
-.tools/bin/npkld -T "$floor/kernel.ld" -o "$out.elf" "${objects[@]}" "$out.o"
+export LLVM_BIN
+link=(.tools/bin/npkld -T "$floor/kernel.ld" "${objects[@]}" "$out.o")
+"${link[@]}" -o "$out.first.elf"
+scripts/symbols.py make "$out.first.elf" "$out.symbols.o"
+"${link[@]}" "$out.symbols.o" -o "$out.final.elf"
+scripts/symbols.py check "$out.first.elf" "$out.final.elf"
+mv "$out.final.elf" "$out.elf"
 echo "Built $out.elf"

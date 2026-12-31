@@ -18,6 +18,19 @@ func:caller = int64() {
     pass relay origin();                            // at: caller
 };
 
+// Keep three real Nitpick frames for the unwinder, including at -O2.
+noinline func:inner = int64(int64:part) never fails {
+    pass raw processor_test(part) + 1i64;
+};
+
+noinline func:middle = int64(int64:part) never fails {
+    pass raw inner(part) + 1i64;
+};
+
+pub noinline func:outer = int64(int64:part) never fails {
+    pass raw middle(part) + 1i64;
+};
+
 func:main = int32(cstring[]:_~argv) {
     discard(raw uart_console());
     string:test = raw command_line();
@@ -33,12 +46,15 @@ func:main = int32(cstring[]:_~argv) {
     if (raw test.eq("report-fault")) { discard(raw processor_test(6i64)); }
     if (raw test.eq("bad-selector")) { discard(raw processor_test(7i64)); }
     if (raw test.eq("fetch-nothing")) { discard(raw processor_test(8i64)); }
+    if (raw test.eq("trace")) { discard(raw processor_test(9i64)); }
+    if (raw test.eq("loop")) { discard(raw processor_test(10i64)); }
+    if (raw test.eq("across")) { discard(raw processor_test(11i64)); }
     exit 2i32;
 };
 
 func:failsafe = int32(Error:e) {
     drop panic(e);
-    // Nine complete lines, plus any interrupted error trail.
+    // Nine complete lines, plus any known symbols and interrupted error trail.
     if (raw journal_last() < 9i64) { exit 2i32; }
     pick (e) {
         (MachineFault) { exit 1i32; },

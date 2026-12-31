@@ -321,7 +321,13 @@ Build with `--frame-pointer=all`, so that the report can walk the frames. Each s
 
 **Must catch** a frame pointer that points to itself: the walk has to end.
 
-**State** in work (m1.14/symbols)
+**State** done (#23)
+
+**As built** [symbols.py](../../scripts/symbols.py) takes LLVM functions and assembly entry labels in the high kernel text. It stores the low 32 bits of each address and reuses the previous name's common prefix. Both links must agree on all text symbols and the end of code. The final read-only segment must contain the expected table, strictly below 5% of the first link's loaded file bytes, excluding zero-fill. NASM and LLD take the same table for the reference link.
+
+[The unwinder](../../src/nucleus/unwind.npk) saves the instruction and at most 15 callers. It reads only aligned, non-overlapping pairs on the original kernel stack. A saved return address names the last byte of the call. [The report](../../src/kernel/symbols.npk) keeps the register dump even if no symbol matches. Inlined functions and tail calls can leave no frame. M2.7 must update the bounds when it moves the stacks.
+
+[The fault probes](../../tests/kernel/faults.asm) exercise three Nitpick callers, a loop and a link into the interrupt stack. The boot test gets call offsets independently from disassembly. Allowing a repeated frame duplicates the first caller. Reading past the stack reveals a planted return address. Both changes fail the tests at both levels.
 
 ### M1.15 No function with a huge frame
 
