@@ -248,6 +248,8 @@ Holds are only made in the nucleus. The types that contain one keep it `hidden`.
 
 [The probes](../../src/nucleus/hold_probe.npk) check scope exit, `fail`, `relay`, a field overwrite, a move into a function and a growing list of 200 owners. They verify the mappings, ordinary heap count, slab and area drains and the final free lists. Changing capacity to zero in a disposable build failed the scope and drain checks at both levels in the 128 MiB and 6 GiB guests under KVM and emulation.
 
+At `-O2` inlining the unmap into the ordinary release made each small free save five extra registers. Keeping `return_token` separate with [W15](../workarounds.md) restores the direct slab lookup in the timed loop.
+
 Only the test kernel creates holds. The boot CPU releases them immediately with the kernel root active, outside interrupts and spin locks. M2.30 covers the remaining contexts.
 
 ### M2.10 Locks that end by themselves

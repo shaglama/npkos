@@ -37,10 +37,15 @@ pub func:held_address = uint64(Hold->:h) never fails {
     pass t.item.address;
 };
 
-// Only the current owner can return a slot. Never hold the slab lock
-// during an unmap. Keep the slot live until the registry accepts it.
 pub func:let_go = bool(uint64:v, bool:poison) never fails {
     if (raw heap_give(v, poison)) { pass true; }
+    pass raw return_token(v, poison);
+};
+
+// Keep the unmap's register saves off the ordinary heap path. Only the
+// current owner can return a token. Leave it live, with the slab lock
+// free, until the registry has accepted it and finished invalidation.
+noinline func:return_token = bool(uint64:v, bool:poison) never fails {
     if (raw slab_size(SlabKind.Tokens, v) != WIDTH) { pass false; }
     Token->:t = raw token(v);
     if (t.kind != AREA || t.link != 0u64 || !(raw release_held(t.item, v))) { pass false; }

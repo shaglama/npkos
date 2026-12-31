@@ -204,7 +204,7 @@ The pinned compiler accepts `noinline` on a function. Its LLVM definition has no
   noinline func:separate = int64(int64:n) never fails { pass n; };
   ```
 
-- **What npkos does** is give LLVM the attribute by name through `forceattrs` in [build.sh](../scripts/build.sh). Only two test images need this. One checks both stack sizes. The other places a hardware breakpoint on the call to `registers` and checks the frame chain through three Nitpick callers.
+- **What npkos does** is give LLVM the attribute by name through `forceattrs` in [build.sh](../scripts/build.sh). One test checks both stack sizes. Another places a hardware breakpoint on the call to `registers` and checks the frame chain through three Nitpick callers. In kernels with the heap, keeping [return_token](../src/nucleus/tokens.npk) separate also keeps the unmap's register saves out of the ordinary free path.
 - **What would help** is for `npkc` to emit the attribute. The test should still check how much stack the optimized code actually uses.
 
 ## N16 Reading a field can load the whole structure in LLVM IR
