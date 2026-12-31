@@ -34,6 +34,8 @@ func:send = NIL(Uart->:u, uint8:byte) never fails {
     while (tries > 0i64 && (raw port_in8(u.base + STATUS) & STATUS_CAN_SEND) == 0u8) decreases tries {
         tries -= 1i64;
     }
+    wild uint8->:screen = #wild_ptr<uint8>(753664i64);
+    screen[0i64] = byte;
     drop port_out8(u.base + DATA, byte);
     pass NIL;
 };
