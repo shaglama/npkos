@@ -9,6 +9,8 @@
 #          comment "at: X" in the root module. {at: src/path.npk#X} names another module.
 #          {symbol: NAME} gives the instruction address in this kernel image.
 #          {call: F to G} gives F and the offset of the last byte of its call to G.
+#          {memory} checks the Q35 ranges and totals, {totals} the summary alone,
+#          {memory64} the same ranges and totals with a 64 MiB address ceiling.
 #          In faults, the debug port supplies {fault_rsp} before the fault, then
 #          {fault_flags} and {gp_cr2} from the CPU frame and CR2 before the report.
 # checks   instead of serial, a list of names in order. Each must print "ok NAME".
@@ -16,6 +18,7 @@
 #
 # Optional QEMU settings
 # cpus     number of processors (default 1)
+# module   supply the 12,345-byte test file with -initrd
 # memory   QEMU size such as "128M" (the default)
 # machine  machine name (default "q35")
 # options  extra arguments, one string each, e.g. ["-cpu", "qemu64"]
@@ -28,6 +31,7 @@ status = 0
 serial = """
 [    0.000000] npkos: Nitpick on the bare machine
 [    0.000000] command line: "hello from the boot loader"
+{memory}
 """
 
 [[case]]
@@ -38,6 +42,7 @@ status = 0
 serial = """
 [    0.000000] npkos: Nitpick on the bare machine
 [    0.000000] command line: ""
+{memory}
 """
 
 [[case]]
@@ -476,6 +481,7 @@ status = 0
 serial = """
 [    0.000000] npkos: Nitpick on the bare machine
 [    0.000000] command line: "12345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456...
+{memory}
 """
 
 [[case]]
@@ -548,6 +554,7 @@ status = 0
 serial = """
 [    0.000000] npkos: Nitpick on the bare machine
 [    0.000000] command line: "quiet loglevel=7 -- quiet"
+{totals}
 """
 
 [[case]]
@@ -655,3 +662,100 @@ checks = [
     "low mapping removed", "one capture", "PVH record", "physical map", "kernel line", "kernel bytes",
     "module above the boot mapping", "module lines",
 ]
+
+[[case]]
+name = "memory at 128M without module"
+kernel = "memory_test"
+memory = "128M"
+module = false
+command = "sweep"
+status = 0
+serial = """
+{memory}
+sweep verified
+"""
+
+[[case]]
+name = "memory at 128M with module"
+kernel = "memory_test"
+memory = "128M"
+module = true
+command = "sweep module"
+status = 0
+serial = """
+{memory}
+sweep verified
+"""
+
+[[case]]
+name = "memory at 3G without module"
+kernel = "memory_test"
+memory = "3G"
+module = false
+command = ""
+status = 0
+serial = """
+{memory}
+"""
+
+[[case]]
+name = "memory at 3G with module"
+kernel = "memory_test"
+memory = "3G"
+module = true
+command = ""
+status = 0
+serial = """
+{memory}
+"""
+
+[[case]]
+name = "memory at 6G without module"
+kernel = "memory_test"
+memory = "6G"
+module = false
+command = ""
+status = 0
+serial = """
+{memory}
+"""
+
+[[case]]
+name = "memory at 6G with module"
+kernel = "memory_test"
+memory = "6G"
+module = true
+command = ""
+status = 0
+serial = """
+{memory}
+"""
+
+[[case]]
+name = "memory capped at 64 MiB retains high RAM"
+kernel = "memory_test"
+memory = "6G"
+command = "mem=64M -- mem=1M"
+status = 0
+serial = """
+{memory64}
+"""
+
+[[case]]
+name = "memory limit excludes the image"
+kernel = "npkos"
+command = "quiet mem=1M"
+status = 2
+serial = """
+[    0.000000] memory limit excludes the kernel image
+"""
+
+[[case]]
+name = "memory limit excludes the module"
+kernel = "npkos"
+command = "quiet mem=64M"
+module = true
+status = 2
+serial = """
+[    0.000000] memory limit excludes a boot module
+"""

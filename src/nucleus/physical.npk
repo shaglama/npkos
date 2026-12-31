@@ -1,0 +1,54 @@
+mod:physical;
+
+use "./door.npk".{KernelState, kernel_state, image_bounds};
+use "./boot.npk".{boot_info, boot_entries, boot_modules, command_bytes};
+use "./cpu.npk".{Processor};
+use "../formats/memory_map.npk".{Span, Region, Boundary, MemoryMap, memory_map};
+use "../formats/reservations.npk".{Summary, Plan, address_ceiling, reserve};
+
+// Keep the writable slices local. No caller can run normalize on the
+// published map or hand the allocator a replacement list of free frames.
+func:build = Plan(Boundary[]:points, Region[]:regions, Span[]:runs,
+    Summary->:info, uint64:cap) never fails {
+    MemoryMap:m = raw memory_map(regions, runs);
+    Plan:plan = raw reserve(points, @m, raw boot_entries(), raw boot_info(),
+        raw boot_modules(), raw image_bounds(), cap);
+    if (plan == Plan.Ready) {
+        <-info = Summary{ ceiling: cap, regions: m.count, runs: m.run_count, totals: m.totals };
+    }
+    pass plan;
+};
+
+pub func:prepare_memory = Plan(Processor->:cpu) never fails {
+    KernelState->:s = raw kernel_state();
+    int64:stage = s.memory_stage.compare_exchange(0i64, 1i64);
+    if (stage == 2i64) { pass Plan.Ready; }
+    if (stage != 0i64) { pass Plan.InvalidMap; }
+    uint64:cap = raw address_ceiling(cpu.physical_bits, raw command_bytes());
+    Plan:plan = raw build(s.points[0i64...2188i64], s.regions[0i64...2188i64],
+        s.runs[0i64...512i64], @s.memory, cap);
+    if (plan == Plan.Ready) { s.memory_stage.store(2i64); }
+    pass plan;
+};
+
+pub func:summary = Summary() never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.memory_stage.load() != 2i64) {
+        Summary[1]:empty = [];
+        pass empty[0];
+    }
+    Summary->:info = @s.memory;
+    pass <-info;
+};
+
+pub func:memory_regions = fixed Region[]() never fails {
+    KernelState->:s = raw kernel_state();
+    Summary:info = raw summary();
+    pass s.regions[0i64...info.regions];
+};
+
+pub func:free_runs = fixed Span[]() never fails {
+    KernelState->:s = raw kernel_state();
+    Summary:info = raw summary();
+    pass s.runs[0i64...info.runs];
+};

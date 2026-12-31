@@ -9,6 +9,8 @@ import struct
 import sys
 from pathlib import Path
 
+from symbols import Image
+
 PT_LOAD = 1
 
 
@@ -35,6 +37,9 @@ def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     (entry_a, a), (entry_b, b) = loaded(sys.argv[1]), loaded(sys.argv[2])
+    # The reference linker must define the same image bounds over p_memsz too.
+    for path in sys.argv[1:]:
+        Image(path)
     if entry_a != entry_b:
         sys.exit(f"entry points differ: {entry_a:#x} and {entry_b:#x}")
     if [place for place, _ in a] != [place for place, _ in b]:

@@ -1,6 +1,7 @@
 mod:door;
 
-use "../formats/memory_map.npk".{Entry};
+use "../formats/memory_map.npk".{Entry, Span, Boundary, Region};
+use "../formats/reservations.npk".{Summary};
 use "../formats/pvh.npk".{Snapshot, Module};
 
 // The operations of the machine that Nitpick code can ask for. In a Linux program
@@ -42,6 +43,7 @@ pub fixed int64:OP_CURRENT_THREAD = 33i64;
 fixed int64:OP_BOOT_LEAVES = 34i64;
 fixed int64:OP_SYMBOLS = 35i64;
 fixed int64:OP_STACK_RANGES = 36i64;
+fixed int64:OP_IMAGE_BOUNDS = 37i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 
@@ -215,6 +217,11 @@ pub struct:KernelState = {
     Entry[1024]:entries;
     Module[32]:modules;
     uint8[67584]:lines;                         // kernel and 32 modules, 2 KiB each
+    atomic<int64>:memory_stage;
+    Summary:memory;
+    Boundary[2188]:points;                      // two per 1,024 entries and 70 reservations
+    Region[2188]:regions;
+    Span[512]:runs;
 };
 
 pub func:kernel_state = KernelState->() never fails {
@@ -222,6 +229,13 @@ pub func:kernel_state = KernelState->() never fails {
     Result<int64>:r = sys(OP_STATE_ADDRESS, @value, #size_of<KernelState>);
     if (r.is_error) { !!! DoorMismatch; }
     pass #wild_ptr<KernelState>(value) =>! KernelState->;
+};
+
+pub func:image_bounds = Span() never fails {
+    uint64:first = 0u64;
+    Result<int64>:r = sys(OP_IMAGE_BOUNDS, @first);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass Span{ start: first, length: r.value =>! uint64 };
 };
 
 pub func:stop = NIL(int64:status) never fails {

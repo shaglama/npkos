@@ -16,16 +16,18 @@ import tempfile
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import ExitStack
 from functools import cache
 from itertools import islice
 from pathlib import Path
+
+from q35 import MODULE, memory_report
 
 ROOT = Path(__file__).resolve().parent.parent
 SECONDS = 30
 FAULT_SAMPLE = struct.Struct("<QQQ")  # RSP before the fault, saved RFLAGS, CR2
 REQUIRED = {"name", "kernel", "command", "status"}
-OPTIONAL = {"serial", "checks", "cpus", "memory", "machine", "options"}
+OPTIONAL = {"serial", "checks", "cpus", "memory", "machine", "options", "module"}
 
 # A guest that resets itself after a triple fault ends QEMU with status 0.
 # The exit device always gives an odd one.
@@ -43,6 +45,8 @@ def validate(case):
         invalid(f"expected {sorted(REQUIRED)} and only options from {sorted(OPTIONAL)}")
     if ("serial" in case) == ("checks" in case):
         invalid("give exactly one of serial and checks")
+    if type(case.get("module", False)) is not bool:
+        invalid("module must be a boolean")
     for key in ("name", "kernel", "command", "serial", "machine", "memory"):
         if key in case and not isinstance(case[key], str):
             invalid(f"{key} needs a string")
@@ -111,7 +115,7 @@ def call_sites(image):
     return calls
 
 
-def expected(case, image):
+def expected(case, image, kvm):
     root = source(case["kernel"])
     if "checks" in case:
         # Match every byte, including order, duplicate names and the final marker.
@@ -143,6 +147,12 @@ def expected(case, image):
     text = re.sub(r"\{at: (?:([\w./-]+\.npk)#)?(\w+)\}", number, case["serial"].removeprefix("\n"))
     text = re.sub(r"\{call: ([\w.]+) to ([\w.]+)\}", call, text)
     text = re.sub(r"\{symbol: (\w+)\}", symbol, text)
+    for tag in ("{memory}", "{totals}", "{memory64}"):
+        if tag in text:
+            text = text.replace(tag, memory_report(
+                image, case.get("memory", "128M"), kvm, case.get("module", False),
+                tag == "{memory64}", tag != "{totals}",
+            ))
     return text.replace("\n", "\r\n").encode()
 
 
@@ -172,18 +182,24 @@ def boot(level, case, kvm, cpu):
     image = ROOT / "build" / level / f"{case['kernel']}.elf"
     if not image.is_file():
         return f"{image} is missing"
-    wanted = expected(case, image)
+    wanted = expected(case, image, kvm)
     args = command(case, image, kvm, cpu)
     faults = case["kernel"] == "faults"
     try:
-        with tempfile.NamedTemporaryFile(dir=image.parent) if faults else nullcontext() as port:
-            if port:
+        with ExitStack() as stack:
+            if case.get("module"):
+                module = stack.enter_context(tempfile.NamedTemporaryFile(dir=image.parent))
+                module.write(MODULE)
+                module.flush()
+                args.extend(["-initrd", module.name])
+            if faults:
+                port = stack.enter_context(tempfile.NamedTemporaryFile(dir=image.parent))
                 args.extend(["-debugcon", f"file:{port.name}"])
             run = subprocess.run(
                 args, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=SECONDS,
                 check=False,
             )
-            sample = port.read(FAULT_SAMPLE.size + 1) if port else None
+            sample = port.read(FAULT_SAMPLE.size + 1) if faults else None
     except subprocess.TimeoutExpired as late:
         output = late.stdout or b""
         last = shown(output).splitlines()[-1] if output else "nothing"

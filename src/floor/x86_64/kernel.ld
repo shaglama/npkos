@@ -14,7 +14,7 @@ PHDRS {
 
 SECTIONS {
     . = KBASE + 0x100000;
-    .note.Xen : AT(ADDR(.note.Xen) - KBASE) { KEEP(*(.note.Xen)) } :boot :note
+    .note.Xen : AT(ADDR(.note.Xen) - KBASE) { image_start = .; KEEP(*(.note.Xen)) } :boot :note
     .boot.text : AT(ADDR(.boot.text) - KBASE) { *(.boot.text) } :boot
     . = ALIGN(4096);
     .text : AT(ADDR(.text) - KBASE) { *(.text .text.*) } :text
@@ -27,7 +27,7 @@ SECTIONS {
     } :rodata
     . = ALIGN(4096);
     .data : AT(ADDR(.data) - KBASE) { *(.data .data.*) } :data
-    .bss : AT(ADDR(.bss) - KBASE) { *(.bss .bss.* COMMON) } :data
+    .bss : AT(ADDR(.bss) - KBASE) { *(.bss .bss.* COMMON) image_end = .; } :data
 
     /DISCARD/ : { *(.comment) *(.note.GNU*) *(.eh_frame*) }
 }

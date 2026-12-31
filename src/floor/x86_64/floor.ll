@@ -34,10 +34,13 @@ declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 @stack_ranges_end = external dso_local constant i8
 @kernel_symbols = external dso_local constant i8
 @kernel_symbols_end = external dso_local constant i8
+@image_start = external dso_local constant i8
+@image_end = external dso_local constant i8
 ; Keep the log first for log_test's watchpoint. The boot stage, snapshot,
 ; map entries, module descriptors and command lines follow in zeroed storage.
 %KernelState = type { [5 x i64], [1024 x [256 x i8]], i64, [88 x i8],
-                      [1024 x [24 x i8]], [32 x [40 x i8]], [33 x [2048 x i8]] }
+                      [1024 x [24 x i8]], [32 x [40 x i8]], [33 x [2048 x i8]],
+                      i64, [80 x i8], [2188 x [16 x i8]], [2188 x [24 x i8]], [512 x [16 x i8]] }
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
@@ -282,6 +285,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 34, label %boot_leaves
     i64 35, label %symbols
     i64 36, label %stack_ranges
+    i64 37, label %image_bounds
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -324,6 +328,13 @@ write_msr:
   %top = trunc i64 %upper to i32
   call void asm sideeffect "wrmsr", "{cx},{ax},{dx},~{memory}"(i32 %msr, i32 %bottom, i32 %top)
   ret i64 0
+image_bounds:
+  ; KBASE is -2 GiB. symbols.py checks both symbols against physical PT_LOAD bounds.
+  %first = add i64 ptrtoint (ptr @image_start to i64), 2147483648
+  %first_out = inttoptr i64 %a to ptr
+  store i64 %first, ptr %first_out
+  %span = sub i64 ptrtoint (ptr @image_end to i64), ptrtoint (ptr @image_start to i64)
+  ret i64 %span
 symbols:
   %symbols_out = inttoptr i64 %a to ptr
   store ptr @kernel_symbols, ptr %symbols_out
