@@ -1,0 +1,25 @@
+mod:npkos;
+
+use "./drivers/uart.npk".*;
+use "./nucleus/boot.npk".*;
+use "./nucleus/door.npk".{DoorMismatch};
+use "./kernel/panic.npk".*;
+
+func:main = int32(cstring[]:_~argv) {
+    Uart:console = raw uart_open(COM1);
+    drop uart_write(@console, "npkos: Nitpick on the bare machine\n");
+    drop uart_write(@console, "command line: \"");
+    drop uart_write(@console, raw command_line());
+    drop uart_write(@console, "\"\n");
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, DecreasesViolated,
+         StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest, WildLeak, DoorMismatch) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

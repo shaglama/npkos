@@ -1,0 +1,30 @@
+mod:door;
+
+// The operations of the machine that Nitpick code can ask for. In a Linux program
+// `sys` makes a system call; in npkos it reaches npk_sys6 in the floor, and these are
+// its numbers. scripts/check-repo.py compares them with the floor's.
+fixed int64:OP_PORT_IN8 = 1i64;
+fixed int64:OP_PORT_OUT8 = 2i64;
+fixed int64:OP_START_INFO = 3i64;
+
+// The floor refused an operation that this file names.
+pub error:DoorMismatch;
+
+pub func:port_in8 = uint8(int64:port) never fails {
+    Result<int64>:r = sys(OP_PORT_IN8, port);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value =>! uint8;
+};
+
+pub func:port_out8 = NIL(int64:port, uint8:value) never fails {
+    Result<int64>:r = sys(OP_PORT_OUT8, port, value => int64);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+// The physical address of what the boot loader passed on.
+pub func:start_info_address = int64() never fails {
+    Result<int64>:r = sys(OP_START_INFO);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value;
+};

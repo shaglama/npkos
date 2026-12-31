@@ -1,0 +1,60 @@
+# Working on npkos
+
+For everyone who changes this repository, human or not. The [README](README.md) says what npkos is.
+
+## Rules
+
+1. **Change only this repository.** The compiler, npkasm, npkld and all other projects are read-only from here. Write down what you find out about them in [research/findings.md](research/findings.md).
+2. **Every change comes by pull request,** and CI must pass before it is merged. Nobody pushes to `main`.
+3. **Safety, then correctness, then speed.** Never trade one of the first two for the third.
+4. **Never make a check weaker to get past it.** A test that fails has found something. If the test itself is wrong, say why in the commit.
+5. **Do not carry anything over from Linux's source.** It is under the GPL, version 2, and npkos is under the Apache License 2.0. Work from manual pages, processor and device manuals, published standards, the constants and structures of the user-space headers, and from what a running Linux does.
+6. **Say what is true.** The README and the comments describe what the code does today. A measurement comes with the machine, the command and the date.
+
+## Commands
+
+| | |
+| :--- | :--- |
+| `scripts/test.sh` | all checks, as in CI; about 5 seconds once the tools are built |
+| `scripts/build.sh -O2 src/npkos.npk` | one kernel, as `build/O2/npkos.elf` |
+| `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |
+| `scripts/boot-test.py -O2 stack` | only the boots at `-O2` whose names contain "stack" |
+| `scripts/toolchain.sh` | build or verify the pinned compiler, assembler and linker in `.tools/` |
+
+LLVM 20.1.8 is expected in `/usr/lib/llvm-20/bin`; set `LLVM_BIN` for another place. All versions are pinned in [.github/ci/pins.env](.github/ci/pins.env).
+
+## Where code belongs
+
+- **`src/floor/`** is assembly and LLVM IR, trusted by everything. Put something here only if Nitpick cannot express it.
+- **`src/nucleus/`** is Nitpick that may use `wild`, `sys`, `#wild_ptr` and their relatives. Its public functions must be safe to call in every way that compiles: whatever a caller passes, memory stays intact. Fields that a caller must not touch are `hidden` or `sealed`.
+- **Everything else** uses only what the nucleus offers. `scripts/check-repo.py` checks this.
+
+A new operation of the machine gets a number in `src/nucleus/door.npk`, a case in `npk_sys6` in `src/floor/x86_64/floor.ll`, and a function in the nucleus. The check compares the numbers.
+
+## How Nitpick behaves here
+
+- **There is no system under the program.** Every `npk_*` function that the compiler calls must be in `floor.ll`. If one is missing, npkld names it.
+- **`failsafe` is the panic handler.** Every failed check goes there, on its own stack. It has to name each error that can reach it, or the compiler refuses (`NITPICK-REACH-002`) and lists the missing ones.
+- **There are no global variables.** A module's bindings are all `fixed`. State lives in `main` or behind a pointer that starts there.
+- **Every function checks its stack** against the limit word at `%gs:0x70`, before it uses any. Code in the floor does not, and has 8 KiB of reserve.
+- **There is no heap yet.** Text in backquotes and `+` on strings need one. Write the pieces one by one.
+- **The kernel uses no vector or floating-point registers.** They belong to user programs.
+
+## Nitpick pitfalls
+
+- `f()` gives a `Result`. For a function that is `never fails`, write `raw f()` for the value, `drop f();` if it returns `NIL`, and `discard(raw f());` to ignore a value. Otherwise handle it with `relay`, `?|` or `?!`.
+- Every `while` needs `decreases` with a number that shrinks on each trip, or `unbounded` and a comment that says why.
+- `+`, `-` and `*` stop the kernel on overflow. `+%`, `-%` and `*%` wrap. Say which one you mean.
+- Hexadecimal is `0FFhex`, and must begin with a digit. There is no `0x`. A literal is at most 2⁶³ − 1.
+- `==` does not compare strings: use `raw a.eq(b)`.
+- `=>` widens, `=>!` cuts off.
+- A file starts with `mod:` and its own name. Many short words are keywords, among them `end`, `fail`, `fd`, `in`, `limit`, `move`, `on`, `pid`, `raw`, `result`, `stack`, `thread`, `use` and `where`.
+- The [cheat sheet](https://github.com/alternative-intelligence-cp/nitpick-docs/blob/main/02_CHEAT_SHEET.md) has an example of almost everything. If it and the compiler disagree, the compiler is right: note it in the findings.
+
+## Style
+
+- Four spaces, and lines that are easy to read in a split window: about 100 characters.
+- Comments say what the code cannot: why, which limit, which rule of the hardware. They don't repeat it.
+- Whole words for names. A register or a field that a manual names keeps the manual's name.
+- A commit's first line says what changes for the reader, in the imperative: "Stop a processor that takes a second fault". The text below it gives the reason, if it isn't obvious.
+- A pull request says what changed, how it was tested, and what is still open.

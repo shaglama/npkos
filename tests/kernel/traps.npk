@@ -1,0 +1,69 @@
+mod:traps;
+
+// Makes the mistake that the command line names. tests/boot/cases.toml says how the
+// machine must stop; "at:" marks the places that a panic must report.
+
+use "../../src/drivers/uart.npk".*;
+use "../../src/kernel/panic.npk".*;
+use "../../src/nucleus/boot.npk".*;
+use "../../src/nucleus/door.npk".{DoorMismatch};
+
+error:Planned;
+
+func:divide = int64(int64:a, int64:b) never fails {
+    pass a / b;                                     // at: divide
+};
+
+func:element = int64(int64:i) never fails {
+    int64[4]:squares = [0i64, 1i64, 4i64, 9i64];
+    pass squares[i];                                // at: index
+};
+
+func:double = int64(int64:n) never fails {
+    pass n + n;                                     // at: overflow
+};
+
+// Each call keeps 512 bytes that its caller's answer depends on, so the 64 KiB boot stack
+// ends long before a million calls, and LLVM cannot turn the recursion into a loop.
+func:deep = int64(int64:n) never fails {
+    int64[64]:block = [];
+    block[n & 63i64] = n;
+    if (n == 0i64) { pass 0i64; }
+    pass block[raw deep(n - 1i64) & 63i64];
+};
+
+func:give_up = int64() {
+    fail Planned;                                   // at: fail
+};
+
+func:pass_on = int64() {
+    int64:n = relay give_up();                      // at: relay
+    pass n + 1i64;
+};
+
+func:main = int32(cstring[]:argv) {
+    Uart:console = raw uart_open(COM1);
+    string:test = raw command_line();
+    int64:n = argv.len;                             // 0, which npkc does not know
+    if (raw test.eq("divide")) { n = raw divide(1i64, n); }
+    if (raw test.eq("index")) { n = raw element(n + 4i64); }
+    if (raw test.eq("overflow")) { n = raw double(n + 4611686018427387904i64); }
+    if (raw test.eq("stack")) { n = raw deep(n + 1000000i64); }
+    if (raw test.eq("error")) { n = pass_on() ?! Planned; } // at: raise
+    if (raw test.eq("twice")) { !!! Planned; }
+    if (n != 0i64) { exit 2i32; }
+    drop uart_write(@console, "no mistake\n");
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    string:test = raw command_line();
+    if (raw test.eq("twice")) { !!! e; }
+    drop panic(e);
+    pick (e) {
+        (Planned, DoorMismatch, DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest, WildLeak) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

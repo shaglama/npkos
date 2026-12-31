@@ -1,1 +1,67 @@
-NPKOS -- Experimental OS in Nitpick
+# npkos
+
+[![CI](https://github.com/shaglama/npkos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shaglama/npkos/actions/workflows/ci.yml)
+
+npkos is an operating system for x86-64, written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick). It is meant to run Linux programs as they are, with the same system calls and the same binary formats.
+
+> **It has just begun.** Today npkos boots in QEMU, writes to the serial port, and stops. It runs no programs yet.
+
+## Why
+
+- **To show what Nitpick can do.** Nitpick is a language for safety-critical systems. It checks every index, every addition and every stack frame, and a failed check goes to one handler that each program must have. A kernel is a hard place to keep those promises.
+- **To put its tools to the test.** npkos is compiled by `npkc`, assembled by [npkasm](https://github.com/shaglama/npkasm) and linked by [npkld](https://github.com/shaglama/npkld), all written in Nitpick. LLVM turns the compiler's output into machine code.
+- **To be useful before it is complete.** A system that is compatible with Linux can run the programs that exist until there are ones written in Nitpick.
+
+Safety and correctness come first, then speed.
+
+## What works
+
+A mistake in the kernel stops it with the error's name and the line. It never goes on with a wrong value. This is what the kernel says when a test makes it read past the end of an array:
+
+```text
+panic: OutOfBounds
+  at traps.npk:19
+```
+
+A division by zero, an overflow and an error that nobody handled end the same way. A stack that runs full does too, but without a line. Each of these is [a test](tests/boot/cases.toml) that boots a kernel, with and without optimization.
+
+## Try it
+
+You need Linux on x86-64 with git, curl, Python 3.11 or newer, QEMU, NASM, and LLVM **20.1.8** in `/usr/lib/llvm-20/bin`. Set `LLVM_BIN` if yours is in another directory.
+
+```sh
+git clone https://github.com/shaglama/npkos.git
+cd npkos
+scripts/run.sh hello
+```
+
+The first run builds the Nitpick compiler, the assembler and the linker in `.tools/`, which takes a few minutes. Then you should see
+
+```text
+npkos: Nitpick on the bare machine
+command line: "hello"
+```
+
+`scripts/test.sh` runs all checks. CI runs the same script on every pull request.
+
+## How it is made
+
+| | |
+| :--- | :--- |
+| [src/floor/](src/floor/x86_64) | What Nitpick cannot say: the first instructions after the boot loader, and the few functions that the compiler expects under every program, in assembly and LLVM IR |
+| [src/nucleus/](src/nucleus) | The only Nitpick code that may use raw pointers and the machine's instructions. It gives the rest of the kernel a safe way to use them |
+| [src/kernel/](src/kernel), [src/drivers/](src/drivers) | Everything else. [A check](scripts/check-repo.py) refuses raw pointers here |
+| [tests/](tests) | Small kernels that make mistakes, and what each boot must print |
+| [research/](research) | Measurements and experiments, and [what npkos found out about Nitpick](research/findings.md) |
+
+The assembly is NASM's language, so NASM and LLD can build the same kernel. CI does that, too, and compares every byte that the boot loader puts into memory.
+
+## What comes next
+
+The next step is the plan: how npkos gets from here to a system that runs Linux's programs, in pieces that one person or agent can finish and test. It will be in [roadmap/](roadmap).
+
+If you want to work on npkos, read [AGENTS.md](AGENTS.md) first. It has the rules and the pitfalls, for people as well as for agents.
+
+## License
+
+[Apache License 2.0](LICENSE)

@@ -1,0 +1,44 @@
+mod:panic;
+
+use "../drivers/uart.npk".*;
+use "../nucleus/door.npk".{DoorMismatch};
+
+// What went wrong, for a person: the error's name in the source.
+func:name = string(Error:e) never fails {
+    pick (e) {
+        (DivByZero)         { pass "DivByZero"; },
+        (DivOverflow)       { pass "DivOverflow"; },
+        (OutOfBounds)       { pass "OutOfBounds"; },
+        (Unreachable)       { pass "Unreachable"; },
+        (HeapOom)           { pass "HeapOom"; },
+        (HeapBadRequest)    { pass "HeapBadRequest"; },
+        (WildLeak)          { pass "WildLeak"; },
+        (IntOverflow)       { pass "IntOverflow"; },
+        (RequiresViolated)  { pass "RequiresViolated"; },
+        (StackExhausted)    { pass "StackExhausted"; },
+        (DecreasesViolated) { pass "DecreasesViolated"; },
+        (MachineFault)      { pass "MachineFault"; },
+        (DoorMismatch)      { pass "DoorMismatch"; },
+        (*)                 { pass "another error"; }
+    }
+};
+
+// Tells the serial console what failed and where. The compiler records the place of the
+// failed check and up to seven callers that passed its error on.
+pub func:panic = NIL(Error:e) never fails {
+    Uart:console = raw uart_open(COM1);
+    drop uart_write(@console, "panic: ");
+    drop uart_write(@console, raw name(e));
+    drop uart_write(@console, "\n");
+    for (int32:i in 0i32...8i32) {
+        int32:site = chain_site(i);
+        if (site_line(site) > 0i32) {
+            drop uart_write(@console, "  at ");
+            drop uart_write(@console, site_path(site));
+            drop uart_write(@console, ":");
+            drop uart_write_number(@console, site_line(site) => int64);
+            drop uart_write(@console, "\n");
+        }
+    }
+    pass NIL;
+};
