@@ -460,7 +460,7 @@ New levels are zeroed and filled before attachment. Splitting a leaf distributes
 
 **After** M2.6
 
-**Files** `src/nucleus/areas.npk`, `tests/kernel/areas_test.npk`
+**Files** `src/nucleus/{areas,area_probe,edits,tables,door}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/areas_test.{npk,asm}`, `scripts/frames.py`
 
 **Do** Reserve virtual ranges in the 32 TiB beginning at `0xffffc00000000000`. Give each power-of-two size class a disjoint region and a free list in dedicated frames. Include guard pages in the checked size calculation. Map exactly the requested pages, leaving an unmapped page on **both** sides and any padding inaccessible. Support the stacks, device mappings and tables larger than 4 MiB required by later cards.
 
@@ -470,7 +470,17 @@ New levels are zeroed and filled before attachment. Splitting a leaf distributes
 
 **Must catch** a present upper guard on a request one page short of a power of two.
 
-**State** in work (m2.20/guarded-areas)
+**State** done (#35)
+
+**As built** [The allocator](../../src/nucleus/areas.npk) divides 32 TiB into sixteen equal regions for slots of four through 131,072 pages. The request must fit with both guards before rounding up. The largest payload is 512 MiB less two pages. A device reservation claims only the address range. M2.21 adds the physical mapping and cache policy.
+
+[The area editor](../../src/nucleus/edits.npk) runs on the boot CPU with the kernel root active. It shares the table-walk guard and leaves the 256 upper children in place. Each fresh page owns one zeroed frame. Only a supervisor, writable, non-executable global mapping can enter an empty area slot. Failure removes the mapped prefix and finishes the gather. The registry changes only after the last allocation succeeds.
+
+Live and free descriptors occupy dedicated frames linked by their frame records. A lookup returns a view without the owner's generation. A release checks the exact address, purpose, size and generation, then finishes invalidation before making the address eligible for the delay queue. The 256 most recently released numbers in each class survive a drain. The sequential allocator skips them when it restarts. A generation never wraps.
+
+[The guest](../../src/nucleus/area_probe.npk) exhausts the buddy lists and gives back one frame at a time to fail all ten acquisitions for a seven-page stack. It probes the guards and padding, writes all 1,025 pages of a large table, checks the shared mappings on a private root and fills all 4,096 slots of the last region with device reservations. It releases 50 batches of 200 areas in shuffled order. [The host](../../scripts/frames.py) checks the permanent directories, empty area trees, frame records and both directions of the free lists after the drain.
+
+Mapping the upper guard of a seven-page request failed the fault probe. Clearing a permanent root entry after teardown failed the independent host inventory. Both changes were caught on both guest sizes at both optimization levels under emulation and KVM. At `-O2` under KVM both guests also caught a delay of only 255 releases and a missing generation check.
 
 ### M2.21 Device mappings and firmware reads
 

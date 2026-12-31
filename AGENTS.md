@@ -41,9 +41,11 @@ LLVM 20.1.8 is expected in `/usr/lib/llvm-20/bin`; set `LLVM_BIN` for another pl
 
 A new operation of the machine gets a number in `src/nucleus/door.npk`, a case in `npk_sys6` in `src/floor/x86_64/floor.ll`, and a function in the nucleus. The check compares the numbers. Only the nucleus may import from the door, except for the error `DoorMismatch`. Drivers use [ports.npk](src/nucleus/ports.npk). Add a range there only for a known device, with its permitted widths and a check that every byte belongs to the claim.
 
-[Raw frame operations](src/nucleus/buddy.npk), [spin locks](src/nucleus/spin.npk) and [page table edits](src/nucleus/edits.npk) are private to the nucleus. The repository check rejects imports from outside and public re-exports. A frame number alone cannot authorize a public release. Keep the frame lock innermost and never call an allocator or another subsystem while holding it.
+[Raw frame operations](src/nucleus/buddy.npk), [spin locks](src/nucleus/spin.npk), [page table edits](src/nucleus/edits.npk) and [guarded areas](src/nucleus/areas.npk) are private to the nucleus. The repository check rejects imports from outside and public re-exports. A frame number alone cannot authorize a public release. Keep the frame lock innermost and never call an allocator or another subsystem while holding it.
 
 While a private root is active, finish its gather before accessing changed addresses or reusing loaned pages. `inactive_finish` is only for edits made while the root is inactive. The editor owns pages from `table_fresh`. Only supervisor mappings can be global.
+
+Create and free RAM areas on the boot CPU with the kernel root active. Retain the whole `Area` until its last use. The view from `area_of` neither authorizes a release nor keeps the area alive. A device reservation has no backing yet.
 
 ## Tests
 
@@ -76,7 +78,7 @@ While a private root is active, finish its gather before accessing changed addre
 - Import by name, `use "../nucleus/ports.npk".{read8};`. A wildcard makes the compiler slow ([N04](research/findings.md#n04-a-wildcard-import-costs-time-that-grows-with-the-square-of-the-names)), so a check refuses it.
 - A file starts with `mod:` and the file's own name. Many short words are taken, among them `buffer`, `end`, `fail`, `fd`, `give`, `Handle`, `hidden`, `in`, `limit`, `move`, `old`, `on`, `open`, `pid`, `raw`, `release`, `result`, `stack`, `thread`, `unit`, `use` and `where`.
 - The pinned compiler accepts `noinline` but omits it from LLVM IR ([N15](research/findings.md#n15-noinline-is-missing-from-the-llvm-output)). When the call itself matters, check the optimized assembly.
-- A zero-filled array cannot create a value whose fields another module sealed. Use that module’s constructor for each element ([N18](research/findings.md#n18-zeroed-arrays-respect-sealed-fields)).
+- A zero-filled array cannot create a value whose fields another module sealed. Use that module’s constructor for each element or start with an array of optionals like `Area?[200]:held = [];` ([N18](research/findings.md#n18-zeroed-arrays-respect-sealed-fields)).
 - Keep large tables in caller-owned storage. Pass slices to the code that counts and fills them. Reading a count beside an inline array can load the entire table in LLVM IR ([N16](research/findings.md#n16-reading-a-field-can-load-the-whole-structure-in-llvm-ir)).
 - Registers of devices are read and written only by operations of the door. The compiler may drop or join ordinary loads ([N06](research/findings.md#n06-a-read-from-a-device-can-disappear)).
 - An operation of the door that returns a number below zero has failed. A result that can be negative goes through a pointer, except that `address_of` checks and removes the high bit of a kernel pointer and the caller restores it ([N11](research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero)).

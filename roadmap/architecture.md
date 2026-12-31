@@ -41,7 +41,7 @@ Four levels of page tables, 48-bit addresses. Every program has the lower half t
 | :--- | --: | :--- |
 | `0x0000000000000000` | 128 TiB − 4 KiB | the program |
 | `0xffff800000000000` | 64 TiB | **the window** for RAM at a fixed offset from its physical address |
-| `0xffffc00000000000` | 32 TiB | **areas**: stacks with a guard page below, registers of devices, big tables |
+| `0xffffc00000000000` | 32 TiB | **areas** with guards at both ends for stacks, device registers and big tables |
 | `0xffffe00000000000` | 1 TiB | the frame table, and behind it a second one with the group that each frame counts for ([M14.7](steps/14-containers.md)) |
 | `0xffffffff80000000` | 2 GiB | the kernel's image |
 
@@ -56,7 +56,11 @@ Four levels of page tables, 48-bit addresses. Every program has the lower half t
 
 The boot processor checks the current tables for global translations and verifies both mappings of the image. It loads the kernel root once, keeps write protection and NX enabled, and sets SMEP and UMIP when the processor table permits them. Allocation and table walks share a guard with this switch. They use physical addresses below 1 GiB directly before it and the RAM window afterwards. The three old tables remain in the reserved image.
 
-[Private roots](../src/nucleus/edits.npk) copy the 256 upper entries and own their lower tables. The editor accepts only page-aligned addresses below the last page of the lower half. It can allocate a zeroed page or accept a loan of program memory. The caller keeps borrowed memory until the mappings and pending batches are gone. Bit 9 in an ordinary leaf marks an owned page. The editor accepts readable pages with the same cache policy as the window and forbids simultaneous write and execute permission. The boot CPU can switch to one private tree with interrupts masked. It flushes global translations before leaving this interval.
+[Private roots](../src/nucleus/edits.npk) copy the 256 upper entries and own their lower tables. On a private root the editor accepts only page-aligned addresses below the last page of the lower half. It can allocate a zeroed page or accept a loan of program memory. The caller keeps borrowed memory until the mappings and pending batches are gone. Bit 9 in an ordinary leaf marks an owned page. The editor accepts readable pages with the same cache policy as the window and forbids simultaneous write and execute permission. The boot CPU can switch to one private tree with interrupts masked. It flushes global translations before leaving this interval.
+
+[Guarded areas](../src/nucleus/areas.npk) occupy 16 regions of 2 TiB each. Slot sizes double from 16 KiB to 512 MiB. The first page, the page after the payload and all padding stay unmapped. Only the boot CPU edits the shared area directories, with the kernel root active and the table-walk guard held. RAM leaves are writable, non-executable, supervisor and global. Removal stops at the permanent upper child. Device reservations have no mappings yet.
+
+Each class has 64 chains of live descriptors indexed by slot number and a free list. One release puts the slot number into a ring and makes the number displaced from the ring eligible for reuse. The last 256 releases per class stay in the image even when an empty class returns its descriptor frames. A generation shared across classes distinguishes successive owners of the same address. Looking up an interior byte gives only the extent and purpose.
 
 Each page table records its number of present entries in the first kind-specific word of its [frame record](../src/nucleus/buddy.npk). The boot processor counts after the last early grant. An edit builds any new levels before attaching them. A removal detaches empty tables into a batch, stopping at the first surviving sibling. Completion reclaims those tables and detached owned pages immediately on an inactive root.
 
@@ -90,7 +94,8 @@ These are the boot kinds and the kinds planned for later owners.
 | `page` | one owner in the kernel, a `Page` |
 | `blocks`, `cells`, `tokens`, `locks` | the heap: a slab of equal blocks. The kind says what it means to give one back |
 | `large` | the heap: one block of more than 4 KiB, whose frames lie in a row |
-| `private page` | a private leaf, then its pending batch until invalidation finishes |
+| `private page` | an owned leaf in a private root or kernel area, then its pending batch until invalidation finishes |
+| `descriptors` | the live and free entries of one area size class |
 | `program` | a loan from the page table test fixture today. Later, memory of programs with owners counted by mappings |
 | `cached` | a file's pages in memory, and the page tables that show them |
 | `tail` | the head of its block |

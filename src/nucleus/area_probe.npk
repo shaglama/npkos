@@ -1,0 +1,211 @@
+mod:area_probe;
+
+// Linked only into areas_test. Use the real buddy lists, live root and fault handler.
+use "./areas.npk".{
+    Area, View, Purpose, area_new, device_reserve, area_of, area_free, area_drain
+};
+use "./buddy.npk".{Zone, Record, record, frames_take, frames_give};
+use "./tables.npk".{Mapping, lookup, PAGE, WINDOW, KBASE};
+use "./door.npk".{load64, store64, KernelState, kernel_state};
+use "./edits.npk".{
+    Tree, Rights, Cache, area_tree, table_fresh, table_remove, private_root,
+    start_private, stop_private, table_drop
+};
+use "./table_probe.npk".{available, inventory};
+use "./testing.npk".{test_range};
+
+fixed uint64:BASE = 0u64 -% 70368744177664u64;
+fixed uint64:REGION = 1u64 << 41u64;
+
+func:absent = bool(uint64:v) never fails {
+    pass raw test_range(4i64, v, 0u64) && raw lookup(v) == NIL && raw area_of(v) == NIL;
+};
+
+// Leave exactly zero through nine frames free. Seven data frames, two
+// new directories and one frame for the first descriptors need ten.
+pub func:shortage = bool() never fails {
+    uint64:before = raw available();
+    uint32[10]:spare = [];
+    for (int64:i in 0i64...10i64) {
+        spare[i] = raw frames_take(0i64, Zone.Any);
+        if (spare[i] == 0u32) { pass false; }
+    }
+    uint32:held = 0u32;
+    uint64:left = before - 10u64;
+    for (int64:i in 0i64...11i64) {
+        int64:order = 10i64 - i;
+        while (left != 0u64) decreases left {
+            uint32:n = raw frames_take(order, Zone.Any);
+            if (n == 0u32) { break; }
+            Record->:r = raw record(n => uint64);
+            r.first = held => uint64;
+            held = n;
+            left -= 1u64 << (order =>! uint64);
+        }
+    }
+    uint64:v = BASE + 2u64 * REGION + PAGE;
+    for (int64:i in 0i64...10i64) {
+        if (raw area_new(7u64, Purpose.Stack) != NIL || raw available() != (i =>! uint64)
+            || !(raw absent(v)) || !(raw absent(v + 6u64 * PAGE))) { pass false; }
+        drop frames_give(spare[i], 0i64);
+    }
+    Area:a = (raw area_new(7u64, Purpose.Stack)) ??! Unreachable;
+    if (a.address != v || raw available() != 0u64 || !(raw area_free(a))
+        || !(raw area_drain()) || raw available() != 10u64) { pass false; }
+    while (held != 0u32) decreases before - left {
+        Record->:r = raw record(held => uint64);
+        uint32:next = r.first =>! uint32;
+        r.first = 0u64;
+        int64:order = r.order => int64;
+        left += 1u64 << (order =>! uint64);
+        drop frames_give(held, order);
+        held = next;
+    }
+    pass raw available() == before;
+};
+
+func:payload = bool(Area:a, bool:high) never fails {
+    for (uint64:i in 0u64...a.pages) {
+        uint64:v = a.address + i * PAGE;
+        Mapping:m = (raw lookup(v)) ??! Unreachable;
+        View:item = (raw area_of(v + PAGE - 1u64)) ??! Unreachable;
+        if (item.address != a.address || item.pages != a.pages || item.what != a.what
+            || !m.writable || m.executable || m.size != PAGE
+            || high != (m.physical >= 4294967296u64) || raw load64(v =>! int64) != 0u64) {
+            pass false;
+        }
+        drop store64(v =>! int64, i + 1u64);
+    }
+    for (uint64:i in 0u64...a.pages) {
+        if (raw load64((a.address + i * PAGE) =>! int64) != i + 1u64) { pass false; }
+    }
+    pass true;
+};
+
+// An area is visible through the shared directories of a private
+// root, but the editor may only change it on the active kernel root.
+func:boundaries = bool(Area:a) never fails {
+    uint64:before = raw available();
+    KernelState->:s = raw kernel_state();
+    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass false; }
+    Tree:t = (raw area_tree()) ??! Unreachable;
+    Rights:r = Rights{ read: true, write: true, run: false, user: false,
+        global_page: true, cache: Cache.WriteBack };
+    bool:ok = !(raw table_fresh(@t, BASE - PAGE, r)).ok
+        && !(raw table_fresh(@t, BASE + 16u64 * REGION, r)).ok
+        && !(raw table_fresh(@t, a.address, r)).ok
+        && !(raw table_remove(@t, a.address + 1u64)).ok;
+    r.user = true;
+    r.global_page = false;
+    ok = ok && !(raw table_fresh(@t, BASE, r)).ok;
+    s.early_busy.store(0i64);
+    if (!ok || raw available() != before) { pass false; }
+    Tree:other = raw private_root(3i64);
+    if (!(raw start_private(@other))) { pass false; }
+    ok = raw load64(a.address =>! int64) == 1u64 && !(raw area_free(a))
+        && raw area_new(1u64, Purpose.Heap) == NIL;
+    drop stop_private(@other);
+    drop table_drop(@other);
+    pass ok && raw available() == before;
+};
+
+pub func:guards = bool(bool:high) never fails {
+    uint64:before = raw available();
+    if (raw area_new(0u64, Purpose.Stack) != NIL || raw area_new(~0u64, Purpose.Heap) != NIL
+        || raw area_new(131071u64, Purpose.Table) != NIL || raw area_of(BASE - 1u64) != NIL
+        || raw area_of(KBASE) != NIL || raw area_of(WINDOW) != NIL
+        || raw area_new(1u64, Purpose.Device) != NIL) { pass false; }
+    Area:a = (raw area_new(7u64, Purpose.Stack)) ??! Unreachable;
+    Area:b = (raw area_new(1025u64, Purpose.Table)) ??! Unreachable;
+    if (a.address != BASE + 2u64 * REGION + 17u64 * PAGE || b.address != BASE + 9u64 * REGION + PAGE
+        || raw area_drain() || !(raw payload(a, high)) || !(raw payload(b, high))
+        || !(raw boundaries(a))
+        || !(raw absent(a.address - PAGE)) || !(raw absent(b.address - PAGE))
+        || !(raw absent(b.address + b.pages * PAGE))) { pass false; }
+    // Seven pages require a sixteen-page slot, including both guards.
+    for (uint64:i in 7u64...15u64) {
+        if (!(raw absent(a.address + i * PAGE))) { pass false; }
+    }
+    if (!(raw test_range(6i64, 0u64, 0u64)) || !(raw area_free(a))
+        || !(raw test_range(3i64, a.address, 7u64)) || !(raw absent(a.address))
+        || !(raw area_free(b)) || !(raw absent(b.address + 1024u64 * PAGE))) { pass false; }
+    pass raw area_drain() && raw available() == before;
+};
+
+// Store the 4,096 owners in a separate live area. Fill the last class
+// exactly to the start of the frame table without allocating 2 TiB of RAM.
+pub func:capacity = bool() never fails {
+    uint64:before = raw available();
+    uint64:stride = #size_of<Area> =>! uint64;
+    Area:keys = (raw area_new(stride, Purpose.Table)) ??! Unreachable;
+    uint64:start = BASE + 15u64 * REGION + PAGE;
+    uint64:stop = BASE + 16u64 * REGION;
+    for (uint64:i in 0u64...4096u64) {
+        Area:d = (raw device_reserve(131070u64)) ??! Unreachable;
+        if (d.address != start + i * 536870912u64 || d.what != Purpose.Device) { pass false; }
+        Area->:key = #wild_ptr<Area>((keys.address + i * stride) =>! int64) =>! Area->;
+        <-key = d;
+    }
+    View:last = (raw area_of(stop - PAGE - 1u64)) ??! Unreachable;
+    if (last.what != Purpose.Device || last.pages != 131070u64 || raw area_of(stop - PAGE) != NIL
+        || raw area_of(stop) != NIL || !(raw test_range(4i64, last.address, 0u64))
+        || raw device_reserve(131070u64) != NIL) { pass false; }
+    for (uint64:i in 0u64...4096u64) {
+        Area->:key = #wild_ptr<Area>((keys.address + i * stride) =>! int64) =>! Area->;
+        if (!(raw area_free(<-key))) { pass false; }
+        if (i == 255u64 && raw device_reserve(131070u64) != NIL) { pass false; }
+        if (i == 256u64) {
+            Area:again = (raw device_reserve(131070u64)) ??! Unreachable;
+            if (again.address != start || !(raw area_free(again))) { pass false; }
+        }
+    }
+    pass raw area_free(keys) && raw area_drain() && raw available() == before;
+};
+
+pub func:delays = bool() never fails {
+    uint64:before = raw available();
+    Area:first = (raw area_new(3u64, Purpose.Stack)) ??! Unreachable;
+    Area:bad = first;
+    bad.address += PAGE;
+    if (raw area_free(bad)) { pass false; }
+    bad = first;
+    bad.pages += 1u64;
+    if (raw area_free(bad)) { pass false; }
+    bad = first;
+    bad.what = Purpose.Heap;
+    if (raw area_free(bad) || !(raw area_free(first)) || raw area_free(first)) { pass false; }
+    for (int64:i in 0i64...256i64) {
+        Area:other = (raw area_new(1u64, Purpose.Heap)) ??! Unreachable;
+        Area:a = (raw area_new(6u64, Purpose.Table)) ??! Unreachable;
+        if (a.address == first.address || !(raw area_free(other)) || !(raw area_free(a))) {
+            pass false;
+        }
+    }
+    Area:again = (raw area_new(3u64, Purpose.Stack)) ??! Unreachable;
+    if (again.address != first.address || raw area_free(first)
+        || raw area_of(again.address) == NIL || !(raw area_free(again))) { pass false; }
+    pass raw area_drain() && raw available() == before;
+};
+
+pub func:stress = bool() never fails {
+    uint64:before = raw available();
+    // More live descriptors than fit in one frame. Release out of order
+    // to exercise collisions and shared page-table paths.
+    Area?[200]:held = [];
+    for (uint64:round in 0u64...50u64) {
+        for (uint64:i in 0u64...200u64) {
+            Area:a = (raw area_new(1u64 + i % 2u64, Purpose.Heap)) ??! Unreachable;
+            if (raw load64(a.address =>! int64) != 0u64) { pass false; }
+            drop store64(a.address =>! int64, i + 1u64);
+            held[i] = a;
+        }
+        for (uint64:j in 0u64...200u64) {
+            uint64:i = j * 73u64 % 200u64;
+            Area:a = held[i] ??! Unreachable;
+            if (raw load64(a.address =>! int64) != i + 1u64 || !(raw area_free(a))) { pass false; }
+        }
+    }
+    pass raw area_drain() && raw available() == before;
+};
+
+pub func:recovered = bool() never fails { pass raw inventory(); };

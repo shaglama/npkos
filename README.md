@@ -43,6 +43,8 @@ A [buddy allocator](src/nucleus/buddy.npk) splits and rejoins aligned blocks fro
 
 [A live test](tests/kernel/flush_test.npk) switches to a private root and repeats the 50,000 edits. It reads through the new mappings and checks that a removed page faults and a page made read-only refuses a write. The kernel holds removed pages and empty tables until the processor has invalidated the old translations.
 
+[Guarded kernel areas](src/nucleus/areas.npk) give a stack or a large table consecutive virtual pages even when the physical frames are scattered. The [test kernel](tests/kernel/areas_test.npk) checks that reads past either end fault, fills an entire region with unbacked device reservations and recovers every frame after 10,000 allocations and releases.
+
 The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and 24 named features.
 
 The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers. The [stack trace](src/kernel/symbols.npk) gives function names and offsets for up to 16 kernel addresses, followed by any source lines from the interrupted error trail. The kernel then stops with `MachineFault`.

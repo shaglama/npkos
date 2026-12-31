@@ -14,6 +14,8 @@ use "../formats/reservations.npk".{Summary};
 use "../formats/pvh.npk".{MAPPED, Module};
 
 pub fixed uint64:WINDOW = RAM_BASE;
+pub fixed uint64:AREAS = 0u64 -% 70368744177664u64;
+pub fixed uint64:OWNED = 200hexu64;             // software bit, an owned order-zero data page
 pub fixed uint64:KBASE = 0u64 -% 2147483648u64;
 pub fixed uint64:PAGE = 4096u64;
 fixed uint64:LARGE = 2097152u64;
@@ -198,6 +200,10 @@ func:walk = Mapping?(Root:r, uint64:virtual, bool:active) never fails {
             if (shift == 39u64 || (shift == 30u64 && !r.huge)) { pass NIL; }
             uint64:size = 1u64 << shift;
             uint64:flags = LEAF;
+            if (active && virtual >= AREAS && virtual < RECORDS) {
+                if (shift != 12u64 || (e & (NX | WRITE)) != (NX | WRITE)) { pass NIL; }
+                flags = flags | OWNED;
+            }
             if (active) { e = e & (~40hexu64); }
             if (shift != 12u64) { flags = flags | PS; }
             if ((e & (~(NX | WRITE))) != (frame | flags) || frame % size != 0u64

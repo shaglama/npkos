@@ -5,7 +5,7 @@
 - Links between Markdown files, and to headings in them, lead somewhere.
 - Only src/nucleus/ uses the parts of Nitpick that can break memory safety.
 - Only the nucleus imports machine operations. Other code can name DoorMismatch.
-- Raw frame allocation, spin locks and page table edits are private to the nucleus.
+- Frame allocation, spin locks, page table edits and guarded areas are private to the nucleus.
 - Host tests, formats and data structures have no dependency on the nucleus.
 - Nitpick modules import by name, not with a wildcard.
 - src/nucleus/door.npk and the floor agree on the numbers of the machine's operations.
@@ -127,12 +127,19 @@ def check_imports(name, text):
         if target == ROOT / DOOR and (match[1] or not name.startswith(NUCLEUS)):
             if not re.match(r"\s*\.\s*(?:DoorMismatch|\{\s*DoorMismatch\s*,?\s*\})\s*;", after):
                 complain(name, line, "only DoorMismatch may leave the nucleus through door.npk")
-        if target.parent == ROOT / NUCLEUS and target.name in ("buddy.npk", "spin.npk", "edits.npk"):
+        if target.parent == ROOT / NUCLEUS and target.name in (
+            "buddy.npk", "spin.npk", "edits.npk", "areas.npk",
+        ):
             if match[1] or not name.startswith(NUCLEUS):
                 complain(name, line, f"{target.name} is private to the nucleus")
         if target == ROOT / NUCLEUS / "table_probe.npk":
-            if match[1] or name not in ("tests/kernel/table_test.npk", "src/nucleus/flush_probe.npk"):
-                complain(name, line, "only the two page table tests may use the shared probes")
+            if match[1] or name not in (
+                "tests/kernel/table_test.npk", "src/nucleus/flush_probe.npk", "src/nucleus/area_probe.npk",
+            ):
+                complain(name, line, "only page table and area tests may use the shared probes")
+        if target == ROOT / NUCLEUS / "area_probe.npk":
+            if match[1] or name != "tests/kernel/areas_test.npk":
+                complain(name, line, "only areas_test may import the guarded area probes")
         if target == ROOT / NUCLEUS / "flush_probe.npk":
             if match[1] or name != "tests/kernel/flush_test.npk":
                 complain(name, line, "only flush_test may import the live mapping probes")
