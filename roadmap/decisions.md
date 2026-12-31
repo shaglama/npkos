@@ -74,7 +74,7 @@ A small Linux gets the card, and programs reach it through virtio-gpu with nativ
 
 This is the decision with the least evidence. [M15.16](steps/15-screen-and-sound.md) tries it on Linux alone, and can overturn it before anything is built on it.
 
-**NVIDIA.** Mesa has native contexts for cards of AMD, Intel and some others, not for NVIDIA's own driver. What could work is Vulkan over Venus, with NVIDIA's driver inside of the virtual machine; nobody has tried. CUDA won't work. Until then such a card shows the firmware's picture, drawn by the processor.
+**NVIDIA.** Mesa has native contexts for cards of AMD, Intel and some others, not for NVIDIA's own driver. What could work is Vulkan over [Venus](https://docs.mesa3d.org/drivers/venus.html): Mesa names this driver, from version 570.86 on, among those that can be on the other side. With the driver inside of a virtual machine, as here, nobody has tried it. CUDA won't work. Until then such a card shows the firmware's picture, drawn by the processor.
 
 **Change when** M15.16 says so, or somebody writes a native driver. AMD and Intel publish the documents.
 
@@ -134,7 +134,7 @@ A file's name on Linux is any bytes but `/` and zero. The kernel keeps names in 
 
 ## D26: The time a processor's flaws cost is paid only where they exist
 
-Meltdown, MDS and their relatives need work at each entry into the kernel on processors that have them. npkos asks the processor, does what it needs, and says so in `/sys/devices/system/cpu/vulnerabilities`. Until [M17.4](steps/17-security.md) and M17.6 none of this is there, and the README says that npkos doesn't protect against them. So they come before containers and browsers are promised to anybody.
+Meltdown, MDS and their relatives need work at each entry into the kernel on processors that have them. npkos asks the processor, does what it needs, and says so in `/sys/devices/system/cpu/vulnerabilities`. Until [M17.4](steps/17-security.md), M17.6 and M17.15 none of this is there, and the README says that npkos doesn't protect against them. So [M17.14](steps/17-security.md) comes before containers and browsers are promised to anybody.
 
 ## D27: What a distribution brings is not part of npkos
 
@@ -150,7 +150,7 @@ Unpackers, terminal screens, cryptography and fonts are needed elsewhere, too. I
 
 ## D29: Each version shows something
 
-Version 0.1 comes when a shell runs in QEMU, not when everything is done. Each later one adds something that people can see: `ssh`, a laptop that starts, containers, Wi-Fi, a desktop. [The table of versions](README.md#versions) names the cards that a version needs, and `scripts/roadmap.py next` offers those of the nearest version first.
+Version 0.1 comes when a shell runs in QEMU, not when everything is done, and two previews come before it. Each later one adds something that people can see: `ssh`, a laptop that starts, containers, Wi-Fi, a desktop. [The table of versions](README.md#versions) names the cards that a version needs, and `scripts/roadmap.py next` offers those of the nearest version first.
 
 **Why.** People who try it find mistakes that no test has. Real computers find others than QEMU, so they come as soon as there is a text on the screen, long before the disks are done. And a project of several years needs something to be glad about in between.
 

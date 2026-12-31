@@ -19,12 +19,12 @@ Most of these can be developed in QEMU, which emulates each controller of this m
 **Do** Boot loaders know how to start a Linux: `bzImage` with its header, and, for UEFI, a PE file with an entry point. If npkos looks like that, then GRUB, systemd-boot, the firmware itself and QEMU's `-kernel` can start it, with an initramfs and a command line.
 
 - A PE file with the sections `.text`, `.data`, `.reloc` and `.sbat`, whose code gets the memory map, the screen's framebuffer, the ACPI address and the files (`LoadFile2` with Linux's GUID for the initramfs), leaves the boot services, and goes on in long mode. The firmware loads it anywhere, so this code runs from any address, and moves the kernel to where the memory map has room for it. This part is assembly plus Nitpick with the calling convention of UEFI, if `npkc` can do it; else a small loader of its own.
-- The header at `0x1f1` for machines without UEFI. Three entries belong to it. GRUB on an old BIOS jumps to the one in 32-bit mode, at the beginning of the loaded part. The one in 64-bit mode is at +`0x200`. The third is 16-bit code at the beginning of the file, for loaders that let the kernel ask the BIOS itself. It gets the memory map and goes on in 32 bits, or says on the screen that this way isn't supported.
+- The header at `0x1f1` for machines without UEFI. The file has two parts, one for 16-bit code and the kernel itself, and three entries. GRUB on an old BIOS jumps to the first byte of the second part in 32-bit mode; a loader in 64-bit mode jumps to `0x200` bytes behind that. The third is at `0x200` in the first part, in 16-bit mode, for loaders that let the kernel ask the BIOS itself. It gets the memory map and goes on in 32 bits, or says on the screen that this way isn't supported.
 - PVH stays for QEMU: `-kernel` takes it if the file is an ELF with the right note.
 
 All ways end in the same start data, a value that `src/formats/` makes and tests.
 
-**Done when** QEMU starts npkos in each of these ways: by OVMF alone, systemd-boot, GRUB with UEFI and with SeaBIOS, and `-kernel`; the start data are the same but for what the ways can't know; real maps of memory from five computers (`/sys/firmware/memmap`) pass the test of [M2.1](02-memory.md).
+**Done when** QEMU starts npkos in each of these ways: by OVMF alone, systemd-boot, GRUB with UEFI and with SeaBIOS, and `-kernel`; a small loader of the test jumps to each of the three entries; the start data are the same but for what the ways can't know; real maps of memory from five computers (`/sys/firmware/memmap`) pass the test of [M2.1](02-memory.md).
 
 **Must catch** a memory map that has changed between asking and leaving: ask again.
 

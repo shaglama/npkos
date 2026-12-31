@@ -170,7 +170,7 @@ This is also the best load that we have for memory and processes. Measure the ti
 
 **Files** `src/kernel/{start,faults}.npk`, `src/linux/table.npk`, `src/files/binfmt_misc.npk`, `tests/linux/foreign.c`
 
-**Do** npkos doesn't run programs for 32-bit x86 yet ([M20.7](20-second-architecture.md)), nor the rare ones for x32. Make the refusal clear: `ENOEXEC` for the files, with one line in the log that says why; a fault for `int 0x80`, and `ENOSYS` for numbers with the bit `0x40000000`.
+**Do** npkos doesn't run programs for 32-bit x86 yet ([M20.7](20-second-architecture.md)), nor the rare ones for x32. Make the refusal clear: `ENOEXEC` for the files, with one line in the log that says why; a fault for `int 0x80`, until [M15.20](15-screen-and-sound.md) needs it for two calls; and `ENOSYS` for numbers with the bit `0x40000000`.
 
 `binfmt_misc` is a file system that is mounted at `/proc/sys/fs/binfmt_misc`. A line written to `register` has a name, a pattern of bytes or an ending, an interpreter, and the flags `P`, `O`, `C` and `F`. `status` and one file for each entry turn it on and off. With it, `qemu-user` runs programs for other processors, also those for 32-bit x86.
 
@@ -236,13 +236,13 @@ This is what users look at first. It is honest, and it is repeated at the end of
 
 ### M8.15 Version 0.1
 
-**After** M8.8, M8.10, M8.11, M8.12, M8.13, M8.14
+**After** M1.10, M1.15, M2.13, M5.14, M8.7, M8.8, M8.10, M8.11, M8.12, M8.13, M8.14
 
 **Files** `.github/workflows/release.yml`, `CHANGELOG.md`, `scripts/try.sh`, `README.md`
 
 **Read** [semantic versioning](https://semver.org/)
 
-**Do** The first version that others can try without building anything: one command starts QEMU, and there is a shell.
+**Do** The first version that is made for others: one command starts QEMU, and there is a shell.
 
 - A tag starts the workflow. It builds the kernel twice and compares, runs all tests and suites, and publishes the kernel, the script, a list of hashes and a signature. A tag on a commit whose nightly run wasn't green is refused.
 - `try.sh` gets Alpine's small root file system from Alpine's own server, checks its hash against the one in the release, makes the archive for boot, and starts QEMU, with KVM if there is one. So no program of other people is part of our release.

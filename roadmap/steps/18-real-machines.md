@@ -14,15 +14,21 @@ Debugging without a serial port: a card with one where there is a slot, the text
 
 **Files** `src/nucleus/efi.npk`, `src/files/efivarfs.npk`, `src/drivers/rtc.npk`
 
-**Read** the UEFI specification, chapters 8 and 23
+**Read** the UEFI specification, 2.3.4, chapters 8 and 23
 
-**Do** Variables (`efivarfs`, which `efibootmgr` and systemd use), time, restart. The firmware's code runs in an address space of its own with only its own memory, interrupts on, and a time limit; a fault in it is caught, and from then on the firmware isn't called any more. It may also use vector registers, which in npkos hold the values of a program. So save these first, set the control words to `0x037F` and `0x1F80` as UEFI demands, and bring them back afterwards. It is code from outside, with more rights than anything else: call it as rarely as possible. Never let a program delete variables that a machine needs to start: `efivarfs` marks unknown ones as immutable.
+**Do** Variables (`efivarfs`, which `efibootmgr` and systemd use), time, restart. The firmware's code comes from outside and has more rights than anything else. So call it as rarely as possible, and like this:
+
+- **On a thread of its own**, the only one that ever calls it, one call after the other. Interrupts may stay on. The firmware may use vector registers, which in npkos hold the values of programs. So this thread has its own, like a program's thread, with the control words `0x037F` and `0x1F80` that UEFI demands. A call that never comes back then costs one thread, and no processor. After 10 seconds the log says so, and from then on every call answers `EIO`.
+- **In an address space of its own.** Below: all regions that the memory map marks for run time (`EFI_MEMORY_RUNTIME`), with the rights that it names, at the addresses that they had at the start, so `SetVirtualAddressMap` isn't needed; a stack of 16 KiB, aligned to 16 bytes; a few pages for arguments, so that the firmware never gets an address of the kernel or of a program. Above is the kernel, as in every space, because interrupts need it.
+- **A fault** in the firmware ends the call and not the kernel. The thread goes back to where it called, and the firmware isn't called any more.
+
+Never let a program delete variables that a machine needs to start: `efivarfs` marks unknown ones as immutable.
 
 SMBIOS tables for `/sys/class/dmi` and `dmidecode`. The table of firmware that can be updated (ESRT) in `/sys/firmware/efi/esrt/`, where `fwupd` looks. It installs the update itself, through the EFI partition and a variable.
 
 **Done when** `efibootmgr -v` and `bootctl` work in QEMU and on real machines; `fwupdmgr get-devices` lists the same firmware on a real machine as under Linux.
 
-**Must catch** firmware that writes into memory it said it had left.
+**Must catch** firmware that writes into memory it said it had left; a call that never ends.
 
 **State** open
 
@@ -56,33 +62,37 @@ The first use: `_PRT` for interrupt lines, `_CRS` for resources, `_STA`, `_HID`,
 
 **Do** The interpreter can answer questions. For lids, batteries, docks and new cards, the firmware has to be able to speak first.
 
-- **Order at the start.** All tables are loaded, ACPI is switched on ([M9.15](09-devices.md) has done that already), then `\_PIC(1)`: it says that the new interrupt controllers are in use, and `_PRT` gives other lines without it. Then `_INI` for each device that is there, parents first, and `_REG` for each kind of access that has a driver by now.
-- **One interrupt for all**, the SCI, on the line that `FADT` names, usually by level. Its handler reads the status bits. For a general event it switches this event off, lets a thread run its method (`_Lxx` or `_Exx`), clears the bit, and switches it on again.
+- **Order at the start.** All tables are loaded, ACPI is switched on ([M9.15](09-devices.md) has done that already), then `\_PIC(1)`: it says that the new interrupt controllers are in use, and `_PRT` gives other lines without it. Then `_INI` for each device that is there, parents first, and `_REG` for each kind of access that has a driver by now. `_REG` is called again whenever such a driver comes or goes, like the one of the embedded controller ([M18.7](#m187-laptops)).
+- **One interrupt for all**, the SCI, on the line that `FADT` names, usually by level. Its handler reads the status bits. It switches a general event off, and a thread runs its method. If that is called `_Exx` (edge), the bit is cleared before, so that a second event meanwhile isn't lost. If it is called `_Lxx` (level), it is cleared after the method has ended, because the cause is only gone then. Then the event is switched on again.
 - **`Notify`** reaches the driver that has asked for this device: batteries, lids, slots.
 - Machines with "reduced hardware" have no SCI. Their events come through a pin (`_AEI`) or an interrupt of their own (`_EVT`).
 - **A number for each life of a virtual machine.** After a snapshot is started twice, two guests would give out the same random numbers. The device "VM Generation ID" has a number of 128 bits in memory and reports when it has changed. Then the pool of [M5.11](05-first-programs.md) gets new input before anybody gets another number, also in the vDSO of [M16.4](16-performance.md).
 
 **Done when** the lid of a laptop and a card that is plugged into QEMU's old PC (`-machine pc`) report themselves; two guests from one snapshot give different random numbers; `_PRT` is right on every machine of the list.
 
-**Must catch** an event whose cause stays: it would come back without end. After 1,000 in a second it's switched off, and the log names it.
+**Must catch** an edge event that comes again while its method runs; an event whose cause stays: it would come back without end. After 1,000 in a second it's switched off, and the log names it.
 
 **State** open
 
 ### M18.4 Processors off and on
 
-**After** M4.10, M9.14
+**After** M4.10, M9.14, M14.6, M17.5
 
 **Files** `src/kernel/hot/processors.npk`, `src/nucleus/start_processors.npk`
 
 **Read** Linux's document on [processors that come and go](https://docs.kernel.org/core-api/cpu_hotplug.html), its part for users
 
-**Do** `/sys/devices/system/cpu/cpuN/online`, and before that the same thing for sleep. A processor that goes off hands everything over: threads that wait to run, timers, interrupts, jobs, its stocks of frames and memory, its part in the epochs. Then it stops in the deepest state with interrupts off. It comes back through the start of [M4.3](04-all-processors.md).
+**Do** `/sys/devices/system/cpu/cpuN/online`, and before that the same thing for sleep. One change at a time in the whole machine.
 
-A thread that is bound only to this processor may run on all others from then on, as on Linux. The first processor stays on.
+- **Off.** First the processor gets no new threads. Then it hands everything over: threads that wait to run, timers, interrupts, jobs, its stocks of frames and memory, its part in the epochs. Then it leaves the set of those that get messages, under the lock under which messages are sent, so nobody waits for an answer from it. Last it writes its caches back, says "stopped" in its block, and halts in the deepest state with interrupts off. Only after this word may its block and its stacks be used again. One that doesn't say it within 5 seconds counts as lost, and is never started again.
+- **On.** It comes back through the start of [M4.3](04-all-processors.md) with all its steps, and gets what has been added since: microcode ([M17.5](17-security.md)), counters, the protections against flaws.
+- **Sets.** Programs read `possible`, `present` and `online`, and `possible` never changes.
+
+A thread that is bound only to this processor may run from then on wherever its `cpuset` allows ([M14.6](14-containers.md)), as on Linux. The first processor stays on.
 
 **Done when** processors go off and on at random for an hour during the torture test.
 
-**Must catch** a timer that stays on a processor which is off.
+**Must catch** a timer that stays on a processor which is off; a message that is sent to a processor in the moment in which it goes.
 
 **State** open
 
@@ -110,17 +120,26 @@ A graphics card without a driver keeps the processor from sleeping deeply. So th
 
 **Files** `src/kernel/power/*.npk`, `src/floor/x86_64/wake.asm`, `src/files/sys/power.npk`
 
-**Read** the ACPI specification, chapters 7 and 16
+**Read** the ACPI specification, chapters 7 and 16; Linux's description of [the order](https://docs.kernel.org/admin-guide/pm/suspend-flows.html)
 
-**Do** Off (`_S5` and the registers), restart in five ways. **Sleep**: stop all programs, then devices in the order of the tree, children first; other processors off; then either `s2idle`, where the processors just idle deeply, or S3, where memory stays and the processor starts again in 16-bit mode at an address that we give. Then everything back in the reverse order. Each driver gets two functions, `suspend` and `resume`; its state must not depend on what the device remembers.
+**Do** Off (`_S5` and the registers), restart in five ways. **Sleep** goes like this:
 
-`/sys/power/state`, `mem_sleep`, `wakeup_count`, wake-up sources, `rtcwake`, inhibitors of systemd. Many newer laptops have no S3. Their firmware wants to be told that the machine is about to idle, by the method `_DSM` of the device `PNP0D80`.
+1. All programs stop. ([M18.18](#m1818-sleep-with-drivers-in-processes) is about those that serve a device.)
+2. The devices sleep in the order of the tree, children first. Each driver gets two functions, `suspend` and `resume`; its state must not depend on what the device remembers. Interrupts that may wake the machine stay on.
+3. Now there are two ways:
+   - **`s2idle`**: all processors stay on and idle as deeply as they can, without a tick, until an interrupt comes that may wake them. Many newer laptops have only this. Their firmware wants to be told, by the method `_DSM` of the device `PNP0D80`.
+   - **S3**: `_PTS`; the other processors go off ([M18.4](#m184-processors-off-and-on)); our address for waking goes into the firmware's table (FACS); the caches are written back; then the registers. Memory stays, and everything else is gone. The processor starts again in 16-bit mode at that address, and gets all registers that [M1.2](01-machine.md) and [M5.4](05-first-programs.md) have set. Then `_WAK` and the other processors.
+4. Everything goes back in the reverse order.
 
-Sleeping onto the disk (hibernation) doesn't come with 1.0. `/sys/power/state` doesn't list `disk`, so systemd switches off instead.
+If a step fails, those before it are undone, and whoever asked gets the error.
 
-**Done when** QEMU sleeps and wakes 100 times (S3) under load; a laptop does it 50 times, with a network that comes back.
+Time: `CLOCK_REALTIME` is read anew, `CLOCK_BOOTTIME` has counted the sleep, `CLOCK_MONOTONIC` hasn't. Timers of the two `_ALARM` clocks wake the machine.
 
-**Must catch** a request to a disk that is lost during sleep.
+`/sys/power/state`, `mem_sleep`, `wakeup_count`, wake-up sources, `rtcwake`, inhibitors of systemd. Sleeping onto the disk (hibernation) doesn't come with 1.0. `/sys/power/state` doesn't list `disk`, so systemd switches off instead.
+
+**Done when** QEMU sleeps and wakes 100 times (S3) under load; a laptop does it 50 times, with a network that comes back; the three clocks are right afterwards.
+
+**Must catch** a request to a disk that is lost during sleep; a driver that refuses to sleep and leaves the others off.
 
 **State** open
 
@@ -239,11 +258,11 @@ The last messages before a panic go to the firmware's variables or its log (ERST
 
 ### M18.13 Parts that come and go
 
-**After** M9.14, M18.3, M18.4
+**After** M9.14, M13.3, M18.3, M18.4
 
 **Files** `src/kernel/hot/{memory,slots}.npk`
 
-**Do** Virtual machines in clouds get more processors and memory while running, servers and laptops get PCI Express cards (Thunderbolt docks). New processors, which go on like those of [M18.4](#m184-processors-off-and-on). Memory added; removing it is refused, except through `virtio-mem` and `virtio-balloon`. Slots: native PCIe hot-plug and the one of ACPI. Thunderbolt only behind the IOMMU, and only after the user agreed (`bolt`).
+**Do** Virtual machines in clouds get more processors and memory while running, servers and laptops get PCI Express cards (Thunderbolt docks). New processors, which go on like those of [M18.4](#m184-processors-off-and-on). Memory can be added. Taking it away again is refused; `virtio-balloon` gives back pages instead. Slots: native PCIe hot-plug and the one of ACPI. Thunderbolt only behind the IOMMU ([M13.3](13-linux-drivers.md)), and only after the user agreed (`bolt`).
 
 **Done when** a processor, a disk, a network card and 1 GiB are added in QEMU while it is busy; a dock with a network card is plugged in and pulled out 50 times.
 
@@ -253,7 +272,7 @@ The last messages before a panic go to the firmware's variables or its log (ERST
 
 ### M18.14 The list of computers
 
-**After** M12.14, M12.17, M12.20, M12.21, M13.11, M13.13, M15.10, M15.12, M18.6, M18.8, M18.10, M18.13
+**After** M12.14, M12.17, M12.20, M12.21, M13.11, M15.10, M15.12, M18.8, M18.10, M18.13, M18.18
 
 **Files** `tests/machines/`, `docs/`
 
@@ -296,5 +315,46 @@ Choose ten machines that differ: desktop and laptop, Intel and AMD, old (2015) a
 **Done when** `systemctl kexec` works; after a panic in QEMU there is a file from which a script reads the log and the stacks of all threads.
 
 **Must catch** a device that still writes to memory of the old kernel.
+
+**State** open
+
+### M18.17 A day with it
+
+**After** M12.8, M12.9, M12.11, M12.14, M12.17, M13.11, M15.3, M15.8, M15.13, M15.14, M17.14
+
+**Files** `research/`
+
+**Do** Someone uses npkos on a real computer for a whole day: browser, mail, video call, office, editor, compiler, a USB stick, printing, sleep if [M18.6](#m186-off-restart-sleep) is there. They use their real accounts, so it waits for [M17.14](17-security.md). Write down every problem, however small. Each gets a card or a line in "Where npkos differs from Linux".
+
+Then the same with somebody who doesn't know the project.
+
+**Done when** both reports are in `research/`.
+
+**Must catch** what the other tests didn't: for each problem add the test that would have found it.
+
+**State** open
+
+### M18.18 Sleep, with drivers in processes
+
+**After** M13.7, M13.13, M15.19, M18.6
+
+**Files** `src/kernel/power/providers.npk`, `docs/`, the packages of [M13.8](13-linux-drivers.md) and [M15.17](15-screen-and-sound.md)
+
+**Do** [M18.6](#m186-off-restart-sleep) begins by stopping all programs. In npkos some programs are a part of the machine: driver processes, servers of disks and file systems, the graphics machine. If one of them stops first, whoever waits for it never comes to rest, and changed pages can't be written any more.
+
+The kernel knows them: they hold `/dev/fuse`, `/dev/nbd0`, `/dev/uhid`, `/dev/uinput`, `/dev/npkos-serve`, or something of VDUSE, VFIO or KVM. So the first step gets four parts:
+
+1. All other programs stop. One that waits for such a server gets its answer first.
+2. Changed pages are written, while everybody who writes is still awake.
+3. Driver processes end. They are started again after waking, as after a crash ([M13.13](13-linux-drivers.md)), and the device keeps its name. The graphics machine lets its Linux sleep ([M15.19](15-screen-and-sound.md)).
+4. The other servers stop, those on top first: a file system before the disk under it.
+
+Waking goes the other way round. Programs run again when their devices are back, or after 5 seconds.
+
+Whoever takes longer than 10 seconds is named in the log. If npkos can start it again, it's ended; else the sleep is given up, and everything goes on.
+
+**Done when** a laptop with Wi-Fi from a process, a folder over `sshfs`, and a desktop on the graphics machine sleeps and wakes 50 times, and the network is back within 5 seconds.
+
+**Must catch** a program that waits for a file from a server which has stopped already; a sleep that is given up in the middle and leaves a device off.
 
 **State** open

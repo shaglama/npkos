@@ -216,7 +216,7 @@ This is npkos's only interface that isn't Linux's. Keep it small, describe it co
 
 Begin with `mac80211_hwsim`, a driver for cards that don't exist: two processes, one access point with `hostapd`, one client. No hardware is needed, so CI can do it. Then `iwlwifi`, `ath11k`, `mt76`, `rtw89`, whichever cards are there.
 
-**Done when** `wpa_supplicant`, `iwd` and `NetworkManager` connect with WPA2 and WPA3, unmodified; a day of use on a real laptop; sleeping and waking comes with [M18.6](18-real-machines.md).
+**Done when** `wpa_supplicant`, `iwd` and `NetworkManager` connect with WPA2 and WPA3, unmodified; a day of use on a real laptop; sleeping and waking comes with [M18.18](18-real-machines.md).
 
 **Must catch** the key that is set after the first encrypted frame arrives.
 
@@ -246,7 +246,7 @@ Begin with `btvirt`, BlueZ's emulator.
 
 **Files** `src/drivers/virtio/*.npk`, the service of M13.9
 
-**Do** A program that crashes is restarted. For a driver this means: npkos stops and resets the device, the interface stays with its name, addresses and routes, but without a link; requests to a disk wait; the service starts a new process, which serves the same virtio device again; what was on its way is sent again. After 5 crashes in a minute it stays off, and the log says so.
+**Do** A program that crashes is restarted. For a driver this means: npkos stops and resets the device, the interface stays with its name, addresses and routes, but without a link; requests to a disk wait; the service starts a new process, which serves the same virtio device again; what was on its way is sent again. After 5 crashes in a minute it stays off, and the log says so. If the process serves the disk with the root, nothing can be read from there to start it anew. So its program and its files stay in memory.
 
 The virtio drivers learn to stop and to begin again while the disk or the interface above them stays. [Sleep](18-real-machines.md) needs the same.
 
@@ -308,7 +308,7 @@ The nucleus owns all of it: `VMXON`, the control structure of each virtual proce
 
 **Do** The 56 requests that QEMU uses, and those of Firecracker and cloud-hypervisor. Interrupt controllers in the kernel, routing, `irqfd` and `ioeventfd`, so that virtio in the guest needs no exit to the program; the timer; KVM's clock; a log of changed pages; saving and loading everything; several processors with kicks by signals; posted interrupts where the processor has them. A capability that npkos lacks is answered with 0.
 
-Three flaws of processors are about guests, and [M17.4](17-security.md) leaves them to this card. With "iTLB multihit" a guest can stop the whole machine through a large executable page of the second level: cut such a page into small ones when code runs in it. With L1TF the first cache is emptied before a guest is entered. Against VMSCAPE there is a barrier on the way from a guest to its program.
+Three flaws of processors are also about guests, and [M17.4](17-security.md) leaves that part to this card. With "iTLB multihit" a guest can stop the whole machine through a large executable page of the second level: cut such a page into small ones when code runs in it. With L1TF the first cache is emptied before a guest is entered. Against VMSCAPE there is a barrier on the way from a guest to its program.
 
 Devices passed through join with M13.4. `/dev/vhost-net` and `/dev/vhost-vsock` make the network of guests fast.
 

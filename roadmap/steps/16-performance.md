@@ -36,7 +36,8 @@ The same virtual machine starts Linux and npkos with the same root. `speed.py` w
 
 **Do** Without a view into the kernel all of this is guessing. The processor's counters per thread and per processor, with overflow as an NMI that takes the address and the chain of frames.
 
-- An NMI can hit everywhere. It only writes into a buffer of its own processor, takes no lock and touches no page that could be missing. So it follows only the kernel's own frames, and leaves a mark. Those of the program are read on the way back to it, where a fault is allowed.
+- An NMI can hit everywhere. It only writes into a buffer of its own processor, takes no lock and touches no page that could be missing. It notes the time, the event, the thread, the registers, whether the kernel or the program was running, and the kernel's own frames. For these the walk of [M1.14](01-machine.md) learns to go from one stack to the next: from the one for interrupts back to the thread's.
+- The program's frames are read later, on the way back to it, where a fault is allowed. They don't change until then. So one look answers all samples since the thread came into the kernel. They wait at the thread, not at the processor, because it may move. If it ends first, they go out without the program's frames. Samples for which there was no room are counted (`PERF_RECORD_LOST`).
 - The processor holds back a second NMI until the next `iretq`, whoever does it. A fault or a breakpoint inside of the handler ends with one. The entry code has to survive an NMI at any place in the first one, although both begin on the same stack.
 
 `perf_event_open` for hardware, software and trace-point events, the shared ring for samples, groups, reading by `rdpmc`, inheritance. `/sys/bus/event_source`, `perf_event_paranoid`. The kernel's names come from [M1.14](01-machine.md) through `/proc/kallsyms`, for those who may see them.
@@ -45,7 +46,7 @@ The same NMI notices processors that hang with interrupts off ([M3.12](03-thread
 
 **Done when** `perf stat`, `perf record -g`, `perf top` and `perf report` show the functions of programs and the kernel; an hour of samples at 10 kHz under the torture test does no harm.
 
-**Must catch** an NMI in the middle of the switch between two threads; an NMI inside of an NMI.
+**Must catch** an NMI in the middle of the switch between two threads; an NMI inside of an NMI; a sample that gets the frames of another thread, because the one it belongs to has moved.
 
 **State** open
 
@@ -81,7 +82,7 @@ Probes at any place of the kernel (`kprobes`) and Linux's description of its own
 **Do** A small shared library that the kernel shows to each program: `__vdso_clock_gettime`, `gettimeofday`, `time`, `clock_getres`, `getcpu`, `getrandom` (its keys live in the program's memory). It reads a page that the kernel updates, with a counter in front and behind so that a reader notices a change in between. `AT_SYSINFO_EHDR` names it, `gdb` and `libunwind` read its tables.
 
 - Written in Nitpick if the compiler can make a library without its runtime, else in assembly. Nitpick's functions check their stack against a word at `%fs:0x70`. In a foreign program this word is the program's own, so the check has to be left out here.
-- Each time namespace has a page of its own, with its offsets added.
+- Each time namespace has a page of its own, with its offsets added. A process that changes its namespace with `setns` ([M14.1](14-containers.md)) gets the other page before the call returns.
 - `getrandom` wants memory that may disappear when it gets scarce, and is empty in a child: `MAP_DROPPABLE`. Add it to the mappings with this card.
 
 **Done when** `clock_gettime` costs less than 30 ns, a million times compared with the call: never backwards, never apart; programs that check the symbols' version (`LINUX_2.6`) find them; programs with glibc, with musl and in Go all use it.
@@ -166,9 +167,9 @@ Also: enter neighbours together, and prepare zeroed frames while idle.
 
 In steps, each a pull request: the rings with `NOP`; read, write, `fsync`, `poll`, timeouts; files (`openat`, `close`, `statx`); sockets; links and draining; registered files and buffers; buffer rings; many answers for one request; the thread of the kernel that looks by itself (`SQPOLL`), and `ublk` if [M13.7](13-linux-drivers.md) wants it. `IORING_REGISTER_PROBE` tells the truth about what is there, because programs ask.
 
-**Whose rights count.** An operation uses the credentials of the thread that submits it, or others that were registered before (`IORING_REGISTER_PERSONALITY`), and not those of whoever made the ring. Tried on Linux on 2026-12-31: a ring made by root opened a file that nobody may read, and answered `EACCES` after the same thread had given up root. Only the kernel's own thread for `SQPOLL` uses those of the ring's maker. Each operation goes through the same functions as the system call does, never past their checks.
+**Whose rights count.** An operation uses the credentials of the thread that submits it, or others that were registered before (`IORING_REGISTER_PERSONALITY`), and not those of whoever made the ring. Tried on Linux on 2026-12-31: a ring made by root opened a file that nobody may read, and answered `EACCES` after the same thread had given up root. Only the kernel's own thread for `SQPOLL` uses those of the ring's maker. What was chosen when the request was submitted stays until it's done. Each operation goes through the same functions as the system call does, never past their checks.
 
-`seccomp` sees `io_uring_enter` and not the operations. So filters forbid the whole ring, and `kernel.io_uring_disabled` switches it off for all. A ring can travel through a socket and hold that socket at the same time: add it to the search of [M7.27](07-files.md).
+`seccomp` sees `io_uring_enter` and not the operations. So filters forbid the whole ring. For the machine there is `kernel.io_uring_disabled`: with 1, only `CAP_SYS_ADMIN` and the group in `kernel.io_uring_group` can make a ring, with 2 nobody can. Rings that exist already go on working. A ring can travel through a socket and hold that socket at the same time: add it to the search of [M7.27](07-files.md).
 
 **Done when** `liburing`'s tests have a list; `fio` with `io_uring` and Node with it work; the fuzzer of [M11.23](11-network.md) runs on it for a week.
 

@@ -31,6 +31,7 @@ Until then a program that asks for one of them gets the answer of a Linux that w
 | Joining equal pages (KSM) | hosts with many similar guests | one guest can find out what is in the memory of another; many turn it off | M10 |
 | `zswap` | servers that swap | `zram` does nearly the same ([M10.15](steps/10-storage.md)) | M10 |
 | A promised longest delay, as with `PREEMPT_RT` | control of machines, recording studios | first the delays have to be known ([M16.1](steps/16-performance.md)) | M3 |
+| `virtio-mem`: memory of a guest that grows and shrinks in small pieces | clouds, Kata Containers | whole blocks can be added ([M18.13](steps/18-real-machines.md)), and a balloon gives pages back | M18 |
 | `resctrl`, shares of caches | servers with many tenants | only some processors have it | M14 |
 | SGX | few; newer desktop processors don't have it any more | | M17 |
 | Guests whose memory is encrypted (SEV, TDX), both as host and as guest | clouds | much code in the nucleus, and hardware for tests | M13 |

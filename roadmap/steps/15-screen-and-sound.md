@@ -194,17 +194,23 @@ Many laptops need special settings. A table by the machine's numbers, from publi
 
 ### M15.12 Sound from a driver process
 
-**After** M13.8, M15.10
+**After** M12.13, M13.8, M15.10
 
-**Files** the package of M13.8, `src/files/vduse.npk`, `docs/`
+**Files** the package of M13.8, `src/files/vduse.npk`, `docs/`, `research/`
 
 **Read** the virtio standard, 5.14; the documents of [Sound Open Firmware](https://thesofproject.github.io/latest/)
 
 **Do** In most laptops with Intel's processors since about 2020, the microphones and often all sound are behind a signal processor. The program that runs on it is free, but each model is wired in another way, and Linux's drivers know how. They run in a process ([M13.8](13-linux-drivers.md)), which offers a virtio sound device: streams, plugs and volumes. The driver of M15.10 is the other side.
 
+**First on Linux, with two laptops**, because the PCI device alone isn't enough here. Write down what else the driver wants, and how it gets into the process, which has no ACPI of its own:
+
+- the program for the signal processor and the file that describes the wiring (`intel/sof/`, `intel/sof-tplg/` and their relatives), through [M12.13](12-native-drivers.md),
+- the firmware's table about microphones (`NHLT`),
+- small amplifiers on another bus (I²C, SoundWire). Only the firmware's language knows them ([M18.2](18-real-machines.md)). So begin with laptops that don't have any, where the loudspeakers hang on an ordinary HDA codec.
+
 On Linux, VDUSE accepts only disks, network cards and file systems. That sound may come this way is an addition of npkos: say so in ["Where npkos differs from Linux"](../architecture.md#where-npkos-differs-from-linux).
 
-**Done when** loudspeakers, headphones and microphones of two such laptops work with PipeWire.
+**Done when** the note about Linux is in `research/`; loudspeakers, headphones and microphones of both laptops work with PipeWire on npkos.
 
 **Must catch** a position from the process that lies beyond what it was given.
 
@@ -250,7 +256,7 @@ On Linux, VDUSE accepts only disks, network cards and file systems. That sound m
 
 **Do** `/dev/dri/renderD128`: contexts of the kinds that the host offers, command buffers, resources, shared memory, fences per ring. Mesa does the rest: OpenGL over the host's card, Vulkan over Venus, and native contexts, where the real driver of AMD or Intel runs in the program. Films are decoded this way, too. Computing on graphics cards (`/dev/kfd`, `/dev/accel`) doesn't come with 1.0.
 
-For native contexts, QEMU needs `drm_native_context=on`, with `hostmem` and `blob`. 10.2.1 doesn't have it yet, the version in development on 2026-12-31 does.
+Native contexts came with QEMU 11.0, in April 2026: `-device virtio-gpu-gl,hostmem=8G,blob=on,drm_native_context=on`. [QEMU's table](https://www.qemu.org/docs/master/system/devices/virtio/virtio-gpu.html) names what else has to fit. On the host that is Linux 6.13, and virglrenderer 1.1 for AMD or 1.3 for Intel; in the guest, Mesa 25.0 for AMD or 26.1 for Intel.
 
 **Done when** `glmark2` and `vkcube` run in QEMU on the host's card, and a native context works on a host with an AMD or Intel card; `vainfo` lists the host's decoders there.
 
@@ -323,7 +329,7 @@ With the outputs come their sound, brightness on laptops, and `Xwayland` with th
 
 **Do** If the virtual machine crashes or is killed, the screen goes back to the firmware's picture or stays as it is, programs lose their context as after a reset of the card, and a new machine starts. Text and keyboard work all the time. The card is reset in between; some cards can't do that properly, so the list of [M13.9](13-linux-drivers.md) names those that work.
 
-Sleep takes the same way: the machine lets its Linux sleep first ([M18.6](18-real-machines.md)).
+Sleep takes the same way: the machine lets its Linux sleep first ([M18.18](18-real-machines.md)).
 
 **Done when** the machine is killed 100 times under a running desktop, and the desktop is back each time within 5 seconds.
 
@@ -335,20 +341,21 @@ Sleep takes the same way: the machine lets its Linux sleep first ([M18.6](18-rea
 
 **After** M7.16, M8.11, M15.8
 
-**Files** `src/nucleus/tables.npk`, `src/linux/calls_segments.npk`, `src/files/ntsync.npk`, `tests/linux/{segments,ntsync}.c`
+**Files** `src/nucleus/tables.npk`, `src/floor/x86_64/entry.asm`, `src/linux/calls_segments.npk`, `src/files/ntsync.npk`, `tests/linux/{segments,ntsync}.c`
 
 **Read** `modify_ldt(2)`, `set_thread_area(2)`; Linux's document on [ntsync](https://docs.kernel.org/userspace-api/ntsync.html); Intel SDM volume 3A, "Protected-Mode Memory Management", on segment descriptors
 
 **Do** Many Windows programs are for 32 bits. Wine can run them as a 64-bit process: it switches the processor to 32-bit code only while the Windows program's own instructions run. So Linux's 32-bit calls aren't needed, but a few old things are:
 
-- The segment for 32-bit code in the GDT, with Linux's number, `0x23`. Signals, `ptrace` and core files keep a program's segments.
-- `modify_ldt`: up to 8,192 segments for each address space. The nucleus makes the entries itself, always with the rights of a program, and without gates. A stack segment of 16 bits is refused: on the way back to one, the processor leaves a part of the kernel's stack pointer behind.
-- `set_thread_area`, and both calls by `int 0x80`, which Wine uses. All other numbers there answer `ENOSYS` until [M20.7](20-second-architecture.md).
-- `/dev/ntsync`: semaphores, mutexes and events as Windows has them, waiting for one or for all.
+- **The segment for 32-bit code**, `0x23`, is present from now on. The way back to a program ([M5.4](05-first-programs.md)) accepts it and the program's own segments, only by `iretq`. Signals, `ptrace` and core files keep them; a signal handler always begins in 64 bits.
+- **`modify_ldt`**: up to 8,192 segments for each address space. The nucleus makes the entries itself, always with the rights of a program, and without gates. A stack segment of 16 bits is refused: on the way back to one, the processor leaves a part of the kernel's stack pointer behind.
+- **`set_thread_area`**: three entries of the GDT for each thread, with the numbers 12 to 14; when they are used up, `ESRCH`.
+- **`int 0x80`** for these two calls, because Wine makes them that way: numbers 123 and 243, with addresses of 32 bits. All other numbers there answer `ENOSYS` until [M20.7](20-second-architecture.md). `seccomp` and tracers see such a call with `AUDIT_ARCH_I386`, because 123 means something else in the 64-bit table. As a 64-bit call `set_thread_area` answers `ENOSYS`, on Linux, too.
+- **`/dev/ntsync`**: semaphores, mutexes and events as Windows has them, waiting for one or for all.
 
 **Done when** Wine's own tests for `ntdll` and `kernel32` fail in the same places as on Linux; a 32-bit and a 64-bit Windows program show their windows.
 
-**Must catch** a segment that a program made with the rights of the kernel.
+**Must catch** a segment that a program made with the rights of the kernel; a filter that lets a call through because it takes the number for one of the 64-bit table.
 
 **State** open
 
@@ -365,21 +372,5 @@ A whole session in Nitpick follows in [M19.5](19-self-hosting.md).
 **Done when** the tests pass as on Linux; npkterm runs with npkgui directly on DRM, without a desktop.
 
 **Must catch** a library that quietly uses a program of the distribution.
-
-**State** open
-
-### M15.22 A day with it
-
-**After** M12.8, M12.9, M12.11, M12.14, M12.17, M13.11, M15.3, M15.8, M15.13, M15.14
-
-**Files** `research/`
-
-**Do** Someone uses npkos on a real computer for a whole day: browser, mail, video call, office, editor, compiler, a USB stick, printing, sleep if [M18.6](18-real-machines.md) is there. Until the mistakes of processors are dealt with ([M17.4](17-security.md), M17.6), do this with accounts that don't matter. Write down every problem, however small. Each gets a card or a line in "Where npkos differs from Linux".
-
-Then the same with somebody who doesn't know the project.
-
-**Done when** both reports are in `research/`.
-
-**Must catch** what the other tests didn't: for each problem add the test that would have found it.
 
 **State** open

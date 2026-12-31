@@ -22,7 +22,7 @@ So far npkos was a kernel for other people's systems. Now it becomes a system th
 
 ### M19.2 The first process
 
-**After** M14.5
+**After** M6.21, M14.3, M14.4, M14.5
 
 **Files** a program outside of the kernel: `npkos-init`; `docs/`
 
@@ -84,7 +84,7 @@ It is a showpiece and a test, not a rule: whoever wants GNOME takes GNOME.
 
 ### M19.6 The image
 
-**After** M10.16, M11.22, M12.17, M14.14, M15.8, M19.2, M19.4
+**After** M10.16, M11.22, M12.17, M14.14, M15.8, M19.3, M19.4
 
 **Files** `scripts/make-image.py`, `images/*.toml`
 
@@ -106,10 +106,11 @@ It is a showpiece and a test, not a rule: whoever wants GNOME takes GNOME.
 
 - It shows what is on each disk in words that people know ("Windows, 80 GB free"), and repeats what will be lost. Nothing is written before the last question has its answer.
 - Partitions: the one for the firmware, two for the system ([M19.8](#m198-updates)), and the rest for settings and data, with LUKS if wanted. An existing file system isn't made smaller; the page for users says which tools do that.
-- The entry for the firmware's menu, and the file at the fixed place (`EFI/BOOT/BOOTX64.EFI`) if the firmware forgets entries and nobody else uses that place.
+- The firmware starts a boot manager that can count tries, because [updates](#m198-updates) need that: `systemd-boot`, until there is one in Nitpick. It gets an entry in the firmware's menu, and the file at the fixed place (`EFI/BOOT/BOOTX64.EFI`) if the firmware forgets entries and nobody else uses that place.
+- Each copy of the system has one file in `EFI/Linux/`, a [unified kernel image](https://uapi-group.org/specifications/specs/unified_kernel_image/): the kernel, the first archive, and a command line with the root's partition and the hash of its `verity` tree. So a kernel never starts with the root of the other copy.
 - The same without questions, from a file with the answers: for tests and servers.
 
-**Done when** in QEMU an empty disk, one with Debian and one with the partitions of Windows get npkos, and the others still start; cut off at 100 random moments, either the old system starts or the new one; it works on three real computers.
+**Done when** in QEMU an empty disk, one with Debian and one with the partitions of Windows get npkos, and the others still start. It is cut off at 100 random moments: another system on the disk always starts afterwards, and on a disk that npkos has for itself, the stick finds out how far it came, and goes on or begins again. It works on three real computers.
 
 **Must catch** the wrong disk: the stick itself, or a disk that got another name between the question and the writing.
 
@@ -119,13 +120,19 @@ It is a showpiece and a test, not a rule: whoever wants GNOME takes GNOME.
 
 **After** M17.10, M19.7
 
-**Files** `docs/`, a program outside of the kernel
+**Files** `docs/`, a program outside of the kernel, `npkos-init`
 
-**Do** Two copies of the system on the disk ([M19.7](#m197-onto-the-disk)): the new one is written next to the running one, started once on trial, and kept if it reports that all is well; else the old one comes back by itself. Signed, with a protection against older versions. The boot loader's counters (as in the Boot Loader Specification) do most of it. Data and settings are never touched.
+**Read** the [Boot Loader Specification](https://uapi-group.org/specifications/specs/boot_loader_specification/), "Boot counting"
 
-**Done when** 100 updates in a row in QEMU, some of them broken on purpose or cut off by a power failure, always end in a system that works.
+**Do** Two copies of the system on the disk ([M19.7](#m197-onto-the-disk)). The new one is written next to the running one, started on trial, and kept if it reports that all is well; else the old one comes back by itself. Signed, with a protection against older versions. Data and settings are never touched.
 
-**Must catch** an update whose signature is right but whose contents were cut off.
+- The new copy's file in `EFI/Linux/` comes last, with the number of tries in its name: `npkos_1.3.0+3-0.efi`. The boot manager counts down at each start. At 0 the entry counts as bad, and the last good one is taken.
+- [`npkos-init`](#m192-the-first-process) decides whether a start was good: all services that the image names have run for two minutes. Then it takes the numbers out of the name.
+- The firmware's partition is FAT, where nothing protects a half-written name. So the file is written under another name and flushed, and only then renamed. If the partition is broken nevertheless, the stick repairs it.
+
+**Done when** 100 updates in a row in QEMU always end in a system that works: some of them broken on purpose, some cut off by a power failure, also in the moments when a file is written, counted down or marked as good.
+
+**Must catch** an update whose signature is right but whose contents were cut off; a copy that is marked as good and whose services end a minute later.
 
 **State** open
 
@@ -161,7 +168,7 @@ What breaks is a finding: a small program, what it should do, what it does. Don'
 
 ### M19.11 Version 1.0
 
-**After** M8.15, M16.14, M17.6, M17.13, M18.14, M19.8, M19.9
+**After** M8.15, M16.14, M17.13, M18.14, M19.5, M19.8, M19.9
 
 **Files** `docs/`, `CHANGELOG.md`, `README.md`, `.github/workflows/release.yml`
 

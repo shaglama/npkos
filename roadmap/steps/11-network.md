@@ -447,3 +447,44 @@ Whoever needs one of them writes a card here. The first candidates are bonding a
 **Must catch** a family that is announced in `/proc/net/protocols` and doesn't work.
 
 **State** open
+
+### M11.25 A machine on the network
+
+**After** M8.15, M11.13, M11.18
+
+**Files** `tests/suites/network/first.py`, `scripts/try.sh`, `docs/`
+
+**Do** Each part works in its own test. Now all of them together, the way somebody uses them, and with nothing but the files of a release:
+
+- QEMU starts with a network card, and a port of the host leads to port 22 of npkos. `udhcpc` gets address, route and name server.
+- `ssh` from the host opens a shell with a key, `scp` copies 1 GiB in each direction, and `top` works in the session.
+- `apt` and `apk` install a package from an archive on the host, and `curl` gets a page over HTTPS from there. By hand the same from the Internet, with the usual certificates.
+- `git clone`, `ping`, `dig`, `ss`.
+
+The larger suites come with [M11.22](#m1122-the-network-against-its-suites).
+
+**Done when** the test runs in CI in less than two minutes, and by hand 100 times in a row; a page in `docs/` says how to do this at home, and somebody else has followed it.
+
+**Must catch** a network that is up and whose name server is missing. The test has to say which step failed, not only that time ran out.
+
+**State** open
+
+### M11.26 Folders on servers
+
+**After** M10.18, M11.13, M11.14, M11.16
+
+**Files** `docs/`, the package of [M10.18](10-storage.md), `research/`
+
+**Read** `nfs(5)`, `mount.cifs(8)`; RFC 8881 (NFS 4.1); Microsoft's "[MS-SMB2]"
+
+**Do** NFS and SMB come from Linux in the same kind of process as the file systems of M10.18. But this process needs a way to the server, and Linux as a library brings its own network. So it gets a TAP interface with a private address, and npkos passes its packets on with a translated one ([M11.16](#m1116-connections-and-translated-addresses)).
+
+Try it on Linux first, and compare it with programs that need no kernel at all, `fuse-nfs` with `libnfs` and one with `libsmbclient`: which of them passes more tests, how fast each is, and how Kerberos gets its tickets. Write down why one was chosen.
+
+`mount -t nfs` and `mount -t cifs` find it through helpers, `/sbin/mount.nfs` and `/sbin/mount.cifs`. So `/etc/fstab` and desktops work as usual.
+
+**Done when** a folder of a Linux server over NFS 4.2 and one of Samba over SMB 3.1.1 are mounted from `/etc/fstab`; 10,000 files copied there and back are the same; a lock that npkos holds keeps a Linux away; the server is started again in the middle of a copy, and the copy goes on.
+
+**Must catch** a server that never answers again: `SIGKILL` ends whoever waits, and `umount -f` works.
+
+**State** open

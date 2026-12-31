@@ -30,7 +30,7 @@ It is cheap to do this early and to keep it with a check: no name of an x86 regi
 
 **Do** When `npkc` can compile for `aarch64`: what does it call at run time, where does it expect the stack limit, which system registers may its code use (`tpidr_el0`, `x18`), does it use vector registers for copies, what about `sys`? The same questions as in the first research for x86-64. Assembly by LLVM if npkasm has no ARM; the reference image as before.
 
-**Done when** a program without a runtime prints a letter in `qemu-system-aarch64 -M virt`.
+**Done when** a program without a runtime prints a letter in `qemu-system-aarch64 -M virt -cpu cortex-a57`. Without the last two words this machine has a processor with 32 bits.
 
 **Must catch** a wrong place of the stack limit: a deep recursion must stop.
 
@@ -46,7 +46,9 @@ It is cheap to do this early and to keep it with a check: no name of an x86 regi
 
 **Do** Start at exception level 1 or 2, page tables with 4 KiB and 48 bits, attributes of memory, the 16 entries of the vector table, switching threads, system calls by `svc`, user access without privileges (`ldtr`), PAN, breaking before making when an entry changes, cleaning the instruction cache after code is written.
 
-**Done when** the tests of M1 to M3 pass, those of x86 left out.
+Where the memory and the serial port (PL011) are is in the device tree, whose address arrives in `x0`. Read only these two here; the rest comes with [M20.5](#m205-machines-that-describe-themselves).
+
+**Done when** the tests of M1 and M2 pass, and those of M3 that need no timer. Those of x86 are left out.
 
 **Must catch** code that was loaded and is run before the instruction cache knows about it.
 
@@ -60,11 +62,11 @@ It is cheap to do this early and to keep it with a check: no name of an x86 regi
 
 **Read** Arm's GICv3 and v4 architecture specification; "Power State Coordination Interface"
 
-**Do** Two interrupt controllers: first version 2, which many small boards have, then version 3 with messages from devices (ITS). The architecture's timer, messages between processors, IOMMU (SMMUv3). Processors start by a call to the firmware (PSCI); on some boards they wait for an address in memory instead.
+**Do** Two interrupt controllers: first version 2, which many small boards have, then version 3 with messages from devices (ITS). Choose them with `-M virt,gic-version=2` and `3`. The architecture's timer, messages between processors, IOMMU (SMMUv3). Processors start by a call to the firmware (PSCI); on some boards they wait for an address in memory instead.
 
-**Done when** the torture test of M4 passes with 8 processors on a real ARM machine, because QEMU hides wrong orders of memory.
+**Done when** all tests of M3 and M4 pass in QEMU with 8 processors and with both controllers.
 
-**Must catch** a missing barrier: with one planted, the test must fail on the real machine.
+**Must catch** the timer's interrupt that stays on, because the handler hasn't set the next time yet: it would come again without end.
 
 **State** open
 
@@ -76,11 +78,11 @@ It is cheap to do this early and to keep it with a check: no name of an x86 regi
 
 **Read** the [Devicetree Specification](https://www.devicetree.org/specifications/)
 
-**Do** ARM boards have a device tree instead of ACPI; servers have ACPI. Parse it as input from outside, find the serial port (PL011), the memory, the processors, PCI. Virtio over MMIO. Then one board that is easy to get.
+**Do** ARM boards have a device tree instead of ACPI; servers have ACPI. Parse it as input from outside, find the processors, the interrupt controller, PCI and the other devices. Virtio over MMIO. Then one board that is easy to get.
 
-**Done when** npkos starts on QEMU's `virt`, on a virtual machine in a cloud, and on a board.
+**Done when** npkos starts on QEMU's `virt`, on a virtual machine in a cloud, and on a board; there the torture test of M4 runs for a night. QEMU hides wrong orders of memory, and only a real ARM processor shows them.
 
-**Must catch** a node whose size cells don't fit its parent.
+**Must catch** a node whose size cells don't fit its parent; a barrier that was taken out on purpose: the test on the board has to fail.
 
 **State** open
 

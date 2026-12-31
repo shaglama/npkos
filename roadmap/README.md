@@ -30,14 +30,14 @@ npkos in more than 300 cards. A card is one piece of work that one person or age
 | [M8 Programs from Linux distributions](steps/08-linux-userland.md) | 15 | Alpine's and Debian's tools, compilers and package managers work |
 | [M9 Devices, first the virtual ones](steps/09-devices.md) | 15 | Disk, screen, keyboard and folders in QEMU |
 | [M10 Disks and file systems](steps/10-storage.md) | 19 | ext4 that survives a power failure, swapping, RAID, FUSE |
-| [M11 The network](steps/11-network.md) | 24 | TCP/IP, netlink, a firewall, WireGuard, and a fuzzer for the whole interface |
+| [M11 The network](steps/11-network.md) | 26 | TCP/IP, netlink, a firewall, WireGuard, and a fuzzer for the whole interface |
 | [M12 Real hardware, with drivers in Nitpick](steps/12-native-drivers.md) | 21 | A USB stick starts a PC: NVMe, SATA, USB, common network cards. The clouds, VMware and VirtualBox, too |
 | [M13 Linux's drivers, unchanged](steps/13-linux-drivers.md) | 17 | Wi-Fi and Bluetooth through a process, virtual machines with KVM's interface |
-| [M14 Containers and systemd](steps/14-containers.md) | 15 | Debian with systemd, Docker, Chrome's sandbox |
-| [M15 Screen, sound, and a desktop](steps/15-screen-and-sound.md) | 22 | A Wayland desktop with sound, graphics cards, Wine |
+| [M14 Containers and systemd](steps/14-containers.md) | 17 | Debian with systemd, Docker, Chrome's sandbox |
+| [M15 Screen, sound, and a desktop](steps/15-screen-and-sound.md) | 21 | A Wayland desktop with sound, graphics cards, Wine |
 | [M16 Speed](steps/16-performance.md) | 14 | Measured against Linux, `io_uring`, huge pages |
-| [M17 Security and proofs](steps/17-security.md) | 13 | A threat model, a month of fuzzing, proofs for the nucleus |
-| [M18 Real computers](steps/18-real-machines.md) | 16 | Ten computers work with everything they have, and laptops sleep |
+| [M17 Security and proofs](steps/17-security.md) | 15 | A threat model, a month of fuzzing, proofs for the nucleus |
+| [M18 Real computers](steps/18-real-machines.md) | 18 | Ten computers work with everything they have, and laptops sleep |
 | [M19 A system of its own](steps/19-self-hosting.md) | 12 | Version 1.0, built on npkos, with an installer and updates |
 | [M20 Other processors](steps/20-second-architecture.md) | 8 | 64-bit ARM, and programs for 32-bit x86 |
 
@@ -64,7 +64,7 @@ graph LR
 
 The arrows show the main line. What counts is each card's **After**: many cards of a later milestone can start long before the ones in front of it are done.
 
-The first milestones are planned in more detail than the last ones, because less can change before they are reached. So **begin each milestone by reading all of its cards again**, and correct them in a pull request of their own: against what has been built, what the compiler can do by now, and what Linux has added. Divide the largest ones then, too. These surely need it: M12.12, M13.14, M13.16, M14.10, M14.14, M15.1, M16.9, M18.2 and M20.7.
+The first milestones are planned in more detail than the last ones, because less can change before they are reached. So **begin each milestone by reading all of its cards again**, and correct them in a pull request of their own: against what has been built, what the compiler can do by now, and what Linux has added. Divide the largest ones then, too. These surely need it: M12.12, M13.14, M13.16, M14.14, M15.1, M16.9, M18.2 and M20.7.
 
 ## Versions
 
@@ -72,20 +72,22 @@ A milestone is a subject. A version is something that others can try, and it usu
 
 | | What it can do | Its last cards |
 | :--- | :--- | :--- |
-| **0.1** | One command starts QEMU, and there is a shell with Alpine's tools. npkos compiles itself | M1.10, M1.15, M2.13, M5.14, M8.7, M8.15 |
-| **0.2** | A network: npkos gets an address, `ssh` leads into it, `apt` and `curl` lead out. All files are in memory. Fuzzers attack the interface from outside and the nucleus from inside | M9.9, M9.12, M9.15, M11.13, M11.18, M11.23, M17.2 |
+| **0.0.1** | A first look: static programs for Linux run in QEMU, and say the same as on Linux | M5.15 |
+| **0.0.2** | A second one: busybox is the whole system, with a shell | M8.3 |
+| **0.1** | One command starts QEMU, and there is a shell with Alpine's tools. npkos compiles itself | M8.15 |
+| **0.2** | A network: npkos gets an address, `ssh` leads into it, `apt` and `curl` lead out. All files are in memory. Fuzzers attack the interface from outside and the nucleus from inside | M9.9, M9.12, M9.15, M11.23, M11.25, M17.2 |
 | **0.3** | It starts real computers from a USB stick, with text on the screen, a keyboard and a wired network. VMware and VirtualBox start it, too | M12.10, M12.18, M12.19 |
 | **0.4** | Disks: ext4 that survives a power failure, swapping, RAID, FUSE. And a first desktop in QEMU, with windows, a mouse and a terminal | M10.4, M10.8, M10.12, M10.15, M10.17, M10.18, M10.19, M15.5 |
-| **0.5** | Debian with systemd, and containers. Protection against the flaws of processors, three clouds, and a place next to an installed Linux | M11.24, M12.20, M12.21, M14.9, M14.14, M17.6, M18.11 |
+| **0.5** | Debian with systemd, and containers. Programs of strangers may run in them, because the flaws of processors are dealt with. Three clouds, and a place next to an installed Linux | M11.24, M12.20, M12.21, M17.14, M18.11 |
 | **0.6** | Linux's own drivers: Wi-Fi and Bluetooth | M13.2, M13.12, M13.13, M13.17 |
-| **0.7** | A desktop on real computers, with sound and a browser | M14.15, M15.21, M15.22 |
+| **0.7** | A desktop on real computers, with sound, a browser, and folders on servers | M11.26, M15.21, M18.17 |
 | **0.8** | Virtual machines, graphics cards, Wine. npkos is developed on npkos | M13.15, M15.19, M15.20, M19.1 |
 | **0.9** | Speed, more protection, laptops that sleep, and a list of computers that work | M16.8, M16.9, M16.10, M16.11, M16.13, M16.14, M17.3, M17.8, M17.12, M18.9, M18.12, M18.14, M20.1 |
-| **1.0** | A system of its own, with an installer and updates, and a promise: what works stays | M19.3, M19.5, M19.11 |
+| **1.0** | A system of its own, with an installer and updates, and a promise: what works stays | M19.11 |
 | **after 1.0** | Two more processors, 32-bit programs, and showing what Nitpick can do | M17.11, M18.15, M18.16, M19.12, M20.7, M20.8 |
 | **each month** | A new compiler | M19.10 |
 
-Everything that the last cards of a row build on belongs to that version, unless an earlier one has it already. So every card is in exactly one version. `scripts/roadmap.py next` lists the cards of the nearest version first. When in doubt, take the first one on its list. Whoever finishes the last card of a version does with npkos what the row says, and then releases it with the workflow of [M8.15](steps/08-linux-userland.md).
+Everything that the last cards of a row build on belongs to that version, unless an earlier one has it already. So every card is in exactly one version. `scripts/roadmap.py next` lists the cards of the nearest version first. When in doubt, take the first one on its list. Whoever finishes the last card of a version does with npkos what the row says, and then releases it with the workflow of [M8.15](steps/08-linux-userland.md). The first two are older than this workflow: a tag with the kernel and one line that starts it is enough for them.
 
 ## How to take a card
 

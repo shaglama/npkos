@@ -42,12 +42,13 @@ Four levels of page tables, 48-bit addresses. Every program has the lower half t
 | `0x0000000000000000` | 128 TiB − 4 KiB | the program |
 | `0xffff800000000000` | 64 TiB | **the window**: all physical memory, in one piece |
 | `0xffffc00000000000` | 32 TiB | **areas**: stacks with a guard page below, registers of devices, big tables |
-| `0xffffe00000000000` | 1 TiB | the frame table |
+| `0xffffe00000000000` | 1 TiB | the frame table, and behind it a second one with the group that each frame counts for ([M14.7](steps/14-containers.md)) |
 | `0xffffffff80000000` | 2 GiB | the kernel's image |
 
 - The window is writable and never executable. Memory that isn't RAM is not in it.
 - The image: code is read and run, constants are only read, data is read and written. Nothing is writable and executable.
 - The upper half is the same in all address spaces: the 256 upper entries of the root table are filled at boot and never change.
+- There is one exception. On a processor with the flaw Meltdown, a program runs with a second root table, in which the kernel is missing but for the way in. Each entry begins there on a small stack and changes to the first one ([M17.4](steps/17-security.md)).
 - The kernel touches a program's memory only through the copy functions, with SMAP on where the processor has it.
 - Five levels of page tables come with [M18.15](steps/18-real-machines.md), if a machine needs them.
 
@@ -227,16 +228,20 @@ This is the whole list for version 1.0. For most lines a program gets the answer
 | Modules | none can be loaded. `modprobe` succeeds for what is built in, and fails for the rest ([M8.13](steps/08-linux-userland.md)) |
 | A mistake in the kernel | always stops the machine. There is no "oops" that kills one process and goes on |
 | `/dev/mem`, `/dev/port`, `/proc/kcore`, writing MSRs, `kexec` | don't exist, not even for user 0 |
+| Memory above 16 TiB | isn't used, and the log says so ([M2.4](steps/02-memory.md)) |
 | `kprobes`, BTF, live patches | don't exist, so most scripts for `bpftrace` don't work. Trace points and probes in programs do ([M16.3](steps/16-performance.md)) |
-| Extended BPF | only for groups, sockets and socket filters ([M14.10](steps/14-containers.md)). No `tc`, XDP or LSM programs |
+| Extended BPF | only for groups, sockets and socket filters ([M14.17](steps/14-containers.md)). No `tc`, XDP or LSM programs, so systemd's `RestrictFileSystems=` has no effect |
 | AppArmor, SELinux | not there; [M17.12](steps/17-security.md) decides |
 | **Programs** | |
-| 32-bit x86 | refused until [M20.7](steps/20-second-architecture.md) |
+| 32-bit x86 | refused until [M20.7](steps/20-second-architecture.md). What Wine needs to run Windows's 32-bit programs is there from [M15.20](steps/15-screen-and-sound.md) on |
+| x32, the calls with the bit `0x40000000` | `ENOSYS` |
+| `iopl`, `ioperm` | `EPERM`, also for user 0 |
+| `memfd_secret` | `ENOSYS` until [M17.11](steps/17-security.md) |
 | Control groups, version 1 | refused |
 | Joining equal pages (KSM), SGX, `resctrl`, `binder` | not there |
 | Checkpoints (`criu`) | don't work |
 | **Disks** | |
-| Btrfs, XFS, NTFS, NFS, SMB | in a process, behind FUSE, and never as the root ([M10.18](steps/10-storage.md)) |
+| Btrfs, XFS, NTFS, NFS, SMB | in a process, behind FUSE, and never as the root ([M10.18](steps/10-storage.md), [M11.26](steps/11-network.md)) |
 | Quotas | `ENOSYS` |
 | RAID 4, 5 and 6 with `md` | refused with a message. 0, 1 and 10 work ([M10.17](steps/10-storage.md)) |
 | **Network** | |

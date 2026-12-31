@@ -320,7 +320,7 @@ number	name	programs	card	note
 318	getrandom	31	M5.11
 319	memfd_create	3	M7.13
 320	kexec_file_load	0	M18.16	ENOSYS until then
-321	bpf	0	M14.10	a part of it; the rest EINVAL
+321	bpf	0	M14.17	a part of it; the rest EINVAL
 322	execveat	0	M6.5
 323	userfaultfd	0	M16.10	ENOSYS until then
 324	membarrier	0	M6.11

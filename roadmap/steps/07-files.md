@@ -497,7 +497,7 @@ New mounts, `BIND` and `REC`, `MOVE`, `REMOUNT` with its two meanings, and share
 
 A mount that isn't attached anywhere belongs to its descriptor, and goes away with it.
 
-Mounts that translate users (`MOUNT_ATTR_IDMAP`) come with [M14.3](14-containers.md).
+Mounts that translate users (`MOUNT_ATTR_IDMAP`) come with [M14.16](14-containers.md).
 
 **Done when** `mount` and `findmnt` of util-linux use only these calls, and the tests agree with Linux.
 
@@ -522,7 +522,7 @@ Mounts that translate users (`MOUNT_ATTR_IDMAP`) come with [M14.3](14-containers
 | `configfs` | `/sys/kernel/config` | `mkdir` makes an object of the kernel. No part uses it yet |
 | `securityfs` | `/sys/kernel/security` | `lsm`, the list of what is checked: `capability,landlock,yama` as soon as they exist |
 
-Others come with the cards that need them: `fusectl` ([M10.11](10-storage.md)), `bpf` ([M14.10](14-containers.md)), `efivarfs` ([M18.1](18-real-machines.md)), `pstore` ([M18.9](18-real-machines.md)).
+Others come with the cards that need them: `fusectl` ([M10.11](10-storage.md)), `bpf` ([M14.17](14-containers.md)), `efivarfs` ([M18.1](18-real-machines.md)), `pstore` ([M18.9](18-real-machines.md)).
 
 One rule holds for all of them: the folder exists only if the file system does, and `/proc/filesystems` names only those that exist. Then nobody tries to mount what isn't there.
 

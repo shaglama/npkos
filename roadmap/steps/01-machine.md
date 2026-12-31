@@ -48,7 +48,7 @@ Commit what it writes. `scripts/layout.py --check` belongs to stage 1 of `test.s
 | `0x30` | user code; `0x33` | `0x00affb000000ffff` |
 | `0x40` | the task state, 16 bytes | made at boot |
 
-The code segment for 32 bits stays "not present" until [M20.7](20-second-architecture.md). A program that could jump there would have ways into the kernel that nobody has written yet: on AMD's processors `syscall` in 32-bit code goes to an entry of its own.
+The code segment for 32 bits stays "not present" until [M15.20](15-screen-and-sound.md), which needs it for Wine. A program that could jump there would have ways into the kernel that nobody has written yet: on AMD's processors `syscall` in 32-bit code goes to an entry of its own.
 
 The task state has 104 bytes: the stack for traps from user mode at +4, three interrupt stacks at `+0x24`, `+0x2c` and `+0x34` for NMI, double fault and machine check, and 104 at `+0x66`, which means "no I/O bitmap". Give each of the three 8 KiB with a limit word of its own.
 

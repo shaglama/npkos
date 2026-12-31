@@ -290,7 +290,7 @@ A page has the same address in all of them, unless somebody used `mremap`. Decid
 
 **Files** `src/kernel/{swap,reclaim}.npk`, `src/nucleus/space.npk`, `tests/linux/swap.c`
 
-**Do** `swapon`, `swapoff` with priorities and `SWAP_FLAG_DISCARD`; areas with Linux's header (`SWAPSPACE2` at the end of the first page) on partitions and files. A page of a program that hasn't been used for long is written there, and its entry in the page table says where. Pages of tmpfs and shared memory, too.
+**Do** `swapon`, `swapoff` with priorities and `SWAP_FLAG_DISCARD`; areas with Linux's header (`SWAPSPACE2` at the end of the first page) on partitions and files. A page of a program that hasn't been used for long is written there, and its entry in the page table says where. A processor may guess with the address in such an entry although it isn't present (the flaw L1TF). So the place is written with its bits inverted, and never looks like the address of real memory ([M17.4](17-security.md)). Pages of tmpfs and shared memory are swapped, too.
 
 A page on its way out or in is in a table by its place in the swap area. So two processes that share it after a `fork` find the same frame, and one that is needed again before it was written is still there. Locked pages (`mlock`) and pinned ones ([M9.3](09-devices.md)) never go.
 
@@ -369,13 +369,13 @@ RAID 4, 5 and 6 are refused with a message that says so. Linux in a process ([M1
 
 **Files** `docs/`, a package of its own outside of the kernel
 
-**Do** Btrfs, XFS, NTFS, NFS and SMB come from Linux itself: its code runs as a library in a process and serves the file system through FUSE. The [Linux Kernel Library](https://github.com/lkl/linux) has a program for that, `lklfuse`. So data on such disks can be read and written before somebody writes a native version.
+**Do** Btrfs, XFS and NTFS come from Linux itself: its code runs as a library in a process and serves the file system through FUSE. The [Linux Kernel Library](https://github.com/lkl/linux) has a program for that, `lklfuse`. So data on such disks can be read and written before somebody writes a native version.
 
 The process is under the GPL and stays a program of its own, with its source, outside of npkos's code. The maintainer decides in which repository. The same rule holds for [M13.8](13-linux-drivers.md).
 
-`mount -t btrfs` finds it through a helper, `/sbin/mount.btrfs`, so nothing in the kernel knows about it. The root itself can't be such a file system: a Fedora has to be installed on ext4 instead of Btrfs.
+`mount -t btrfs` finds it through a helper, `/sbin/mount.btrfs`, so nothing in the kernel knows about it. The root itself can't be such a file system: a Fedora has to be installed on ext4 instead of Btrfs. Folders on servers (NFS, SMB) take the same way, and need the network as well: [M11.26](11-network.md).
 
-**Done when** a Btrfs and an XFS disk made on Linux are mounted, `fsstress` runs on them, and Linux's own checkers are content; the speed is written down.
+**Done when** a Btrfs and an XFS disk made on Linux are mounted, `fsstress` runs on them, and Linux's own checkers are content; the same for an NTFS disk made by Windows, and `chkdsk` there finds nothing; the speed is written down.
 
 **Must catch** a process that dies: the mount answers `ENOTCONN`, and the disk is consistent after the next mount.
 
