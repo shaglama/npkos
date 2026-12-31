@@ -77,6 +77,7 @@ Until then a program that asks for one of them gets the answer of a Linux that w
 | EHCI and older USB controllers | computers from before 2015 | 1.0 starts with that year | M12 |
 | Being a USB device, or passing one on over the network | small boards, thin clients | PCs have no controller for the first | M12 |
 | FireWire, tapes, floppy disks | archives, studios | Linux's drivers can run in a process, if somebody has the hardware to try it | M13 |
+| Network cards that split themselves into many (SR-IOV) | servers with many virtual machines | each card's own driver has to do it. A bridge works for all of them ([M11.14](steps/11-network.md)) | M12 |
 | Memory on the bus (CXL) | large servers | nobody here has one | M18 |
 | Messages of the kernel over the network (`netconsole`) | servers without a serial port | the last ones survive in the firmware ([M18.9](steps/18-real-machines.md)) | M11 |
 

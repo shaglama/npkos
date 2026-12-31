@@ -24,7 +24,7 @@ Debugging without a serial port: a card with one where there is a slot, the text
 
 Never let a program delete variables that a machine needs to start: `efivarfs` marks unknown ones as immutable.
 
-SMBIOS tables for `/sys/class/dmi` and `dmidecode`. The table of firmware that can be updated (ESRT) in `/sys/firmware/efi/esrt/`, where `fwupd` looks. It installs the update itself, through the EFI partition and a variable.
+SMBIOS tables for `/sys/class/dmi` and `dmidecode`. ACPI's tables in `/sys/firmware/acpi/tables`, only for user 0: whoever reports a computer that doesn't work sends them along (`acpidump`). The table of firmware that can be updated (ESRT) in `/sys/firmware/efi/esrt/`, where `fwupd` looks. It installs the update itself, through the EFI partition and a variable.
 
 **Done when** `efibootmgr -v` and `bootctl` work in QEMU and on real machines; `fwupdmgr get-devices` lists the same firmware on a real machine as under Linux.
 

@@ -235,6 +235,8 @@ Number and device of a file must not change when it is copied up, as far as Linu
 
 A page that a FUSE process should write must not wait for that process when it needs memory itself.
 
+`fuseblk` is the same for a file system on a disk: the source is a block device, and `blksize` is one more option. `umount` waits until the process has written everything and has answered `DESTROY`, a message that plain `fuse` doesn't send. `ntfs-3g` looks for this name in `/proc/filesystems`.
+
 CUSE: character devices in processes. And `virtiofs`: the same messages through virtio.
 
 **Done when** `sshfs`, `ntfs-3g`, `AppImage`, `rclone` and `gocryptfs` work; pjdfstest on `passthrough_hp` agrees with Linux; a process that is killed in the middle leaves no thread hanging; while one hangs, everybody who waits for its directories can be killed.
@@ -348,7 +350,7 @@ AES in Nitpick is slow and leaks through its timing. So the floor has it with th
 
 **Read** `md(4)`, `mdadm(8)`; `linux/raid/md_p.h` and `linux/raid/md_u.h`
 
-**Do** Many servers keep everything on two disks. `md` does this for `mdadm`: `/dev/md0`, its `ioctl`s, and the files in `/sys/block/md0/md/`. RAID 1 and 10, and 0, with the superblock of version 1.2, which lies 4 KiB from the beginning.
+**Do** Many servers keep everything on two disks. `md` does this for `mdadm`: `/dev/md0`, its `ioctl`s, the files in `/sys/block/md0/md/`, and `/proc/mdstat`. `mdadm --wait` and `--monitor` wait on that file with `pselect6`, as for an exception, and every change of an array wakes them. RAID 1 and 10, and 0, with the superblock of version 1.2, which lies 4 KiB from the beginning.
 
 - A write is done when all disks have it. A read goes to the disk with the least to do, and to another one if it fails; then the good copy is written over the bad place.
 - A disk that fails is out, and the others count up their number of events. So after a restart it is clear which one is old.

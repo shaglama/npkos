@@ -435,6 +435,7 @@ Compare speed and delay with Linux in the same virtual machine: `iperf3`, `netpe
 | IPsec (`xfrm`) | WireGuard, TUN; strongSwan can work in a process |
 | MPTCP, QUIC in the kernel, kernel TLS | programs go back to TCP and do it themselves |
 | SCTP, RDS, TIPC, CAN, `AF_XDP` | nothing |
+| All others in `bits/socket.h`, such as AppleTalk, X.25, ATM, NFC, MPLS, SMC and `PF_KEY` | nothing. Most were made for networks that are gone |
 | PPP, GRE, IP in IP | nothing |
 | Bonding, VRF, MACsec, Open vSwitch | nothing; they are for servers with several cards |
 | NFS server | `nfs-ganesha`, in a process |

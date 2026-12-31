@@ -76,7 +76,7 @@ Remapping of interrupts, too, or a device could still send any vector. Once it's
 
 **Do** Binding a device to `vfio-pci` through `/sys` gives it to programs: `/dev/vfio/vfio`, `/dev/vfio/N`, and the newer `/dev/vfio/devices/vfioN` with `/dev/iommu`. The 12 requests that [the test](../../research/2026-12-31-linux-drivers.md#what-it-asks-of-the-kernel) used, reset, bus reset, and information about capabilities.
 
-- **Who may have it.** Devices of one group ([M13.3](#m133-every-device-behind-it)) can reach each other. So a group is given away only if the kernel drives none of its devices (`VFIO_GROUP_FLAGS_VIABLE`). A device for which the firmware keeps memory (RMRR) is never given away.
+- **Who may have it.** Devices of one group ([M13.3](#m133-every-device-behind-it)) can reach each other. In `/sys`, each device has a link `iommu_group` to `/sys/kernel/iommu_groups/N`, and QEMU and the test find the number there. A group is given away only if the kernel drives none of its devices (`VFIO_GROUP_FLAGS_VIABLE`). A device for which the firmware keeps memory (RMRR) is never given away.
 - **Registers.** The program maps them itself, but only whole pages that belong to this device alone and don't contain the table of the message interrupts. The answer about a region names these parts (`VFIO_REGION_INFO_CAP_SPARSE_MMAP`). All others are read and written through the descriptor, and the kernel looks at each access.
 - **Configuration space** goes through the kernel, which protects the address registers and emulates what must not be changed.
 - **Memory** that the device may reach is held in place and counts as locked.

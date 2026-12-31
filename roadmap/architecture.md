@@ -251,6 +251,7 @@ This is the whole list for version 1.0. For most lines a program gets the answer
 | Sleep onto the disk | not offered. `/sys/power/state` doesn't list it |
 | FireWire, tapes, USB gadgets, USB over the network | [M13.17](steps/13-linux-drivers.md) has the list by classes |
 | Computing on graphics cards | `/dev/kfd` and `/dev/accel` don't exist |
+| `/dev/input/mice`, `/dev/input/js0` | the old ways to mice and game controllers aren't there. Programs use `/dev/input/eventN` |
 
 And in the other direction, things that Linux doesn't have:
 

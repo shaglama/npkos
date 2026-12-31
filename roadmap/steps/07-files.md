@@ -412,7 +412,7 @@ Who may read what: the rules of `ptrace`, `hidepid` and `subset`. `pagemap` show
 
 **Do** A tree of things: each has a name, a parent, attributes of up to 4,096 bytes, links to others, and a kind. What a driver or a part of the kernel registers appears, and disappears with its owner. The folders `devices`, `class`, `bus`, `block`, `dev`, `kernel`, `fs`, `module`, `firmware` and `power` are views of the same tree. An attribute can wake those who `poll` it.
 
-First contents: processors with their order and caches, nodes of memory, `class/tty`, `class/mem`, `class/misc`, `kernel/mm/transparent_hugepage`, `kernel/uevent_seqnum`, `kernel/random`, `fs/cgroup` as a place to mount, `module/` with parameters that programs look for.
+First contents: processors with their order and caches, nodes of memory, the clock in use (`clocksource0`), `class/tty`, `class/mem`, `class/misc`, `kernel/mm/transparent_hugepage`, `kernel/uevent_seqnum`, `kernel/random`, `fs/cgroup` as a place to mount, `module/` with parameters that programs look for.
 
 Devices and their events come with [M9.14](09-devices.md).
 
