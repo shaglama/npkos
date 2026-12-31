@@ -14,10 +14,11 @@ RECORDS = 0xffffe00000000000
 ADDRESS = 0x000ffffffffff000
 NX = 1 << 63
 RECORD = struct.Struct("<IBBHQQII")
+BLOCK_KERNELS = ("buddy_test", "table_test", "flush_test", "areas_test", "slabs_test")
 
 
 def verify_frames(path, ram, size, kernel):
-    blocks = kernel in ("buddy_test", "table_test", "flush_test", "areas_test")
+    blocks = kernel in BLOCK_KERNELS
     image = Image(path)
     model = BlockModel() if blocks else None
     low = {"128M": 128 * MIB, "6G": 2 * GIB}[size]

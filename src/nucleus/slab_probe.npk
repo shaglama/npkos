@@ -1,0 +1,229 @@
+mod:slab_probe;
+
+// Only the slabs_test kernel imports these probes. No other thread or
+// interrupt handler can change a list while this guest inspects it.
+use "./slabs.npk".{SlabKind, slab_take, slab_size, slab_give, slab_drain};
+use "./door.npk".{
+    KernelState, SlabClass, kernel_state, RAM_BASE, load64, store64, interrupts_save, interrupts_restore
+};
+use "./table_probe.npk".{available, inventory};
+use "../formats/frame_map.npk".{TOP};
+
+fixed uint64[14]:SIZES = [
+    32u64, 48u64, 64u64, 96u64, 128u64, 192u64, 256u64, 384u64,
+    512u64, 768u64, 1024u64, 1360u64, 2048u64, 4096u64
+];
+fixed SlabKind[4]:KINDS = [SlabKind.Blocks, SlabKind.Cells, SlabKind.Tokens, SlabKind.Locks];
+
+pub func:cold = bool() never fails {
+    pass raw slab_take(SlabKind.Blocks, 1u64) == 0u64
+        && !(raw slab_give(SlabKind.Blocks, RAM_BASE, true));
+};
+
+// Hold all 128 addresses, then replace just one at a time in a
+// permutation that crosses the word boundary. Compare with every
+// surviving owner before asking the allocator anything about the slot.
+// Report the one-based allocation that collided, zero on success
+// and -1 for any other failure.
+pub func:duplicate_at = int64() never fails {
+    uint64[128]:held = [];
+    for (int64:i in 0i64...256i64) {
+        int64:slot = i * 73i64 % 128i64;
+        if (i >= 128i64 && !(raw slab_give(SlabKind.Blocks, held[slot], false))) {
+            pass -1i64;
+        }
+        uint64:v = raw slab_take(SlabKind.Blocks, 32u64);
+        if (v == 0u64) { pass -1i64; }
+        for (int64:j in 0i64...held.len) {
+            if (j != slot && v == held[j]) { pass i + 1i64; }
+        }
+        if (i >= 128i64 && v != held[slot]) { pass -1i64; }
+        held[slot] = v;
+    }
+    for (uint64:v in held) {
+        if (!(raw slab_give(SlabKind.Blocks, v, false))) { pass -1i64; }
+    }
+    if (!(raw slab_drain())) { pass -1i64; }
+    pass 0i64;
+};
+
+func:refused = bool(SlabKind:kind, uint64:v) never fails {
+    pass raw slab_size(kind, v) == 0u64 && !(raw slab_give(kind, v, true));
+};
+
+func:in_zone = bool(uint64:v, bool:high) never fails {
+    pass v >= RAM_BASE && v < RAM_BASE + TOP && (v >= RAM_BASE + 4294967296u64) == high;
+};
+
+// Keep all 56 classes live together. The first request in each class
+// is the smallest that should fit it, including zero in the first.
+pub func:boundaries = bool(bool:high) never fails {
+    SlabKind:blocks = SlabKind.Blocks;
+    uint64:before = raw available();
+    if (raw slab_take(blocks, 4097u64) != 0u64 || raw slab_take(blocks, ~0u64) != 0u64
+        || !(raw refused(blocks, 0u64)) || !(raw refused(blocks, RAM_BASE))
+        || !(raw refused(blocks, RAM_BASE + 3000000000u64))
+        || !(raw refused(blocks, RAM_BASE + TOP - 1u64))
+        || !(raw refused(blocks, RAM_BASE + TOP)) || !(raw refused(blocks, ~0u64))) {
+        pass false;
+    }
+    uint64[56]:held = [];
+    for (int64:i in 0i64...held.len) {
+        SlabKind:kind = KINDS[i / 14i64];
+        int64:j = i % 14i64;
+        uint64:bytes = SIZES[j];
+        uint64:request = 0u64;
+        if (j != 0i64) { request = SIZES[j - 1i64] + 1u64; }
+        uint64:v = raw slab_take(kind, request);
+        if (!(raw in_zone(v, high)) || v % 4096u64 != 0u64 || raw slab_size(kind, v) != bytes) {
+            pass false;
+        }
+        held[i] = v;
+        drop store64(v =>! int64, 12345u64);
+        for (SlabKind:other in KINDS) {
+            if (other != kind && !(raw refused(other, v))) { pass false; }
+        }
+        if (!(raw refused(kind, v + 1u64)) || !(raw refused(kind, v + 16u64))
+            || !(raw refused(kind, v + bytes - 1u64))) { pass false; }
+        if (bytes < 4096u64 && !(raw refused(kind, v + bytes))) { pass false; }
+        uint64:tail = (4096u64 / bytes) * bytes;
+        if (tail != 4096u64 && !(raw refused(kind, v + tail))) { pass false; }
+        if (raw load64(v =>! int64) != 12345u64) { pass false; }
+    }
+    if (raw available() + 56u64 != before || raw slab_drain()) { pass false; }
+    for (int64:i in 0i64...held.len) {
+        SlabKind:kind = KINDS[i / 14i64];
+        if (!(raw slab_give(kind, held[i], false)) || !(raw refused(kind, held[i]))) {
+            pass false;
+        }
+    }
+    pass raw slab_drain() && raw available() == before;
+};
+
+// A full set has exactly one candidate after each release. Read the
+// payload through a fresh owner, including the very last byte.
+func:reuse = bool(SlabKind:kind, uint64:v, uint64:bytes, bool:poison) never fails {
+    discard(memset(#wild_ptr<int8>(v =>! int64), 37i64, bytes =>! int64));
+    if (!(raw slab_give(kind, v, poison)) || raw slab_take(kind, bytes) != v) { pass false; }
+    uint8:expected = 37u8;
+    if (poison) { expected = 0DDhexu8; }
+    wild uint8->:p = #wild_ptr<uint8>(v =>! int64);
+    for (int64:i in 0i64...(bytes =>! int64)) {
+        if (p[i] != expected) { pass false; }
+    }
+    pass true;
+};
+
+func:exercise = bool(int64:index, bool:high) never fails {
+    KernelState->:s = raw kernel_state();
+    SlabClass->:c = @s.slabs[index];
+    SlabKind:kind = KINDS[index / 14i64];
+    uint64:bytes = SIZES[index % 14i64];
+    uint64:before = raw available();
+    uint64[384]:held = [];
+    int64:count = (4096u64 / bytes) =>! int64;
+    int64:total = 3i64 * count;
+    for (int64:i in 0i64...total) {
+        uint64:v = raw slab_take(kind, bytes);
+        if (!(raw in_zone(v, high)) || v % 16u64 != 0u64 || raw slab_size(kind, v) != bytes
+            || c.live != (i =>! uint64) + 1u64) { pass false; }
+        if (i % count == 0i64) {
+            if (v % 4096u64 != 0u64 || v == held[0] || v == held[count]) { pass false; }
+        } else if (v != held[i - 1i64] + bytes) { pass false; }
+        held[i] = v;
+    }
+    if (raw available() + 3u64 != before || c.head != 0u32 || c.empty != 0u32
+        || !(raw reuse(kind, held[0], bytes, false))
+        || !(raw reuse(kind, held[total - 1i64], bytes, true))) { pass false; }
+    // Mark both ends of every live block before poisoning its neighbours.
+    for (int64:i in 0i64...total) {
+        drop store64(held[i] =>! int64, held[i]);
+        drop store64((held[i] + bytes - 8u64) =>! int64, ~held[i]);
+    }
+    // 389 is prime and larger than the largest set. The last slab
+    // to become empty must go back even when it is inside the list.
+    for (int64:i in 0i64...total) {
+        int64:j = (i * 389i64 + 17i64) % total;
+        uint64:v = held[j];
+        if (raw load64(v =>! int64) != v || raw load64((v + bytes - 8u64) =>! int64) != ~v
+            || !(raw slab_give(kind, v, true)) || !(raw refused(kind, v))
+            || c.live != ((total - i - 1i64) =>! uint64)) { pass false; }
+    }
+    if (c.empty != 2u32 || raw available() + 2u64 != before) { pass false; }
+    for (int64:i in 0i64...(count * 2i64)) {
+        held[i] = raw slab_take(kind, bytes);
+        if (held[i] == 0u64) { pass false; }
+    }
+    if (c.empty != 0u32 || c.head != 0u32 || raw available() + 2u64 != before) { pass false; }
+    for (int64:i in 0i64...(count * 2i64)) {
+        if (!(raw slab_give(kind, held[i], false))) { pass false; }
+    }
+    pass raw slab_drain() && raw available() == before;
+};
+
+// A failure names the one-based class, in kind and then size order.
+pub func:failing_class = int64(bool:high) never fails {
+    for (int64:i in 0i64...56i64) {
+        if (!(raw exercise(i, high))) { pass i + 1i64; }
+    }
+    pass 0i64;
+};
+
+// A refill and a drain take the frame lock with IF already clear.
+pub func:interrupt_state = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    for (int64:i in 0i64...2i64) {
+        bool:enabled = i == 1i64;
+        drop interrupts_restore(enabled);
+        uint64:v = raw slab_take(SlabKind.Cells, 96u64);
+        if (raw interrupts_save() != enabled || v == 0u64) { pass false; }
+        drop interrupts_restore(enabled);
+        if (!(raw slab_give(SlabKind.Cells, v, true)) || raw interrupts_save() != enabled) {
+            pass false;
+        }
+        drop interrupts_restore(enabled);
+        if (!(raw slab_drain()) || raw interrupts_save() != enabled || s.slab_lock.load() != 0i64
+            || s.frame_lock.load() != 0i64) { pass false; }
+    }
+    pass true;
+};
+
+// In the small guest, link whole-page owners through their own payloads.
+// With no free frames a partially filled slab must still be usable.
+pub func:exhaustion = bool() never fails {
+    SlabKind:kind = SlabKind.Blocks;
+    uint64:before = raw available();
+    uint64:a = raw slab_take(kind, 2048u64);
+    if (a == 0u64) { pass false; }
+    uint64:head = 0u64;
+    for (uint64:i in 1u64...before) {
+        uint64:v = raw slab_take(kind, 4096u64);
+        if (v == 0u64) { pass false; }
+        drop store64(v =>! int64, head);
+        head = v;
+    }
+    if (raw available() != 0u64 || raw slab_take(kind, 4096u64) != 0u64
+        || raw slab_take(kind, 2048u64) != a + 2048u64 || raw slab_take(kind, 1u64) != 0u64
+        || !(raw slab_give(kind, a, false)) || !(raw slab_give(kind, a + 2048u64, false))) {
+        pass false;
+    }
+    for (uint64:i in 1u64...before) {
+        if (head == 0u64) { pass false; }
+        uint64:next = raw load64(head =>! int64);
+        if (!(raw slab_give(kind, head, false))) { pass false; }
+        head = next;
+    }
+    pass head == 0u64 && raw available() + 3u64 == before
+        && raw slab_drain() && raw available() == before;
+};
+
+pub func:recovered = bool() never fails {
+    // Save the live root and buddy heads even after an earlier failure.
+    if (!(raw inventory())) { pass false; }
+    KernelState->:s = raw kernel_state();
+    for (int64:i in 0i64...56i64) {
+        SlabClass->:c = @s.slabs[i];
+        if (c.live != 0u64 || c.head != 0u32 || c.empty != 0u32) { pass false; }
+    }
+    pass true;
+};
