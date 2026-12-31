@@ -132,10 +132,26 @@ def check_imports(name, text):
         ):
             if match[1] or not name.startswith(NUCLEUS):
                 complain(name, line, f"{target.name} is private to the nucleus")
+        if target == ROOT / NUCLEUS / "areas.npk" and name != "src/nucleus/tokens.npk":
+            if re.search(r"\b(Ticket|area_for_hold|release_held)\b", after.partition(";")[0]):
+                complain(name, line, "only tokens may bind or return an area ticket")
+        if target == ROOT / NUCLEUS / "hold.npk":
+            probe = name == "src/nucleus/hold_probe.npk"
+            if match[1] or not (name == "src/nucleus/tokens.npk"
+                                or probe and re.match(r"\s*\.\s*\{Hold, hold_slot\};", after)):
+                complain(name, line, "only tokens may create holds")
+        if target == ROOT / NUCLEUS / "tokens.npk":
+            runtime = name == "src/nucleus/runtime.npk"
+            if match[1] or not (name == "src/nucleus/hold_probe.npk"
+                                or runtime and re.match(r"\s*\.\s*\{let_go\};", after)):
+                complain(name, line, "only the runtime and hold probes may use tokens")
+        if target == ROOT / NUCLEUS / "hold_probe.npk":
+            if match[1] or name != "tests/kernel/hold_test.npk":
+                complain(name, line, "only hold_test may import the hold probes")
         if target == ROOT / NUCLEUS / "area_owner.npk":
             allocator = name == "src/nucleus/areas.npk"
             reader = name in ("src/nucleus/door.npk", "src/nucleus/unwind.npk")
-            if not (allocator and (not match[1] or re.match(r"\s*\.\s*\{Area, Purpose\};", after))
+            if not (allocator and (not match[1] or re.match(r"\s*\.\s*\{Area, Purpose, Ticket\};", after))
                     or reader and not match[1] and re.match(r"\s*\.\s*\{Area\};", after)):
                 complain(name, line, "only the area allocator may issue owners")
         if target == ROOT / NUCLEUS / "stacks.npk":
@@ -162,6 +178,7 @@ def check_imports(name, text):
                 "tests/kernel/table_test.npk", "src/nucleus/flush_probe.npk",
                 "src/nucleus/area_probe.npk", "src/nucleus/stack_probe.npk",
                 "src/nucleus/slab_probe.npk", "src/nucleus/heap_probe.npk",
+                "src/nucleus/hold_probe.npk",
             ):
                 complain(name, line, "only memory tests may use the shared probes")
         if target == ROOT / NUCLEUS / "pat_probe.npk":

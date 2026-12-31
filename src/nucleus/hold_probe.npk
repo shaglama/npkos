@@ -1,0 +1,188 @@
+mod:hold_probe;
+
+use "./hold.npk".{Hold, hold_slot};
+use "./tokens.npk".{hold_area, held_address, let_go};
+use "./areas.npk".{Purpose, View, area_of, area_drain, area_new};
+use "./slabs.npk".{SlabKind, slab_size, slab_take, slab_give, slab_drain};
+use "./tables.npk".{PAGE, lookup};
+use "./door.npk".{store64, load64};
+use "./edits.npk".{Tree, private_root, start_private, stop_private, table_drop};
+use "./table_probe.npk".{available, inventory};
+use "./heap.npk".{heap_live, heap_extent};
+
+pub error:Planned;
+
+func:make = Hold(uint64:pages) never fails {
+    pass (raw hold_area(pages)) ??! Unreachable;
+};
+
+func:live = bool(uint64:v) never fails {
+    View?:view = raw area_of(v);
+    pass view != NIL && (view ??! Unreachable).what == Purpose.Held && raw lookup(v) != NIL;
+};
+
+func:gone = bool(uint64:v) never fails {
+    pass v != 0u64 && raw area_of(v) == NIL && raw lookup(v) == NIL;
+};
+
+// Each probe starts and ends without any other owners. Check the
+// backing frames as well as the ordinary heap count, which excludes tokens.
+func:empty = bool() never fails {
+    pass raw heap_live() == 0u64 && raw slab_drain() && raw area_drain();
+};
+
+pub func:scope_exit = bool() never fails {
+    uint64:before = raw available();
+    uint64:v = 0u64;
+    uint64:slot = 0u64;
+    {
+        Hold:h = raw make(2u64);
+        slot = raw hold_slot(@h);
+        v = raw held_address(@h);
+        if (raw slab_size(SlabKind.Tokens, slot) != 48u64 || raw heap_extent(slot) != 0u64
+            || raw heap_extent(v) != 0u64 || !(raw live(v)) || !(raw live(v + PAGE))
+            || raw lookup(v - PAGE) != NIL || raw lookup(v + 2u64 * PAGE) != NIL) { pass false; }
+        drop store64((v + PAGE) =>! int64, 73u64);
+        if (raw load64((v + PAGE) =>! int64) != 73u64) { pass false; }
+    }
+    pass raw gone(v) && raw gone(v + PAGE) && raw slab_size(SlabKind.Tokens, slot) == 0u64
+        && raw empty() && raw available() == before;
+};
+
+func:inner = int64(uint64->:at) {
+    Hold:h = raw make(1u64);
+    <-at = raw held_address(@h);
+    if (!(raw live(<-at))) { !!! Unreachable; }
+    fail Planned;
+};
+
+func:outer = int64(uint64->:first, uint64->:second) {
+    Hold:h = raw make(1u64);
+    <-first = raw held_address(@h);
+    pass relay inner(second);
+};
+
+pub func:failure = bool(bool:forward) never fails {
+    uint64:a = 0u64;
+    uint64:b = 0u64;
+    int64:value = 0i64;
+    if (forward) { value = outer(@a, @b) ?| -1i64; }
+    else { value = inner(@a) ?| -1i64; }
+    pass value == -1i64 && raw gone(a) && (!forward || (a != b && raw gone(b))) && raw empty();
+};
+
+struct:Box = { hidden Hold:item; };
+
+pub func:overwrite = bool() never fails {
+    uint64:a = 0u64;
+    uint64:b = 0u64;
+    {
+        Box:box = Box{ item: raw make(1u64) };
+        a = raw held_address(@box.item);
+        box.item = raw make(1u64);
+        b = raw held_address(@box.item);
+        if (a == b || !(raw gone(a)) || !(raw live(b))) { pass false; }
+    }
+    pass raw gone(b) && raw empty();
+};
+
+func:consume = bool(move Hold:item, uint64:expected) never fails {
+    pass raw held_address(@item) == expected && raw live(expected);
+};
+
+pub func:moved = bool() never fails {
+    {
+        Hold:h = raw make(1u64);
+        uint64:v = raw held_address(@h);
+        if (!(raw consume(move(h), v)) || !(raw gone(v))) { pass false; }
+    }
+    pass raw empty();
+};
+
+// Cross two token slab boundaries and grow the list past one page.
+pub func:collection = bool() never fails {
+    uint64[200]:addresses = [];
+    {
+        List<Hold>:items = raw list_init::<Hold>(1i64);
+        for (int64:i in 0i64...addresses.len) {
+            Hold:h = raw make(1u64);
+            addresses[i] = raw held_address(@h);
+            drop list_push(@items, move(h));
+        }
+        if (raw heap_live() != 1u64 || items.count != addresses.len) { pass false; }
+        for (uint64:v in addresses) {
+            if (!(raw live(v))) { pass false; }
+        }
+    }
+    for (uint64:v in addresses) {
+        if (!(raw gone(v))) { pass false; }
+    }
+    pass raw empty();
+};
+
+func:copy_slot = uint64(uint64:slot) never fails {
+    uint64:other = raw slab_take(SlabKind.Tokens, 48u64);
+    if (other == 0u64) { !!! Unreachable; }
+    discard(mcpy(#wild_ptr<int8>(other =>! int64), #wild_ptr<int8>(slot =>! int64), 48i64));
+    pass other;
+};
+
+pub func:invalid_slots = bool() never fails {
+    uint64:slot = 0u64;
+    {
+        Hold:h = raw make(1u64);
+        uint64:v = raw held_address(@h);
+        slot = raw hold_slot(@h);
+        // Every word matters, including the serial. Keep the altered
+        // address inside the same area so a slot-only check would pass.
+        for (uint64:i in 0u64...6u64) {
+            int64:word = (slot + i * 8u64) =>! int64;
+            uint64:prior = raw load64(word);
+            drop store64(word, prior ^ 1u64);
+            if (raw let_go(slot, true)) { !!! Unreachable; }
+            drop store64(word, prior);
+        }
+        uint64:other = raw copy_slot(slot);
+        uint64:wrong = raw slab_take(SlabKind.Tokens, 64u64);
+        if (wrong == 0u64 || raw let_go(wrong, true) || raw let_go(other, true)
+            || raw let_go(slot + 16u64, true) || raw let_go(v, true) || !(raw live(v))
+            || !(raw slab_give(SlabKind.Tokens, other, true))
+            || !(raw slab_give(SlabKind.Tokens, wrong, true))) { pass false; }
+    }
+    pass !(raw let_go(slot, true)) && raw empty();
+};
+
+pub func:rollback = bool() never fails {
+    uint64:before = raw available();
+    if (raw area_new(1u64, Purpose.Held) != NIL || raw hold_area(0u64) != NIL
+        || raw hold_area(131071u64) != NIL) { pass false; }
+    Tree:other = raw private_root(3i64);
+    if (!(raw start_private(@other))) { pass false; }
+    bool:refused = raw hold_area(1u64) == NIL;
+    drop stop_private(@other);
+    drop table_drop(@other);
+    pass refused && raw empty() && raw available() == before;
+};
+
+pub func:bad_hold = NIL(string:test) never fails {
+    uint64:v = 0u64;
+    {
+        Hold:h = raw make(1u64);
+        uint64:slot = raw hold_slot(@h);
+        if (raw test.eq("duplicate")) { v = slot; }
+        else {
+            if (raw test.eq("interior")) { v = slot + 16u64; }
+            if (raw test.eq("tail")) { v = slot - slot % PAGE + 4080u64; }
+            if (raw test.eq("foreign")) { v = raw copy_slot(slot); }
+            if (raw test.eq("unknown")) { v = slot; drop store64(v =>! int64, ~0u64); }
+            dalloc(#wild_ptr<int8>(v =>! int64));
+            pass NIL;
+        }
+    }
+    dalloc(#wild_ptr<int8>(v =>! int64));
+    pass NIL;
+};
+
+pub func:recovered = bool() never fails {
+    pass raw empty() && raw inventory();
+};

@@ -12,8 +12,8 @@ use "./edits.npk".{
 use "./buddy.npk".{Zone, Record, record, frames_take, frames_give, ALLOCATED};
 use "../formats/frame_map.npk".{RECORDS};
 
-pub use "./area_owner.npk".{Area, Purpose};
-use "./area_owner.npk".{owner, matches};
+pub use "./area_owner.npk".{Area, Purpose, Ticket};
+use "./area_owner.npk".{owner, matches, ticket_for, ticket_matches};
 
 // The page count includes both partial ends. Only length bytes starting
 // at address belong to the caller.
@@ -24,6 +24,7 @@ struct:Entry = {
     uint64:number;
     uint64:link;
     uint64:physical;                       // zero for owned RAM or an empty reservation
+    uint64:holder;                         // exact token slot, or zero for other owners
     Cache:cache;
     Area:item;
 };
@@ -121,7 +122,7 @@ func:compatible = bool(KernelState->:s, External:x) never fails {
 
 // Nothing in the registry changes until all the pages are present.
 func:create = Area?(AreaClass->:c, int64:index, uint64:pages, Purpose:what,
-    uint64->:serial, External?:source) never fails {
+    uint64->:serial, External?:source, uint64:holder) never fails {
     AreaPool->:p = @c.pool;
     if (<-serial == ~0u64) { pass NIL; }
     uint64:number = 0u64;
@@ -174,7 +175,7 @@ func:create = Area?(AreaClass->:c, int64:index, uint64:pages, Purpose:what,
     Entry->:e = raw entry(at);
     Area:item = raw owner(v + physical % PAGE, pages, length, what, <-serial);
     <-e = Entry{ number: number, link: c.heads[bucket], physical: physical, cache: cache,
-        item: item };
+        holder: holder, item: item };
     c.heads[bucket] = at;
     p.live += 1u64;
     pass item;
@@ -182,7 +183,7 @@ func:create = Area?(AreaClass->:c, int64:index, uint64:pages, Purpose:what,
 
 // Share the boot CPU's table-walk guard. A reentrant request cannot
 // see half an allocation or wait on the interrupted owner.
-func:reserve = Area?(uint64:pages, Purpose:what, External?:source) never fails {
+func:reserve = Area?(uint64:pages, Purpose:what, External?:source, uint64:holder) never fails {
     if (pages == 0u64 || pages > MAX_PAGES - 2u64) { pass NIL; }
     int64:index = 0i64;
     while (raw width(index) < (pages + 2u64) * PAGE) decreases 16i64 - index {
@@ -194,31 +195,32 @@ func:reserve = Area?(uint64:pages, Purpose:what, External?:source) never fails {
     }
     Area?:item = NIL;
     if (source == NIL || raw compatible(s, source ??! Unreachable)) {
-        item = raw create(@s.areas[index], index, pages, what, @s.area_serial, source);
+        item = raw create(@s.areas[index], index, pages, what, @s.area_serial, source, holder);
     }
     s.early_busy.store(0i64);
     pass item;
 };
 
 pub func:area_new = Area?(uint64:pages, Purpose:what) never fails {
-    if (what == Purpose.Device || what == Purpose.Firmware || what == Purpose.Large) { pass NIL; }
-    pass raw reserve(pages, what, NIL);
+    if (what == Purpose.Device || what == Purpose.Firmware || what == Purpose.Large
+        || what == Purpose.Held) { pass NIL; }
+    pass raw reserve(pages, what, NIL, 0u64);
 };
 
 pub func:device_reserve = Area?(uint64:pages) never fails {
-    pass raw reserve(pages, Purpose.Device, NIL);
+    pass raw reserve(pages, Purpose.Device, NIL, 0u64);
 };
 
 pub func:area_of_device = Area?(uint64:physical, uint64:size, Cache:caching) never fails {
     External?:x = raw device(physical, size, caching);
     if (x == NIL) { pass NIL; }
-    pass raw reserve((x ??! Unreachable).pages, Purpose.Device, x);
+    pass raw reserve((x ??! Unreachable).pages, Purpose.Device, x, 0u64);
 };
 
 pub func:area_for_firmware = Area?(uint64:physical, uint64:size) never fails {
     External?:x = raw firmware(physical, size);
     if (x == NIL) { pass NIL; }
-    pass raw reserve((x ??! Unreachable).pages, Purpose.Firmware, x);
+    pass raw reserve((x ??! Unreachable).pages, Purpose.Firmware, x, 0u64);
 };
 
 func:find = Found(AreaClass->:c, uint64:number) never fails {
@@ -307,6 +309,36 @@ pub func:area_free = bool(Area:a) never fails {
     pass ok;
 };
 
+// The token owns the area from publication until release. A byte-for-byte
+// copy of its ticket in another live slot has no claim on the mapping.
+pub func:area_for_hold = Ticket?(uint64:pages, uint64:slot) never fails {
+    if (slot == 0u64 || raw cpu_number() != 0i64 || raw in_interrupt()) { pass NIL; }
+    Area?:a = raw reserve(pages, Purpose.Held, NIL, slot);
+    if (a == NIL) { pass NIL; }
+    pass raw ticket_for(a ??! Unreachable);
+};
+
+pub func:release_held = bool(Ticket:t, uint64:slot) never fails {
+    uint64:v = t.address;
+    if (v < AREAS || v >= RECORDS || raw cpu_number() != 0i64 || raw in_interrupt()) {
+        pass false;
+    }
+    KernelState->:s = raw kernel_state();
+    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass false; }
+    int64:index = ((v - AREAS) / REGION) =>! int64;
+    AreaClass->:c = @s.areas[index];
+    Found:f = raw find(c, raw slot_number(v, index));
+    bool:ok = false;
+    if (f.at != 0u64) {
+        Entry->:e = raw entry(f.at);
+        if (e.holder == slot && raw ticket_matches(t, e.item)) {
+            ok = raw destroy(c, f, e.item, false);
+        }
+    }
+    s.early_busy.store(0i64);
+    pass ok;
+};
+
 // A fragmented heap allocation keeps its entire owner in the registry.
 // No other kind of area can be released through the heap, including
 // ordinary Purpose.Heap areas owned by a caller of area_new.
@@ -314,7 +346,7 @@ pub func:large_area = uint64(uint64:pages) never fails {
     if (pages < 2u64 || pages > 1024u64 || raw cpu_number() != 0i64 || raw in_interrupt()) {
         pass 0u64;
     }
-    Area?:item = raw reserve(pages, Purpose.Large, NIL);
+    Area?:item = raw reserve(pages, Purpose.Large, NIL, 0u64);
     if (item == NIL) { pass 0u64; }
     pass (item ??! Unreachable).address;
 };

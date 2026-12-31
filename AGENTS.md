@@ -50,6 +50,8 @@ Keep interrupts masked from `spin_take` through `spin_give`. The successful comp
 
 Keep [heap storage](src/nucleus/heap.npk) private. An owner may write only the bytes requested. `heap_extent` includes zeroed padding on slabs and guarded areas so a resize can safely copy through the end of the extent. Only the heap uses `large_area` and `large_access`. These need the boot CPU and kernel root outside interrupt context.
 
+[Holds](src/nucleus/hold.npk) hide a string that must never be read as text. Only [tokens.npk](src/nucleus/tokens.npk) can create one. The slot is live until the registry validates the ticket and finishes unmapping. Keep holds in the test kernel on the boot CPU with the kernel root active, outside interrupts and spin locks until M2.30. Run `scripts/boot-test.py 'area hold'` for the ownership and rejection cases.
+
 While a private root is active, finish its gather before accessing changed addresses or reusing loaned pages. `inactive_finish` is only for edits made while the root is inactive. The editor owns pages from `table_fresh`. Only supervisor mappings can be global.
 
 Create and free areas on the boot CPU with the kernel root active. Retain the whole `Area` until its last use. The view from `area_of` neither authorizes a release nor keeps the area alive. For a device, `address` can be unaligned. Access only `length` bytes through the door. The page count includes both partial ends.

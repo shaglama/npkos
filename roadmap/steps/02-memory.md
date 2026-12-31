@@ -232,7 +232,7 @@ Moving the release before the copy caused the first content comparison to fail i
 
 For rare things there are **tokens**: blocks of 48 bytes in a slab of that kind, with a number that says what it is, and four words. `token_new(what, a, b, c, d)` returns the hold. Areas are the first users; ports, interrupts, timers and memory for devices follow. The list of what a token can be is in `tokens.npk`, in one place.
 
-The end of a hold can come anywhere: under a lock, in an interrupt, in the middle of a failure. So `let_go` takes only the innermost locks (level 9000 and up) and never waits. What needs more is put on a list for later, and a thread of the kernel does it, from M3.10 on. Areas are the first example. Their addresses are unmapped in bundles, with one flush for all of them, and are used again only after that. Until there are threads, drain deferred work at the first safe point outside an interrupt and outside spin locks. Never release a frame before its translation is gone.
+Prove the ownership and cleanup paths first on the boot CPU with the kernel root active, outside interrupts and spin locks. Keep the first area holds private to the nucleus. [M2.30](#m230-deferred-area-release) must handle the other contexts and batch invalidations before locks, pages or devices use holds.
 
 Holds are only made in the nucleus. The types that contain one keep it `hidden`.
 
@@ -240,11 +240,21 @@ Holds are only made in the nucleus. The types that contain one keep it `hidden`.
 
 **Must catch** a capacity of 0: nothing is given back, and the count says so.
 
-**State** open
+**State** done (#42)
+
+**As built** [Hold](../../src/nucleus/hold.npk) hides a 24-byte string. [The IR check](../../scripts/check-holds.py) follows its actual cleanup function and checks the three fields at both optimization levels. The existing floor already routes `npk_dalloc` through the panic gate to [the runtime](../../src/nucleus/runtime.npk). The runtime now calls [let_go](../../src/nucleus/tokens.npk), which tries the ordinary heap before looking for a live 48-byte token.
+
+`hold_area` reserves the slot before creating the mapping and returns it on failure. A typed four-word ticket keeps the serial private. The registry keeps the complete owner and binds it to that slot. An exact copy in another live slot cannot return the area. The remaining two words are the kind and a link reserved for M2.30.
+
+[The probes](../../src/nucleus/hold_probe.npk) check scope exit, `fail`, `relay`, a field overwrite, a move into a function and a growing list of 200 owners. They verify the mappings, ordinary heap count, slab and area drains and the final free lists. Changing capacity to zero in a disposable build failed the scope and drain checks at both levels in the 128 MiB and 6 GiB guests under KVM and emulation.
+
+At `-O2` inlining the unmap into the ordinary release made each small free save five extra registers. Keeping `return_token` separate with [W15](../workarounds.md) restores the direct slab lookup in the timed loop.
+
+Only the test kernel creates holds. The boot CPU releases them immediately with the kernel root active, outside interrupts and spin locks. M2.30 covers the remaining contexts.
 
 ### M2.10 Locks that end by themselves
 
-**After** M1.6, M2.9
+**After** M1.6, M2.30
 
 **Files** `src/nucleus/lock.npk`, `src/kernel/levels.npk`, `scripts/{test.sh,check-repo.py}`, `tests/refuse/`, `tests/kernel/lock_test.npk`
 
@@ -329,7 +339,7 @@ At pin `2ab8d2c4`, extracting `npk_string_concat`, `npk_string_slice` and `npk_i
 
 ### M2.14 Pages with an owner
 
-**After** M2.6, M2.9, M2.10
+**After** M2.6, M2.30, M2.10
 
 **Files** `src/nucleus/page.npk`, `tests/kernel/page_test.npk`
 
@@ -677,3 +687,19 @@ The frame allocator reads the last `poison` word before `--` once, before publis
 Short slab padding is cleared with four aligned stores inside the fresh slot. Door operation 45 publishes an unlock with an atomic release store. [The IR check](../../scripts/check-heap.py) verifies both sides of the lock and all five compiler calls. Removing the managed call or changing either operation to monotonic ordering failed the check at both levels.
 
 On 2026-12-31 an Intel Xeon Gold 6146 under KVM took a median 94.089 TSC ticks per warm 100-byte allocation and release with poisoning off. Run `scripts/build.sh -O2 tests/kernel/heap_test.npk` then `taskset -c 12 scripts/heap-cost.py` on that host. [The measurement](../../research/2026-12-31-heap.md) records all eleven batches of one million pairs. Reservation support awaits M2.24.
+
+### M2.30 Deferred area release
+
+**After** M2.9
+
+**Files** `src/nucleus/{tokens,areas,edits}.npk`, `src/floor/x86_64/{entry.asm,floor.ll}`, `tests/kernel/hold_test.npk`
+
+**Do** The end of a hold can come anywhere: under a lock, in an interrupt, in the middle of a failure. So `let_go` takes only the innermost locks (level 9000 and up) and never waits. What needs more is put on a list for later, and a thread of the kernel does it, from M3.10 on. Areas are the first example. Their addresses are unmapped in bundles, with one flush for all of them, and are used again only after that. Until there are threads, drain deferred work at the first safe point outside an interrupt and outside spin locks. Never release a frame before its translation is gone.
+
+Preserve exact ownership validation during deferral. Reject a second release of a queued token. Keep all state required for cleanup available even when no frame can be allocated. Cover guarded heap blocks as well as area tokens. Guard against recursive draining.
+
+**Done when** all cleanup paths of M2.9 still pass. A drop in a nested interrupt or under a spin lock stays pending through the inner return. At the first safe point the mappings disappear, a batch of eight single pages has one flush, and the host inventory agrees after draining. Check that frames and addresses cannot be reused while a translation survives. Repeat with a private root active until the kernel root is restored.
+
+**Must catch** returning a detached frame before invalidation. The flush probe must still see it owned.
+
+**State** open

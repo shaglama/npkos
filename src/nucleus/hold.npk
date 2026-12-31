@@ -1,0 +1,22 @@
+mod:hold;
+
+// The string is never text. Only the compiler's move and drop operations
+// may touch it. In particular, never expose a string view of the token.
+pub struct:Hold = { hidden string:mark; };
+fixed uint64:TOP_BIT = 1u64 << 63u64;
+
+pub func:hold_new = Hold(uint64:slot) never fails {
+    if (#size_of<string> != 24i64 || (slot & TOP_BIT) == 0u64) { !!! Unreachable; }
+    string:mark = "";
+    {
+        wild uint64->:words = (@mark) =>! wild uint64->;
+        words[0i64] = slot;
+        words[1i64] = slot ^ TOP_BIT;    // A string length cannot be negative.
+        words[2i64] = 1u64;              // A nonzero capacity requests cleanup.
+    }
+    pass Hold{ mark: move(mark) };
+};
+
+pub func:hold_slot = uint64(Hold->:h) never fails {
+    pass (h.mark.len =>! uint64) | TOP_BIT;
+};

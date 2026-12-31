@@ -89,6 +89,8 @@ Only the compiler's own types have an end that runs code. A guard, a counted ref
 - **What npkos does**: such a value holds a `string` whose text is the thing to give back, as [described here](2026-12-31-a-kernel-in-nitpick.md#owners-that-give-something-back). It costs 24 bytes where 8 would do, and everything goes through one function that first has to find out what it got. An `OwnedFd` would work, too, but has room for 31 bits only, and may not sit in a type that generic code points to.
 - **What would help**: a function that a structure names for its end, called wherever the compiler frees a string today.
 
+At pin `2ab8d2c4` the [hold test](../src/nucleus/hold_probe.npk) moves a structure containing a hidden string into a growing `List`. The generated list cleanup drops every occupied element before freeing its buffer. [The IR check](../scripts/check-holds.py) follows the wrapper's field drop to the capacity test and the call to `npk_dalloc`.
+
 ## N08: generic code cannot point to a type that holds a `List`
 
 `NITPICK-TYPE-107` refuses a generic function that contains `wild`, `=>!` or `#wild_ptr` for any type argument that holds a `List`, a trait object or an `OwnedFd`. The rule prevents a borrowed address from hiding in raw memory, but a `List` owns its memory.
@@ -202,7 +204,7 @@ The pinned compiler accepts `noinline` on a function. Its LLVM definition has no
   noinline func:separate = int64(int64:n) never fails { pass n; };
   ```
 
-- **What npkos does** is give LLVM the attribute by name through `forceattrs` in [build.sh](../scripts/build.sh). Only two test images need this. One checks both stack sizes. The other places a hardware breakpoint on the call to `registers` and checks the frame chain through three Nitpick callers.
+- **What npkos does** is give LLVM the attribute by name through `forceattrs` in [build.sh](../scripts/build.sh). One test checks both stack sizes. Another places a hardware breakpoint on the call to `registers` and checks the frame chain through three Nitpick callers. In kernels with the heap, keeping [return_token](../src/nucleus/tokens.npk) separate also keeps the unmap's register saves out of the ordinary free path.
 - **What would help** is for `npkc` to emit the attribute. The test should still check how much stack the optimized code actually uses.
 
 ## N16 Reading a field can load the whole structure in LLVM IR
