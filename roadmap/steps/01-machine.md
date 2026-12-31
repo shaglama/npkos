@@ -275,7 +275,7 @@ Any other word goes to the first program as an argument, or as part of its envir
 
 **Must catch** a value read past the end of the line.
 
-**State** open
+**State** in work (m1.12/command-line)
 
 ### M1.13 What the processor can do
 
