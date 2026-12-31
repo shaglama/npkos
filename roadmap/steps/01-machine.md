@@ -301,7 +301,7 @@ A feature bit isn't enough when a hypervisor hides something else, so code asks 
 
 **Must catch** a feature that is used although the processor lacks it: a boot with `-cpu qemu64,-nx` has to end with the sentence, not with a fault.
 
-**State** open
+**State** in work (m1.13/processor)
 
 ### M1.14 Names for addresses
 
