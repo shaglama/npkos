@@ -2,6 +2,7 @@ mod:edits;
 
 // A private root owns its lower half. Keep borrowed data alive until the
 // last mapping and batch are gone. Only the area editor changes upper entries.
+use "./pat.npk".{Cache, cache_bits};
 use "./door.npk".{
     KernelState, kernel_state, Root, load64, store64, read_cr3, read_cr4, install_root,
     interrupts_save, interrupts_restore, invalidate_page, invalidate_all
@@ -18,7 +19,6 @@ fixed uint64:HISTORY = 60hexu64;
 fixed uint64:USER = 4u64;
 fixed uint64:GLOBAL = 100hexu64;
 
-pub enum:Cache = { WriteBack; Uncached; };
 pub struct:Rights = {
     bool:read; bool:write; bool:run; bool:user; bool:global_page; Cache:cache;
 };
@@ -250,7 +250,8 @@ pub func:table_look = uint64(Tree->:t, uint64:v) never fails {
 
 // A fresh page or a change to its rights carries an internal claim.
 // Calls that supply an address can only map explicitly lent program RAM.
-// The window uses PAT index zero. Other cache types await M2.21.
+// RAM already has a window alias with selector zero. Accept only
+// write-back even if the CPU can now encode other memory types.
 func:allowed = bool(uint64:p, Rights:a, bool:owned) never fails {
     if (!a.read || (a.user && a.global_page) || (a.write && a.run) || a.cache != Cache.WriteBack
         || p == 0u64 || p >= TOP || p % PAGE != 0u64 || raw frame_of(WINDOW + p) == NIL) {
@@ -355,7 +356,9 @@ func:edit = Batch(Tree->:t, uint64:v, Edit:op, uint64:p, Rights:a) never fails {
         if (op == Edit.Change) { p = before & ADDRESS; }
         bool:owned = op == Edit.Fresh || (op == Edit.Change && (before & OWNED) != 0u64);
         if (!(raw allowed(p, a, owned))) { pass b; }
-        next = p | 1u64;
+        uint64?:bits = raw cache_bits(a.cache, PAGE);
+        if (bits == NIL) { pass b; }
+        next = p | 1u64 | (bits ?? 0u64);
         if (owned) { next = next | OWNED; }
         if (a.global_page) { next = next | GLOBAL; }
         if (a.write) { next = next | WRITE; }

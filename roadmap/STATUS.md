@@ -18,7 +18,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.20](steps/02-memory.md#m220-guarded-kernel-areas) maps guarded RAM areas on the kernel root. The boot tests check rollback, ownership, delayed reuse and the entire last region. `device_reserve` reserves a guarded range without mapping any physical pages.
 
-Start [M2.21](steps/02-memory.md#m221-device-mappings-and-firmware-reads) with PAT and the device and firmware policies. Check whole frames against the complete RAM classification. Device leaves must stay distinct from owned RAM on every removal and error path.
+[M2.21](steps/02-memory.md#m221-page-attribute-table) sets up PAT during activation. The boot processor publishes the cache selectors after readback. With PAT absent or masked, write-combining is unavailable.
+
+Start [M2.28](steps/02-memory.md#m228-device-mappings-and-firmware-reads) with device and firmware access. Check whole frames against the complete RAM classification. Device leaves must stay distinct from owned RAM on every removal and error path.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

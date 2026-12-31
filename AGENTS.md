@@ -47,6 +47,8 @@ While a private root is active, finish its gather before accessing changed addre
 
 Create and free RAM areas on the boot CPU with the kernel root active. Retain the whole `Area` until its last use. The view from `area_of` neither authorizes a release nor keeps the area alive. A device reservation has no backing yet.
 
+Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
+
 ## Tests
 
 - A kernel in `tests/kernel/` can use [check.npk](tests/kernel/check.npk). Start with `Checks:t = raw checks_start();` and end with `exit raw checks_finish(@t);`. Put the names in order in `checks` in [cases.toml](tests/boot/cases.toml). Use `serial` for exact output such as a panic. Use `{symbol: NAME}` for an instruction address. [faults.asm](tests/kernel/faults.asm) sends values that vary between builds or processors through a separate debug port for comparison.

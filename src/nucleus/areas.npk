@@ -3,7 +3,8 @@ mod:areas;
 // Only the nucleus owns areas. Inspection never produces a release key.
 use "./door.npk".{KernelState, kernel_state, AreaClass, AreaPool};
 use "./tables.npk".{AREAS, PAGE, WINDOW};
-use "./edits.npk".{Rights, Cache, Tree, area_tree, table_fresh, table_remove, gather_finish};
+use "./pat.npk".{Cache};
+use "./edits.npk".{Rights, Tree, area_tree, table_fresh, table_remove, gather_finish};
 use "./buddy.npk".{Zone, Record, record, frames_take, frames_give, ALLOCATED};
 use "../formats/frame_map.npk".{RECORDS};
 
@@ -88,7 +89,7 @@ func:unmap = NIL(Tree->:t, uint64:v, uint64:pages) never fails {
 };
 
 // Nothing in the registry changes until all the pages are present.
-// M2.21 supplies device translations separately, never through fresh RAM.
+// M2.28 supplies device translations separately, never through fresh RAM.
 func:create = Area?(AreaClass->:c, int64:index, uint64:pages, Purpose:what,
     uint64->:serial) never fails {
     AreaPool->:p = @c.pool;

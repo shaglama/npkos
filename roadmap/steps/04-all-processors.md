@@ -14,7 +14,7 @@ npkos uses every processor of the machine. This comes before programs do, becaus
 
 **Read** the [ACPI specification](https://uefi.org/specs/ACPI/6.5/), chapter 5
 
-**Do** Use the root pointer address saved from the start record at +32 by [M2.16](02-memory.md). If it is 0, look for `RSD PTR ` from `0xe0000` to `0xfffff`, at multiples of 16. Read everything with `firmware_copy` ([M2.21](02-memory.md)).
+**Do** Use the root pointer address saved from the start record at +32 by [M2.16](02-memory.md). If it is 0, look for `RSD PTR ` from `0xe0000` to `0xfffff`, at multiples of 16. Read everything with `firmware_copy` ([M2.28](02-memory.md#m228-device-mappings-and-firmware-reads)).
 
 The root pointer has 20 bytes: a signature, a checksum over them, the revision at +15 and the address of the RSDT at +16. Revision 0, which QEMU gives, ends there. Only from revision 2 on there is more: a length at +20, the address of the XSDT at +24, and a second checksum over all of it. Prefer the XSDT if there is one.
 
@@ -73,6 +73,8 @@ The final page tables have nothing at low addresses, so with them the processor 
 The sequence for each: INIT, 10 ms, start message with the page's number, 200 µs, once more. With x2APIC both go to MSR `0x830`, else to registers `0x310` and `0x300`. If a processor doesn't answer within 1 second, log it and go on without it. The start page and its tables stay reserved for good. A processor that comes too late finds a word that says so, and halts there.
 
 Every processor sets its own control registers, page attributes, `syscall` registers, local controller and timer. Do it with the same function that the first one uses. Compare the features of each with the first one's table: if one is missing, the feature is off for all.
+
+Before using any device mapping, apply the [boot processor's PAT policy](02-memory.md#m221-page-attribute-table) on the starting processor and check the result. Separate per-CPU setup from the one-time publication of that policy. Keep a processor offline if it cannot match the active memory types. A change to a policy already in use requires synchronization on every affected processor.
 
 **Done when** boots with `-smp` 1, 2, 4 and 64 list all of them, and each runs a thread that says so; the same with 255, by hand with KVM; a boot in which one processor is held back for 2 seconds goes on without it.
 

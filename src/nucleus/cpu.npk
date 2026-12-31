@@ -6,14 +6,14 @@ use "./door.npk".{CpuId, boot_leaves, cpuid};
 pub enum:Feature = {
     Nx; Syscall; Fxsr; Sse2; Cx8; Pge;
     Pcid; Invpcid; Smep; Smap; Umip; Fsgsbase; Xsave; Xsaveopt; Xsavec;
-    Erms; Fsrm; Pdpe1gb; X2apic; TscDeadline; ConstantTsc; NonstopTsc; Rdrand; Rdseed;
+    Erms; Fsrm; Pdpe1gb; X2apic; TscDeadline; ConstantTsc; NonstopTsc; Rdrand; Rdseed; Pat;
 };
 pub fixed int64:REQUIRED_COUNT = 6i64;
-pub fixed string[24]:FEATURE_NAMES = [
+pub fixed string[25]:FEATURE_NAMES = [
     "nx", "syscall", "fxsr", "sse2", "cx8", "pge",
     "pcid", "invpcid", "smep", "smap", "umip", "fsgsbase", "xsave", "xsaveopt", "xsavec",
     "erms", "fsrm", "pdpe1gb", "x2apic", "tsc_deadline_timer", "constant_tsc", "nonstop_tsc",
-    "rdrand", "rdseed"
+    "rdrand", "rdseed", "pat"
 ];
 
 pub struct:Processor = {
@@ -88,6 +88,7 @@ func:basic_features = NIL(Processor->:p, CpuId:basic, CpuId:extended) never fail
     drop record(p, Feature.Sse2, basic.edx, 26u32);
     drop record(p, Feature.Cx8, basic.edx, 8u32);
     drop record(p, Feature.Pge, basic.edx, 13u32);
+    drop record(p, Feature.Pat, basic.edx, 16u32);
     drop record(p, Feature.Pdpe1gb, extended.edx, 26u32);
     drop record(p, Feature.Pcid, basic.ecx, 17u32);
     drop record(p, Feature.Rdrand, basic.ecx, 30u32);

@@ -7,8 +7,9 @@ use "./areas.npk".{
 use "./buddy.npk".{Zone, Record, record, frames_take, frames_give};
 use "./tables.npk".{Mapping, lookup, PAGE, WINDOW, KBASE};
 use "./door.npk".{load64, store64, KernelState, kernel_state};
+use "./pat.npk".{Cache};
 use "./edits.npk".{
-    Tree, Rights, Cache, area_tree, table_fresh, table_remove, private_root,
+    Tree, Rights, area_tree, table_fresh, table_remove, private_root,
     start_private, stop_private, table_drop
 };
 use "./table_probe.npk".{available, inventory};
@@ -95,6 +96,9 @@ func:boundaries = bool(Area:a) never fails {
         && !(raw table_fresh(@t, BASE + 16u64 * REGION, r)).ok
         && !(raw table_fresh(@t, a.address, r)).ok
         && !(raw table_remove(@t, a.address + 1u64)).ok;
+    r.cache = Cache.WriteCombining;
+    ok = ok && !(raw table_fresh(@t, BASE, r)).ok;
+    r.cache = Cache.WriteBack;
     r.user = true;
     r.global_page = false;
     ok = ok && !(raw table_fresh(@t, BASE, r)).ok;

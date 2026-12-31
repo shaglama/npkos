@@ -1,6 +1,7 @@
 mod:tables;
 
 use "./cpu.npk".{Processor, Feature, has, REQUIRED_COUNT};
+use "./pat.npk".{configure};
 use "./early.npk".{early_take, early_run};
 use "./physical.npk".{memory_regions, summary, free_runs};
 use "./boot.npk".{boot_modules};
@@ -275,6 +276,7 @@ func:switch_root = bool(Processor->:cpu, Root:r) never fails {
     if ((control & 80hexi64) == 0i64 || !(raw bootstrap()) || !(raw prepared(r))) { pass false; }
     if (raw has(cpu, Feature.Smep)) { control = control | (1i64 << 20i64); }
     if (raw has(cpu, Feature.Umip)) { control = control | (1i64 << 11i64); }
+    if (!(raw configure(cpu))) { pass false; }
     drop install_root(r.physical, control);
     pass true;
 };

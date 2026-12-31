@@ -28,6 +28,8 @@ declare i32 @cpu_trail_sites_count()
 declare extern_weak dso_local i64 @test_trap(ptr, i64)
 declare extern_weak dso_local void @test_handoff(i32)
 declare extern_weak dso_local void @test_flush(i64)
+declare extern_weak dso_local void @test_msr(i64, i64)
+declare void @floor_install_pat(i64)
 declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 
 @start_info = internal global i64 0
@@ -49,7 +51,7 @@ declare i64 @boot_root()
                       i64, [80 x i8], [2188 x [16 x i8]], [2188 x [24 x i8]], [512 x [16 x i8]],
                       i64, i64, [2048 x [24 x i8]], i64, i64, i64, i64,
                       i64, [1024 x i64], i64, i64, [22 x i32],
-                      i64, [16 x { [7 x i64], [256 x i32], [64 x i64] }] }
+                      i64, [16 x { [7 x i64], [256 x i32], [64 x i64] }], i64 }
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
@@ -259,6 +261,17 @@ none:
 
 ; ---- the door ---------------------------------------------------------------------
 
+; The PAT test counts even an access that leaves the register unchanged.
+define internal void @observe_msr(i64 %number, i64 %step) alwaysinline {
+  %watch = icmp ne ptr @test_msr, null
+  br i1 %watch, label %report, label %done
+report:
+  call void @test_msr(i64 %number, i64 %step)
+  br label %done
+done:
+  ret void
+}
+
 ; `sys(OP, ...)` in Nitpick calls this. In a Linux program the numbers are system
 ; calls; here they are operations of the machine, named in src/nucleus/door.npk. It is
 ; always inlined, and a constant OP leaves just the instruction. A negative result is
@@ -307,6 +320,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 40, label %install_root
     i64 41, label %invalidate_page
     i64 42, label %invalidate_all
+    i64 43, label %install_pat
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -324,6 +338,7 @@ start_info:
   %address = load i64, ptr @start_info
   ret i64 %address
 read_msr:
+  call void @observe_msr(i64 %a, i64 1)
   %number = trunc i64 %a to i32
   %parts = call { i32, i32 } asm sideeffect "rdmsr", "={ax},={dx},{cx},~{memory}"(i32 %number)
   br label %combine
@@ -343,6 +358,7 @@ combine:
   store i64 %whole, ptr %place
   ret i64 0
 write_msr:
+  call void @observe_msr(i64 %a, i64 2)
   %msr = trunc i64 %a to i32
   %bottom = trunc i64 %b to i32
   %upper = lshr i64 %b, 32
@@ -355,6 +371,10 @@ bootstrap_root:
 install_root:
   call void asm sideeffect "mov $0, %cr3", "r,~{memory}"(i64 %a)
   call void asm sideeffect "mov $0, %cr4", "r,~{memory}"(i64 %b)
+  ret i64 0
+install_pat:
+  call void @observe_msr(i64 631, i64 3)
+  call void @floor_install_pat(i64 %a)
   ret i64 0
 invalidate_page:
   call void asm sideeffect "invlpg ($0)", "r,~{memory}"(i64 %a)

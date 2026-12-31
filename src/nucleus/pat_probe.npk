@@ -1,0 +1,59 @@
+mod:pat_probe;
+
+// Only pat_test can arm the MSR observer. Both PICs remain masked.
+use "./cpu.npk".{Processor, Feature, has};
+use "./door.npk".{interrupts_save, interrupts_restore};
+use "./pat.npk".{Cache, pat_word, selector, cache_bits};
+use "./tables.npk".{activate};
+use "./testing.npk".{test_range};
+
+pub func:transition = bool(Processor->:cpu, bool:enabled, bool:interrupts) never fails {
+    if (raw has(cpu, Feature.Pat) != enabled || raw cache_bits(Cache.WriteBack, 4096u64) != NIL) {
+        pass false;
+    }
+    uint64:expect = 0u64;
+    if (enabled) { expect = 1u64; }
+    if (!(raw test_range(1i64, expect, 0u64))) { pass false; }
+    // boot_root refuses the switch with IF set. That failed attempt
+    // must leave both the interrupt flag and the PAT untouched.
+    if (interrupts) {
+        drop interrupts_restore(true);
+        bool:changed = raw activate(cpu);
+        bool:preserved = raw interrupts_save();
+        if (changed || !preserved || raw cache_bits(Cache.WriteBack, 4096u64) != NIL) {
+            pass false;
+        }
+    }
+    bool:ok = raw activate(cpu);
+    bool:after = raw interrupts_save();
+    pass ok && !after && !(raw activate(cpu)) && raw test_range(2i64, expect, 0u64);
+};
+
+pub func:selectors = bool() never fails {
+    uint64[3]:sizes = [4096u64, 2097152u64, 1073741824u64];
+    for (uint64:bytes in sizes) {
+        for (uint64:i in 0u64...8u64) {
+            uint64:expected = (i % 4u64) * 8u64;
+            if (i >= 4u64) {
+                if (bytes == 4096u64) { expected += 128u64; }
+                else { expected += 4096u64; }
+            }
+            if (((raw selector(i, bytes)) ?? ~0u64) != expected) { pass false; }
+        }
+    }
+    pass raw selector(8u64, 4096u64) == NIL && raw selector(0u64, 8192u64) == NIL
+        && raw pat_word(0501060000070406hexu64) == 0501060000000106hexu64;
+};
+
+pub func:policies = bool(bool:enabled) never fails {
+    uint64[3]:sizes = [4096u64, 2097152u64, 1073741824u64];
+    for (uint64:bytes in sizes) {
+        if (((raw cache_bits(Cache.WriteBack, bytes)) ?? ~0u64) != 0u64) { pass false; }
+        uint64?:wc = raw cache_bits(Cache.WriteCombining, bytes);
+        uint64:uc = (raw cache_bits(Cache.Uncached, bytes)) ?? ~0u64;
+        if (enabled) {
+            if ((wc ?? ~0u64) != 8u64 || uc != 16u64) { pass false; }
+        } else if (wc != NIL || uc != 24u64) { pass false; }
+    }
+    pass raw cache_bits(Cache.WriteBack, 0u64) == NIL;
+};
