@@ -2,6 +2,7 @@ mod:panic;
 
 use "../drivers/uart.npk".{COM1, Uart, uart_open, uart_write, uart_write_number};
 use "../nucleus/door.npk".{DoorMismatch};
+use "../nucleus/layout.npk".{CPU_TRAIL_SITES_COUNT};
 
 // What went wrong, for a person: the error's name in the source.
 func:name = string(Error:e) never fails {
@@ -30,7 +31,7 @@ pub func:panic = NIL(Error:e) never fails {
     drop uart_write(@console, "panic: ");
     drop uart_write(@console, raw name(e));
     drop uart_write(@console, "\n");
-    for (int32:i in 0i32...8i32) {
+    for (int32:i in 0i32...(CPU_TRAIL_SITES_COUNT =>! int32)) {
         int32:site = chain_site(i);
         if (site_line(site) > 0i32) {
             drop uart_write(@console, "  at ");

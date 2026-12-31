@@ -6,6 +6,7 @@ mod:door;
 fixed int64:OP_PORT_IN8 = 1i64;
 fixed int64:OP_PORT_OUT8 = 2i64;
 fixed int64:OP_START_INFO = 3i64;
+pub fixed int64:OP_TEST = 1000i64;
 
 // The floor refused an operation that this file names.
 pub error:DoorMismatch;

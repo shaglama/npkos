@@ -1,0 +1,30 @@
+; The first three arguments after the operation are the object address, the field
+; address and the index into this table. No access through either pointer is needed.
+%include "layout.inc"
+
+        section .rodata progbits alloc noexec nowrite align=8
+offsets:
+        dq      CPU_PREFIX, CPU_PANIC_FLAG, CPU_TRAIL_COUNT, CPU_TRAIL_SITES
+        dq      CPU_TRAIL_SITES + (CPU_TRAIL_SITES_COUNT - 1) * CPU_TRAIL_SITES_WIDTH
+        dq      CPU_SPARE, CPU_STACK_LIMIT, CPU_TAIL, CPU_SIZE
+FIELDS  equ     ($ - offsets) / 8
+
+        section .text progbits alloc exec nowrite align=16
+        bits    64
+        global  test_sys6
+test_sys6:
+        mov     rax, -38
+        cmp     rdi, 1000
+        jne     .done
+        cmp     rcx, FIELDS
+        jae     .done
+        sub     rdx, rsi
+        lea     rax, [rel offsets]
+        cmp     rdx, [rax + rcx * 8]
+        sete    al
+        movzx   eax, al
+.done:  ret
+
+        section .note.GNU-split-stack progbits noalloc noexec nowrite
+        section .note.GNU-no-split-stack progbits noalloc noexec nowrite
+        section .note.GNU-stack progbits noalloc noexec nowrite

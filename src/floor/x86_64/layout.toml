@@ -1,0 +1,56 @@
+# Offsets and widths are in bytes. Every byte belongs to a field, including spare space.
+# "ir" asks for the address at %gs in layout.ll, and the count for an array.
+[Cpu]
+size = 4096
+
+[[Cpu.fields]]
+name = "prefix"
+offset = 0
+width = 8
+count = 8
+purpose = "Reserved for the running thread and interrupt state"
+
+[[Cpu.fields]]
+name = "panic_flag"
+offset = 0x40
+width = 4
+count = 1
+purpose = "A second panic must stop without trying to report again"
+ir = true
+
+[[Cpu.fields]]
+name = "trail_count"
+offset = 0x44
+width = 4
+count = 1
+purpose = "Sites passed by the error, including those beyond the array"
+ir = true
+
+[[Cpu.fields]]
+name = "trail_sites"
+offset = 0x48
+width = 4
+count = 8
+purpose = "The first sites of the error trail, oldest first"
+ir = true
+
+[[Cpu.fields]]
+name = "spare"
+offset = 0x68
+width = 8
+count = 1
+purpose = "Reserved for the processor number"
+
+[[Cpu.fields]]
+name = "stack_limit"
+offset = 0x70
+width = 8
+count = 1
+purpose = "Lowest stack pointer allowed by LLVM's split stack check"
+
+[[Cpu.fields]]
+name = "tail"
+offset = 0x78
+width = 1
+count = 3976
+purpose = "Reserved to the end of the processor's page"

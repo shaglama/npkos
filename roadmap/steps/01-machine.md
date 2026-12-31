@@ -28,7 +28,9 @@ A test kernel may need its own assembly, here for offsets and in [M1.4](#m14-all
 
 **Must catch** a field moved by hand in `layout.inc`: `--check` complains.
 
-**State** in work (m1.1/shared-layout)
+**State** done (#12)
+
+**As built** [layout.toml](../../src/floor/x86_64/layout.toml) describes the entire processor page, including space for [M1.6](#m16-the-processors-own-block-and-the-stack-for-interrupts). Run `scripts/layout.py` after a change and update the matching field tests in `tests/kernel/layout_test.{npk,asm}`. Both builds assemble a test kernel's own file last. Operation 1000 calls its optional `test_sys6` or returns `-38` if absent ([N13](../../research/findings.md#n13-the-linkers-place-an-orphan-global-offset-table-differently)).
 
 ### M1.2 Selectors, task state and stacks for the worst faults
 

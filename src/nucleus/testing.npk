@@ -1,0 +1,10 @@
+mod:testing;
+
+use "./door.npk".{DoorMismatch, OP_TEST};
+
+// Only the layout test links the assembly that compares these two addresses.
+pub func:field_matches<T, U> = bool(T->:base, U->:field, int64:index) never fails {
+    Result<int64>:r = sys(OP_TEST, base, field, index);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value == 1i64;
+};

@@ -20,6 +20,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | | |
 | :--- | :--- |
 | `scripts/roadmap.py next` | the cards that can be started now; `show M1.1` prints one, `progress` counts |
+| `scripts/layout.py` | regenerate the assembly, IR and Nitpick layouts after editing `src/floor/x86_64/layout.toml` |
 | `scripts/test.sh` | all checks, as in CI; about 5 seconds once the tools are built |
 | `scripts/build.sh -O2 src/npkos.npk` | one kernel, as `build/O2/npkos.elf` |
 | `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |
