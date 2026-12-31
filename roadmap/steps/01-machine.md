@@ -147,7 +147,7 @@ An interrupt from a device (vector 32 and up) that hits the kernel moves to the 
 
 **Must catch** the limit word not put back after an interrupt.
 
-**State** open
+**State** in work (m1.6/interrupt-stack)
 
 ### M1.7 The first interrupts from a device
 
