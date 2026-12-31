@@ -112,7 +112,7 @@ Account for all early allocations, including the last backing pages. Freeze the 
 
 **As built** The RAM window and frame table share [one calculation of whole pages](../../src/formats/frame_map.npk). [The table builder](../../src/nucleus/tables.npk) adds writable, non-executable 2 MiB leaves to previously empty slots on the boot processor. Each populated 256 MiB chunk gets one leaf. Active walks reach page tables in high RAM through the window. There are no old translations for the new entries ([Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), section 5.10).
 
-[The frame records](../../src/nucleus/frames.npk) start at `0xffffe00000000000`. The boot processor checks the size and field offsets and closes early allocation under the allocation guard. Mapped pages start reserved. The retained free runs become free, then grants become page tables or record storage with one owner each. A failed build keeps its grants and publishes nothing. M2.19 will fill the present-entry counts.
+[The frame records](../../src/nucleus/frames.npk) start at `0xffffe00000000000`. The boot processor checks the size and field offsets and closes early allocation under the allocation guard. Mapped pages start reserved. The retained free runs become free, then grants become page tables or record storage with one owner each. A failed build keeps its grants and publishes nothing. M2.19 fills the present-entry counts.
 
 `frame_of(address)` returns an optional 32-bit frame number. It checks the published state, window bounds and chunk bit before reading a record. Frame zero is valid for lookup. Unmapped bytes return `NIL`, including gaps in a backed chunk.
 
@@ -424,9 +424,9 @@ M2.3 keeps the inactive checks strict. Hardware can set accessed and dirty bits 
 
 **After** M2.5
 
-**Files** `src/nucleus/tables.npk`, `tests/kernel/table_test.npk`
+**Files** `src/nucleus/{tables,frames,edits,table_probe}.npk`, `tests/kernel/table_test.npk`, `scripts/frames.py`
 
-**Read** [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), sections 5.5 and 5.10
+**Read** [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), sections 5.5, 5.8 and 5.10
 
 **Do** Build `table_enter`, `table_remove`, `table_change` and `table_look` on the earlier walker. Accept only canonical, aligned addresses and representable frames. Give rights a type with explicit read, write, run, user and cache policy. Enforce the image and window policies at every alias. Reject a user mapping of kernel storage, writable executable pages and rights the hardware cannot represent.
 
@@ -436,7 +436,15 @@ Keep the raw edits private to the nucleus. Allocate missing tables on the way do
 
 **Must catch** losing a sibling when the last leaf of an adjacent table is removed.
 
-**State** open
+**State** done (#33)
+
+**As built** [The frame inventory](../../src/nucleus/frames.npk) counts present entries after M2.4 has finished installing every backing leaf and directory. [The host](../../scripts/frames.py) reads the live root to check each count, including the 256 permanent upper children.
+
+[The editor](../../src/nucleus/edits.npk) operates on private, never-installed roots. It copies the upper half and edits only the usable lower half. The caller lends program pages and keeps them alive. Only the test fixture makes these loans today. Other kinds of storage, incompatible cache types, unreadable mappings and W+X are refused. `table_look` returns a 4 KiB translation with flags, or zero. `table_enter` inserts or replaces. Removing or changing a hole fails. An identical edit succeeds without changing the tree.
+
+New levels are zeroed and filled before attachment. Splitting a leaf distributes accessed and dirty bits to all children. Changing permissions keeps those bits. A replacement reports the old bits and starts the new frame clean. A batch holds the previous translation, the changed address and original page size, any detached data address and up to three empty tables. `inactive_finish` recycles only the empty tables. `table_drop` frees the remaining private levels. Live roots need M2.6 before they can use these operations.
+
+[The probe](../../src/nucleus/table_probe.npk) checks 50,000 edits against 256 slots in an array. It denies each allocation in turn and recounts entries and free space. Both guest sizes split a 2 MiB leaf. With 1 GiB pages the 6 GiB guest also removes one 4 KiB page from a supervisor-only view of high RAM. Erasing the adjacent directory entry on removal failed the sibling check on both guests at both optimization levels. Dropping the first child of a 1 GiB split failed only the high guest, as expected. The host rechecks every frame and both directions of the free lists after teardown.
 
 ### M2.20 Guarded kernel areas
 

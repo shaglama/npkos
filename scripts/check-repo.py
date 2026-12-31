@@ -5,7 +5,7 @@
 - Links between Markdown files, and to headings in them, lead somewhere.
 - Only src/nucleus/ uses the parts of Nitpick that can break memory safety.
 - Only the nucleus imports machine operations. Other code can name DoorMismatch.
-- The raw frame allocator and spin lock are private to the nucleus.
+- Raw frame allocation, spin locks and page table edits are private to the nucleus.
 - Host tests, formats and data structures have no dependency on the nucleus.
 - Nitpick modules import by name, not with a wildcard.
 - src/nucleus/door.npk and the floor agree on the numbers of the machine's operations.
@@ -127,9 +127,12 @@ def check_imports(name, text):
         if target == ROOT / DOOR and (match[1] or not name.startswith(NUCLEUS)):
             if not re.match(r"\s*\.\s*(?:DoorMismatch|\{\s*DoorMismatch\s*,?\s*\})\s*;", after):
                 complain(name, line, "only DoorMismatch may leave the nucleus through door.npk")
-        if target in (ROOT / NUCLEUS / "buddy.npk", ROOT / NUCLEUS / "spin.npk"):
+        if target.parent == ROOT / NUCLEUS and target.name in ("buddy.npk", "spin.npk", "edits.npk"):
             if match[1] or not name.startswith(NUCLEUS):
                 complain(name, line, f"{target.name} is private to the nucleus")
+        if target == ROOT / NUCLEUS / "table_probe.npk":
+            if match[1] or name != "tests/kernel/table_test.npk":
+                complain(name, line, "only table_test may import the page table probes")
         if target == ROOT / NUCLEUS / "frame_probe.npk":
             if match[1] or name != "tests/kernel/buddy_test.npk":
                 complain(name, line, "only buddy_test may import the allocator probes")

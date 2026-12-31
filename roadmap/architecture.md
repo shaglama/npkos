@@ -56,6 +56,10 @@ Four levels of page tables, 48-bit addresses. Every program has the lower half t
 
 The boot processor checks the current tables for global translations and verifies both mappings of the image. It loads the kernel root once, keeps write protection and NX enabled, and sets SMEP and UMIP when the processor table permits them. Allocation and table walks share a guard with this switch. They use physical addresses below 1 GiB directly before it and the RAM window afterwards. The three old tables remain in the reserved image.
 
+[Private roots](../src/nucleus/edits.npk) copy the 256 upper entries and own their lower tables. The editor accepts only page-aligned addresses below the last page of the lower half. It borrows zeroed program memory from the test fixture. The caller keeps that memory until the mappings and pending batches are gone. The editor accepts readable pages with the same cache policy as the window and forbids simultaneous write and execute permission. These private roots have never been installed on a processor.
+
+Each page table records its number of present entries in the first kind-specific word of its [frame record](../src/nucleus/buddy.npk). The boot processor counts after the last early grant. An edit builds any new levels before attaching them. A removal detaches empty tables into a batch, stopping at the first surviving sibling. Completion can recycle those tables immediately on an inactive root. [M2.6](steps/02-memory.md#m26-changing-page-tables) adds the invalidation needed for live edits.
+
 ## Memory
 
 **At entry.** The boot processor maps the first GiB at zero and at the base of the image. Before `main`, [the PVH handoff](../src/nucleus/boot.npk) copies the loader's metadata and command lines into the image. The kernel keeps the original physical extents for reservations. A high module has a descriptor at boot and becomes readable when its payload is mapped.
@@ -84,7 +88,7 @@ These are the boot kinds and the kinds planned for later owners.
 | `page` | one owner in the kernel, a `Page` |
 | `blocks`, `cells`, `tokens`, `locks` | the heap: a slab of equal blocks. The kind says what it means to give one back |
 | `large` | the heap: one block of more than 4 KiB, whose frames lie in a row |
-| `program` | as many owners as page tables show it: memory of programs |
+| `program` | a loan from the inactive test fixture today. Later, memory of programs with owners counted by mappings |
 | `cached` | a file's pages in memory, and the page tables that show them |
 | `tail` | the head of its block |
 

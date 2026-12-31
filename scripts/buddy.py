@@ -65,7 +65,7 @@ class BlockModel:
                 tail = record.pack(0, 6, 0, 0, 0, 0, 0, 0)
                 expected[pos:pos + width * record.size] = head + tail * (width - 1)
 
-    def check(self, image, read):
+    def check(self, image, read, trace):
         def data(name, size):
             return read(image.names[name] - image.names["KBASE"], size)
 
@@ -80,6 +80,8 @@ class BlockModel:
         if self.links:
             raise ValueError(f"{len(self.links)} free heads missing from the lists")
 
+        if not trace:
+            return  # The table editor leaves no private allocations.
         count, = struct.unpack("<Q", data("event_count", 8))
         if not 100000 <= count <= 100512:
             raise ValueError(f"wrong operation count {count}")

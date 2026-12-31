@@ -1,0 +1,41 @@
+mod:table_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/nucleus/physical.npk".{prepare_memory};
+use "../../src/nucleus/tables.npk".{build_root, activate};
+use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
+use "../../src/nucleus/table_probe.npk".{probe, inventory};
+use "../../src/formats/reservations.npk".{Plan};
+
+func:main = int32(cstring[]:_~argv) {
+    Processor:cpu = raw boot_processor();
+    if (raw prepare_blocks() || raw prepare_memory(@cpu) != Plan.Ready
+        || raw build_root(@cpu) == NIL || !(raw activate(@cpu)) || !(raw prepare_frames())
+        || !(raw prepare_blocks())) { exit 2i32; }
+    bool:high = raw word_is("high");
+    Checks:t = raw checks_start();
+    drop check(@t, "rights and addresses", raw probe(0i64, high));
+    drop check(@t, "allocation rollback and siblings", raw probe(1i64, high));
+    drop check(@t, "large leaf and access bits", raw probe(2i64, high));
+    drop check(@t, "50000 edits against an array", raw probe(3i64, high));
+    drop check(@t, "root and free lists", raw inventory());
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};
