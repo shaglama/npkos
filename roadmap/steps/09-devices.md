@@ -30,7 +30,7 @@ The parser works on a copy, so it runs on the host with dumps of real machines (
 
 ### M9.2 A device that belongs to a driver
 
-**After** M2.30, M9.1
+**After** M2.31, M9.1
 
 **Files** `src/nucleus/{claim,registers}.npk`, `src/drivers/driver.npk`, `tests/kernel/registers_test.npk`
 
