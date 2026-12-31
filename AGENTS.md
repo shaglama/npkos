@@ -21,10 +21,12 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | :--- | :--- |
 | `scripts/roadmap.py next` | the cards that can be started now; `show M1.1` prints one, `progress` counts |
 | `scripts/layout.py` | regenerate the assembly, IR and Nitpick layouts after editing `src/floor/x86_64/layout.toml` |
-| `scripts/test.sh` | all checks, as in CI; about 5 seconds once the tools are built |
+| `scripts/test.sh` | all checks, as in CI |
 | `scripts/build.sh -O2 src/npkos.npk` | one kernel, as `build/O2/npkos.elf` |
 | `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |
 | `scripts/boot-test.py -O2 stack` | only the boots at `-O2` whose names contain "stack" |
+| `scripts/boot-test.py --kvm --repeat 5 stack` | run each matching boot five times with the host CPU |
+| `scripts/host-test.sh` | build and run the host tests at both levels |
 | `scripts/toolchain.sh` | build or verify the pinned compiler, assembler and linker in `.tools/` |
 
 LLVM 20.1.8 is expected in `/usr/lib/llvm-20/bin`; set `LLVM_BIN` for another place. All versions are pinned in [.github/ci/pins.env](.github/ci/pins.env).
@@ -36,6 +38,12 @@ LLVM 20.1.8 is expected in `/usr/lib/llvm-20/bin`; set `LLVM_BIN` for another pl
 - **Everything else** uses only what the nucleus offers. `scripts/check-repo.py` checks this.
 
 A new operation of the machine gets a number in `src/nucleus/door.npk`, a case in `npk_sys6` in `src/floor/x86_64/floor.ll`, and a function in the nucleus. The check compares the numbers.
+
+## Tests
+
+- A kernel in `tests/kernel/` can use [check.npk](tests/kernel/check.npk). Start with `Checks:t = raw checks_start();` and end with `exit raw checks_finish(@t);`. Put the names in order in `checks` in [cases.toml](tests/boot/cases.toml). Use `serial` for exact output such as a panic.
+- Use `check(@t, "name", condition)`, `check_equal(@t, "name", expected, actual)` for signed numbers and `check_equal_text` for strings. The compiler refuses overloading by argument type (`NITPICK-RESOLVE-001`).
+- Each `.npk` under `tests/host/` is a program that exits with zero for success. Host tests, `src/formats/` and `src/structures/` must keep the nucleus out of all their imports, including indirect ones.
 
 ## How Nitpick behaves here
 

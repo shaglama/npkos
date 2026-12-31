@@ -4,6 +4,7 @@
 - Text files end with one newline and have no trailing blanks.
 - Links between Markdown files, and to headings in them, lead somewhere.
 - Only src/nucleus/ uses the parts of Nitpick that can break memory safety.
+- Host tests, formats and data structures have no dependency on the nucleus.
 - Nitpick modules import by name, not with a wildcard.
 - src/nucleus/door.npk and the floor agree on the numbers of the machine's operations.
 """
@@ -109,6 +110,37 @@ def check_imports(name, text):
             complain(name, number, "import by name: a wildcard makes the compiler slow (N04)")
 
 
+def check_host_imports(texts):
+    """Follow local imports, including re-exports and paths through other layers."""
+    # Consume strings and comments too, so a quoted example is never an import.
+    imports = re.compile(r'\buse(?:\s|//[^\n]*)+"([^"\n]+)"|' + STRING_OR_COMMENT.pattern)
+    seen = set()
+
+    def visit(name, parents):
+        if name in seen:
+            return
+        seen.add(name)
+        text = texts[name]
+        for match in imports.finditer(text):
+            if match[1] is None:
+                continue
+            target = ((ROOT / name).parent / match[1]).resolve()
+            if not target.is_relative_to(ROOT):
+                continue
+            relative = str(target.relative_to(ROOT))
+            if relative.startswith(NUCLEUS):
+                path = " -> ".join((*parents, name, relative))
+                line = text.count("\n", 0, match.start()) + 1
+                complain(name, line, f"host code imports the nucleus: {path}")
+            elif relative in texts:
+                visit(relative, (*parents, name))
+
+    folders = ("src/formats/", "src/structures/", "tests/host/")
+    for name in texts:
+        if name.startswith(folders) and name.endswith(".npk"):
+            visit(name, ())
+
+
 def check_door(door, floor):
     named = {
         int(number): name.lower()
@@ -144,6 +176,7 @@ def main():
             check_imports(name, text)
         if name.startswith("src/") and name.endswith(".npk") and not name.startswith(NUCLEUS):
             check_boundary(name, text)
+    check_host_imports(texts)
     check_door(texts[DOOR], texts[FLOOR])
     if problems:
         sys.exit("\n".join(problems + [f"{len(problems)} problem{'s'[:len(problems) != 1]}"]))

@@ -11,6 +11,8 @@ Add a line with each new detour, in the same pull request. The findings have the
 | W01 | The stack check's `%fs` becomes `%gs` in LLVM's assembly text | `scripts/build.sh` | a step of the build | [N01](../research/findings.md#n01-a-program-cannot-say-where-its-stack-limit-is): `npkc` has an option for it |
 | W02 | A script looks for the words that belong to raw memory | `scripts/check-repo.py` | it reads text, not meaning | [N02](../research/findings.md#n02---extra-pickyno-wild-and-no-sys-are-specified-but-not-built): `--extra-picky=no-wild` and `no-sys` work for each module |
 | W03 | Every name is imported by itself | all modules | long import lines | [N04](../research/findings.md#n04-a-wildcard-import-costs-time-that-grows-with-the-square-of-the-names): wildcards are fast. Even then, names say more |
+| W13 | Each part of the kernel gets a small test kernel | `tests/kernel/` | a separate link and boot for each | compiling large kernels is fast enough to run the tests together |
+| W14 | LLVM merges repeated constants before linking | `scripts/build.sh` | one pass over globals | [N14](../research/findings.md#n14-duplicate-constants-at--o0) is resolved by a common linker setting |
 
 ## Planned
 
@@ -27,4 +29,3 @@ These come with the cards that need them. Move a line up when its code is merged
 | W10 | `raw data(@h)` instead of `h.data()` | [M2.10](steps/02-memory.md) | [N12](../research/findings.md#n12-a-generic-function-cannot-be-called-with-a-dot): generic functions with a dot |
 | W11 | Functions for strings are taken out of the compiler's runtime with `llvm-extract` | [M2.13](steps/02-memory.md) | the compiler ships them as a part of their own |
 | W12 | Every test kernel lists all errors in its `failsafe`; a script writes the list | [M1.9](steps/01-machine.md) | one module can handle errors for several roots |
-| W13 | Many small test kernels instead of one large one | [M1.8](steps/01-machine.md) | compiling 30,000 lines takes seconds, not 40 |

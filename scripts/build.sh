@@ -15,12 +15,13 @@ rm -f "$out.elf"
 
 # What the assembly calls, and what LLVM may call by name. Everything else is private to the
 # image, so that LLVM can drop and inline it.
-entries=floor_start,floor_panic,floor_stack_exhausted,memcpy,memmove,memset,memcmp
+entries=floor_start,floor_panic,floor_stack_exhausted,memcpy,memmove,memset,memcmp,bcmp
 
 .tools/npk/npkc "$2" --extra-picky=no-wildx -o "$out.ll"
 "$LLVM_BIN/llvm-link" "$out.ll" "$floor/floor.ll" "$floor/layout.ll" -o "$out.bc"
+# Merge identical constants here. At -O0 npkld merges them and LLD keeps them (N14).
 # Interrupts use the stack below the pointer, so no function may keep data there.
-"$LLVM_BIN/opt" -passes="internalize,forceattrs,default<${1#-}>,globaldce" \
+"$LLVM_BIN/opt" -passes="internalize,forceattrs,default<${1#-}>,globaldce,constmerge" \
     -internalize-public-api-list="$entries" -force-attribute=noredzone "$out.bc" -o "$out.opt.bc"
 # The kernel leaves the vector registers to user programs.
 "$LLVM_BIN/llc" "$1" -filetype=asm -relocation-model=static -code-model=kernel \

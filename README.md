@@ -51,7 +51,7 @@ command line: "hello"
 | [src/floor/](src/floor/x86_64) | What Nitpick cannot say: the first instructions after the boot loader, and the few functions that the compiler expects under every program, in assembly and LLVM IR |
 | [src/nucleus/](src/nucleus) | The only Nitpick code that may use raw pointers and the machine's instructions. It gives the rest of the kernel a safe way to use them |
 | [src/kernel/](src/kernel), [src/drivers/](src/drivers) | Everything else. [A check](scripts/check-repo.py) refuses raw pointers here |
-| [tests/](tests) | Small kernels that make mistakes, and what each boot must print |
+| [tests/](tests) | Small kernels, the output expected from each boot, and tests that run on Linux |
 | [roadmap/](roadmap/README.md) | The plan: architecture, decisions, code patterns, and what to do next |
 | [research/](research) | Measurements and experiments, and [what npkos found out about Nitpick](research/findings.md) |
 
