@@ -75,7 +75,7 @@ Switch early allocations to the window. Discard all pointers into the old low ma
 
 **Must catch** leaving execution enabled on the window. Run a known return instruction from a test frame through that alias and require an instruction-fetch protection fault.
 
-**State** open
+**State** in work (m2.3/live-root)
 
 ### M2.4 The frame table
 
