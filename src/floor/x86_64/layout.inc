@@ -26,3 +26,26 @@ CPU_GDT_COUNT                  equ     0xa
 CPU_TAIL                       equ     0x4d0
 CPU_TAIL_WIDTH                 equ     0x1
 CPU_TAIL_COUNT                 equ     0xb30
+
+FRAME_SIZE                     equ     0xa8
+FRAME_R15                      equ     0x0
+FRAME_R14                      equ     0x8
+FRAME_R13                      equ     0x10
+FRAME_R12                      equ     0x18
+FRAME_RBP                      equ     0x20
+FRAME_RBX                      equ     0x28
+FRAME_R11                      equ     0x30
+FRAME_R10                      equ     0x38
+FRAME_R9                       equ     0x40
+FRAME_R8                       equ     0x48
+FRAME_RAX                      equ     0x50
+FRAME_RCX                      equ     0x58
+FRAME_RDX                      equ     0x60
+FRAME_RSI                      equ     0x68
+FRAME_RDI                      equ     0x70
+FRAME_NUMBER                   equ     0x78
+FRAME_RIP                      equ     0x80
+FRAME_CS                       equ     0x88
+FRAME_FLAGS                    equ     0x90
+FRAME_RSP                      equ     0x98
+FRAME_SS                       equ     0xa0

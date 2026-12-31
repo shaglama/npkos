@@ -13,14 +13,14 @@ pub func:field_matches<T, U> = bool(T->:base, U->:field, int64:index) never fail
     pass r.value == 1i64;
 };
 
-// The selectors kernel returns the active selectors or the outcome of a register check.
+// Each test kernel with assembly gives its own meaning to the part number.
 pub func:processor_test = int64(int64:part) never fails {
     Result<int64>:r = sys(OP_TEST, part);
     if (r.is_error) { !!! DoorMismatch; }
     pass r.value;
 };
 
-// Entry still has interrupts off. Leave them off until there is a gate for every vector.
+// Maskable interrupts stay off until the interrupt controller is set up (M1.7).
 pub func:processor_ready = bool() never fails {
     bool:enabled = raw interrupts_save();
     drop interrupts_restore(false);

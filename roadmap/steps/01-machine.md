@@ -1,6 +1,6 @@
 # M1: The machine under control
 
-Today npkos boots, prints a line and stops. An exception of the processor resets the machine, because nobody listens. After this milestone every interrupt and exception reaches Nitpick code, a fault in the kernel ends in a readable report, and there are tools to test parts of the kernel from the inside.
+Today npkos boots, prints a line and stops. An unhandled processor exception reaches the panic handler as `MachineFault`. After this milestone every interrupt and exception reaches Nitpick code, a fault in the kernel ends in a readable report, and there are tools to test parts of the kernel from the inside.
 
 **Ends with**: a kernel that is interrupted 4,000 times while it computes, and a list of faults, from an address that isn't mapped to a broken stack, each with its report.
 
@@ -111,7 +111,9 @@ All gates are interrupt gates (`0x8e`). Vectors 2, 8, 18 and 1 (NMI, double faul
 
 **Must catch** two registers swapped in the restore; the error trail not saved: a test raises an error, is interrupted by a handler that also raises one, and then checks the lines of its own.
 
-**State** in work (m1.4/interrupt-gates)
+**State** done (#16)
+
+**As built** [boot.asm](../../src/floor/x86_64/boot.asm) installs the gates after loading the task state. [entry.asm](../../src/floor/x86_64/entry.asm) builds the generated `Frame`. A kernel entry on a dedicated stack checks the GS base against its stack header and restores the original base and limit. [interrupts.asm](../../tests/kernel/interrupts.asm) checks every gate and stub, then tests register and error-trail restoration, including an entry with a temporary zero GS base. Only the test image supplies `test_trap` (operation 1001). An unhandled invalid instruction and a double fault on a broken stack already reach `MachineFault`. Extend those tests with the reports in M1.5. Actual user entry waits for M5.4.
 
 ### M1.5 A report for every exception
 

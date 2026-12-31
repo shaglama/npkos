@@ -82,3 +82,30 @@ offset = 0x4d0
 width = 1
 count = 2864
 purpose = "Reserved to the end of the processor's page"
+
+# A trap and, later, a system call share this part of the register frame.
+[Frame]
+size = 168
+fields = [
+    { name = "r15", offset = 0, width = 8, count = 1, purpose = "Interrupted R15" },
+    { name = "r14", offset = 8, width = 8, count = 1, purpose = "Interrupted R14" },
+    { name = "r13", offset = 16, width = 8, count = 1, purpose = "Interrupted R13" },
+    { name = "r12", offset = 24, width = 8, count = 1, purpose = "Interrupted R12" },
+    { name = "rbp", offset = 32, width = 8, count = 1, purpose = "Interrupted RBP" },
+    { name = "rbx", offset = 40, width = 8, count = 1, purpose = "Interrupted RBX" },
+    { name = "r11", offset = 48, width = 8, count = 1, purpose = "Interrupted R11" },
+    { name = "r10", offset = 56, width = 8, count = 1, purpose = "Interrupted R10" },
+    { name = "r9", offset = 64, width = 8, count = 1, purpose = "Interrupted R9" },
+    { name = "r8", offset = 72, width = 8, count = 1, purpose = "Interrupted R8" },
+    { name = "rax", offset = 80, width = 8, count = 1, purpose = "Interrupted RAX" },
+    { name = "rcx", offset = 88, width = 8, count = 1, purpose = "Interrupted RCX" },
+    { name = "rdx", offset = 96, width = 8, count = 1, purpose = "Interrupted RDX" },
+    { name = "rsi", offset = 104, width = 8, count = 1, purpose = "Interrupted RSI" },
+    { name = "rdi", offset = 112, width = 8, count = 1, purpose = "Interrupted RDI" },
+    { name = "number", offset = 120, width = 8, count = 1, purpose = "Error or syscall number" },
+    { name = "rip", offset = 128, width = 8, count = 1, purpose = "Interrupted RIP" },
+    { name = "cs", offset = 136, width = 8, count = 1, purpose = "Interrupted CS" },
+    { name = "flags", offset = 144, width = 8, count = 1, purpose = "Interrupted RFLAGS" },
+    { name = "rsp", offset = 152, width = 8, count = 1, purpose = "Interrupted RSP" },
+    { name = "ss", offset = 160, width = 8, count = 1, purpose = "Interrupted SS" },
+]

@@ -34,6 +34,7 @@ fixed int64:OP_STORE32 = 28i64;
 fixed int64:OP_LOAD64 = 29i64;
 fixed int64:OP_STORE64 = 30i64;
 pub fixed int64:OP_TEST = 1000i64;
+pub fixed int64:OP_TEST_TRAP = 1001i64;
 
 // This module is private to the nucleus. Check the device, addresses, offsets and
 // supported processor features before calling. Outside, only DoorMismatch is visible.

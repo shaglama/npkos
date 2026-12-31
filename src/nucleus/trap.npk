@@ -1,0 +1,13 @@
+mod:trap;
+
+use "./door.npk".{OP_TEST_TRAP};
+use "./layout.npk".{Frame};
+
+// Entry from floor_trap. Until there are device handlers and fault reports, only
+// a test kernel that recognizes the exact trap may return to the interrupted code.
+pub func:trap_handle = NIL(Frame->:frame, int64:vector) never fails {
+    Result<int64>:handled = sys(OP_TEST_TRAP, frame, vector);
+    if (handled.is_error) { !!! MachineFault; }     // at: unhandled
+    if (handled.value != 1i64) { !!! MachineFault; }
+    pass NIL;
+};

@@ -46,7 +46,7 @@ FAULT_STACKS    equ     4
 PRESENT_WRITE   equ     3
 LARGE_PAGE      equ     1 << 7
 
-        extern  floor_start
+        extern  floor_start, trap_stubs
 
 ; The ELF note that tells a PVH loader the 32-bit physical entry point.
         section .note.Xen note alloc noexec nowrite align=4
@@ -143,6 +143,9 @@ GDT_BYTES       equ     $ - gdt
 gdt_register:
         dw      GDT_BYTES - 1
         dd      phys(gdt)
+idt_register:
+        dw      256 * 16 - 1
+        dq      idt
 high_gdt_register:
         dw      GDT_BYTES - 1
         dq      percpu + CPU_GDT
@@ -207,6 +210,29 @@ high_start:
         mov     ax, TSS
         ltr     ax
 
+        ; Install every gate before loading IDTR. All use the kernel code selector,
+        ; DPL 0 and interrupt gates. The reserved bits start at zero in .bss.
+        lea     rdi, [rel idt]
+        lea     rax, [rel trap_stubs]
+        mov     ecx, 256
+.gate:  mov     [rdi], ax
+        mov     word [rdi + 2], CODE
+        mov     byte [rdi + 5], 0x8e
+        mov     rdx, rax
+        shr     rdx, 16
+        mov     [rdi + 6], dx
+        shr     rdx, 16
+        mov     [rdi + 8], edx
+        add     rdi, 16
+        add     rax, 16
+        dec     ecx
+        jnz     .gate
+        mov     byte [rel idt + 2 * 16 + 4], 1      ; NMI
+        mov     byte [rel idt + 8 * 16 + 4], 2      ; double fault
+        mov     byte [rel idt + 18 * 16 + 4], 3     ; machine check
+        mov     byte [rel idt + 1 * 16 + 4], 4      ; debug
+        lidt    [rel idt_register]
+
         xor     ebp, ebp
         mov     edi, r8d
         call    floor_start
@@ -220,6 +246,7 @@ percpu:         resb    CPU_SIZE
 boot_stack:     resb    BOOT_STACK
 boot_stack_top:
 fault_stacks:   resb    FAULT_STACKS * FAULT_STACK
+idt:            resb    256 * 16
 
         section .note.GNU-split-stack progbits noalloc noexec nowrite
         section .note.GNU-no-split-stack progbits noalloc noexec nowrite

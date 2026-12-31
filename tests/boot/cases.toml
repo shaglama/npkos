@@ -6,7 +6,7 @@
 #          2 after a failed check, 70 after a panic inside failsafe
 # serial   everything it writes to the first serial port, where each line must end with a
 #          carriage return, too. {at: X} stands for the number of the line that has the
-#          comment "at: X" in the root module
+#          comment "at: X" in the root module. {at: src/path.npk#X} names another module.
 # checks   instead of serial, a list of names in order. Each must print "ok NAME".
 #          The last line must be "fine" and the status must be 0.
 #
@@ -189,3 +189,33 @@ checks = [
     "overlapping claim",
     "scratch register", "offset bounds", "processor operations", "register widths",
 ]
+
+[[case]]
+name = "interrupt entry and return"
+kernel = "interrupts"
+command = ""
+status = 0
+checks = [
+    "256 interrupt gates", "breakpoint preserves registers and DF", "interrupted error trail",
+    "fault stacks and vector 255", "processor error code",
+]
+
+[[case]]
+name = "unhandled invalid instruction"
+kernel = "traps"
+command = "undefined"
+status = 1
+serial = """
+panic: MachineFault
+  at ../../src/nucleus/trap.npk:{at: src/nucleus/trap.npk#unhandled}
+"""
+
+[[case]]
+name = "double fault on an unmapped stack"
+kernel = "traps"
+command = "bad-stack"
+status = 1
+serial = """
+panic: MachineFault
+  at ../../src/nucleus/trap.npk:{at: src/nucleus/trap.npk#unhandled}
+"""

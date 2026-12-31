@@ -1,5 +1,8 @@
 mod:panic;
 
+// Every kernel with a failsafe also needs the entry that the floor calls on a trap.
+use "../nucleus/trap.npk".{trap_handle};
+
 use "../drivers/uart.npk".{Uart, uart_open, uart_write, uart_write_number};
 use "../nucleus/door.npk".{DoorMismatch};
 use "../nucleus/ports.npk".{panic_ports, PortUnavailable};

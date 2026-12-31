@@ -81,19 +81,23 @@ def source(kernel):
 
 
 def expected(case):
-    lines = source(case["kernel"]).read_text().splitlines()
+    root = source(case["kernel"])
     if "checks" in case:
         # Match every byte, including order, duplicate names and the final marker.
         return ("".join(f"ok {name}\r\n" for name in case["checks"]) + "fine\r\n").encode()
 
     def number(match):
-        mark = f"at: {match[1]}"
+        path = ROOT / match[1] if match[1] else root
+        if not path.resolve().is_relative_to(ROOT) or not path.is_file():
+            sys.exit(f"boot-test: invalid source for a line number: {path}")
+        lines = path.read_text().splitlines()
+        mark = f"at: {match[2]}"
         found = [i for i, line in enumerate(lines, 1) if line.endswith(mark)]
         if len(found) != 1:
-            sys.exit(f"boot-test: {len(found)} lines of {case['kernel']} end with '{mark}'")
+            sys.exit(f"boot-test: {len(found)} lines of {path} end with '{mark}'")
         return str(found[0])
 
-    text = re.sub(r"\{at: (\w+)\}", number, case["serial"].removeprefix("\n"))
+    text = re.sub(r"\{at: (?:([\w./-]+\.npk)#)?(\w+)\}", number, case["serial"].removeprefix("\n"))
     return text.replace("\n", "\r\n").encode()
 
 
