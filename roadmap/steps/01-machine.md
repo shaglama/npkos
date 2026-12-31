@@ -321,7 +321,7 @@ Build with `--frame-pointer=all`, so that the report can walk the frames. Each s
 
 **Must catch** a frame pointer that points to itself: the walk has to end.
 
-**State** open
+**State** in work (m1.14/symbols)
 
 ### M1.15 No function with a huge frame
 
