@@ -200,3 +200,23 @@ The pinned compiler accepts `noinline` on a function. Its LLVM definition has no
 
 - **What npkos does** is give LLVM the attribute by name through `forceattrs` in [build.sh](../scripts/build.sh). Only two test images need this. One checks both stack sizes. The other places a hardware breakpoint on the call to `registers` and checks the frame chain through three Nitpick callers.
 - **What would help** is for `npkc` to emit the attribute. The test should still check how much stack the optimized code actually uses.
+
+## N16 Reading a field can load the whole structure in LLVM IR
+
+Reading `t.count` through a pointer to a table gives LLVM a load of the entire table followed by `extractvalue`. This matters for a memory map with thousands of entries. LLVM can discard the other fields, but it must first process the large aggregate. The final instruction in this example reads just the count.
+
+- **To see it**, save this as `build/field.npk` and append the `failsafe` from [memory_map_test.npk](../tests/host/memory_map_test.npk).
+
+  ```nitpick
+  mod:field;
+  struct:Table = { uint64[4096]:items; int64:count; };
+  func:amount = int64(Table->:t) never fails { pass t.count; };
+  func:main = int32(cstring[]:_~argv) {
+      Table[1]:t = [];
+      exit (raw amount(@t[0])) =>! int32;
+  };
+  ```
+
+  On 2026-12-31 on x86-64 (Intel Xeon Gold 6146, KVM), `.tools/npk/npkc build/field.npk -o build/field.ll` gave `load %"npk.field.Table"` in `npk.field.amount`. With `/usr/lib/llvm-20/bin/llc -O0 build/field.ll -o build/field.s` the read became `movq 32768(%rax), %rax`.
+- **What npkos does** is keep counts beside slices in [the map](../src/formats/memory_map.npk). The caller supplies storage. The host test fills lists and passes slices to `run_cases`. Constructing the map from those slices there also avoids `NITPICK-BORROW-015` when the compiler sees a write through the map and the original list in the same scope.
+- **What would help** is to address the field first and load only that field.

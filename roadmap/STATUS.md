@@ -4,7 +4,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 **2026-12-31.** [M1.1 through M1.8 and M1.11 through M1.14](steps/01-machine.md) are done. All 256 gates reach Nitpick. The kernel reports processor exceptions even on a broken stack and names the functions it can trace safely. Devices start masked. The timer test takes 4,000 hardware interrupts on the processor's own stack while the main loop checks arithmetic and error handling. The 256 KiB log keeps messages even when `quiet` or `loglevel=` hides them on the console. The command line parser separates options, arguments and environment for the first program. The kernel identifies the processor and reports missing required features before continuing.
 
-The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Start [M2.1](steps/02-memory.md#m21-the-map-of-memory) with the host tests for memory ranges. M2.16 and M2.17 take that code into the kernel. The [Q35 measurements](../research/2026-12-31-pvh.md) show where the loader puts modules and how to check the RAM totals. Run `scripts/roadmap.py next` for the full list.
+[M2.1](steps/02-memory.md#m21-the-map-of-memory) resolves physical memory ranges and picks free frames in host tests. The kernel still reads the command line from the loader. Start [M2.16](steps/02-memory.md#m216-the-pvh-handoff) by testing capture of the PVH records. M2.17 adds the boot reservations and feeds the map to the resolver. The [Q35 measurements](../research/2026-12-31-pvh.md) show where the loader puts modules and how to check RAM totals.
+
+The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 
 ## In work
 

@@ -29,7 +29,11 @@ The kernel owns all of the machine's memory and hands it out in pieces that can'
 
 **Must catch** a reservation at the end of the input ignored after 512 earlier ranges. Its frame must be absent even if it splits the largest run.
 
-**State** open
+**State** done (#25)
+
+**As built** [The resolver](../../src/formats/memory_map.npk) takes up to 2,048 records in total, including extra reservations. Budget two `Boundary` slots and two `Region` slots per input and 512 `Span` slots for free runs. Only the scratch boundaries change on rejection. The caller passes the lower of the physical and policy ceilings, exclusive, or `NIL` for 2⁶⁴. [The host test](../../tests/host/memory_map_test.npk) shows how to supply the slices.
+
+Read `count` regions and `run_count` runs. `Region.claimed` remembers a RAM, ACPI or kernel claim even under a conflicting reservation. `ram_bytes` counts type 1 after resolving firmware conflicts. It splits into occupied, limited, alignment, omitted and free bytes. A range can end at 2⁶⁴. If a region length or the RAM total reaches 2⁶⁴, the resolver rejects the map.
 
 ### M2.2 The first frames
 
