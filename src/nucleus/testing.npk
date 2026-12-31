@@ -20,7 +20,7 @@ pub func:processor_test = int64(int64:part) never fails {
     pass r.value;
 };
 
-// Maskable interrupts stay off until the interrupt controller is set up (M1.7).
+// The controller is masked and IF is clear when the kernel enters main.
 pub func:processor_ready = bool() never fails {
     bool:enabled = raw interrupts_save();
     drop interrupts_restore(false);

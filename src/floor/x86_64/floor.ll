@@ -10,6 +10,7 @@ target triple = "x86_64-unknown-linux-gnu"
 
 declare i32 @main({ ptr, i64 })
 declare i32 @npk_failsafe(i32)
+declare { i32 } @"npk.pic.initialize"()
 declare { i8, i32 } @"npk.trap.trap_handle"(ptr, i64)
 declare { i32 } @"npk.exceptions.report"(ptr, i64, i64)
 declare void @floor_panic_stack(i32, ptr, i64, i64) noreturn
@@ -27,8 +28,9 @@ declare extern_weak dso_local i64 @test_trap(ptr, i64)
 declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 
 @start_info = internal global i64 0
-; The only system-wide state so far is the atomic COM1 claim in ports.npk.
-@kernel_state = internal global i64 0, align 8
+; The console claim and the timer's goal and count. See KernelState in door.npk.
+%KernelState = type [3 x i64]
+@kernel_state = internal global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
 
@@ -36,6 +38,8 @@ declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 define void @floor_start(i32 %info) noreturn {
   %address = zext i32 %info to i64
   store i64 %address, ptr @start_info
+  ; All kernels enter main with the PICs remapped and masked, before any STI.
+  call { i32 } @"npk.pic.initialize"()
   %status = call i32 @main({ ptr, i64 } zeroinitializer)
   call void @floor_stop(i32 %status)
   unreachable
@@ -349,6 +353,9 @@ address_of:
   %encoded = select i1 %kernel, i64 %lower, i64 -38
   ret i64 %encoded
 state_address:
+  %fits = icmp eq i64 %b, ptrtoint (ptr getelementptr (%KernelState, ptr null, i64 1) to i64)
+  br i1 %fits, label %state_ready, label %unknown
+state_ready:
   %state = ptrtoint ptr @kernel_state to i64
   %state_out = inttoptr i64 %a to ptr
   store i64 %state, ptr %state_out

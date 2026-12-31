@@ -1,0 +1,95 @@
+mod:pic;
+
+use "./door.npk".{
+    KernelState, kernel_state, port_in8, port_out8, interrupts_save, interrupts_restore, panic_stage
+};
+use "./percpu.npk".{cpu_number, in_interrupt};
+
+fixed int64:PRIMARY = 20hexi64;
+fixed int64:SECONDARY = 0A0hexi64;
+fixed int64:FIRST_VECTOR = 32i64;
+fixed uint8:MASK_ALL = 0FFhexu8;
+
+// Called once from floor_start with IF clear. Intel 8259A, ICW1 through ICW4.
+// The firmware's timer vector can collide with the double fault gate.
+func:initialize = NIL() never fails {
+    drop port_out8(PRIMARY, 11hexu8);           // edge triggered, cascade, ICW4 follows
+    drop port_out8(SECONDARY, 11hexu8);
+    drop port_out8(PRIMARY + 1i64, FIRST_VECTOR =>! uint8);
+    drop port_out8(SECONDARY + 1i64, (FIRST_VECTOR + 8i64) =>! uint8);
+    drop port_out8(PRIMARY + 1i64, 4u8);        // secondary on line 2
+    drop port_out8(SECONDARY + 1i64, 2u8);
+    drop port_out8(PRIMARY + 1i64, 1u8);        // 8086 vectors, explicit end of interrupt
+    drop port_out8(SECONDARY + 1i64, 1u8);
+    drop port_out8(PRIMARY + 1i64, MASK_ALL);
+    drop port_out8(SECONDARY + 1i64, MASK_ALL);
+    pass NIL;
+};
+
+func:in_service = uint8(int64:command) never fails {
+    drop port_out8(command, 0Bhexu8);           // OCW3 selects the ISR
+    pass raw port_in8(command);
+};
+
+// One interval per boot. Keep the shared control port in the nucleus so the
+// caller can program only counter 0, in mode 2, with a valid divisor.
+pub func:pic_start_timer = bool(uint16:divisor, int64:count) never fails {
+    if (divisor < 2u16 || count <= 0i64 || raw cpu_number() != 0i64
+        || raw in_interrupt() || raw panic_stage() != 0i64) { pass false; }
+    if (raw interrupts_save()) {
+        drop interrupts_restore(true);
+        pass false;
+    }
+    KernelState->:s = raw kernel_state();
+    if (s.timer_goal.compare_exchange(0i64, count) != 0i64) { pass false; }
+    // Intel 8254, control word and counter programming. Write low byte first.
+    drop port_out8(43hexi64, 34hexu8);
+    drop port_out8(40hexi64, divisor =>! uint8);
+    drop port_out8(40hexi64, (divisor >> 8u16) =>! uint8);
+    drop port_out8(PRIMARY + 1i64, 0FEhexu8);
+    drop interrupts_restore(true);
+    pass true;
+};
+
+pub func:pic_ticks = int64() never fails {
+    KernelState->:s = raw kernel_state();
+    pass s.timer_ticks.load();
+};
+
+pub func:pic_finish_timer = bool() never fails {
+    if (raw cpu_number() != 0i64 || raw in_interrupt()) { pass false; }
+    KernelState->:s = raw kernel_state();
+    int64:target = s.timer_goal.load();
+    if (target <= 0i64 || s.timer_ticks.load() != target) { pass false; }
+    if (!(raw interrupts_save())) { pass false; }
+    // A later call must not turn interrupts off on behalf of a finished run.
+    s.timer_goal.store(-1i64);
+    pass true;
+};
+
+pub func:pic_handle = bool(int64:vector) never fails {
+    if (vector < FIRST_VECTOR || vector >= FIRST_VECTOR + 16i64 || !(raw in_interrupt())) {
+        pass false;
+    }
+    // A vanished request produces IR7 without setting its in-service bit.
+    // On the second chip only the cascade is in service on the first chip.
+    if (vector == FIRST_VECTOR + 7i64) {
+        pass (raw in_service(PRIMARY) & 80hexu8) == 0u8;
+    }
+    if (vector == FIRST_VECTOR + 15i64) {
+        if ((raw in_service(SECONDARY) & 80hexu8) != 0u8) { pass false; }
+        drop port_out8(PRIMARY, 62hexu8);       // specific EOI for line 2
+        pass true;
+    }
+    if (vector != FIRST_VECTOR) { pass false; }
+    KernelState->:s = raw kernel_state();
+    int64:target = s.timer_goal.load();
+    if (target <= 0i64 || s.timer_ticks.load() >= target) { pass false; }
+    // Mask before the last EOI. The interrupted code can take as long as it
+    // needs to observe the final count without a race against the next tick.
+    if (s.timer_ticks.fetch_add(1i64) == target - 1i64) {
+        drop port_out8(PRIMARY + 1i64, MASK_ALL);
+    }
+    drop port_out8(PRIMARY, 20hexu8);
+    pass true;
+};

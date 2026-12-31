@@ -22,6 +22,7 @@ entries=floor_start,floor_trap,floor_panic,floor_stack_exhausted,memcpy,memmove,
 attributes=(-force-attribute=noredzone)
 case "$2" in
     */interrupts.npk) entries+=,npk.interrupts.inspect ;;
+    */ticks.npk) entries+=,npk.ticks.inside ;;
     */interrupt_stack.npk)
         entries+=,npk.interrupt_stack.inspect
         attributes+=(-force-attribute=npk.interrupt_stack.twenty:noinline

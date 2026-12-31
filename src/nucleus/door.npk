@@ -176,11 +176,19 @@ pub func:address_of<T> = int64(T->:place) never fails {
     pass r.value | (-9223372036854775807i64 - 1i64);
 };
 
-pub func:state_address = int64() never fails {
+// The floor checks the compiled size against its storage before returning
+// the address. Only the nucleus can import this type.
+pub struct:KernelState = {
+    atomic<int64>:console_claim;
+    atomic<int64>:timer_goal;                   // zero before the run, -1 after it
+    atomic<int64>:timer_ticks;
+};
+
+pub func:kernel_state = KernelState->() never fails {
     int64:value = 0i64;
-    Result<int64>:r = sys(OP_STATE_ADDRESS, @value);
+    Result<int64>:r = sys(OP_STATE_ADDRESS, @value, #size_of<KernelState>);
     if (r.is_error) { !!! DoorMismatch; }
-    pass value;
+    pass #wild_ptr<KernelState>(value) =>! KernelState->;
 };
 
 pub func:stop = NIL(int64:status) never fails {

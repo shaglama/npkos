@@ -23,6 +23,8 @@ func:outside = bool(Ports->:p, int64:offset) never fails {
 func:main = int32(cstring[]:_~argv) {
     // No bad request, including one that overlaps COM1, may consume the real claim.
     bool:denied = raw refused(0CF8hexi64, 8i64) && raw refused(20hexi64, 1i64)
+        && raw refused(21hexi64, 1i64) && raw refused(0A0hexi64, 2i64)
+        && raw refused(40hexi64, 1i64) && raw refused(43hexi64, 1i64)
         && raw refused(4000hexi64, 8i64) && raw refused(-1i64, 1i64)
         && raw refused(COM1 - 1i64, 9i64) && raw refused(COM1, 0i64)
         && raw refused(COM1, 9223372036854775807i64);

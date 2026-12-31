@@ -2,13 +2,17 @@ mod:trap;
 
 use "./door.npk".{OP_TEST_TRAP, panic_stage};
 use "./layout.npk".{Frame};
+use "./pic.npk".{pic_handle};
 
 // True permits a return through IRET. Otherwise the floor restores the interrupted
-// error trail and takes the frame to the panic stack. Only a test can resume for now.
+// error trail and takes the frame to the panic stack. A test may handle the
+// vector itself or inspect it and leave it for the controller.
 pub func:trap_handle = bool(Frame->:frame, int64:vector) never fails {
     Result<int64>:handled = sys(OP_TEST_TRAP, frame, vector);
-    if (handled.is_error) { pass false; }
-    pass handled.value == 1i64;
+    if (!handled.is_error) {
+        if (handled.value == 1i64) { pass true; }
+    }
+    pass raw pic_handle(vector);
 };
 
 pub func:fault_reported = bool() never fails {
