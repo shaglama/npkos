@@ -1,6 +1,7 @@
 mod:door;
 
 use "../formats/memory_map.npk".{Entry, Span, Boundary, Region};
+use "../formats/early_frames.npk".{Grant};
 use "../formats/reservations.npk".{Summary};
 use "../formats/pvh.npk".{Snapshot, Module};
 
@@ -222,6 +223,9 @@ pub struct:KernelState = {
     Boundary[2188]:points;                      // two per 1,024 entries and 70 reservations
     Region[2188]:regions;
     Span[512]:runs;
+    atomic<int64>:early_busy;
+    int64:early_count;
+    Grant[2048]:grants;                         // sorted, adjacent grants of one purpose merged
 };
 
 pub func:kernel_state = KernelState->() never fails {

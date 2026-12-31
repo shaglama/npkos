@@ -759,3 +759,20 @@ status = 2
 serial = """
 [    0.000000] memory limit excludes a boot module
 """
+
+[[case]]
+name = "early frames before the memory window"
+kernel = "early_test"
+command = "mem=13M"
+status = 0
+checks = [
+    "no map yet", "zeroed and distinct", "no partial run", "every last frame", "merged by purpose",
+]
+
+[[case]]
+name = "early frames when the largest run is above the boot mapping"
+kernel = "early_test"
+memory = "6G"
+command = "high"
+status = 0
+checks = ["no map yet", "larger run above boot mapping", "mapped run", "mapped frame"]

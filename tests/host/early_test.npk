@@ -1,0 +1,169 @@
+mod:early_test;
+
+use "../../src/formats/memory_map.npk".{Span};
+use "../../src/formats/early_frames.npk".{Grant, Purpose, claim};
+
+fixed uint64:PAGE = 4096u64;
+fixed uint64:LARGE = 2097152u64;
+fixed uint64:BOOT = 1073741824u64;
+fixed uint64:TOP = 17592186044416u64;
+
+func:span = Span(uint64:start, uint64:length) never fails {
+    pass Span{ start: start, length: length };
+};
+
+// The largest gap has more than 2 MiB free but straddles an alignment
+// boundary. The next one fits exactly.
+func:alignment = bool(Span[]:runs, Grant[]:held) never fails {
+    runs[0] = raw span(PAGE, LARGE + PAGE);
+    runs[1] = raw span(2u64 * LARGE, LARGE);
+    int64:n = 0i64;
+    if (((raw claim(runs, held, @n, TOP, BOOT, Purpose.FrameTable)) ?? 0u64) != 2u64 * LARGE
+        || raw claim(runs, held, @n, TOP, BOOT, Purpose.FrameTable) != NIL
+        || n != 1i64 || held[0].purpose != Purpose.FrameTable) { pass false; }
+    if (((raw claim(runs, held, @n, TOP, BOOT, Purpose.PageTable)) ?? 0u64) != PAGE) {
+        pass false;
+    }
+    // Start afresh with one large gap and a one-page alignment prefix.
+    n = 0i64;
+    runs[0] = raw span(LARGE - PAGE, LARGE + PAGE);
+    runs[1] = raw span(3u64 * LARGE, PAGE);
+    pass ((raw claim(runs, held, @n, TOP, BOOT, Purpose.FrameTable)) ?? 0u64) == LARGE
+        && ((raw claim(runs, held, @n, TOP, BOOT, Purpose.PageTable)) ?? 0u64) == LARGE - PAGE
+        && ((raw claim(runs, held, @n, TOP, BOOT, Purpose.PageTable)) ?? 0u64) == 3u64 * LARGE
+        && raw claim(runs, held, @n, TOP, BOOT, Purpose.PageTable) == NIL
+        && n == 3i64 && held[0].stop == LARGE && held[1].start == LARGE
+        && held[1].purpose == Purpose.FrameTable && held[2].start == 3u64 * LARGE;
+};
+
+func:bounds = bool(Span[]:runs, Grant[]:held) never fails {
+    int64:n = 0i64;
+    runs[0] = raw span(BOOT - PAGE, 3u64 * PAGE);
+    runs[1] = raw span(TOP - PAGE, 2u64 * PAGE);
+    uint64:all = 0u64 -% 1u64;
+    if (((raw claim(runs, held, @n, all, BOOT, Purpose.PageTable)) ?? 0u64) != BOOT - PAGE
+        || raw claim(runs, held, @n, all, BOOT, Purpose.PageTable) != NIL
+        || n != 1i64 || held[0].stop != BOOT) { pass false; }
+    // Only the mapping changes. The low frame belongs to the first request.
+    if (((raw claim(runs, held, @n, BOOT + PAGE, all, Purpose.PageTable)) ?? 0u64) != BOOT
+        || raw claim(runs, held, @n, BOOT + 2u64 * PAGE - 1u64, all, Purpose.PageTable) != NIL
+        || ((raw claim(runs, held, @n, all, all, Purpose.PageTable)) ?? 0u64) != BOOT + PAGE
+        || n != 1i64 || held[0].stop != BOOT + 2u64 * PAGE) { pass false; }
+    if (((raw claim(runs, held, @n, all, all, Purpose.PageTable)) ?? 0u64) != TOP - PAGE
+        || n != 2i64 || held[1].stop != TOP
+        || raw claim(runs, held, @n, all, all, Purpose.PageTable) != NIL) { pass false; }
+    n = 0i64;
+    runs[0] = raw span(0u64, PAGE);
+    runs[1] = raw span(TOP - LARGE, LARGE);
+    pass ((raw claim(runs, held, @n, TOP, TOP, Purpose.FrameTable)) ?? 0u64) == TOP - LARGE
+        && held[0].stop == TOP && raw claim(runs, held, @n, TOP, TOP, Purpose.PageTable) == NIL;
+};
+
+func:capacity = bool(Span[]:runs, Grant[]:held) never fails {
+    runs[0] = raw span(LARGE, LARGE + PAGE);
+    runs[1] = raw span(4u64 * LARGE, 2u64 * PAGE);
+    int64:n = 0i64;
+    {
+        Grant[]:one = held[0i64...1i64];
+        if (((raw claim(runs, one, @n, TOP, BOOT, Purpose.FrameTable)) ?? 0u64) != LARGE
+            || raw claim(runs, one, @n, TOP, BOOT, Purpose.PageTable) != NIL
+            || n != 1i64 || one[0].start != LARGE || one[0].stop != 2u64 * LARGE
+            || one[0].purpose != Purpose.FrameTable) { pass false; }
+        // With no spare slot a request can still extend the second run backwards.
+        one[0] = Grant{ start: 4u64 * LARGE + PAGE, stop: 4u64 * LARGE + 2u64 * PAGE,
+            purpose: Purpose.PageTable };
+        if (((raw claim(runs, one, @n, TOP, BOOT, Purpose.PageTable)) ?? 0u64) != 4u64 * LARGE
+            || n != 1i64 || one[0].start != 4u64 * LARGE) { pass false; }
+    }
+    // Filling a one-page gap between like records releases a slot.
+    runs[0] = raw span(PAGE, 3u64 * PAGE);
+    runs[1] = raw span(0u64, 0u64);
+    held[0] = Grant{ start: PAGE, stop: 2u64 * PAGE, purpose: Purpose.PageTable };
+    held[1] = Grant{ start: 3u64 * PAGE, stop: 4u64 * PAGE, purpose: Purpose.PageTable };
+    n = 2i64;
+    pass ((raw claim(runs, held, @n, TOP, BOOT, Purpose.PageTable)) ?? 0u64) == 2u64 * PAGE
+        && n == 1i64 && held[0].start == PAGE && held[0].stop == 4u64 * PAGE;
+};
+
+// One byte per page, independent of the allocator's byte ranges and
+// sorted records. Scan each stretch of free pages for its first fit.
+func:model = int64(fixed uint8[]:pages, int64:visible, int64:width) never fails {
+    int64:longest = 0i64;
+    int64:chosen = 0i64;
+    int64:span_start = 0i64;
+    int64:aligned = 0i64;
+    for (int64:i in 0i64...visible + 1i64) {
+        if (i == visible || pages[i] != 1u8) {
+            if (i - span_start > longest && aligned != 0i64 && i - aligned >= width) {
+                longest = i - span_start;
+                chosen = aligned;
+            }
+            span_start = i + 1i64;
+            aligned = 0i64;
+        } else if (aligned == 0i64 && i % width == 0i64) {
+            aligned = i;
+        }
+    }
+    pass chosen;
+};
+
+func:mixed = bool() never fails {
+    Span[5]:space = [];
+    Span[]:runs = space[0i64...5i64];
+    runs[0] = raw span(2u64 * PAGE, 798u64 * PAGE);
+    runs[1] = raw span(802u64 * PAGE, 298u64 * PAGE);
+    runs[2] = raw span(1199u64 * PAGE, 651u64 * PAGE);
+    runs[3] = raw span(2033u64 * PAGE, 527u64 * PAGE);
+    runs[4] = raw span(2701u64 * PAGE, 1395u64 * PAGE);
+    uint8[4096]:data = [];
+    uint8[]:pages = data[0i64...4096i64];
+    for (Span:s in runs) {
+        for (int64:i in (s.start / PAGE) =>! int64...((s.start + s.length) / PAGE) =>! int64) {
+            pages[i] = 1u8;
+        }
+    }
+    Grant[32]:records = [];
+    Grant[]:held = records[0i64...32i64];
+    int64:n = 0i64;
+    uint64:cap = 4095u64 * PAGE + 13u64;
+    int64:visible = 2463i64;
+    for (int64:step in 0i64...4096i64) {
+        if (step == 128i64) { visible = 4095i64; }
+        Purpose:purpose = Purpose.PageTable;
+        int64:width = 1i64;
+        if (step % 17i64 == 0i64) { purpose = Purpose.FrameTable; width = 512i64; }
+        int64:expected = raw model(pages, visible, width);
+        uint64:mapped = ((visible + 1i64) =>! uint64) * PAGE - 1u64;
+        uint64:actual = (raw claim(runs, held, @n, cap, mapped, purpose)) ?? 0u64;
+        if (actual != (expected =>! uint64) * PAGE) { pass false; }
+        if (expected == 0i64) {
+            if (width == 1i64) { pass step > 128i64 && pages[4095] == 1u8; }
+        } else {
+            for (int64:i in expected...expected + width) { pages[i] = 2u8; }
+        }
+    }
+    pass false;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Span[2]:space = [];
+    Grant[4]:data = [];
+    Span[]:runs = space[0i64...2i64];
+    Grant[]:held = data[0i64...4i64];
+    if (!(raw alignment(runs, held))) { exit 1i32; }
+    if (!(raw bounds(runs, held))) { exit 2i32; }
+    if (!(raw capacity(runs, held[0i64...2i64]))) { exit 3i32; }
+    if (!(raw mixed())) { exit 4i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds) { exit 91i32; },
+        (DivByZero, DivOverflow, ShiftRange, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

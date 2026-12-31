@@ -60,6 +60,8 @@ Four levels of page tables, 48-bit addresses. Every program has the lower half t
 
 [Boot reservations](../src/formats/reservations.npk) cover the first MiB, the whole image through the end of zero-filled storage, the loader's record, tables, command lines and module payloads. The exclusive ceiling starts at the smaller of the processor's address limit and 16 TiB. Each positive `mem=` before `--` can lower it. The image and every module must fit below the ceiling and lie entirely in RAM. [The nucleus](../src/nucleus/physical.npk) publishes the map once. Its free runs describe the starting state, before the first allocation.
 
+**Early frames.** [The early allocator](../src/nucleus/early.npk) walks those runs alongside its own sorted records of physical addresses and purposes. It chooses the largest mapped gap that can supply the entire request. Alignment can leave free space on both sides. Adjacent grants for the same purpose share one record. Up to 2,048 records fit in the image. The allocator reserves a record before zeroing memory and returns only a physical address. The bootstrap mapping limits it to the first GiB until the window is ready.
+
 **Frames.** A frame is 4 KiB of physical memory. The frame table has a record of 32 bytes for each: a count of owners, the kind, the order or class, flags, and two words whose meaning depends on the kind. A buddy allocator hands out blocks of 2⁰ to 2¹⁰ frames, from two zones: below 4 GiB, for devices that can't reach further, and the rest.
 
 | Kind | Who owns it |

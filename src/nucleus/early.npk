@@ -1,0 +1,53 @@
+mod:early;
+
+use "./door.npk".{KernelState, kernel_state};
+use "./physical.npk".{summary, free_runs};
+use "../formats/pvh.npk".{MAPPED};
+use "../formats/reservations.npk".{Summary};
+use "../formats/early_frames.npk".{Purpose, Grant, claim, grant_size};
+
+// Only the boot processor needs these frames. Refuse a concurrent or
+// reentrant request instead of waiting for an interrupted caller. Keep
+// the claim private until the entire allocation has been cleared.
+func:take = uint64?(Purpose:purpose) never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass NIL; }
+    Summary:info = raw summary();
+    uint64?:granted = raw claim(raw free_runs(), s.grants[0i64...2048i64],
+        @s.early_count, info.ceiling, MAPPED =>! uint64, purpose);
+    if (granted != NIL) {
+        // Only the boot identity mapping is available. The physical
+        // address survives a later switch. No pointer into it escapes.
+        int64:at = (granted ?? 0u64) =>! int64;
+        int64:bytes = (raw grant_size(purpose)) =>! int64;
+        discard(memset(#wild_ptr<int8>(at), 0i64, bytes));
+    }
+    s.early_busy.store(0i64);
+    pass granted;
+};
+
+// One 4 KiB page table, or one 2 MiB block of frame table records.
+// Both return the physical address. NIL leaves the entire map alone.
+pub func:early_take = uint64?() never fails {
+    pass raw take(Purpose.PageTable);
+};
+
+pub func:early_run = uint64?() never fails {
+    pass raw take(Purpose.FrameTable);
+};
+
+// Copy a record under the same guard. Indices can change on the next
+// allocation, so enumerate only between requests on the boot processor.
+pub func:early_grant = Grant?(int64:index) never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass NIL; }
+    int64->:count = @s.early_count;
+    if (index < 0i64 || index >= <-count) {
+        s.early_busy.store(0i64);
+        pass NIL;
+    }
+    Grant->:g = @s.grants[index];
+    Grant:copy = <-g;
+    s.early_busy.store(0i64);
+    pass copy;
+};

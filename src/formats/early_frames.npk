@@ -1,0 +1,106 @@
+mod:early_frames;
+
+use "./memory_map.npk".{Span};
+
+pub enum:Purpose = { PageTable; FrameTable; };
+pub struct:Grant = { uint64:start; uint64:stop; Purpose:purpose; };
+
+fixed uint64:PAGE = 4096u64;
+fixed uint64:LARGE = 2097152u64;
+fixed uint64:TOP = 17592186044416u64;            // 16 TiB, exclusive
+
+pub func:grant_size = uint64(Purpose:purpose) never fails {
+    if (purpose == Purpose.FrameTable) { pass LARGE; }
+    pass PAGE;
+};
+
+struct:Choice = {
+    uint64:room;
+    uint64:at;
+    int64:index;
+    bool:left;
+    bool:right;
+};
+
+// Only a whole, aligned object fits. All endpoints are already bounded by
+// TOP. Visit gaps in address order so equal lengths prefer the lower one.
+func:consider = NIL(Choice->:best, fixed Grant[]:held, int64:n, int64:i,
+    uint64:first, uint64:stop, Purpose:purpose) never fails {
+    uint64:room = stop - first;
+    if (room <= best.room) { pass NIL; }
+    uint64:size = raw grant_size(purpose);
+    uint64:at = (first + size - 1u64) & (~(size - 1u64));
+    if (at + size > stop) { pass NIL; }
+    bool:left = i > 0i64 && held[i - 1i64].stop == at && held[i - 1i64].purpose == purpose;
+    bool:beside = i < n && held[i].start == stop && held[i].purpose == purpose;
+    // A full record table can still grow an existing grant at either end.
+    if (n == held.len && !left) {
+        if (!beside || stop % size != 0u64) { pass NIL; }
+        at = stop - size;
+    }
+    <-best = Choice{ room: room, at: at, index: i, left: left, right: beside && at + size == stop };
+    pass NIL;
+};
+
+// The records stay sorted and disjoint. Bridging two like grants frees
+// a slot. consider has already checked capacity for a new record.
+func:record = NIL(Grant[]:held, int64->:count, Choice:c, Purpose:purpose) never fails {
+    int64:n = <-count;
+    int64:i = c.index;
+    uint64:stop = c.at + raw grant_size(purpose);
+    if (c.left && c.right) {
+        held[i - 1i64].stop = held[i].stop;
+        for (int64:j in i...n - 1i64) { held[j] = held[j + 1i64]; }
+        <-count = n - 1i64;
+    } else if (c.left) {
+        held[i - 1i64].stop = stop;
+    } else if (c.right) {
+        held[i].start = c.at;
+    } else {
+        while (n > i) decreases n - i {
+            held[n] = held[n - 1i64];
+            n -= 1i64;
+        }
+        held[i] = Grant{ start: c.at, stop: stop, purpose: purpose };
+        <-count = (<-count) + 1i64;
+    }
+    pass NIL;
+};
+
+// Walk the original free runs and the sorted grants together. A change of
+// mapping can expose more of a run without rebuilding either list. No
+// separate slots are needed for the gaps left by alignment.
+pub func:claim = uint64?(fixed Span[]:runs, Grant[]:held, int64->:count,
+    uint64:ceiling, uint64:mapped, Purpose:purpose) never fails {
+    int64:n = <-count;
+    if (n < 0i64 || n > held.len) { pass NIL; }
+    uint64:cap = TOP;
+    if (cap > mapped) { cap = mapped; }
+    if (cap > ceiling) { cap = ceiling; }
+    cap -= cap % PAGE;
+    Choice:best = Choice{ room: 0u64, at: 0u64, index: 0i64, left: false, right: false };
+    int64:i = 0i64;
+    uint64:previous = 0u64;
+    for (Span:s in runs) {
+        if (s.length == 0u64) { continue; }
+        if (s.start >= cap) { break; }
+        if (s.start < previous) { pass NIL; }
+        uint64:stop = cap;
+        if (s.length < cap - s.start) { stop = s.start + s.length; }
+        previous = stop;
+        stop -= stop % PAGE;
+        uint64:at = (s.start + PAGE - 1u64) & (~(PAGE - 1u64));
+        if (at == 0u64) { at = PAGE; }
+        while (i < n && held[i].start < stop) decreases n - i {
+            Grant:g = held[i];
+            if (g.start > at) { drop consider(@best, held, n, i, at, g.start, purpose); }
+            if (g.stop > at) { at = g.stop; }
+            if (at >= stop) { break; }
+            i += 1i64;
+        }
+        if (at < stop) { drop consider(@best, held, n, i, at, stop, purpose); }
+    }
+    if (best.room == 0u64) { pass NIL; }
+    drop record(held, count, best, purpose);
+    pass best.at;
+};

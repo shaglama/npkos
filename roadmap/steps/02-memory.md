@@ -51,7 +51,13 @@ Read `count` regions and `run_count` runs. `Region.claimed` remembers a RAM, ACP
 
 **Must catch** a frame that isn't zeroed. Fill the eligible test pages with `0xa5` first and check every returned byte.
 
-**State** in work (m2.2/first-frames)
+**State** done (#28)
+
+**As built** [The nucleus](../../src/nucleus/early.npk) returns a physical byte address or `NIL`. Use `early_take()` for a 4 KiB page table and `early_run()` for 2 MiB of frame table records. The boot processor reserves and clears the whole allocation under one guard. A concurrent request fails without waiting. Only the identity mapping below 1 GiB is used today.
+
+[The selection code](../../src/formats/early_frames.npk) walks the original free runs and sorted allocations together. It prefers the largest eligible gap, breaking ties by lower address. Up to 2,048 records fit. A full table can still extend a matching neighbour or join two of them. Between requests, `early_grant(i)` copies record `i` with an exclusive end and purpose. Indices can change on every allocation.
+
+[Host tests](../../tests/host/early_test.npk) compare choices with a page-by-page model and extend the mapping without changing earlier grants. [The boot test](../../tests/kernel/early_test.npk) checks every returned page, the untouched pages on failure and a guard page beyond `mem=13M`. A 6 GiB guest puts its largest run beyond the boot mapping. M2.3 still needs to repeat allocations through the window. M2.4 will close the allocator.
 
 ### M2.3 The final address space
 
@@ -59,7 +65,7 @@ Read `count` regions and `run_count` runs. `Region.claimed` remembers a RAM, ACP
 
 **Files** `src/nucleus/tables.npk`, `src/floor/x86_64/{floor.ll,boot.asm}`, `tests/kernel/space.npk`
 
-**Read** [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), sections 4.5 and 4.10, and [the current bootstrap](../../src/floor/x86_64/boot.asm)
+**Read** [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), sections 5.5 and 5.10, and [the current bootstrap](../../src/floor/x86_64/boot.asm)
 
 **Do** Switch `cr3` once to the root from M2.18. First confirm required processor features and the new mappings of the current instruction, stack, per-CPU data, descriptor tables, exception handlers, panic stack and symbol table. Check the bootstrap leaves have no global bit. PGE can already be on. Keep `CR0.WP` and NX enabled. Enable SMEP and UMIP only through the boot processor table.
 
@@ -124,7 +130,7 @@ Keep the raw operations private to the nucleus. A public operation that releases
 
 **Files** `src/nucleus/{tables,door}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/flush_test.npk`
 
-**Read** [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), section 4.10
+**Read** [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), section 5.10
 
 **Do** Apply M2.19 to live mappings. A `Gather` owns detached data frames and empty page tables until `gather_finish` invalidates cached translations and paging structures. Include replaced mappings and revoked permissions, even when the physical frame stays the same. A full batch must flush before accepting more. No released frame can reach an allocator before the invalidation completes.
 
@@ -372,7 +378,7 @@ Give a boot case a reproducible `-initrd` file. Print the normalized ranges and 
 
 **Files** `src/nucleus/tables.npk`, `src/floor/x86_64/kernel.ld`, `tests/kernel/tables_test.npk`
 
-**Read** [Address space](../architecture.md#address-space) and [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), chapter 4
+**Read** [Address space](../architecture.md#address-space) and [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), chapter 5
 
 **Do** Construct and walk an inactive four-level root using early frames. Give each of its 256 upper entries a permanent child so future program roots can share them. Leave the lower half empty.
 
@@ -392,7 +398,7 @@ Give a boot case a reproducible `-initrd` file. Print the normalized ranges and 
 
 **Files** `src/nucleus/tables.npk`, `tests/kernel/table_test.npk`
 
-**Read** [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), sections 4.5 and 4.10
+**Read** [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), sections 5.5 and 5.10
 
 **Do** Build `table_enter`, `table_remove`, `table_change` and `table_look` on the earlier walker. Accept only canonical, aligned addresses and representable frames. Give rights a type with explicit read, write, run, user and cache policy. Enforce the image and window policies at every alias. Reject a user mapping of kernel storage, writable executable pages and rights the hardware cannot represent.
 

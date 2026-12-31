@@ -29,6 +29,8 @@ At startup the kernel [copies the loader’s memory map, module descriptors and 
 
 The kernel [reserves the memory in use at boot](src/formats/reservations.npk) and lists whole frames available for allocation. In a 128 MiB guest a [test](tests/kernel/memory_test.npk) fills every free frame and checks that a module still contains every byte of the file QEMU loaded.
 
+The [early allocator](src/nucleus/early.npk) supplies zeroed 4 KiB frames for page tables and aligned 2 MiB blocks for the frame table. A [test kernel](tests/kernel/early_test.npk) starts with dirty memory, checks every byte it receives and runs the allocator to exhaustion. The main kernel still uses the original boot tables.
+
 The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and 24 named features.
 
 The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers. The [stack trace](src/kernel/symbols.npk) gives function names and offsets for up to 16 kernel addresses, followed by any source lines from the interrupted error trail. The kernel then stops with `MachineFault`.
