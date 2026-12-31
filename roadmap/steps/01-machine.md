@@ -64,7 +64,7 @@ Set the control registers in one place, each bit with its name: `CR0` PE, MP, ET
 
 **State** done (#14)
 
-**As built** [boot.asm](../../src/floor/x86_64/boot.asm) already puts the task state and the writable descriptor table in the processor page at the places planned in [M1.6](#m16-the-processors-own-block-and-the-stack-for-interrupts). RSP0 starts on the boot stack. Each of the four interrupt stacks has the processor address and the limit word in the last 16 bytes. [selectors.asm](../../tests/kernel/selectors.asm) checks the live tables and registers. CI boots every case on `max` and `qemu64`, plus this test without NX. [M1.13](#m113-what-the-processor-can-do) will give the missing feature its diagnostic.
+**As built** [boot.asm](../../src/floor/x86_64/boot.asm) already puts the task state and the writable descriptor table in the processor page at the places planned in [M1.6](#m16-the-processors-own-block-and-the-stack-for-interrupts). RSP0 starts on the boot stack. Each of the four interrupt stacks has the processor address and the limit word in the last 16 bytes. [selectors.asm](../../tests/kernel/selectors.asm) checks the live tables and registers. CI boots every case on `max` and `qemu64`, plus this test without NX. [M1.13](#m113-what-the-processor-can-do) gives the missing feature its diagnostic.
 
 ### M1.3 The door, second edition
 
@@ -285,7 +285,7 @@ Any other word goes to the first program as an argument, or as part of its envir
 
 ### M1.13 What the processor can do
 
-**After** M1.3, M1.8
+**After** M1.3, M1.8, M1.11, M1.12
 
 **Files** `src/nucleus/cpu.npk`, `src/kernel/processor.npk`
 
@@ -301,7 +301,11 @@ A feature bit isn't enough when a hypervisor hides something else, so code asks 
 
 **Must catch** a feature that is used although the processor lacks it: a boot with `-cpu qemu64,-nx` has to end with the sentence, not with a fault.
 
-**State** in work (m1.13/processor)
+**State** done (#22)
+
+**As built** [The floor](../../src/floor/x86_64/boot.asm) keeps leaves 1 and `0x80000001` from the checks before long mode. [The nucleus](../../src/nucleus/cpu.npk) reads the remaining leaves within their advertised bounds. The boot processor's table belongs to `main`. Use `has(@cpu, Feature.Smap)` and its relatives for feature decisions. A missing required feature stops the main kernel with status 2 and a serial diagnostic even under `quiet`. The last `clearcpuid=NAME` before `--` removes that feature from the table. Disabling XSAVE also disables XSAVEOPT and XSAVEC.
+
+The [processor test](../../tests/kernel/processor_test.npk) prints the fields used for the [comparison with Linux](../../research/2026-12-31-processor.md). The boot cases exercise all six missing features. QEMU can ignore an unsupported EFER bit, so [selectors.asm](../../tests/kernel/selectors.asm) checks the request as well as the live register. Forcing the NX request fails that check. Claiming NX unconditionally in the table fails the boot that expects the diagnostic.
 
 ### M1.14 Names for addresses
 

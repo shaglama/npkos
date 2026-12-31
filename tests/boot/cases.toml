@@ -480,3 +480,97 @@ serial = """
 [    0.000000] npkos: Nitpick on the bare machine
 [    0.000000] command line: "quiet loglevel=7 -- quiet"
 """
+
+[[case]]
+name = "processor missing nx even with a silent console"
+kernel = "npkos"
+options = ["-cpu", "qemu64,-nx"]
+command = "loglevel=0"
+status = 2
+serial = """
+[    0.000000] npkos requires the CPU feature nx.
+"""
+
+[[case]]
+name = "processor missing syscall in hardware"
+kernel = "npkos"
+options = ["-cpu", "qemu64,-syscall"]
+command = ""
+status = 2
+serial = """
+[    0.000000] npkos requires the CPU feature syscall.
+"""
+
+[[case]]
+name = "processor missing fxsr in hardware"
+kernel = "npkos"
+options = ["-cpu", "qemu64,-fxsr"]
+command = ""
+status = 2
+serial = """
+[    0.000000] npkos requires the CPU feature fxsr.
+"""
+
+[[case]]
+name = "processor missing sse2 in hardware"
+kernel = "npkos"
+options = ["-cpu", "qemu64,-sse2"]
+command = ""
+status = 2
+serial = """
+[    0.000000] npkos requires the CPU feature sse2.
+"""
+
+[[case]]
+name = "processor missing cx8 in hardware"
+kernel = "npkos"
+options = ["-cpu", "qemu64,-cx8"]
+command = ""
+status = 2
+serial = """
+[    0.000000] npkos requires the CPU feature cx8.
+"""
+
+[[case]]
+name = "processor missing pge in hardware"
+kernel = "npkos"
+options = ["-cpu", "qemu64,-pge"]
+command = ""
+status = 2
+serial = """
+[    0.000000] npkos requires the CPU feature pge.
+"""
+
+[[case]]
+name = "processor missing syscall by request"
+kernel = "npkos"
+command = "quiet clearcpuid=syscall"
+status = 2
+serial = """
+[    0.000000] npkos requires the CPU feature syscall.
+"""
+
+[[case]]
+name = "processor feature table and XSAVE dependencies"
+kernel = "processor_test"
+command = "clearcpuid=xsave -- clearcpuid=nx"
+status = 0
+checks = [
+    "processor identity", "address sizes", "required features", "XSAVE family disabled",
+]
+
+[[case]]
+name = "processor qemu64 identity and named flags"
+kernel = "processor_test"
+options = ["-cpu", "qemu64,vendor=AuthenticAMD,phys-bits=40,-x2apic"]
+command = "cpuinfo"
+status = 0
+serial = """
+vendor_id: AuthenticAMD
+cpu family: 15
+model: 107
+model name: QEMU Virtual CPU version 2.5+
+stepping: 1
+address sizes: 40 bits physical, 48 bits virtual
+flags: nx syscall fxsr sse2 cx8 pge
+"""

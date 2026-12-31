@@ -2,6 +2,7 @@
 ; mistakes in the constants that built the tables are visible here.
         section .text progbits alloc exec nowrite align=16
         bits    64
+        extern  boot_efer
         global  test_sys6
 test_sys6:
         cmp     rsi, 1
@@ -39,6 +40,13 @@ test_sys6:
         jz      .no_nx
         or      r8d, 1 << 11
 .no_nx:
+        ; Check the request as well as what survived WRMSR. LMA only
+        ; becomes set after paging is enabled.
+        mov     eax, [rel boot_efer]
+        and     eax, 0x901
+        or      eax, 0x400
+        cmp     eax, r8d
+        jne     .bad
         mov     ecx, 0xc0000080                 ; EFER
         rdmsr
         and     eax, 0xd01

@@ -55,5 +55,6 @@ for cpu in max qemu64; do
     echo "CPU $cpu"
     scripts/boot-test.py --cpu "$cpu"
 done
-# Even without NX, startup must reach the kernel before any feature diagnostic.
+# Check both the requested and the live EFER bits before any feature diagnostic.
 scripts/boot-test.py --cpu qemu64,-nx selectors
+scripts/boot-test.py --cpu qemu64,-syscall selectors

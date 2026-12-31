@@ -55,6 +55,7 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 - **Every function checks its stack** against the limit word at `%gs:0x70`, before it uses any. Code in the floor does not, and has 8 KiB of reserve.
 - **There is no heap yet.** Text in backquotes, `+` on strings and nonempty `string_slice` need one. Write the pieces one by one.
 - **The kernel uses no vector or floating-point registers.** They belong to user programs.
+- Ask [the processor table](src/nucleus/cpu.npk) with `raw has(@cpu, Feature.Smap)` before using an optional feature. Extend the table for new features so that `clearcpuid` still works.
 
 ## Nitpick pitfalls
 

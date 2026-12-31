@@ -36,6 +36,7 @@ fixed int64:OP_STORE64 = 30i64;
 pub fixed int64:OP_CPU_NUMBER = 31i64;
 pub fixed int64:OP_INTERRUPT_DEPTH = 32i64;
 pub fixed int64:OP_CURRENT_THREAD = 33i64;
+fixed int64:OP_BOOT_LEAVES = 34i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 
@@ -104,6 +105,15 @@ pub func:write_msr = NIL(int64:msr, int64:value) never fails {
 };
 
 pub struct:CpuId = { uint32:eax; uint32:ebx; uint32:ecx; uint32:edx; };
+
+// Leaf 1 and 80000001h as seen before enabling long mode.
+pub func:boot_leaves = CpuId[2]() never fails {
+    if (#size_of<CpuId> != 16i64) { !!! DoorMismatch; }
+    CpuId[2]:leaves = [];
+    Result<int64>:r = sys(OP_BOOT_LEAVES, @leaves);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass leaves;
+};
 
 pub func:cpuid = CpuId(uint32:leaf, uint32:subleaf) never fails {
     CpuId:words = CpuId{ eax: 0u32, ebx: 0u32, ecx: 0u32, edx: 0u32 };

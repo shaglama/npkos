@@ -81,8 +81,13 @@ pvh_start:
 
         ; PAE and long mode are prerequisites. Check optional bits before setting them
         ; so a missing feature cannot cause a fault before the kernel can report it.
+        ; Keep both leaves for the boot processor's table in Nitpick.
         mov     eax, 1
         cpuid
+        mov     [phys(boot_cpuid)], eax
+        mov     [phys(boot_cpuid) + 4], ebx
+        mov     [phys(boot_cpuid) + 8], ecx
+        mov     [phys(boot_cpuid) + 12], edx
         mov     eax, CR4_PAE
         test    edx, CPUID_PGE
         jz      .no_pge
@@ -101,6 +106,10 @@ pvh_start:
 
         mov     eax, 0x80000001
         cpuid
+        mov     [phys(boot_cpuid) + 16], eax
+        mov     [phys(boot_cpuid) + 20], ebx
+        mov     [phys(boot_cpuid) + 24], ecx
+        mov     [phys(boot_cpuid) + 28], edx
         mov     ebx, EFER_LME
         test    edx, CPUID_SYSCALL
         jz      .no_syscall
@@ -113,6 +122,7 @@ pvh_start:
         mov     ecx, MSR_EFER
         rdmsr
         or      eax, ebx
+        mov     [phys(boot_efer)], eax          ; an emulator may ignore unsupported bits
         wrmsr
         mov     eax, cr0
         and     eax, ~(CR0_EM | CR0_TS)
@@ -254,6 +264,10 @@ boot_stack_top:
 fault_stacks:   resb    FAULT_STACKS * FAULT_STACK
 interrupt_stack: resb   INTERRUPT_STACK
 idt:            resb    256 * 16
+        global  boot_cpuid
+boot_cpuid:     resd    8
+        global  boot_efer
+boot_efer:      resd    1
 
         section .note.GNU-split-stack progbits noalloc noexec nowrite
         section .note.GNU-no-split-stack progbits noalloc noexec nowrite

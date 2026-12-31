@@ -5,12 +5,19 @@ use "./nucleus/boot.npk".{command_line};
 use "./nucleus/door.npk".{DoorMismatch};
 use "./nucleus/ports.npk".{PortUnavailable};
 use "./kernel/panic.npk".{panic};
+use "./nucleus/cpu.npk".{Processor};
+use "./kernel/processor.npk".{boot_processor, required_features};
 use "./kernel/words.npk".{console_level};
 use "./kernel/log.npk".{INFO, log_text, log_put, log_drain};
 use "./kernel/write.npk".{Buffer, new_buffer, put_text};
 
 func:main = int32(cstring[]:_~argv) {
     Uart:console = raw uart_console();
+    Processor:cpu = raw boot_processor();
+    if (!(raw required_features(@cpu))) {
+        discard(raw log_drain(@console, 0i64, 8i64));
+        exit 2i32;
+    }
     discard(raw log_text(INFO, "npkos: Nitpick on the bare machine"));
     Buffer:b = raw new_buffer();
     drop put_text(@b, "command line: \"");

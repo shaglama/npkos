@@ -1,0 +1,159 @@
+mod:cpu;
+
+use "./door.npk".{CpuId, boot_leaves, cpuid};
+
+// The first six are required. Keep the spelling used by /proc/cpuinfo.
+pub enum:Feature = {
+    Nx; Syscall; Fxsr; Sse2; Cx8; Pge;
+    Pcid; Invpcid; Smep; Smap; Umip; Fsgsbase; Xsave; Xsaveopt; Xsavec;
+    Erms; Fsrm; Pdpe1gb; X2apic; TscDeadline; ConstantTsc; NonstopTsc; Rdrand; Rdseed;
+};
+pub fixed int64:REQUIRED_COUNT = 6i64;
+pub fixed string[24]:FEATURE_NAMES = [
+    "nx", "syscall", "fxsr", "sse2", "cx8", "pge",
+    "pcid", "invpcid", "smep", "smap", "umip", "fsgsbase", "xsave", "xsaveopt", "xsavec",
+    "erms", "fsrm", "pdpe1gb", "x2apic", "tsc_deadline_timer", "constant_tsc", "nonstop_tsc",
+    "rdrand", "rdseed"
+];
+
+pub struct:Processor = {
+    sealed uint8[12]:vendor;
+    sealed uint8[48]:brand;
+    sealed int64:family;
+    sealed int64:model;
+    sealed int64:stepping;
+    sealed int64:physical_bits;
+    sealed int64:linear_bits;
+    sealed uint32:features;
+};
+
+func:mask = uint32(Feature:f) never fails {
+    pass 1u32 << ((f =>! int32) =>! uint32);
+};
+
+pub func:has = bool(Processor->:p, Feature:f) never fails {
+    pass (p.features & raw mask(f)) != 0u32;
+};
+
+func:record = NIL(Processor->:p, Feature:f, uint32:word, uint32:bit) never fails {
+    if ((word & (1u32 << bit)) != 0u32) { p.features = p.features | raw mask(f); }
+    pass NIL;
+};
+
+func:characters = NIL(uint8[]:into, int64:at, uint32:word) never fails {
+    for (int64:i in 0i64...4i64) {
+        into[at + i] = word =>! uint8;
+        word = word >> 8u32;
+    }
+    pass NIL;
+};
+
+// Intel SDM volume 2A, CPUID, and AMD APM volume 3, appendix E.
+// Leaf 0 gives the vendor in EBX, EDX, ECX order. The brand uses register order.
+func:identity = NIL(Processor->:p, CpuId:base, uint32:signature, uint32:extended) never fails {
+    uint8[]:vendor = p.vendor[0i64...12i64];
+    drop characters(vendor, 0i64, base.ebx);
+    drop characters(vendor, 4i64, base.edx);
+    drop characters(vendor, 8i64, base.ecx);
+    int64:family = ((signature >> 8u32) & 15u32) => int64;
+    p.family = family;
+    p.model = ((signature >> 4u32) & 15u32) => int64;
+    p.stepping = (signature & 15u32) => int64;
+    if (family == 15i64) { p.family += ((signature >> 20u32) & 255u32) => int64; }
+    if (family == 6i64 || family == 15i64) {
+        p.model += ((signature >> 12u32) & 0F0hexu32) => int64;
+    }
+    if (extended >= 80000004hexu32) {
+        uint8[]:brand = p.brand[0i64...48i64];
+        for (int64:i in 0i64...3i64) {
+            CpuId:b = raw cpuid(80000002hexu32 + (i =>! uint32), 0u32);
+            drop characters(brand, i * 16i64, b.eax);
+            drop characters(brand, i * 16i64 + 4i64, b.ebx);
+            drop characters(brand, i * 16i64 + 8i64, b.ecx);
+            drop characters(brand, i * 16i64 + 12i64, b.edx);
+        }
+    }
+    if (extended >= 80000008hexu32) {
+        CpuId:sizes = raw cpuid(80000008hexu32, 0u32);
+        p.physical_bits = (sizes.eax & 255u32) => int64;
+        p.linear_bits = ((sizes.eax >> 8u32) & 255u32) => int64;
+    }
+    pass NIL;
+};
+
+func:basic_features = NIL(Processor->:p, CpuId:basic, CpuId:extended) never fails {
+    drop record(p, Feature.Nx, extended.edx, 20u32);
+    drop record(p, Feature.Syscall, extended.edx, 11u32);
+    drop record(p, Feature.Fxsr, basic.edx, 24u32);
+    drop record(p, Feature.Sse2, basic.edx, 26u32);
+    drop record(p, Feature.Cx8, basic.edx, 8u32);
+    drop record(p, Feature.Pge, basic.edx, 13u32);
+    drop record(p, Feature.Pdpe1gb, extended.edx, 26u32);
+    drop record(p, Feature.Pcid, basic.ecx, 17u32);
+    drop record(p, Feature.Rdrand, basic.ecx, 30u32);
+    if ((basic.edx & (1u32 << 9u32)) != 0u32) {       // local APIC
+        drop record(p, Feature.X2apic, basic.ecx, 21u32);
+        if ((basic.edx & (1u32 << 4u32)) != 0u32) {
+            drop record(p, Feature.TscDeadline, basic.ecx, 24u32);
+        }
+    }
+    pass NIL;
+};
+
+func:structured = NIL(Processor->:p, CpuId:leaf) never fails {
+    drop record(p, Feature.Fsgsbase, leaf.ebx, 0u32);
+    drop record(p, Feature.Smep, leaf.ebx, 7u32);
+    drop record(p, Feature.Erms, leaf.ebx, 9u32);
+    drop record(p, Feature.Invpcid, leaf.ebx, 10u32);
+    drop record(p, Feature.Rdseed, leaf.ebx, 18u32);
+    drop record(p, Feature.Smap, leaf.ebx, 20u32);
+    drop record(p, Feature.Umip, leaf.ecx, 2u32);
+    drop record(p, Feature.Fsrm, leaf.edx, 4u32);
+    pass NIL;
+};
+
+func:disabled_mask = uint32(fixed uint8[]:disabled) never fails {
+    for (int64:i in 0i64...FEATURE_NAMES.len) {
+        fixed uint8[]:name = string_bytes(FEATURE_NAMES[i]);
+        if (disabled.len == name.len) {
+            bool:same = true;
+            for (int64:j in 0i64...name.len) {
+                if (name[j] != disabled[j]) { same = false; break; }
+            }
+            if (same) { pass 1u32 << (i =>! uint32); }
+        }
+    }
+    pass 0u32;
+};
+
+pub func:identify = Processor(fixed uint8[]:disabled) never fails {
+    Processor:p = Processor{ vendor: [], brand: [], family: 0i64, model: 0i64,
+        stepping: 0i64, physical_bits: 36i64, linear_bits: 48i64, features: 0u32 };
+    CpuId:base = raw cpuid(0u32, 0u32);
+    CpuId:extended = raw cpuid(80000000hexu32, 0u32);
+    CpuId[2]:saved = raw boot_leaves();
+    drop identity(@p, base, saved[0i64].eax, extended.eax);
+    if (base.eax < 1u32 || extended.eax < 80000001hexu32) { pass p; }
+    drop basic_features(@p, saved[0i64], saved[1i64]);
+    // Beyond a maximum leaf, a processor can return an unrelated leaf's bits.
+    if (base.eax >= 7u32) { drop structured(@p, raw cpuid(7u32, 0u32)); }
+    if (extended.eax >= 80000007hexu32 && (saved[0i64].edx & 16u32) != 0u32) {
+        CpuId:power = raw cpuid(80000007hexu32, 0u32);
+        drop record(@p, Feature.ConstantTsc, power.edx, 8u32);
+        drop record(@p, Feature.NonstopTsc, power.edx, 8u32);
+    }
+    // XSAVE needs leaf D and support for both x87 and SSE state. OSXSAVE
+    // reports the current CR4 setting, which is still clear during startup.
+    if (base.eax >= 13u32 && (saved[0i64].ecx & (1u32 << 26u32)) != 0u32) {
+        CpuId:state = raw cpuid(13u32, 0u32);
+        if ((state.eax & 3u32) == 3u32) { drop record(@p, Feature.Xsave, saved[0i64].ecx, 26u32); }
+    }
+    uint32:remove = raw disabled_mask(disabled);
+    if (raw has(@p, Feature.Xsave) && (remove & raw mask(Feature.Xsave)) == 0u32) {
+        CpuId:extra = raw cpuid(13u32, 1u32);
+        drop record(@p, Feature.Xsaveopt, extra.eax, 0u32);
+        drop record(@p, Feature.Xsavec, extra.eax, 1u32);
+    }
+    p.features = p.features & (~remove);
+    pass p;
+};
