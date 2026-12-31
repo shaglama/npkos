@@ -666,4 +666,4 @@ Keep typed accessors inside the nucleus. Put the type and its accessor together 
 
 **Must catch** freeing the old block before copying its bytes. Reallocation with poisoning must fail the content comparison.
 
-**State** open
+**State** in work (m2.29/compiler-heap)
