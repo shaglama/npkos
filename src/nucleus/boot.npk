@@ -1,0 +1,30 @@
+mod:boot;
+
+use "./door.npk".*;
+
+// The start info block of the PVH boot protocol. All addresses in it are physical.
+struct:StartInfo = {
+    uint32:magic;
+    uint32:version;
+    uint32:flags;
+    uint32:modules;
+    uint64:module_list;
+    uint64:command_line;
+    uint64:rsdp;
+};
+
+fixed uint32:START_MAGIC = 336EC578hexu32;
+
+// Linux accepts this many bytes on x86-64, too.
+fixed int64:MAX_COMMAND_LINE = 2048i64;
+
+// The words that the boot loader was given for the kernel, or an empty string.
+// boot.asm maps the first 1 GiB of memory at its physical address.
+pub func:command_line = string() never fails {
+    wild StartInfo->:info = #wild_ptr<StartInfo>(raw start_info_address());
+    if (info.magic != START_MAGIC || info.command_line == 0u64) { pass ""; }
+    wild uint8->:text = #wild_ptr<uint8>(info.command_line =>! int64);
+    int64:n = 0i64;
+    while (n < MAX_COMMAND_LINE && text[n] != 0u8) decreases MAX_COMMAND_LINE - n { n += 1i64; }
+    pass string_from_bytes(text, n);
+};

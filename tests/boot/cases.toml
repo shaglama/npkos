@@ -1,0 +1,96 @@
+# What each kernel must do when it boots. scripts/boot-test.py runs them in QEMU.
+#
+# kernel   the root module: src/NAME.npk or tests/kernel/NAME.npk
+# command  the kernel's command line
+# status   what the kernel leaves with: 0 after exit, 1 after a panic,
+#          70 after a panic inside failsafe
+# serial   everything it writes to the first serial port, where each line must end with a
+#          carriage return, too. {at: X} stands for the number of the line that has the
+#          comment "at: X" in the root module
+
+[[case]]
+name = "npkos starts"
+kernel = "npkos"
+command = "hello from the boot loader"
+status = 0
+serial = """
+npkos: Nitpick on the bare machine
+command line: "hello from the boot loader"
+"""
+
+[[case]]
+name = "npkos starts without a command line"
+kernel = "npkos"
+command = ""
+status = 0
+serial = """
+npkos: Nitpick on the bare machine
+command line: ""
+"""
+
+[[case]]
+name = "a program without a mistake"
+kernel = "traps"
+command = "none"
+status = 0
+serial = """
+no mistake
+"""
+
+[[case]]
+name = "division by zero"
+kernel = "traps"
+command = "divide"
+status = 1
+serial = """
+panic: DivByZero
+  at traps.npk:{at: divide}
+"""
+
+[[case]]
+name = "an index past the end of an array"
+kernel = "traps"
+command = "index"
+status = 1
+serial = """
+panic: OutOfBounds
+  at traps.npk:{at: index}
+"""
+
+[[case]]
+name = "integer overflow"
+kernel = "traps"
+command = "overflow"
+status = 1
+serial = """
+panic: IntOverflow
+  at traps.npk:{at: overflow}
+"""
+
+[[case]]
+name = "recursion without end"
+kernel = "traps"
+command = "stack"
+status = 1
+serial = """
+panic: StackExhausted
+"""
+
+[[case]]
+name = "an error on its way through two callers"
+kernel = "traps"
+command = "error"
+status = 1
+serial = """
+panic: another error
+  at traps.npk:{at: fail}
+  at traps.npk:{at: relay}
+  at traps.npk:{at: raise}
+"""
+
+[[case]]
+name = "a panic inside failsafe"
+kernel = "traps"
+command = "twice"
+status = 70
+serial = ""

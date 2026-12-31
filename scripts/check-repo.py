@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Check the rules that no compiler checks. AGENTS.md explains them.
+
+- Text files end with one newline and have no trailing blanks.
+- Links between Markdown files, and to headings in them, lead somewhere.
+- Only src/nucleus/ uses the parts of Nitpick that can break memory safety.
+- src/nucleus/door.npk and the floor agree on the numbers of the machine's operations.
+"""
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+NUCLEUS = "src/nucleus/"
+DOOR = "src/nucleus/door.npk"
+FLOOR = "src/floor/x86_64/floor.ll"
+
+# Everything that takes or makes a raw pointer, or goes through the door.
+UNSAFE = re.compile(
+    r"#(?:wild_ptr|wild_slice|ptr_add)\b"
+    r"|(?<![.\w])(?:wildx?|sys|atomic_from_ptr|string_from_bytes|alloc|alloc_managed|aalloc|calloc"
+    r"|ralloc|dalloc|mcpy|mmov|memset|clone_exec|wild_release_all|wildx_\w+)\b"
+)
+STRING_OR_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|//.*')
+
+problems = []
+
+
+def complain(path, line, text):
+    problems.append(f"{path}:{line}: {text}")
+
+
+def files():
+    listed = subprocess.run(
+        ["git", "ls-files", "-co", "--exclude-standard", "-z"],
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+    )
+    names = listed.stdout.decode().split("\0")
+    return sorted(name for name in names if name and (ROOT / name).is_file())
+
+
+def check_text(name, text):
+    if text and not text.endswith("\n"):
+        complain(name, text.count("\n") + 1, "no newline at the end of the file")
+    if text.endswith("\n\n"):
+        complain(name, text.count("\n"), "blank lines at the end of the file")
+    for number, line in enumerate(text.split("\n"), 1):
+        if line != line.rstrip():
+            complain(name, number, "blanks at the end of the line")
+
+
+def prose(text):
+    """The lines of a Markdown file, with code blocks and code spans emptied."""
+    fenced = False
+    for number, line in enumerate(text.split("\n"), 1):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            yield number, ""
+        else:
+            yield number, "" if fenced else line
+
+
+def anchors(text):
+    """The names that GitHub gives to the headings of a Markdown file."""
+    names = set()
+    for _, line in prose(text):
+        heading = re.match(r"#{1,6}\s+(.*)", line)
+        if heading:
+            title = re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", heading[1]).strip().lower()
+            name = re.sub(r"[^\w\- ]", "", title).replace(" ", "-")
+            unique, copies = name, 0
+            while unique in names:
+                copies += 1
+                unique = f"{name}-{copies}"
+            names.add(unique)
+    return names
+
+
+def check_links(name, text, texts):
+    for number, line in prose(text):
+        for target in re.findall(r"\]\(([^)\s]+)\)", re.sub(r"`[^`]*`", "", line)):
+            if re.match(r"[a-z]+:", target):
+                continue
+            path, _, anchor = target.partition("#")
+            place = (ROOT / name).parent / path if path else ROOT / name
+            if not place.exists():
+                complain(name, number, f"the link to {target} leads nowhere")
+                continue
+            linked = str(place.resolve().relative_to(ROOT))
+            if anchor and linked in texts and anchor not in anchors(texts[linked]):
+                complain(name, number, f"{linked} has no heading for #{anchor}")
+
+
+def check_boundary(name, text):
+    for number, line in enumerate(text.split("\n"), 1):
+        code = STRING_OR_COMMENT.sub(lambda m: "" if m[0].startswith("//") else '""', line)
+        for word in UNSAFE.findall(code):
+            complain(name, number, f"`{word}` belongs in {NUCLEUS}")
+
+
+def check_door(door, floor):
+    named = {
+        int(number): name.lower()
+        for name, number in re.findall(r"^fixed int64:OP_(\w+) = (\d+)i64;", door, re.M)
+    }
+    switch = re.search(r"switch i64 %op, label %unknown \[(.*?)\]", floor, re.S)
+    if not switch:
+        complain(FLOOR, 1, "npk_sys6 has no switch over %op")
+        return
+    built = {int(n): name for n, name in re.findall(r"i64 (\d+), label %(\w+)", switch[1])}
+    for number in sorted(named.keys() | built.keys()):
+        if named.get(number) != built.get(number):
+            complain(
+                DOOR,
+                1,
+                f"operation {number} is {named.get(number)} here and {built.get(number)} in {FLOOR}",
+            )
+
+
+def main():
+    texts = {}
+    for name in files():
+        try:
+            texts[name] = (ROOT / name).read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            complain(name, 1, "not UTF-8 text")
+    for name, text in texts.items():
+        if name != "LICENSE":
+            check_text(name, text)
+        if name.endswith(".md"):
+            check_links(name, text, texts)
+        if name.startswith("src/") and name.endswith(".npk") and not name.startswith(NUCLEUS):
+            check_boundary(name, text)
+    check_door(texts[DOOR], texts[FLOOR])
+    if problems:
+        sys.exit("\n".join(problems + [f"{len(problems)} problems"]))
+    print(f"{len(texts)} files keep the rules of the repository")
+
+
+main()
