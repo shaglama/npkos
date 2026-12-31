@@ -1,15 +1,15 @@
 mod:edits;
 
-// Exclusively owned private roots. Keep borrowed data alive until the
-// last mapping and batch are gone. The shared upper half stays intact.
+// A private root owns its lower half. Keep borrowed data alive until the
+// last mapping and batch are gone. Only the area editor changes upper entries.
 use "./door.npk".{
     KernelState, kernel_state, Root, load64, store64, read_cr3, read_cr4, install_root,
     interrupts_save, interrupts_restore, invalidate_page, invalidate_all
 };
-use "./tables.npk".{WINDOW, PAGE, PS, WRITE, NX, ADDRESS, entry_index};
+use "./tables.npk".{WINDOW, AREAS, PAGE, PS, WRITE, NX, ADDRESS, OWNED, entry_index};
 use "./buddy.npk".{record, Record, Zone, frames_take, frames_give, ALLOCATED, PAGE_TABLE};
 use "./frames.npk".{frame_of};
-use "../formats/frame_map.npk".{TOP};
+use "../formats/frame_map.npk".{TOP, RECORDS};
 
 pub fixed uint8:PROGRAM = 7u8;
 fixed uint8:PRIVATE_PAGE = 8u8;            // cannot be returned directly to the buddy lists
@@ -17,7 +17,6 @@ fixed uint64:ACCESSED = 20hexu64;
 fixed uint64:HISTORY = 60hexu64;
 fixed uint64:USER = 4u64;
 fixed uint64:GLOBAL = 100hexu64;
-fixed uint64:OWNED = 200hexu64;             // software bit, a private order-zero data page
 
 pub enum:Cache = { WriteBack; Uncached; };
 pub struct:Rights = {
@@ -28,6 +27,7 @@ pub struct:Tree = {
     sealed uint64:root;
     int64:allowance;
     sealed bool:live;
+    hidden bool:upper;
     hidden bool:enabled;
     hidden Gather:pending;
 };
@@ -69,7 +69,7 @@ func:recycle = NIL(uint64:p, uint8:kind) never fails {
 // Three is enough for any single edit. A smaller per-edit allowance
 // exercises the ordinary allocation failure path at a chosen depth.
 pub func:private_root = Tree(int64:allowance) never fails {
-    Tree:t = Tree{ root: 0u64, allowance: allowance, live: false, enabled: false,
+    Tree:t = Tree{ root: 0u64, allowance: allowance, live: false, upper: false, enabled: false,
         pending: Gather{ count: 0i64, items: [] } };
     if (allowance <= 0i64) { pass t; }
     t.root = raw allocate(PAGE_TABLE);
@@ -85,6 +85,18 @@ pub func:private_root = Tree(int64:allowance) never fails {
     pass t;
 };
 
+// The caller holds early_busy on the boot CPU and must finish this
+// gather before unlocking. The permanent upper directories already exist.
+pub func:area_tree = Tree?() never fails {
+    KernelState->:s = raw kernel_state();
+    Root->:kernel = @s.root;
+    if (s.buddy_stage.load() != 2i64 || s.early_busy.load() != 1i64
+        || (raw read_cr3() =>! uint64) != kernel.physical
+        || (raw read_cr4() & 20080hexi64) != 80hexi64) { pass NIL; }
+    pass Tree{ root: kernel.physical, allowance: 2i64, live: true, upper: true,
+        enabled: false, pending: Gather{ count: 0i64, items: [] } };
+};
+
 pub func:inactive_finish = NIL(Batch->:b) never fails {
     if (b.queued) { !!! Unreachable; }
     if (b.detached != 0u64 && (b.before & OWNED) != 0u64) { drop recycle(b.detached, PRIVATE_PAGE); }
@@ -94,7 +106,7 @@ pub func:inactive_finish = NIL(Batch->:b) never fails {
     pass NIL;
 };
 
-// Live tables are private to the boot CPU. A caller must finish before
+// Only the boot CPU edits live tables. A caller must finish before
 // accessing modified addresses or reusing their data. A detached table
 // stays out of the allocator until every invalidation has completed.
 pub func:gather_finish = NIL(Tree->:t) never fails {
@@ -140,7 +152,7 @@ pub func:start_private = bool(Tree->:t) never fails {
 };
 
 pub func:stop_private = NIL(Tree->:t) never fails {
-    if (!t.live || (raw read_cr3() =>! uint64) != t.root) { !!! Unreachable; }
+    if (t.upper || !t.live || (raw read_cr3() =>! uint64) != t.root) { !!! Unreachable; }
     drop gather_finish(t);
     KernelState->:s = raw kernel_state();
     Root->:kernel = @s.root;
@@ -200,16 +212,24 @@ func:slot = int64(uint64:table, uint64:v, int64:depth) never fails {
     pass (WINDOW + table + raw entry_index(v, raw shift(depth)) * 8u64) =>! int64;
 };
 
-// Stop at the first missing entry or leaf. All private ancestors
-// permit user writes and execution. The leaf sets the actual rights.
+func:directory = uint64(bool:upper) never fails {
+    if (upper) { pass 3u64; }
+    pass 7u64;
+};
+
+// Private ancestors permit user access. Area paths are supervisor
+// only, begin with a permanent child and never include a large leaf.
 func:walk = int64(Tree->:t, uint64:v, uint64[]:path) never fails {
-    if (t.root == 0u64 || v >= (1u64 << 47u64) - PAGE || v % PAGE != 0u64) { pass -1i64; }
+    if (t.root == 0u64 || v % PAGE != 0u64) { pass -1i64; }
+    if (t.upper) {
+        if (v < AREAS || v >= RECORDS) { pass -1i64; }
+    } else if (v >= (1u64 << 47u64) - PAGE) { pass -1i64; }
     path[0] = t.root;
     for (int64:i in 0i64...3i64) {
         uint64:e = raw load64(raw slot(path[i], v, i));
-        if (e == 0u64) { pass i; }
-        if ((e & PS) != 0u64 && i > 0i64) { pass i; }
-        if ((e & (~(ADDRESS | ACCESSED))) != 7u64) { pass -1i64; }
+        if (e == 0u64 && (!t.upper || i != 0i64)) { pass i; }
+        if (!t.upper && (e & PS) != 0u64 && i > 0i64) { pass i; }
+        if ((e & (~(ADDRESS | ACCESSED))) != raw directory(t.upper)) { pass -1i64; }
         path[i + 1i64] = e & ADDRESS;
     }
     pass 3i64;
@@ -284,7 +304,7 @@ func:prepare = uint64?(Tree->:t, uint64[]:path, int64:d, uint64:v, uint64:e) nev
 
 // Work upwards until we reach an existing nonempty table. Only a
 // transition through zero affects the parent's present-entry count.
-func:commit = NIL(uint64[]:path, int64:d, uint64:next, Batch->:b) never fails {
+func:commit = NIL(uint64[]:path, int64:d, uint64:next, Batch->:b, bool:upper) never fails {
     int64:i = 3i64;
     while (i >= 0i64) decreases i + 1i64 {
         int64:at = raw slot(path[i], b.virtual, i);
@@ -295,7 +315,7 @@ func:commit = NIL(uint64[]:path, int64:d, uint64:next, Batch->:b) never fails {
         if (next == 0u64) { r.first -= 1u64; }
         if (i == 3i64 && prior != 0u64) { b.before = raw replace(at, prior, next); }
         else { drop store64(at, next); }
-        if (i == 0i64) { break; }
+        if (i == 0i64 || (upper && i == 1i64)) { break; }
         if (r.first == 0u64) {
             b.tables[b.count] = path[i];
             b.count += 1i64;
@@ -304,7 +324,7 @@ func:commit = NIL(uint64[]:path, int64:d, uint64:next, Batch->:b) never fails {
             if (i <= d) { break; }
             uint64:parent = raw load64(raw slot(path[i - 1i64], b.virtual, i - 1i64));
             if (i - 1i64 == d && b.span > PAGE) { parent = b.before; }
-            next = path[i] | 7u64 | (parent & ACCESSED);
+            next = path[i] | raw directory(upper) | (parent & ACCESSED);
         }
         i -= 1i64;
     }
@@ -321,6 +341,13 @@ func:edit = Batch(Tree->:t, uint64:v, Edit:op, uint64:p, Rights:a) never fails {
     int64:d = raw walk(t, v, path);
     if (d < 0i64) { pass b; }
     uint64:e = raw load64(raw slot(path[d], v, d));
+    if (t.upper) {
+        if (op == Edit.Remove) {
+            if ((e & OWNED) == 0u64) { pass b; }
+        } else if (op != Edit.Fresh || e != 0u64 || a.user || a.run || !a.write || !a.global_page) {
+            pass b;
+        }
+    }
     if (op != Edit.Enter && op != Edit.Fresh && e == 0u64) { pass b; }
     uint64:before = raw translation(e, v, d);
     uint64:next = 0u64;
@@ -346,7 +373,7 @@ func:edit = Batch(Tree->:t, uint64:v, Edit:op, uint64:p, Rights:a) never fails {
         if (e != 0u64) { b.span = 1u64 << raw shift(d); }
         if ((next & ADDRESS) != (before & ADDRESS)) { b.detached = before & ADDRESS; }
         b.before = before;
-        drop commit(path, d, next, @b);
+        drop commit(path, d, next, @b, t.upper);
     } else { b.before = before; }
     b.ok = true;
     if (t.live && b.span == PAGE && b.before != 0u64) {

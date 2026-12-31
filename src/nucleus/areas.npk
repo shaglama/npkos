@@ -1,0 +1,285 @@
+mod:areas;
+
+// Only the nucleus owns areas. Inspection never produces a release key.
+use "./door.npk".{KernelState, kernel_state, AreaClass, AreaPool};
+use "./tables.npk".{AREAS, PAGE, WINDOW};
+use "./edits.npk".{Rights, Cache, Tree, area_tree, table_fresh, table_remove, gather_finish};
+use "./buddy.npk".{Zone, Record, record, frames_take, frames_give, ALLOCATED};
+use "../formats/frame_map.npk".{RECORDS};
+
+pub enum:Purpose = { Stack; Heap; Table; Device; };
+pub struct:Area = { uint64:address; uint64:pages; Purpose:what; hidden uint64:serial; };
+pub struct:View = { uint64:address; uint64:pages; Purpose:what; };
+// The slot number identifies the same address on the live chain and
+// on the free list. The largest class has fewer than 2^18 pages per slot.
+struct:Entry = {
+    uint64:number;
+    uint64:serial;
+    uint64:link;
+    uint32:pages;
+    Purpose:what;
+};
+struct:Found = { uint64:at; uint64:previous; };
+
+fixed uint8:DESCRIPTORS = 9u8;
+fixed uint64:REGION = 1u64 << 41u64;            // 16 classes of 2 TiB
+fixed uint64:MAX_PAGES = 131072u64;             // 4 pages through 512 MiB per slot
+
+func:width = uint64(int64:index) never fails {
+    pass (4u64 * PAGE) << (index =>! uint64);
+};
+
+func:slot_number = uint64(uint64:v, int64:index) never fails {
+    pass (v % REGION) / raw width(index) + 1u64;
+};
+
+func:payload = uint64(int64:index, uint64:number) never fails {
+    pass AREAS + (index =>! uint64) * REGION + (number - 1u64) * raw width(index) + PAGE;
+};
+
+func:entry = Entry->(uint64:at) never fails {
+    pass #wild_ptr<Entry>(at =>! int64) =>! Entry->;
+};
+
+// Descriptors never occupy payload or guard pages. The frame record
+// links all storage belonging to a class, including unused entries.
+func:grow = bool(AreaClass->:c) never fails {
+    AreaPool->:p = @c.pool;
+    uint32:n = raw frames_take(0i64, Zone.Any);
+    if (n == 0u32) { pass false; }
+    Record->:r = raw record(n => uint64);
+    r.kind.store(DESCRIPTORS);
+    r.first = p.frames;
+    p.frames = n => uint64;
+    uint64:base = WINDOW + (n => uint64) * PAGE;
+    uint64:stride = #size_of<Entry> =>! uint64;
+    for (uint64:i in 0u64...(PAGE / stride)) {
+        uint64:at = base + i * stride;
+        Entry->:e = raw entry(at);
+        e.link = p.spares;
+        p.spares = at;
+    }
+    pass true;
+};
+
+// Slots are numbered from one. Only a drain can put the sequential
+// cursor behind a quarantined slot. At most 256 numbers can be skipped.
+func:unused = uint64(AreaClass->:c) never fails {
+    AreaPool->:p = @c.pool;
+    uint64:n = p.issued + 1u64;
+    for (int64:i in 0i64...257i64) {
+        if (n > p.scan) { pass n; }
+        bool:held = false;
+        for (int64:j in 0i64...256i64) {
+            if ((c.recent[j] => uint64) == n) { held = true; break; }
+        }
+        if (!held) { pass n; }
+        n += 1u64;
+    }
+    !!! Unreachable;
+};
+
+func:unmap = NIL(Tree->:t, uint64:v, uint64:pages) never fails {
+    for (uint64:i in 0u64...pages) {
+        if (!(raw table_remove(t, v + i * PAGE)).ok) { !!! Unreachable; }
+    }
+    drop gather_finish(t);
+    pass NIL;
+};
+
+// Nothing in the registry changes until all the pages are present.
+// M2.21 supplies device translations separately, never through fresh RAM.
+func:create = Area?(AreaClass->:c, int64:index, uint64:pages, Purpose:what,
+    uint64->:serial) never fails {
+    AreaPool->:p = @c.pool;
+    if (<-serial == ~0u64) { pass NIL; }
+    uint64:number = 0u64;
+    if (p.ready != 0u64) {
+        Entry->:ready = raw entry(p.ready);
+        number = ready.number;
+    } else { number = raw unused(c); }
+    if (number > REGION / raw width(index)) { pass NIL; }
+    uint64:v = raw payload(index, number);
+    Tree?:current = raw area_tree();
+    if (current == NIL) { pass NIL; }
+    Tree:t = current ??! Unreachable;
+    uint64:count = pages;
+    if (what == Purpose.Device) { count = 0u64; }
+    Rights:a = Rights{ read: true, write: true, run: false, user: false,
+        global_page: true, cache: Cache.WriteBack };
+    for (uint64:i in 0u64...count) {
+        if (!(raw table_fresh(@t, v + i * PAGE, a)).ok) {
+            drop unmap(@t, v, i);
+            pass NIL;
+        }
+    }
+    uint64:at = p.ready;
+    if (at != 0u64) {
+        Entry->:ready = raw entry(at);
+        p.ready = ready.link;
+    } else {
+        if (p.spares == 0u64 && !(raw grow(c))) {
+            drop unmap(@t, v, count);
+            pass NIL;
+        }
+        at = p.spares;
+        Entry->:spare = raw entry(at);
+        p.spares = spare.link;
+        p.issued = number;
+    }
+    <-serial = (<-serial) + 1u64;
+    int64:bucket = (number % 64u64) =>! int64;
+    Entry->:e = raw entry(at);
+    <-e = Entry{ number: number, serial: <-serial, link: c.heads[bucket],
+        pages: pages =>! uint32, what: what };
+    c.heads[bucket] = at;
+    p.live += 1u64;
+    pass Area{ address: v, pages: pages, what: what, serial: <-serial };
+};
+
+// Share the boot CPU's table-walk guard. A reentrant request cannot
+// see half an allocation or wait on the interrupted owner.
+func:reserve = Area?(uint64:pages, Purpose:what) never fails {
+    if (pages == 0u64 || pages > MAX_PAGES - 2u64) { pass NIL; }
+    int64:index = 0i64;
+    while (raw width(index) < (pages + 2u64) * PAGE) decreases 16i64 - index {
+        index += 1i64;
+    }
+    KernelState->:s = raw kernel_state();
+    if (s.buddy_stage.load() != 2i64 || s.early_busy.compare_exchange(0i64, 1i64) != 0i64) {
+        pass NIL;
+    }
+    Area?:item = raw create(@s.areas[index], index, pages, what, @s.area_serial);
+    s.early_busy.store(0i64);
+    pass item;
+};
+
+pub func:area_new = Area?(uint64:pages, Purpose:what) never fails {
+    if (what == Purpose.Device) { pass NIL; }
+    pass raw reserve(pages, what);
+};
+
+pub func:device_reserve = Area?(uint64:pages) never fails {
+    pass raw reserve(pages, Purpose.Device);
+};
+
+func:find = Found(AreaClass->:c, uint64:number) never fails {
+    AreaPool->:p = @c.pool;
+    uint64:at = c.heads[(number % 64u64) =>! int64];
+    uint64:previous = 0u64;
+    for (uint64:i in 0u64...p.live) {
+        if (at == 0u64) { break; }
+        Entry->:e = raw entry(at);
+        if (e.number == number) {
+            pass Found{ at: at, previous: previous };
+        }
+        previous = at;
+        at = e.link;
+    }
+    pass Found{ at: 0u64, previous: 0u64 };
+};
+
+pub func:area_of = View?(uint64:v) never fails {
+    if (v < AREAS || v >= RECORDS) { pass NIL; }
+    KernelState->:s = raw kernel_state();
+    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass NIL; }
+    int64:index = ((v - AREAS) / REGION) =>! int64;
+    uint64:number = raw slot_number(v, index);
+    Found:f = raw find(@s.areas[index], number);
+    View?:view = NIL;
+    if (f.at != 0u64) {
+        Entry->:e = raw entry(f.at);
+        uint64:base = raw payload(index, number);
+        uint64:pages = e.pages => uint64;
+        if (v >= base && v - base < pages * PAGE) {
+            view = View{ address: base, pages: pages, what: e.what };
+        }
+    }
+    s.early_busy.store(0i64);
+    pass view;
+};
+
+func:destroy = bool(AreaClass->:c, uint64:number, Area:a) never fails {
+    AreaPool->:p = @c.pool;
+    Found:f = raw find(c, number);
+    if (f.at == 0u64) { pass false; }
+    Entry->:e = raw entry(f.at);
+    if (e.serial != a.serial || e.what != a.what || (e.pages => uint64) != a.pages) {
+        pass false;
+    }
+    if (a.what != Purpose.Device) {
+        Tree?:current = raw area_tree();
+        if (current == NIL) { pass false; }
+        Tree:t = current ??! Unreachable;
+        drop unmap(@t, a.address, a.pages);
+    }
+    if (f.previous == 0u64) { c.heads[(number % 64u64) =>! int64] = e.link; }
+    else {
+        Entry->:previous = raw entry(f.previous);
+        previous.link = e.link;
+    }
+    p.live -= 1u64;
+    // The evicted number has waited for exactly 256 other releases.
+    // Above the cursor it will be found by unused after a drain.
+    int64:i = p.cursor;
+    uint64:eligible = c.recent[i] => uint64;
+    c.recent[i] = number =>! uint32;
+    p.cursor = (i + 1i64) % 256i64;
+    if (eligible != 0u64 && eligible <= p.issued) {
+        e.number = eligible;
+        e.link = p.ready;
+        p.ready = f.at;
+    } else {
+        e.link = p.spares;
+        p.spares = f.at;
+    }
+    pass true;
+};
+
+pub func:area_free = bool(Area:a) never fails {
+    if (a.address < AREAS || a.address >= RECORDS) { pass false; }
+    KernelState->:s = raw kernel_state();
+    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass false; }
+    int64:index = ((a.address - AREAS) / REGION) =>! int64;
+    uint64:number = raw slot_number(a.address, index);
+    bool:ok = a.address == raw payload(index, number) && raw destroy(@s.areas[index], number, a);
+    s.early_busy.store(0i64);
+    pass ok;
+};
+
+func:drain = bool(AreaClass->:c) never fails {
+    AreaPool->:p = @c.pool;
+    if (p.live != 0u64) { pass false; }
+    // Every descriptor frame was acquired to serve a new slot.
+    uint64:left = p.issued;
+    while (p.frames != 0u64) decreases left {
+        left -= 1u64;
+        uint64:n = p.frames;
+        Record->:r = raw record(n);
+        if (r.kind.load() != DESCRIPTORS) { !!! Unreachable; }
+        p.frames = r.first;
+        r.first = 0u64;
+        r.kind.store(ALLOCATED);
+        drop frames_give(n =>! uint32, 0i64);
+    }
+    p.ready = 0u64;
+    p.spares = 0u64;
+    p.issued = 0u64;
+    p.scan = 0u64;
+    for (int64:i in 0i64...256i64) {
+        uint64:n = c.recent[i] => uint64;
+        if (n > p.scan) { p.scan = n; }
+    }
+    pass true;
+};
+
+pub func:area_drain = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass false; }
+    bool:empty = true;
+    for (int64:i in 0i64...16i64) {
+        if (!(raw drain(@s.areas[i]))) { empty = false; }
+    }
+    s.early_busy.store(0i64);
+    pass empty;
+};

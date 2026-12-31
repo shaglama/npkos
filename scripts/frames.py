@@ -9,6 +9,7 @@ from symbols import Image
 PAGE = 4096
 LARGE = 2 * MIB
 CHUNK = 256 * MIB
+AREAS = 0xffffc00000000000
 RECORDS = 0xffffe00000000000
 ADDRESS = 0x000ffffffffff000
 NX = 1 << 63
@@ -16,7 +17,7 @@ RECORD = struct.Struct("<IBBHQQII")
 
 
 def verify_frames(path, ram, size, kernel):
-    blocks = kernel in ("buddy_test", "table_test", "flush_test")
+    blocks = kernel in ("buddy_test", "table_test", "flush_test", "areas_test")
     image = Image(path)
     model = BlockModel() if blocks else None
     low = {"128M": 128 * MIB, "6G": 2 * GIB}[size]
@@ -51,6 +52,10 @@ def verify_frames(path, ram, size, kernel):
         if table in tables:
             raise ValueError(f"page table used twice at {table:#x}")
         entries = struct.unpack("<512Q", read(table, PAGE))
+        if level == 4 and (any(entries[:256]) or not all(word & 1 for word in entries[256:])):
+            raise ValueError("expected an empty lower half and all 256 permanent upper children")
+        if level == 3 and AREAS <= base < RECORDS and any(entries):
+            raise ValueError(f"area directory at {base:#x} is still in use after the drain")
         tables[table] = sum(word & 1 for word in entries)
         for i, word in enumerate(entries):
             if not word & 1:

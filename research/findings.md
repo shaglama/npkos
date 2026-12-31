@@ -271,3 +271,5 @@ func:main = int32(cstring[]:_~argv) {
 ```
 
 On 2026-12-31 on an Intel Xeon Gold 6146, `.tools/npk/npkc build/m219/zeros.npk -o build/m219/zeros.ll` reported `NITPICK-TYPE-118`. Initializing `items` with `[raw make_token()]` compiled.
+
+An array of optionals can start empty. In the same example `Token?[1]:items = [];` starts with `items[0] == NIL`. Assign `items[0] = raw make_token();` before taking the value. [The area test](../src/nucleus/area_probe.npk) uses this form for 200 live owners at both optimization levels.

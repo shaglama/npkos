@@ -236,6 +236,23 @@ pub struct:LogSlot = {
     atomic<uint8>[224]:bytes;
 };
 
+// Recent slot numbers stay here even when an empty class returns every
+// frame of descriptors. Only the area allocator changes these fields.
+pub struct:AreaPool = {
+    uint64:frames;
+    uint64:spares;
+    uint64:ready;
+    uint64:live;
+    uint64:issued;
+    uint64:scan;
+    int64:cursor;
+};
+pub struct:AreaClass = {
+    AreaPool:pool;
+    uint32[256]:recent;
+    uint64[64]:heads;
+};
+
 // The floor checks the compiled size against its storage before returning
 // the address. Only the nucleus can import this type.
 pub struct:KernelState = {
@@ -265,6 +282,8 @@ pub struct:KernelState = {
     atomic<int64>:buddy_stage;                  // 0 empty, 1 seeding, 2 ready
     atomic<int64>:frame_lock;
     uint32[22]:free_heads;                      // low orders 0..10, then high orders 0..10
+    uint64:area_serial;
+    AreaClass[16]:areas;
 };
 
 pub func:kernel_state = KernelState->() never fails {

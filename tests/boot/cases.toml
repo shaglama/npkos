@@ -1159,3 +1159,27 @@ checks = [
     "ordinary mappings", "global mappings", "full batch and reuse", "leaving a live root",
     "live large leaf", "50000 live edits", "kernel root and free lists",
 ]
+
+[[case]]
+name = "guarded areas in low RAM"
+kernel = "areas_test"
+command = "low"
+memory = "128M"
+module = true
+status = 0
+checks = [
+    "exhaustion at every step", "guards and padding", "full device region",
+    "delayed reuse and stale owners", "10000 guarded areas", "kernel root and free lists",
+]
+
+[[case]]
+name = "guarded areas above 4 GiB"
+kernel = "areas_test"
+command = "high"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "exhaustion at every step", "guards and padding", "full device region",
+    "delayed reuse and stale owners", "10000 guarded areas", "kernel root and free lists",
+]
