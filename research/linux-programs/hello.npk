@@ -1,0 +1,19 @@
+mod:hello;
+
+error:WriteFailed;
+
+func:main = int32(cstring[]:_~argv) {
+    string:greeting = "hello from Nitpick\n";
+    discard(write(1i32 =>! fd, greeting.ptr =>! wild int8->, greeting.len) ?! WriteFailed);
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (WriteFailed, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest, WildLeak) {
+            exit 9i32;
+        },
+        (*) { exit 9i32; }
+    }
+    exit 9i32;
+};
