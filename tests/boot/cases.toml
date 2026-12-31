@@ -97,6 +97,16 @@ panic: another error
 """
 
 [[case]]
+name = "panic before the first port claim"
+kernel = "traps"
+command = "early"
+status = 1
+serial = """
+panic: another error
+  at traps.npk:{at: early}
+"""
+
+[[case]]
 name = "a panic inside failsafe"
 kernel = "traps"
 command = "twice"
@@ -168,3 +178,14 @@ status = 0
 serial = """
 cs 0x10, ss 0x18, tr 0x40
 """
+
+[[case]]
+name = "machine operations and port ownership"
+kernel = "machine"
+command = ""
+status = 0
+checks = [
+    "unassigned and reserved ports", "second claim", "panic console stays private",
+    "overlapping claim",
+    "scratch register", "offset bounds", "processor operations", "register widths",
+]

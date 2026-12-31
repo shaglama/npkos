@@ -1,7 +1,7 @@
 mod:uart;
 
 use "../formats/decimal.npk".{Decimal, decimal};
-use "../nucleus/door.npk".{port_in8, port_out8};
+use "../nucleus/ports.npk".{COM1, Ports, PortUnavailable, ports_claim, read8, write8};
 
 // A 16550 serial port. It has eight one-byte registers from its base port on.
 fixed int64:DATA = 0i64;
@@ -13,29 +13,36 @@ fixed int64:STATUS = 5i64;
 
 fixed uint8:STATUS_CAN_SEND = 20hexu8;
 
-pub fixed int64:COM1 = 3F8hexi64;
+pub struct:Uart = { hidden Ports:registers; };
 
-pub struct:Uart = { hidden int64:base; };
+pub func:uart_console = Uart() never fails {
+    Ports:p = ports_claim(COM1, 8i64) ?! PortUnavailable;
+    pass raw uart_open(p);
+};
 
 // Sets 115,200 baud, 8 data bits, no parity and 1 stop bit, without interrupts.
-pub func:uart_open = Uart(int64:base) never fails {
-    drop port_out8(base + INTERRUPTS, 0u8);
-    drop port_out8(base + LINE, 80hexu8);        // the next two registers are the divisor
-    drop port_out8(base + DATA, 1u8);
-    drop port_out8(base + INTERRUPTS, 0u8);
-    drop port_out8(base + LINE, 03hexu8);        // 8 bits, no parity, 1 stop bit
-    drop port_out8(base + FIFO, 07hexu8);        // on, and both queues empty
-    drop port_out8(base + MODEM, 03hexu8);       // ready to talk
-    pass Uart{ base: base };
+pub func:uart_open = Uart(Ports:p) never fails {
+    // The panic path can arrive with the divisor latch still selected.
+    write8(@p, LINE, 03hexu8) ?! PortUnavailable;
+    write8(@p, INTERRUPTS, 0u8) ?! PortUnavailable;
+    write8(@p, LINE, 80hexu8) ?! PortUnavailable;        // the next two registers are the divisor
+    write8(@p, DATA, 1u8) ?! PortUnavailable;
+    write8(@p, INTERRUPTS, 0u8) ?! PortUnavailable;
+    write8(@p, LINE, 03hexu8) ?! PortUnavailable;        // 8 bits, no parity, 1 stop bit
+    write8(@p, FIFO, 07hexu8) ?! PortUnavailable;        // on, and both queues empty
+    write8(@p, MODEM, 03hexu8) ?! PortUnavailable;       // ready to talk
+    pass Uart{ registers: p };
 };
 
 // A port that never becomes ready loses output. It must not stop the kernel.
 func:send = NIL(Uart->:u, uint8:byte) never fails {
     int64:tries = 100000i64;
-    while (tries > 0i64 && (raw port_in8(u.base + STATUS) & STATUS_CAN_SEND) == 0u8) decreases tries {
+    while (tries > 0i64) decreases tries {
+        uint8:status = read8(@u.registers, STATUS) ?! PortUnavailable;
+        if ((status & STATUS_CAN_SEND) != 0u8) { break; }
         tries -= 1i64;
     }
-    drop port_out8(u.base + DATA, byte);
+    write8(@u.registers, DATA, byte) ?! PortUnavailable;
     pass NIL;
 };
 

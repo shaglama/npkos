@@ -1,0 +1,57 @@
+mod:machine;
+
+use "./check.npk".{Checks, checks_on, check, check_equal, checks_finish};
+use "../../src/drivers/uart.npk".{uart_open};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{
+    COM1, Ports, PortUnavailable, ports_claim, panic_ports, read8, write8
+};
+use "../../src/nucleus/testing.npk".{processor_ready, register_access};
+
+func:refused = bool(int64:first, int64:count) never fails {
+    Result<Ports>:r = ports_claim(first, count);
+    pass r.is_error;
+};
+
+func:outside = bool(Ports->:p, int64:offset) never fails {
+    Result<uint8>:got = read8(p, offset);
+    Result<NIL>:sent = write8(p, offset, 0u8);
+    pass got.is_error && sent.is_error;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    // No bad request, including one that overlaps COM1, may consume the real claim.
+    bool:denied = raw refused(0CF8hexi64, 8i64) && raw refused(20hexi64, 1i64)
+        && raw refused(4000hexi64, 8i64) && raw refused(-1i64, 1i64)
+        && raw refused(COM1 - 1i64, 9i64) && raw refused(COM1, 0i64)
+        && raw refused(COM1, 9223372036854775807i64);
+    Ports:p = ports_claim(COM1, 8i64) ?! PortUnavailable;
+    // The scratch register is the very last byte of the 16550.
+    write8(@p, 7i64, 0A5hexu8) ?! PortUnavailable;
+    uint8:byte = read8(@p, 7i64) ?! PortUnavailable;
+    bool:bounds = raw outside(@p, -1i64) && raw outside(@p, 8i64)
+        && raw outside(@p, 9223372036854775807i64);
+    Checks:t = raw checks_on(raw uart_open(p));
+    drop check(@t, "unassigned and reserved ports", denied);
+    drop check(@t, "second claim", raw refused(COM1, 8i64));
+    Result<Ports>:takeover = panic_ports();
+    drop check(@t, "panic console stays private", takeover.is_error);
+    drop check(@t, "overlapping claim", raw refused(COM1 + 1i64, 7i64));
+    drop check_equal(@t, "scratch register", 0A5hexi64, byte => int64);
+    drop check(@t, "offset bounds", bounds);
+    drop check(@t, "processor operations", raw processor_ready());
+    drop check(@t, "register widths", raw register_access());
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

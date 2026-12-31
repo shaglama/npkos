@@ -1,8 +1,9 @@
 mod:layout_test;
 
-use "../../src/drivers/uart.npk".{COM1, Uart, uart_open, uart_write};
+use "../../src/drivers/uart.npk".{Uart, uart_console, uart_write};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/layout.npk".{Cpu, CPU_SIZE, CPU_TRAIL_SITES_COUNT};
 use "../../src/nucleus/testing.npk".{field_matches};
 
@@ -26,7 +27,7 @@ func:main = int32(cstring[]:_~argv) {
     if (!(raw field_matches(cpu, @cpu.tail[0i64], 11i64))) { !!! DoorMismatch; }
     if (!(raw field_matches(cpu, @blocks[1i64], 12i64))) { !!! DoorMismatch; }
 
-    Uart:console = raw uart_open(COM1);
+    Uart:console = raw uart_console();
     drop uart_write(@console, "processor layout fine\n");
     exit 0i32;
 };
@@ -36,7 +37,7 @@ func:failsafe = int32(Error:e) {
     pick (e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
-         WildLeak, DoorMismatch) { exit 1i32; },
+         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;

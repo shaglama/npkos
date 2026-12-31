@@ -3,10 +3,11 @@ mod:traps;
 // Makes the mistake that the command line names. tests/boot/cases.toml says how the
 // machine must stop; "at:" marks the places that a panic must report.
 
-use "../../src/drivers/uart.npk".{COM1, Uart, uart_open, uart_write};
+use "../../src/drivers/uart.npk".{Uart, uart_console, uart_write};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/nucleus/boot.npk".{command_line};
 use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
 
 error:Planned;
 
@@ -42,8 +43,9 @@ func:pass_on = int64() {
 };
 
 func:main = int32(cstring[]:argv) {
-    Uart:console = raw uart_open(COM1);
     string:test = raw command_line();
+    if (raw test.eq("early")) { !!! Planned; }      // at: early
+    Uart:console = raw uart_console();
     int64:n = argv.len;                             // 0, which npkc does not know
     if (raw test.eq("divide")) { n = raw divide(1i64, n); }
     if (raw test.eq("index")) { n = raw element(n + 4i64); }
@@ -61,8 +63,8 @@ func:failsafe = int32(Error:e) {
     if (raw test.eq("twice")) { !!! e; }
     drop panic(e);
     pick (e) {
-        (Planned, DoorMismatch, DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow,
-         RequiresViolated, DecreasesViolated, StackExhausted, MachineFault, Unreachable,
+        (Planned, DoorMismatch, PortUnavailable, DivByZero, DivOverflow, ShiftRange, OutOfBounds,
+         IntOverflow, RequiresViolated, DecreasesViolated, StackExhausted, MachineFault, Unreachable,
          HeapOom, HeapBadRequest, WildLeak) { exit 1i32; },
         (*) { exit 1i32; }
     }

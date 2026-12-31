@@ -35,10 +35,10 @@ LLVM 20.1.8 is expected in `/usr/lib/llvm-20/bin`; set `LLVM_BIN` for another pl
 ## Where code belongs
 
 - **`src/floor/`** is assembly and LLVM IR, trusted by everything. Put something here only if Nitpick cannot express it.
-- **`src/nucleus/`** is Nitpick that may use `wild`, `sys`, `#wild_ptr` and their relatives. Its public functions must be safe to call in every way that compiles: whatever a caller passes, memory stays intact. Fields that a caller must not touch are `hidden` or `sealed`.
+- **`src/nucleus/`** is Nitpick that may use `wild`, `sys`, `#wild_ptr` and their relatives. Every function it offers outside the nucleus must preserve memory for every call that compiles. Fields that a caller must not touch are `hidden` or `sealed`.
 - **Everything else** uses only what the nucleus offers. `scripts/check-repo.py` checks this.
 
-A new operation of the machine gets a number in `src/nucleus/door.npk`, a case in `npk_sys6` in `src/floor/x86_64/floor.ll`, and a function in the nucleus. The check compares the numbers.
+A new operation of the machine gets a number in `src/nucleus/door.npk`, a case in `npk_sys6` in `src/floor/x86_64/floor.ll`, and a function in the nucleus. The check compares the numbers. Only the nucleus may import from the door, except for the error `DoorMismatch`. Drivers use [ports.npk](src/nucleus/ports.npk). Add a range there only for a known device, with its permitted widths and a check that every byte belongs to the claim.
 
 ## Tests
 
@@ -66,10 +66,10 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 - `==` does not compare strings: use `raw a.eq(b)`.
 - `=>` widens, `=>!` cuts off. It binds tighter than `<-`: write `(<-p) =>! int8`.
 - Both sides of a shift need the same type. Text in backquotes has no `\n`.
-- Import by name, `use "./door.npk".{port_in8};`. A wildcard makes the compiler slow ([N04](research/findings.md#n04-a-wildcard-import-costs-time-that-grows-with-the-square-of-the-names)), so a check refuses it.
+- Import by name, `use "../nucleus/ports.npk".{read8};`. A wildcard makes the compiler slow ([N04](research/findings.md#n04-a-wildcard-import-costs-time-that-grows-with-the-square-of-the-names)), so a check refuses it.
 - A file starts with `mod:` and the file's own name. Many short words are taken, among them `end`, `fail`, `fd`, `give`, `Handle`, `hidden`, `in`, `limit`, `move`, `on`, `open`, `pid`, `raw`, `release`, `result`, `stack`, `thread`, `use` and `where`.
 - Registers of devices are read and written only by operations of the door. The compiler may drop or join ordinary loads ([N06](research/findings.md#n06-a-read-from-a-device-can-disappear)).
-- An operation of the door that returns a number below zero has failed. A result that can be negative goes through a pointer ([N11](research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero)).
+- An operation of the door that returns a number below zero has failed. A result that can be negative goes through a pointer, except that `address_of` checks and removes the high bit of a kernel pointer and the caller restores it ([N11](research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero)).
 - Generic functions can't be called with a dot ([N12](research/findings.md#n12-a-generic-function-cannot-be-called-with-a-dot)), and can't be values ([N05](research/findings.md#n05-a-generic-function-used-as-a-value-has-no-code)).
 - `npkc FILE --reach OUT` lists the errors that `failsafe` has to name.
 - The [cheat sheet](https://github.com/alternative-intelligence-cp/nitpick-docs/blob/main/02_CHEAT_SHEET.md) has an example of almost everything. If it and the compiler disagree, the compiler is right: note it in the findings.
