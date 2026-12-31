@@ -51,6 +51,10 @@ def validate(layout):
                 sys.exit(f"{where}: bad width or count")
             if where == "Cpu.stack_limit" and (offset, width, count) != (0x70, 8, 1):
                 sys.exit("LLVM needs Cpu.stack_limit at 0x70, one word of 8 bytes")
+            if where == "Cpu.task_state" and (width, count) != (1, 104):
+                sys.exit("the 64-bit TSS needs 104 bytes, ending with the I/O map offset")
+            if where == "Cpu.gdt" and (width, count) != (8, 10):
+                sys.exit("the GDT in boot.asm needs ten 8-byte slots")
             # These are i32 loads and stores in floor.ll, even if a field changes place.
             if block == "Cpu" and name in ("panic_flag", "trail_count", "trail_sites"):
                 if width != 4 or not field.get("ir"):

@@ -62,7 +62,9 @@ Set the control registers in one place, each bit with its name: `CR0` PE, MP, ET
 
 **Must catch** the busy type `0x8b` instead of `0x89` in the task state's descriptor: `ltr` faults and the machine resets.
 
-**State** open
+**State** done (#14)
+
+**As built** [boot.asm](../../src/floor/x86_64/boot.asm) already puts the task state and the writable descriptor table in the processor page at the places planned in [M1.6](#m16-the-processors-own-block-and-the-stack-for-interrupts). RSP0 starts on the boot stack. Each of the four interrupt stacks has the processor address and the limit word in the last 16 bytes. [selectors.asm](../../tests/kernel/selectors.asm) checks the live tables and registers. CI boots every case on `max` and `qemu64`, plus this test without NX. [M1.13](#m113-what-the-processor-can-do) will give the missing feature its diagnostic.
 
 ### M1.3 The door, second edition
 
@@ -131,7 +133,7 @@ All gates are interrupt gates (`0x8e`). Vectors 2, 8, 18 and 1 (NMI, double faul
 
 **Files** `src/floor/x86_64/{entry.asm,layout.toml}`, `src/nucleus/percpu.npk`
 
-**Do** Each processor has a block of 4 KiB at `%gs:0`. Its first fields, 8 bytes each unless noted: its own address `0x00`, top of the running thread's kernel stack `0x08`, a program's stack pointer during `syscall` `0x10`, depth of interrupts `0x18`, reasons not to switch threads `0x20`, "a switch is due" `0x28`, the running thread `0x30`, the list of held locks `0x38`, panic flag `0x40`, error trail `0x44` to `0x67`, the processor's number `0x68`, stack limit `0x70`. The task state follows at `0x400`, and the table of descriptors at `0x480`: each processor needs its own, because the entry of the task state is different.
+**Do** Each processor has a block of 4 KiB at `%gs:0`. Its first fields, 8 bytes each unless noted: its own address `0x00`, top of the running thread's kernel stack `0x08`, a program's stack pointer during `syscall` `0x10`, depth of interrupts `0x18`, reasons not to switch threads `0x20`, "a switch is due" `0x28`, the running thread `0x30`, the list of held locks `0x38`, panic flag `0x40`, error trail `0x44` to `0x67`, the processor's number `0x68`, stack limit `0x70`. Keep the task state at `0x400` and the table of descriptors at `0x480`, in place since [M1.2](#m12-selectors-task-state-and-stacks-for-the-worst-faults). Each processor needs its own copy because the descriptor names that processor's task state.
 
 An interrupt from a device (vector 32 and up) that hits the kernel moves to the interrupt stack of 32 KiB, if it isn't there yet, and changes the limit word with it. An exception stays on the stack it hit. `percpu.npk` has the functions `cpu_number`, `in_interrupt` and `thread_here`.
 

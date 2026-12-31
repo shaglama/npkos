@@ -50,4 +50,9 @@ echo "[5/6] Host tests at -O0 and -O2"
 scripts/host-test.sh
 
 echo "[6/6] Boots in QEMU"
-scripts/boot-test.py
+for cpu in max qemu64; do
+    echo "CPU $cpu"
+    scripts/boot-test.py --cpu "$cpu"
+done
+# Even without NX, startup must reach the kernel before any feature diagnostic.
+scripts/boot-test.py --cpu qemu64,-nx selectors

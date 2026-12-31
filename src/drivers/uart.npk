@@ -58,3 +58,16 @@ pub func:uart_write_number = NIL(Uart->:u, int64:number) never fails requires nu
     drop uart_write_signed(u, number);
     pass NIL;
 };
+
+pub func:uart_write_hex = NIL(Uart->:u, uint16:value) never fails {
+    drop uart_write(u, "0x");
+    fixed uint8[]:digits = string_bytes("0123456789abcdef");
+    int64:places = 2i64;
+    if (value > 0FFhexu16) { places = 4i64; }
+    while (places > 0i64) decreases places {
+        places -= 1i64;
+        uint16:digit = (value >> ((places * 4i64) =>! uint16)) & 0Fhexu16;
+        drop send(u, digits[digit => int64]);
+    }
+    pass NIL;
+};

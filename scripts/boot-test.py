@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boot the kernels of build/ in QEMU and compare what they do with tests/boot/cases.toml.
 
-    scripts/boot-test.py [-O0|-O2] [--kvm] [--repeat N] [WORD ...]
+    scripts/boot-test.py [-O0|-O2] [--kvm] [--cpu MODEL] [--repeat N] [WORD ...]
 
 Without a level, both are tested. Words select the cases whose names contain one of them.
 """
@@ -58,8 +58,7 @@ def validate(case):
             invalid("each check needs a name on one line")
 
 
-def command(case, image, kvm):
-    cpu = "host" if kvm else "max"
+def command(case, image, kvm, cpu):
     options = case.get("options", [])
     return [
         *QEMU,
@@ -104,7 +103,7 @@ def shown(serial):
     return text.decode(errors="backslashreplace") or "nothing\n"
 
 
-def boot(level, case, kvm):
+def boot(level, case, kvm, cpu):
     """Return None, or what was wrong."""
     image = ROOT / "build" / level / f"{case['kernel']}.elf"
     if not image.is_file():
@@ -112,7 +111,7 @@ def boot(level, case, kvm):
     wanted = expected(case)
     try:
         run = subprocess.run(
-            command(case, image, kvm), stdin=subprocess.DEVNULL, capture_output=True,
+            command(case, image, kvm, cpu), stdin=subprocess.DEVNULL, capture_output=True,
             timeout=SECONDS, check=False,
         )
     except subprocess.TimeoutExpired as late:
@@ -137,9 +136,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("-O", choices=("0", "2"), action="append", dest="levels")
     parser.add_argument("--kvm", action="store_true", help="use KVM with the host CPU")
+    parser.add_argument("--cpu", metavar="MODEL", help="default CPU for cases without -cpu")
     parser.add_argument("--repeat", type=int, default=1, metavar="N", help="run each boot N times")
     parser.add_argument("words", nargs="*", metavar="WORD")
     args = parser.parse_intermixed_args()
+    cpu = args.cpu or ("host" if args.kvm else "max")
     if args.repeat < 1:
         parser.error("--repeat needs a positive count")
     cases = tomllib.loads((ROOT / "tests/boot/cases.toml").read_text()).get("case")
@@ -159,7 +160,7 @@ def main():
     def run(item):
         attempt, (level, case) = item
         start = time.monotonic()
-        problem = boot(level, case, args.kvm)
+        problem = boot(level, case, args.kvm, cpu)
         seconds = time.monotonic() - start
         repeat = f" [{attempt}/{args.repeat}]" if args.repeat > 1 else ""
         duration = f" ({seconds:.1f}s)" if seconds > 5 else ""

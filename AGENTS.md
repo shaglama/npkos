@@ -25,6 +25,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/build.sh -O2 src/npkos.npk` | one kernel, as `build/O2/npkos.elf` |
 | `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |
 | `scripts/boot-test.py -O2 stack` | only the boots at `-O2` whose names contain "stack" |
+| `scripts/boot-test.py --cpu qemu64,-nx selectors` | check the setup of a processor without NX |
 | `scripts/boot-test.py --kvm --repeat 5 stack` | run each matching boot five times with the host CPU |
 | `scripts/host-test.sh` | build and run the host tests at both levels |
 | `scripts/toolchain.sh` | build or verify the pinned compiler, assembler and linker in `.tools/` |

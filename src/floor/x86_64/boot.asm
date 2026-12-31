@@ -1,4 +1,4 @@
-; From the PVH entry point to floor_start, and the boot stack of the first processor.
+; From the PVH entry point to floor_start, and the first processor's tables and stacks.
 ; NASM syntax, assembled by npkasm.
 ;
 ; QEMU and other PVH loaders start at pvh_start in 32-bit protected mode with paging
@@ -13,11 +13,35 @@ BOOT_STACK      equ     64 * 1024
 
 MSR_EFER        equ     0xc0000080
 MSR_GS_BASE     equ     0xc0000101
+EFER_SCE        equ     1 << 0
 EFER_LME        equ     1 << 8
+EFER_NXE        equ     1 << 11
+CPUID_PGE       equ     1 << 13                 ; leaf 1, edx
+CPUID_FXSR      equ     1 << 24
+CPUID_SSE       equ     1 << 25
+CPUID_SYSCALL   equ     1 << 11                 ; leaf 0x80000001, edx
+CPUID_NX        equ     1 << 20
 CR4_PAE         equ     1 << 5
+CR4_PGE         equ     1 << 7
+CR4_OSFXSR      equ     1 << 9
+CR4_OSXMMEXCPT  equ     1 << 10
 CR0_PE          equ     1 << 0
+CR0_MP          equ     1 << 1
+CR0_EM          equ     1 << 2
+CR0_TS          equ     1 << 3
+CR0_ET          equ     1 << 4
+CR0_NE          equ     1 << 5
 CR0_WP          equ     1 << 16
+CR0_AM          equ     1 << 18
 CR0_PG          equ     1 << 31
+
+; Intel SDM volume 3A, 64-bit TSS. A limit is the last byte, inclusive.
+TSS_RSP0        equ     4
+TSS_IST1        equ     0x24
+TSS_IOMAP       equ     0x66
+TSS_SIZE        equ     CPU_TASK_STATE_COUNT * CPU_TASK_STATE_WIDTH
+TSS_AVAILABLE   equ     0x89
+FAULT_STACKS    equ     4
 
 PRESENT_WRITE   equ     3
 LARGE_PAGE      equ     1 << 7
@@ -36,7 +60,7 @@ LARGE_PAGE      equ     1 << 7
 pvh_start:
         cli
         cld
-        mov     esp, phys(boot_stack_top)
+        mov     esp, phys(boot_stack_top) - STACK_HEADER
         mov     esi, ebx
 
 ; Map the first 1 GiB twice, at 0 and at KBASE, with 2 MiB pages.
@@ -55,17 +79,44 @@ pvh_start:
         dec     ecx
         jnz     .map
 
-        mov     eax, cr4
-        or      eax, CR4_PAE
+        ; PAE and long mode are prerequisites. Check optional bits before setting them
+        ; so a missing feature cannot cause a fault before the kernel can report it.
+        mov     eax, 1
+        cpuid
+        mov     eax, CR4_PAE
+        test    edx, CPUID_PGE
+        jz      .no_pge
+        or      eax, CR4_PGE
+.no_pge:
+        test    edx, CPUID_FXSR
+        jz      .no_fxsr
+        or      eax, CR4_OSFXSR
+        test    edx, CPUID_SSE
+        jz      .no_fxsr
+        or      eax, CR4_OSXMMEXCPT
+.no_fxsr:
         mov     cr4, eax
         mov     eax, phys(pml4)
         mov     cr3, eax
+
+        mov     eax, 0x80000001
+        cpuid
+        mov     ebx, EFER_LME
+        test    edx, CPUID_SYSCALL
+        jz      .no_syscall
+        or      ebx, EFER_SCE
+.no_syscall:
+        test    edx, CPUID_NX
+        jz      .no_nx
+        or      ebx, EFER_NXE
+.no_nx:
         mov     ecx, MSR_EFER
         rdmsr
-        or      eax, EFER_LME
+        or      eax, ebx
         wrmsr
         mov     eax, cr0
-        or      eax, CR0_PG + CR0_WP + CR0_PE
+        and     eax, ~(CR0_EM | CR0_TS)
+        or      eax, CR0_PE | CR0_MP | CR0_ET | CR0_NE | CR0_WP | CR0_AM | CR0_PG
         mov     cr0, eax
         lgdt    [phys(gdt_register)]
         jmp     CODE:phys(long_start)
@@ -77,13 +128,24 @@ long_start:
 
         align   8
 gdt:    dq      0
+        dq      0x00cf9b000000ffff              ; 0x08, 32-bit boot code
 CODE    equ     $ - gdt
         dq      0x00af9b000000ffff              ; ring 0, 64-bit code
 DATA    equ     $ - gdt
         dq      0x00cf93000000ffff              ; ring 0, data
+        dq      0x00cf7b000000ffff              ; 0x23, absent until 32-bit entry works
+        dq      0x00cff3000000ffff              ; 0x2b, user data
+        dq      0x00affb000000ffff              ; 0x33, 64-bit user code
+        dq      0
+TSS             equ     $ - gdt
+        dq      0, 0                            ; filled in the processor's writable copy
+GDT_BYTES       equ     $ - gdt
 gdt_register:
-        dw      gdt_register - gdt - 1
+        dw      GDT_BYTES - 1
         dd      phys(gdt)
+high_gdt_register:
+        dw      GDT_BYTES - 1
+        dq      percpu + CPU_GDT
 
         section .text progbits alloc exec nowrite align=16
 high_start:
@@ -94,18 +156,59 @@ high_start:
         xor     eax, eax
         mov     fs, ax
         mov     gs, ax
-        mov     rsp, boot_stack_top
+        mov     rsp, boot_stack_top - STACK_HEADER
 
         mov     rax, percpu
         mov     rdx, rax
         shr     rdx, 32
         mov     ecx, MSR_GS_BASE
         wrmsr
+        mov     [rsp], rax
         mov     rax, boot_stack + RESERVE
+        mov     [rsp + 8], rax
         mov     [gs:CPU_STACK_LIMIT], rax
 
+        ; ltr changes the descriptor to busy. Leave the boot template untouched.
+        mov     r8d, esi                        ; save the PVH start info over rep movsq
+        lea     rsi, [rel gdt]
+        lea     rdi, [rel percpu + CPU_GDT]
+        mov     ecx, GDT_BYTES / 8
+        rep movsq
+
+        lea     rax, [rel percpu + CPU_TASK_STATE]
+        mov     [rax + TSS_RSP0], rsp
+        mov     word [rax + TSS_IOMAP], TSS_SIZE
+        ; IST1 through IST4 serve NMI, double fault, machine check and debug.
+        ; An entry can find its processor even if %gs still belongs to a program.
+        lea     rdi, [rax + TSS_IST1]
+        lea     rdx, [rel fault_stacks + FAULT_STACK - STACK_HEADER]
+        lea     rbx, [rel percpu]
+        mov     ecx, FAULT_STACKS
+.ist:   mov     [rdi], rdx
+        mov     [rdx], rbx
+        lea     rsi, [rdx + STACK_HEADER - FAULT_STACK + RESERVE]
+        mov     [rdx + 8], rsi
+        add     rdx, FAULT_STACK
+        add     rdi, 8
+        dec     ecx
+        jnz     .ist
+
+        ; The base is in four pieces, separated by limit, type and flag bits.
+        lea     rdi, [rel percpu + CPU_GDT + TSS]
+        mov     word [rdi], TSS_SIZE - 1
+        mov     [rdi + 2], ax
+        shr     rax, 16
+        mov     [rdi + 4], al
+        mov     byte [rdi + 5], TSS_AVAILABLE
+        mov     [rdi + 7], ah
+        shr     rax, 16
+        mov     [rdi + 8], eax
+        lgdt    [rel high_gdt_register]
+        mov     ax, TSS
+        ltr     ax
+
         xor     ebp, ebp
-        mov     edi, esi
+        mov     edi, r8d
         call    floor_start
         ud2
 
@@ -116,6 +219,7 @@ pd:             resb    4096
 percpu:         resb    CPU_SIZE
 boot_stack:     resb    BOOT_STACK
 boot_stack_top:
+fault_stacks:   resb    FAULT_STACKS * FAULT_STACK
 
         section .note.GNU-split-stack progbits noalloc noexec nowrite
         section .note.GNU-no-split-stack progbits noalloc noexec nowrite

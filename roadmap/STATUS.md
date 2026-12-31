@@ -2,9 +2,9 @@
 
 Whoever stops working brings this page up to date. It is for the one who comes next, and it is short: what is finished is in the cards and in the history.
 
-**2026-12-31.** [M1.1 and M1.8](steps/01-machine.md) are done. The floor and Nitpick share a description of the processor page. Tests can run on the host or report named checks in QEMU. The kernel still boots, prints and stops.
+**2026-12-31.** [M1.1, M1.2 and M1.8](steps/01-machine.md) are done. The first processor has a task state and four fault stacks. The interrupt gates still have to be installed. Tests can run on the host or report named checks in QEMU.
 
-The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Take M1.2 next for selectors, task state and fault stacks. M1.3 can start independently. Run `scripts/roadmap.py next` for the full list.
+The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Take M1.3 next for machine operations and port ownership, then M1.4 for the interrupt gates. Run `scripts/roadmap.py next` for the full list.
 
 ## In work
 
