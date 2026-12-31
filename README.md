@@ -25,6 +25,8 @@ panic: OutOfBounds
 
 A division by zero, an overflow and an error that nobody handled end the same way. A stack that runs full does too, but without a line. Each of these is [a test](tests/boot/cases.toml) that boots a kernel, with and without optimization.
 
+The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and 24 named features.
+
 The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers and source lines. The kernel then stops with `MachineFault`.
 
 A [test kernel](tests/kernel/interrupt_stack.npk) enters device vectors with software interrupts. A 20 KiB handler runs on the processor's own stack even when the interrupted code has only 16 KiB left. A 40 KiB handler stops with `StackExhausted`. The main kernel leaves devices masked.

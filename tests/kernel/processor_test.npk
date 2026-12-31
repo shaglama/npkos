@@ -1,0 +1,78 @@
+mod:processor_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/drivers/uart.npk".{Uart, uart_console, uart_write, uart_byte, uart_write_signed};
+use "../../src/nucleus/cpu.npk".{Processor, Feature, has, FEATURE_NAMES};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/kernel/processor.npk".{boot_processor, required_features};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/kernel/panic.npk".{panic};
+
+// Keep the CPU's printable bytes, without zero padding or surrounding blanks.
+func:text_field = NIL(Uart->:u, fixed uint8[]:bytes) never fails {
+    int64:first = 0i64;
+    int64:behind = 0i64;
+    while (behind < bytes.len && bytes[behind] != 0u8) decreases bytes.len - behind {
+        behind += 1i64;
+    }
+    while (first < behind && bytes[first] == 32u8) decreases behind - first { first += 1i64; }
+    while (behind > first && bytes[behind - 1i64] == 32u8) decreases behind { behind -= 1i64; }
+    for (int64:i in first...behind) { drop uart_byte(u, bytes[i]); }
+    pass NIL;
+};
+
+func:report_cpu = NIL(Processor->:p) never fails {
+    Uart:u = raw uart_console();
+    drop uart_write(@u, "vendor_id: ");
+    drop text_field(@u, p.vendor[0i64...12i64]);
+    drop uart_write(@u, "\ncpu family: ");
+    drop uart_write_signed(@u, p.family);
+    drop uart_write(@u, "\nmodel: ");
+    drop uart_write_signed(@u, p.model);
+    drop uart_write(@u, "\nmodel name: ");
+    drop text_field(@u, p.brand[0i64...48i64]);
+    drop uart_write(@u, "\nstepping: ");
+    drop uart_write_signed(@u, p.stepping);
+    drop uart_write(@u, "\naddress sizes: ");
+    drop uart_write_signed(@u, p.physical_bits);
+    drop uart_write(@u, " bits physical, ");
+    drop uart_write_signed(@u, p.linear_bits);
+    drop uart_write(@u, " bits virtual\nflags:");
+    for (int64:i in 0i64...FEATURE_NAMES.len) {
+        if ((p.features & (1u32 << (i =>! uint32))) != 0u32) {
+            drop uart_write(@u, " ");
+            drop uart_write(@u, FEATURE_NAMES[i]);
+        }
+    }
+    drop uart_write(@u, "\n");
+    pass NIL;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Processor:p = raw boot_processor();
+    if (raw word_is("cpuinfo")) {
+        drop report_cpu(@p);
+        exit 0i32;
+    }
+    Checks:t = raw checks_start();
+    drop check(@t, "processor identity", p.vendor[0i64] != 0u8 && p.brand[0i64] != 0u8
+        && p.family >= 6i64 && p.model <= 255i64 && p.stepping <= 15i64);
+    drop check(@t, "address sizes", p.physical_bits >= 32i64 && p.physical_bits <= 52i64
+        && (p.linear_bits == 48i64 || p.linear_bits == 57i64));
+    drop check(@t, "required features", raw required_features(@p) && raw has(@p, Feature.Nx));
+    drop check(@t, "XSAVE family disabled", !(raw has(@p, Feature.Xsave))
+        && !(raw has(@p, Feature.Xsaveopt)) && !(raw has(@p, Feature.Xsavec)));
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

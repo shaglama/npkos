@@ -1,0 +1,27 @@
+mod:processor;
+
+use "../nucleus/cpu.npk".{Processor, identify, FEATURE_NAMES, REQUIRED_COUNT};
+use "../formats/words.npk".{Word};
+use "./words.npk".{word_value};
+use "./log.npk".{EMERGENCY, log_put};
+use "./write.npk".{Buffer, new_buffer, put_text};
+
+// Take one snapshot in main. Pass it to code that needs a processor feature.
+pub func:boot_processor = Processor() never fails {
+    Word:disabled = raw word_value("clearcpuid");
+    pass raw identify(disabled.value);
+};
+
+pub func:required_features = bool(Processor->:p) never fails {
+    for (int64:i in 0i64...REQUIRED_COUNT) {
+        if ((p.features & (1u32 << (i =>! uint32))) == 0u32) {
+            Buffer:b = raw new_buffer();
+            drop put_text(@b, "npkos requires the CPU feature ");
+            drop put_text(@b, FEATURE_NAMES[i]);
+            drop put_text(@b, ".");
+            discard(raw log_put(EMERGENCY, @b));
+            pass false;
+        }
+    }
+    pass true;
+};
