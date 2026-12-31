@@ -136,7 +136,7 @@ Keep the raw operations private to the nucleus. A public operation that releases
 
 **Must catch** two halves that aren't joined.
 
-**State** open
+**State** in work (m2.5/buddy)
 
 ### M2.6 Changing page tables
 
