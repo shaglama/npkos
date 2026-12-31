@@ -358,7 +358,7 @@ Give a boot case a reproducible `-initrd` file. Print the normalized ranges and 
 
 **Must catch** removing a module exclusion corrupts the file on the small guest. Also plant a rounded-down end that releases the partial last page.
 
-**State** open
+**State** in work (m2.17/boot-reservations)
 
 ### M2.18 Build the new root without switching
 
