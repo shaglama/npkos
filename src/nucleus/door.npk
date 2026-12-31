@@ -51,6 +51,7 @@ fixed int64:OP_BOOTSTRAP_ROOT = 39i64;
 fixed int64:OP_INSTALL_ROOT = 40i64;
 fixed int64:OP_INVALIDATE_PAGE = 41i64;
 fixed int64:OP_INVALIDATE_ALL = 42i64;
+fixed int64:OP_INSTALL_PAT = 43i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 
@@ -154,6 +155,12 @@ pub func:install_root = NIL(uint64:physical, int64:control) never fails {
     if (r.is_error || (raw read_cr3() =>! uint64) != physical || raw read_cr4() != control) {
         !!! DoorMismatch;
     }
+    pass NIL;
+};
+
+pub func:install_pat = NIL(uint64:word) never fails {
+    Result<int64>:r = sys(OP_INSTALL_PAT, word =>! int64);
+    if (r.is_error) { !!! DoorMismatch; }
     pass NIL;
 };
 
@@ -284,6 +291,7 @@ pub struct:KernelState = {
     uint32[22]:free_heads;                      // low orders 0..10, then high orders 0..10
     uint64:area_serial;
     AreaClass[16]:areas;
+    atomic<int64>:pat_stage;                    // 0 initial, 1 legacy, 2 programmed and verified
 };
 
 pub func:kernel_state = KernelState->() never fails {

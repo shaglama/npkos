@@ -1,0 +1,68 @@
+mod:pat;
+
+use "./cpu.npk".{Processor, Feature, has};
+use "./door.npk".{
+    KernelState, kernel_state, interrupts_save, interrupts_restore, read_cr4, read_msr, install_pat
+};
+
+pub enum:Cache = { WriteBack; WriteCombining; Uncached; };
+fixed int64:IA32_PAT = 277hexi64;
+fixed int64:LEGACY = 1i64;
+fixed int64:PROGRAMMED = 2i64;
+
+// Intel SDM 3A, 13.12.2. Entries zero through three are WB, WC, UC,
+// UC. Leave the other four bytes exactly as firmware supplied them.
+pub func:pat_word = uint64(uint64:prior) never fails {
+    pass (prior & (~0FFFFFFFFhexu64)) | 106hexu64;
+};
+
+// All active bootstrap mappings use entry zero. No other CPU runs
+// yet. Do this once under the root switch guard, before device slots
+// can be allocated. Only publish the new selectors after readback.
+pub func:configure = bool(Processor->:cpu) never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.early_busy.load() != 1i64 || s.table_stage.load() != 2i64 || s.pat_stage.load() != 0i64) {
+        pass false;
+    }
+    if (!(raw has(cpu, Feature.Pat))) {
+        s.pat_stage.store(LEGACY);
+        pass true;
+    }
+    if ((raw read_cr4() & 20080hexi64) != 80hexi64) { pass false; }  // PGE on, PCID off
+    bool:enabled = raw interrupts_save();
+    uint64:next = raw pat_word(raw read_msr(IA32_PAT) =>! uint64);
+    drop install_pat(next);
+    bool:ok = (raw read_msr(IA32_PAT) =>! uint64) == next;
+    drop interrupts_restore(enabled);
+    if (ok) { s.pat_stage.store(PROGRAMMED); }
+    pass ok;
+};
+
+// Table 13-11. PWT and PCD occupy bits 3 and 4 for every leaf.
+// In a large leaf bit 7 is PS and bit 12 selects the upper half.
+pub func:selector = uint64?(uint64:index, uint64:bytes) never fails {
+    if (index >= 8u64 || (bytes != 4096u64 && bytes != 2097152u64 && bytes != 1073741824u64)) {
+        pass NIL;
+    }
+    uint64:bits = (index & 3u64) << 3u64;
+    if (index >= 4u64) {
+        if (bytes == 4096u64) { bits = bits | 80hexu64; }
+        else { bits = bits | 1000hexu64; }
+    }
+    pass bits;
+};
+
+// Without PAT, PCD and PWT together request strict UC. Never use
+// the WC selector on a processor that still interprets it as WT.
+pub func:cache_bits = uint64?(Cache:policy, uint64:bytes) never fails {
+    KernelState->:s = raw kernel_state();
+    int64:stage = s.pat_stage.load();
+    if (stage != PROGRAMMED && stage != LEGACY) { pass NIL; }
+    if (policy == Cache.WriteBack) { pass raw selector(0u64, bytes); }
+    if (stage == LEGACY) {
+        if (policy != Cache.Uncached) { pass NIL; }
+        pass raw selector(3u64, bytes);
+    }
+    if (policy == Cache.WriteCombining) { pass raw selector(1u64, bytes); }
+    pass raw selector(2u64, bytes);
+};

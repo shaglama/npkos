@@ -650,7 +650,7 @@ model: 107
 model name: QEMU Virtual CPU version 2.5+
 stepping: 1
 address sizes: 40 bits physical, 48 bits virtual
-flags: nx syscall fxsr sse2 cx8 pge
+flags: nx syscall fxsr sse2 cx8 pge pat
 """
 
 [[case]]
@@ -1182,4 +1182,45 @@ status = 0
 checks = [
     "exhaustion at every step", "guards and padding", "full device region",
     "delayed reuse and stale owners", "10000 guarded areas", "kernel root and free lists",
+]
+
+[[case]]
+name = "page attributes on the boot processor"
+kernel = "pat_test"
+command = ""
+status = 0
+checks = [
+    "PAT feature", "PAT selectors by leaf size", "PAT access and control registers",
+    "active cache policies",
+]
+
+[[case]]
+name = "page attributes after refusing an interruptible switch"
+kernel = "pat_test"
+command = "interrupts"
+status = 0
+checks = [
+    "PAT feature", "PAT selectors by leaf size", "PAT access and control registers",
+    "active cache policies",
+]
+
+[[case]]
+name = "page attributes disabled by name"
+kernel = "pat_test"
+command = "clearcpuid=pat legacy interrupts"
+status = 0
+checks = [
+    "PAT feature", "PAT selectors by leaf size", "PAT access and control registers",
+    "active cache policies",
+]
+
+[[case]]
+name = "page attributes absent in hardware"
+kernel = "pat_test"
+options = ["-cpu", "qemu64,-pat"]
+command = "legacy"
+status = 0
+checks = [
+    "PAT feature", "PAT selectors by leaf size", "PAT access and control registers",
+    "active cache policies",
 ]

@@ -486,7 +486,7 @@ Mapping the upper guard of a seven-page request failed the fault probe. Clearing
 
 **After** M1.13, M2.20
 
-**Files** `src/nucleus/{pat,cpu,door,tables}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/pat_test.npk`
+**Files** `src/nucleus/{pat,pat_probe,cpu,door,tables,edits}.npk`, `src/floor/x86_64/{floor.ll,pat.asm}`, `tests/kernel/pat_test.{npk,asm}`, `scripts/{check-pat,compare-cpu}.py`
 
 **Read** [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), section 13.12
 
@@ -496,7 +496,15 @@ Mapping the upper guard of a seven-page request failed the fault probe. Clearing
 
 **Must catch** a PAT register access with `clearcpuid=pat` even if the emulator allows it. Also catch a missing flush with an unchanged register value.
 
-**State** in work (m2.21/page-attributes)
+**State** done (#36)
+
+**As built** [The processor table](../../src/nucleus/cpu.npk) includes `pat` from CPUID leaf 1, EDX bit 16. All twelve [comparisons with Linux](../../research/2026-12-31-processor.md) matched, including the new flag.
+
+[The boot CPU](../../src/nucleus/pat.npk) changes the low four bytes of IA32_PAT to `06 01 00 00` in increasing slot order. This happens after checking the bootstrap mappings and before installing the kernel root. The [floor](../../src/floor/x86_64/pat.asm) enters no-fill mode, flushes caches, clears PGE and reloads CR3. After WRMSR it flushes caches and translations again and restores CR0 and CR4. Interrupts stay off. The kernel verifies the register before publishing the policy. [M4.3](04-all-processors.md#m43-starting-the-others) must give each additional processor the same attributes.
+
+The selector uses bits 3 and 4 with bit 7 on a 4 KiB leaf or bit 12 on a larger leaf. The boot policies use entries zero through two. When PAT is absent or masked the nucleus skips all PAT register accesses, refuses write-combining and selects uncached with PCD and PWT together. RAM aliases remain write-back in every configuration.
+
+The [guest](../../tests/kernel/pat_test.asm) counts MSR operations, checks the actual value and samples the control registers. An interruptible switch must be refused before any PAT access. The [instruction check](../../scripts/check-pat.py) verifies the linked sequence independently. Adding one read under `clearcpuid=pat` failed under emulation and KVM at both levels. Replacing the second WBINVD with NOP failed the instruction check at both levels.
 
 ### M2.22 Single-frame slabs
 

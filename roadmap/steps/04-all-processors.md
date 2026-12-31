@@ -74,6 +74,8 @@ The sequence for each: INIT, 10 ms, start message with the page's number, 200 µ
 
 Every processor sets its own control registers, page attributes, `syscall` registers, local controller and timer. Do it with the same function that the first one uses. Compare the features of each with the first one's table: if one is missing, the feature is off for all.
 
+Before using any device mapping, apply the [boot processor's PAT policy](02-memory.md#m221-page-attribute-table) on the starting processor and check the result. Separate per-CPU setup from the one-time publication of that policy. Keep a processor offline if it cannot match the active memory types. A change to a policy already in use requires synchronization on every affected processor.
+
 **Done when** boots with `-smp` 1, 2, 4 and 64 list all of them, and each runs a thread that says so; the same with 255, by hand with KVM; a boot in which one processor is held back for 2 seconds goes on without it.
 
 **Must catch** a processor that skips one of the control registers: a check reads them on all processors and compares.

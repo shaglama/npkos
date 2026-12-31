@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FIELDS = ("vendor_id", "cpu family", "model", "model name", "stepping", "address sizes", "flags")
 FLAGS = set("""
     nx syscall fxsr sse2 cx8 pge pcid invpcid smep smap umip fsgsbase xsave xsaveopt
-    xsavec erms fsrm pdpe1gb x2apic tsc_deadline_timer constant_tsc nonstop_tsc rdrand rdseed
+    xsavec erms fsrm pdpe1gb x2apic tsc_deadline_timer constant_tsc nonstop_tsc rdrand rdseed pat
 """.split())
 
 

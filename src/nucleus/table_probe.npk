@@ -4,8 +4,9 @@ mod:table_probe;
 use "./door.npk".{KernelState, kernel_state, Root, load64, store64, read_cr3, image_sections, Sections};
 use "./tables.npk".{WINDOW, KBASE, Mapping, lookup};
 use "./buddy.npk".{record, Record, frames_take, frames_give, Zone, ALLOCATED, TAIL, PAGE_TABLE};
+use "./pat.npk".{Cache};
 use "./edits.npk".{
-    Tree, Rights, Cache, Batch, PROGRAM, private_root, table_drop, table_enter,
+    Tree, Rights, Batch, PROGRAM, private_root, table_drop, table_enter,
     table_remove, table_change, table_look, inactive_finish, start_private, stop_private, gather_finish
 };
 use "./testing.npk".{test_range};
@@ -79,6 +80,8 @@ func:policy = bool(Tree->:t, uint64:p) never fails {
     a.read = false;
     if ((raw table_enter(t, 0u64, p, a)).ok) { pass false; }
     a.read = true;
+    a.cache = Cache.WriteCombining;
+    if ((raw table_enter(t, 0u64, p, a)).ok) { pass false; }
     a.cache = Cache.Uncached;
     pass !(raw table_enter(t, 0u64, p, a)).ok && raw table_look(t, 0u64) == 0u64;
 };

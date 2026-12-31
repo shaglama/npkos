@@ -35,6 +35,7 @@ for job in "${jobs[@]}"; do wait "$job" || failed=1; done
 [[ $failed == 0 ]] || die "a kernel could not be built"
 scripts/check-registers.py "$LLVM_BIN/llvm-objdump" build/O2/machine.elf
 scripts/check-flush.py "$LLVM_BIN/llvm-objdump" build/{O0,O2}/flush_test.elf
+scripts/check-pat.py "$LLVM_BIN/llvm-objdump" build/{O0,O2}/{npkos,pat_test}.elf
 
 echo "[4/6] The same images from NASM and LLD"
 for root in "${roots[@]}"; do

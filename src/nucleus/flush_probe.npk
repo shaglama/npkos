@@ -3,8 +3,9 @@ mod:flush_probe;
 // The only root active here belongs to this test on the boot CPU.
 use "./door.npk".{load64, store64, read_cr3, read_cr4};
 use "./tables.npk".{PAGE, ADDRESS, WINDOW};
+use "./pat.npk".{Cache};
 use "./edits.npk".{
-    Tree, Batch, Cache, Rights, private_root, table_drop, table_look, table_fresh, table_change,
+    Tree, Batch, Rights, private_root, table_drop, table_look, table_fresh, table_change,
     table_remove, start_private, stop_private, gather_finish, inactive_finish
 };
 use "./table_probe.npk".{available, audit, probe, inventory};

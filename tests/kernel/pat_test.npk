@@ -1,0 +1,38 @@
+mod:pat_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/cpu.npk".{Processor, Feature, has};
+use "../../src/nucleus/physical.npk".{prepare_memory};
+use "../../src/nucleus/tables.npk".{build_root};
+use "../../src/nucleus/pat_probe.npk".{transition, selectors, policies};
+use "../../src/formats/reservations.npk".{Plan};
+
+func:main = int32(cstring[]:_~argv) {
+    Processor:cpu = raw boot_processor();
+    bool:enabled = !(raw word_is("legacy"));
+    if (raw prepare_memory(@cpu) != Plan.Ready || raw build_root(@cpu) == NIL) { exit 2i32; }
+    Checks:t = raw checks_start();
+    drop check(@t, "PAT feature", raw has(@cpu, Feature.Pat) == enabled);
+    drop check(@t, "PAT selectors by leaf size", raw selectors());
+    drop check(@t, "PAT access and control registers",
+        raw transition(@cpu, enabled, raw word_is("interrupts")));
+    drop check(@t, "active cache policies", raw policies(enabled));
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, EarlyClosed, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};
