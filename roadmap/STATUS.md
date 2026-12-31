@@ -30,7 +30,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.29](steps/02-memory.md#m229-the-compiler-heap-interface) connects the five compiler allocation calls and handles `poison`. Run `scripts/boot-test.py heap` to include the trap cases. The KVM timing command is in the card.
 
-Start [M2.9](steps/02-memory.md#m29-holds) by checking the pinned string layout and the compiler's cleanup on each exit path. Extend the release in [runtime.npk](../src/nucleus/runtime.npk) to dispatch holds. Preserve exact block validation and keep the panic path independent of locks.
+[M2.9](steps/02-memory.md#m29-holds) checks the compiler's string layout and releases guarded areas automatically at safe points. Run `scripts/boot-test.py 'area hold'` for all six cleanup paths and the invalid returns.
+
+Start [M2.30](steps/02-memory.md#m230-deferred-area-release) with deferred returns for area tokens and guarded heap blocks. Keep the exact owner until invalidation and test nested interrupts, spin locks and private roots before letting other modules create holds.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

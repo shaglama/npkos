@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Check the string layout and cleanup code that make Hold an owner."""
+
+import re
+import sys
+from pathlib import Path
+
+for path in map(Path, sys.argv[1:]):
+    ir = path.read_text()
+    if '%"npk.hold.Hold" = type { { ptr, i64, i64 } }' not in ir:
+        sys.exit(f"{path}: expected a single three-word string in Hold")
+    slot = re.search(r'^define [^\n]*@"npk\.hold\.hold_slot"\(.*?^}', ir, re.M | re.S)
+    if not slot or not re.search(r'extractvalue { ptr, i64, i64 } %\w+, 1$', slot[0], re.M):
+        sys.exit(f"{path}: Hold no longer reads the length at word one")
+
+    # Follow the actual field drop. Other strings in this kernel can
+    # still be owners even if the compiler stops dropping this one.
+    drops = dict(re.findall(r'^define internal void @"(npk\.drop\.\d+)"(.*?^})', ir, re.M | re.S))
+    field = (r'(%\w+) = getelementptr %"npk\.hold\.Hold", ptr %v, i32 0, i32 0\n'
+             r'  call void @"(npk\.drop\.\d+)"\(ptr \1\)')
+    cleanup = (r'%cp = getelementptr { ptr, i64, i64 }, ptr %v, i32 0, i32 2\n'
+               r'  %cap = load i64, ptr %cp\n'
+               r'  %own = icmp ne i64 %cap, 0\n'
+               r'  br i1 %own, label %free, label %done\nfree:\n'
+               r'  %bp = getelementptr { ptr, i64, i64 }, ptr %v, i32 0, i32 0\n'
+               r'  %b = load ptr, ptr %bp\n'
+               r'  call void @npk_dalloc\(ptr %b\)')
+    if not any((m := re.search(field, body)) and re.search(cleanup, drops.get(m[2], ""))
+               for body in drops.values()):
+        sys.exit(f"{path}: expected Hold to release word zero when word two is nonzero")
+    print(f"{path}: hold layout and compiler cleanup checked")

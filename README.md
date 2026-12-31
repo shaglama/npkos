@@ -51,6 +51,8 @@ A [test kernel](tests/kernel/heap_test.npk) runs 200,000 operations twice, once 
 
 [Guarded kernel areas](src/nucleus/areas.npk) give a stack or a large table consecutive virtual pages even when the physical frames are scattered. The [test kernel](tests/kernel/areas_test.npk) checks that reads past either end fault, fills an entire region with unbacked device reservations and recovers every frame after 10,000 allocations and releases.
 
+A [test kernel](tests/kernel/hold_test.npk) gives each area a Nitpick owner. When a function returns or passes an error to its caller, the compiler releases the owner's area. This also works for a list of 200 owners. These [holds](src/nucleus/hold.npk) are still restricted to the boot processor outside interrupts and spin locks.
+
 The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and 25 named features.
 
 If the processor supports a [page attribute table](src/nucleus/pat.npk), the kernel sets up write-back, write-combining and uncached selectors before switching page tables. With `clearcpuid=pat` it skips the register and refuses write-combining. All current RAM mappings use the same write-back selector.

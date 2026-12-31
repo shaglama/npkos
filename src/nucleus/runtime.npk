@@ -4,7 +4,8 @@ mod:runtime;
 // The floor calls the private entry points. Early test images can
 // name the error from frame_errors without linking the allocator.
 use "./door.npk".{KernelState, kernel_state};
-use "./heap.npk".{heap_take, heap_resize, heap_give, heap_extent, HEAP_MAX};
+use "./heap.npk".{heap_take, heap_resize, heap_extent, HEAP_MAX};
+use "./tokens.npk".{let_go};
 
 pub use "./frame_errors.npk".{HeapBadHold};
 
@@ -45,6 +46,6 @@ func:resize = uint64(uint64:v, uint64:bytes) never fails {
 };
 
 func:give_back = NIL(uint64:v) never fails {
-    if (!(raw heap_give(v, raw poison()))) { !!! HeapBadHold; } // at: owner
+    if (!(raw let_go(v, raw poison()))) { !!! HeapBadHold; } // at: owner
     pass NIL;
 };

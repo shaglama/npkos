@@ -1,0 +1,49 @@
+mod:tokens;
+
+use "./hold.npk".{Hold, hold_new, hold_slot};
+use "./heap.npk".{heap_give};
+use "./slabs.npk".{SlabKind, slab_take, slab_size, slab_give};
+use "./areas.npk".{Ticket, area_for_hold, release_held};
+
+// Only this module pairs a kind with its four words of payload.
+// Reserve the link for deferred returns without another allocation.
+fixed uint64:AREA = 1u64;
+fixed uint64:WIDTH = 48u64;
+struct:Token = { uint64:kind; uint64:link; Ticket:item; };
+
+func:token = Token->(uint64:slot) never fails {
+    pass #wild_ptr<Token>(slot =>! int64) =>! Token->;
+};
+
+pub func:hold_area = Hold?(uint64:pages) never fails {
+    if (#size_of<Token> != 48i64) { !!! Unreachable; }
+    uint64:slot = raw slab_take(SlabKind.Tokens, WIDTH);
+    if (slot == 0u64) { pass NIL; }
+    Ticket?:item = raw area_for_hold(pages, slot);
+    if (item == NIL) {
+        if (!(raw slab_give(SlabKind.Tokens, slot, false))) { !!! Unreachable; }
+        pass NIL;
+    }
+    Token->:t = raw token(slot);
+    <-t = Token{ kind: AREA, link: 0u64, item: item ??! Unreachable };
+    pass raw hold_new(slot);
+};
+
+pub func:held_address = uint64(Hold->:h) never fails {
+    uint64:slot = raw hold_slot(h);
+    if (raw slab_size(SlabKind.Tokens, slot) != WIDTH) { !!! Unreachable; }
+    Token->:t = raw token(slot);
+    if (t.kind != AREA) { !!! Unreachable; }
+    pass t.item.address;
+};
+
+// Only the current owner can return a slot. Never hold the slab lock
+// during an unmap. Keep the slot live until the registry accepts it.
+pub func:let_go = bool(uint64:v, bool:poison) never fails {
+    if (raw heap_give(v, poison)) { pass true; }
+    if (raw slab_size(SlabKind.Tokens, v) != WIDTH) { pass false; }
+    Token->:t = raw token(v);
+    if (t.kind != AREA || t.link != 0u64 || !(raw release_held(t.item, v))) { pass false; }
+    if (!(raw slab_give(SlabKind.Tokens, v, poison))) { !!! Unreachable; }
+    pass true;
+};

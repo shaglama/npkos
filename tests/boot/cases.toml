@@ -1134,6 +1134,82 @@ serial = """
 """
 
 [[case]]
+name = "area holds in low memory"
+kernel = "hold_test"
+command = "poison"
+memory = "128M"
+module = true
+status = 0
+checks = [
+    "scope releases the area", "fail releases the area", "relay releases both areas",
+    "overwrite releases only the first", "move transfers cleanup", "growing list releases all areas",
+    "exact token and area", "allocation rollback", "root and free lists",
+]
+
+[[case]]
+name = "area holds in high memory"
+kernel = "hold_test"
+command = "poison"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "scope releases the area", "fail releases the area", "relay releases both areas",
+    "overwrite releases only the first", "move transfers cleanup", "growing list releases all areas",
+    "exact token and area", "allocation rollback", "root and free lists",
+]
+
+[[case]]
+name = "bad area hold interior"
+kernel = "hold_test"
+command = "interior"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
+
+[[case]]
+name = "bad area hold duplicate"
+kernel = "hold_test"
+command = "duplicate"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
+
+[[case]]
+name = "bad area hold foreign"
+kernel = "hold_test"
+command = "foreign"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
+
+[[case]]
+name = "bad area hold unknown"
+kernel = "hold_test"
+command = "unknown"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
+
+[[case]]
+name = "bad area hold tail"
+kernel = "hold_test"
+command = "tail"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
+
+[[case]]
 name = "heap storage in low memory"
 kernel = "heap_test"
 command = "low poison"

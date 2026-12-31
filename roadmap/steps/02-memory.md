@@ -240,7 +240,15 @@ Holds are only made in the nucleus. The types that contain one keep it `hidden`.
 
 **Must catch** a capacity of 0: nothing is given back, and the count says so.
 
-**State** in work (m2.9/area-holds)
+**State** done (#42)
+
+**As built** [Hold](../../src/nucleus/hold.npk) hides a 24-byte string. [The IR check](../../scripts/check-holds.py) follows its actual cleanup function and checks the three fields at both optimization levels. The existing floor already routes `npk_dalloc` through the panic gate to [the runtime](../../src/nucleus/runtime.npk). The runtime now calls [let_go](../../src/nucleus/tokens.npk), which tries the ordinary heap before looking for a live 48-byte token.
+
+`hold_area` reserves the slot before creating the mapping and returns it on failure. A typed four-word ticket keeps the serial private. The registry keeps the complete owner and binds it to that slot. An exact copy in another live slot cannot return the area. The remaining two words are the kind and a link reserved for M2.30.
+
+[The probes](../../src/nucleus/hold_probe.npk) check scope exit, `fail`, `relay`, a field overwrite, a move into a function and a growing list of 200 owners. They verify the mappings, ordinary heap count, slab and area drains and the final free lists. Changing capacity to zero in a disposable build failed the scope and drain checks at both levels in the 128 MiB and 6 GiB guests under KVM and emulation.
+
+Only the test kernel creates holds. The boot CPU releases them immediately with the kernel root active, outside interrupts and spin locks. M2.30 covers the remaining contexts.
 
 ### M2.10 Locks that end by themselves
 

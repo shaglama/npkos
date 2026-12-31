@@ -126,7 +126,11 @@ The [compiler interface](../src/nucleus/runtime.npk) uses the same heap for manu
 
 ## Owners
 
-Nitpick frees the text of a `string` that goes away, on every way out of a block, by calling `npk_dalloc`. The floor gives this call to the nucleus. So a **hold** is a string whose text is the thing that is held, and the nucleus finds out from the address what it has to give back: a block, a shared object, a page or a lock. [The research note](../research/2026-12-31-a-kernel-in-nitpick.md#owners-that-give-something-back) has the idea and what the compiler refuses.
+A [hold](../src/nucleus/hold.npk) wraps one hidden Nitpick string. Its data pointer is the address of a token. Its length stores the same address with the top bit cleared. A capacity of one tells the compiler to call `npk_dalloc` when the owner goes away. Only the compiler's moves and cleanup and the nucleus's length read can use this representation. [The research note](../research/2026-12-31-a-kernel-in-nitpick.md#owners-that-give-something-back) explains why.
+
+[The dispatcher](../src/nucleus/tokens.npk) tries an ordinary heap return first. Otherwise it checks for an occupied 48-byte token slot before inspecting its contents. The area token contains a kind, a reserved link and a ticket with the address, page count, length and serial. The registry keeps the whole area owner and the exact slot that can return it. The slab lock is free during unmapping. Only after invalidation may the token slot be reused.
+
+Today only the hold test creates these owners. [M2.30](steps/02-memory.md#m230-deferred-area-release) must make cleanup work in interrupts, under locks and with a private root active before the following types can use it.
 
 | Type | Is | Goes into |
 | :--- | :--- | :--- |

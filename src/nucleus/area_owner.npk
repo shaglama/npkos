@@ -2,7 +2,7 @@ mod:area_owner;
 
 // Shared with the permanent boot stack storage. Only the area allocator
 // imports the constructor and checks the serial number on release.
-pub enum:Purpose = { Stack; Heap; Table; Device; Firmware; Large; };
+pub enum:Purpose = { Stack; Heap; Table; Device; Firmware; Large; Held; };
 pub struct:Area = {
     uint64:address; uint64:pages; uint64:length; Purpose:what; hidden uint64:serial;
 };
@@ -15,4 +15,20 @@ pub func:owner = Area(uint64:v, uint64:pages, uint64:length, Purpose:what,
 pub func:matches = bool(Area:a, Area:b) never fails {
     pass a.serial == b.serial && a.address == b.address && a.pages == b.pages
         && a.length == b.length && a.what == b.what;
+};
+
+// The tag on an area token supplies Purpose.Held. Keep the serial
+// private even in the compact representation stored in the slab.
+pub struct:Ticket = {
+    uint64:address; uint64:pages; uint64:length; hidden uint64:serial;
+};
+
+pub func:ticket_for = Ticket(Area:a) never fails {
+    if (a.what != Purpose.Held) { !!! Unreachable; }
+    pass Ticket{ address: a.address, pages: a.pages, length: a.length, serial: a.serial };
+};
+
+pub func:ticket_matches = bool(Ticket:t, Area:a) never fails {
+    pass a.what == Purpose.Held && a.serial == t.serial && a.address == t.address
+        && a.pages == t.pages && a.length == t.length;
 };
