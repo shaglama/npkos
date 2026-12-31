@@ -40,12 +40,12 @@ Four levels of page tables, 48-bit addresses. Every program has the lower half t
 | From | Size | What |
 | :--- | --: | :--- |
 | `0x0000000000000000` | 128 TiB − 4 KiB | the program |
-| `0xffff800000000000` | 64 TiB | **the window**: all physical memory, in one piece |
+| `0xffff800000000000` | 64 TiB | **the window** for RAM at a fixed offset from its physical address |
 | `0xffffc00000000000` | 32 TiB | **areas**: stacks with a guard page below, registers of devices, big tables |
 | `0xffffe00000000000` | 1 TiB | the frame table, and behind it a second one with the group that each frame counts for ([M14.7](steps/14-containers.md)) |
 | `0xffffffff80000000` | 2 GiB | the kernel's image |
 
-- The window is writable and never executable. Memory that isn't RAM is not in it.
+- The window never permits execution. Code and constants have read-only aliases there. Other eligible RAM is writable. Firmware ranges and holes stay unmapped. The allocator sees only whole, free frames within the physical address width and the 16 TiB limit.
 - The image: code is read and run, constants are only read, data is read and written. Nothing is writable and executable.
 - The upper half is the same in all address spaces: the 256 upper entries of the root table are filled at boot and never change.
 - There is one exception. On a processor with the flaw Meltdown, a program runs with a second root table, in which the kernel is missing but for the way in. Each entry begins there on a small stack and changes to the first one ([M17.4](steps/17-security.md)).
@@ -90,10 +90,10 @@ Nitpick frees the text of a `string` that goes away, on every way out of a block
 
 **The end of an object.** The last owner may go away while a lock is held or in an interrupt, where not everything is allowed. So a dying object goes on a list of the thread, and is taken apart as soon as no spin lock is held. What dies in an interrupt is handed to a thread of the kernel. Giving back takes only the innermost locks, and never waits. If something has to be *done* at the end, such as sending a last packet, the object has an `Ending`: a job that then runs in a thread that can wait, and for a program's thread before it goes back to its program.
 
-Rules that `scripts/check-repo.py` enforces, because the compiler can't:
+[The owner checks](steps/02-memory.md#m223-rules-for-owners-and-shared-types) will enforce three rules in `scripts/check-repo.py`.
 
 - A type with `impl:X:Shared` has only `fixed` fields, atomics and locks. Everything that changes is behind a lock.
-- The accessor of a shared type is one line of a fixed form. That line is the only use of `#wild_ptr` outside of the nucleus.
+- A shared type's accessor follows a fixed form inside the nucleus. It ties the pointer's lifetime to the reference it comes from.
 - A local of type `Ref` or `Held` is never assigned a second time.
 
 Rules that a reviewer has to know:

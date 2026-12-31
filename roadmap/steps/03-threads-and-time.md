@@ -8,14 +8,14 @@ Many things go on at once on one processor. Threads wait for each other, for a t
 
 ### M3.1 Threads
 
-**After** M1.7, M1.11, M2.7, M2.11
+**After** M1.7, M1.11, M2.7, M2.11, M2.24
 
 **Files** `src/nucleus/threads.npk`, `src/floor/x86_64/entry.asm`, `src/kernel/job.npk`, `tests/kernel/threads_test.npk`
 
 **Do** A thread has a stack in an area: 32 KiB, 8 KiB below it for code without a stack check, and the guard page. `floor_switch(save, to, limit)` keeps rbx, rbp and r12 to r15 on the old stack and goes on with the new one. Everything that says who is running changes together, with interrupts off:
 
-- the running thread, the stack pointer and the limit word,
-- the pointer to the list of held locks,
+- the running thread, the stack pointer, the limit word and the bounds for the [fault unwinder](../../src/nucleus/unwind.npk),
+- the pointer to the list of held locks and any [reserved allocation](02-memory.md#m224-the-reserve-and-fallible-allocations) belonging to the thread,
 - the top of the thread's stack, for system calls at `%gs:0x08` and for interrupts from a program in the task state,
 - the compiler's error trail, 36 bytes, which belongs to the thread as well.
 

@@ -47,7 +47,7 @@ pub func:command_line = string() never fails {
     pass string_from_bytes(#wild_ptr<uint8>(c.address), c.length);
 };
 
-// The loader's bytes stay reserved for the whole boot. M2.1 must move
+// The loader's bytes stay reserved for the whole boot. M2.16 must move
 // them to permanent storage before returning any of these pages.
 pub func:command_bytes = fixed uint8[]() never fails {
     Command:c = raw command();
