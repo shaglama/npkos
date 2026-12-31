@@ -27,6 +27,7 @@ declare i32 @cpu_trail_sites_count()
 ; Only test kernels supply these. Bind locally to avoid an orphan .got in the image.
 declare extern_weak dso_local i64 @test_trap(ptr, i64)
 declare extern_weak dso_local void @test_handoff(i32)
+declare extern_weak dso_local void @test_flush(i64)
 declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 
 @start_info = internal global i64 0
@@ -303,6 +304,8 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 38, label %image_sections
     i64 39, label %bootstrap_root
     i64 40, label %install_root
+    i64 41, label %invalidate_page
+    i64 42, label %invalidate_all
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -351,6 +354,26 @@ bootstrap_root:
 install_root:
   call void asm sideeffect "mov $0, %cr3", "r,~{memory}"(i64 %a)
   call void asm sideeffect "mov $0, %cr4", "r,~{memory}"(i64 %b)
+  ret i64 0
+invalidate_page:
+  call void asm sideeffect "invlpg ($0)", "r,~{memory}"(i64 %a)
+  br label %flushed
+invalidate_all:
+  ; Toggle PGE and restore every other control bit. Reloading CR3 alone
+  ; can leave global translations cached. The caller has disabled interrupts.
+  %control = call i64 asm sideeffect "mov %cr4, $0", "=r,~{memory}"()
+  %toggled = xor i64 %control, 128
+  call void asm sideeffect "mov $0, %cr4", "r,~{memory}"(i64 %toggled)
+  call void asm sideeffect "mov $0, %cr4", "r,~{memory}"(i64 %control)
+  br label %flushed
+flushed:
+  %scope = phi i64 [ %a, %invalidate_page ], [ -1, %invalidate_all ]
+  %observed = icmp ne ptr @test_flush, null
+  br i1 %observed, label %report_flush, label %flush_done
+report_flush:
+  call void @test_flush(i64 %scope)
+  br label %flush_done
+flush_done:
   ret i64 0
 image_bounds:
   ; KBASE is -2 GiB. symbols.py checks both symbols against physical PT_LOAD bounds.

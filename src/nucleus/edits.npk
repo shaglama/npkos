@@ -1,22 +1,36 @@
 mod:edits;
 
-// Private, exclusively owned roots that have never been installed.
-// The caller keeps every data page alive until its last mapping and
-// batch are gone. No operation here changes the shared upper half.
-use "./door.npk".{KernelState, kernel_state, Root, load64, store64};
+// Exclusively owned private roots. Keep borrowed data alive until the
+// last mapping and batch are gone. The shared upper half stays intact.
+use "./door.npk".{
+    KernelState, kernel_state, Root, load64, store64, read_cr3, read_cr4, install_root,
+    interrupts_save, interrupts_restore, invalidate_page, invalidate_all
+};
 use "./tables.npk".{WINDOW, PAGE, PS, WRITE, NX, ADDRESS, entry_index};
 use "./buddy.npk".{record, Record, Zone, frames_take, frames_give, ALLOCATED, PAGE_TABLE};
 use "./frames.npk".{frame_of};
 use "../formats/frame_map.npk".{TOP};
 
 pub fixed uint8:PROGRAM = 7u8;
+fixed uint8:PRIVATE_PAGE = 8u8;            // cannot be returned directly to the buddy lists
 fixed uint64:ACCESSED = 20hexu64;
 fixed uint64:HISTORY = 60hexu64;
 fixed uint64:USER = 4u64;
+fixed uint64:GLOBAL = 100hexu64;
+fixed uint64:OWNED = 200hexu64;             // software bit, a private order-zero data page
 
 pub enum:Cache = { WriteBack; Uncached; };
-pub struct:Rights = { bool:read; bool:write; bool:run; bool:user; Cache:cache; };
-pub struct:Tree = { sealed uint64:root; int64:allowance; };
+pub struct:Rights = {
+    bool:read; bool:write; bool:run; bool:user; bool:global_page; Cache:cache;
+};
+struct:Gather = { int64:count; Batch[8]:items; };
+pub struct:Tree = {
+    sealed uint64:root;
+    int64:allowance;
+    sealed bool:live;
+    hidden bool:enabled;
+    hidden Gather:pending;
+};
 
 // One edit can detach a data mapping and at most three directories.
 // before is the old 4 KiB translation including A/D. A nonzero span
@@ -24,26 +38,28 @@ pub struct:Tree = { sealed uint64:root; int64:allowance; };
 pub struct:Batch = {
     bool:ok;
     uint64:virtual;
-    uint64:before;
-    uint64:detached;                           // old physical page, zero for a rights change
+    sealed uint64:before;
+    sealed uint64:detached;                    // old physical page, zero for a rights change
     uint64:span;
     sealed int64:count;
     hidden uint64[3]:tables;
+    hidden bool:queued;
 };
 
-func:allocate = uint64() never fails {
+func:allocate = uint64(uint8:kind) never fails {
     uint32:first = raw frames_take(0i64, Zone.Any);
     if (first == 0u32) { pass 0u64; }
     uint64:p = (first => uint64) * PAGE;
     discard(memset(#wild_ptr<int8>((WINDOW + p) =>! int64), 0i64, 4096i64));
     Record->:r = raw record(p / PAGE);
-    r.kind.store(PAGE_TABLE);
+    r.kind.store(kind);
     r.first = 0u64;
     pass p;
 };
 
-func:recycle = NIL(uint64:p) never fails {
+func:recycle = NIL(uint64:p, uint8:kind) never fails {
     Record->:r = raw record(p / PAGE);
+    if (r.kind.load() != kind || r.owners.load() != 1u32) { !!! Unreachable; }
     r.first = 0u64;
     r.kind.store(ALLOCATED);
     drop frames_give((p / PAGE) =>! uint32, 0i64);
@@ -53,9 +69,10 @@ func:recycle = NIL(uint64:p) never fails {
 // Three is enough for any single edit. A smaller per-edit allowance
 // exercises the ordinary allocation failure path at a chosen depth.
 pub func:private_root = Tree(int64:allowance) never fails {
-    Tree:t = Tree{ root: 0u64, allowance: allowance };
+    Tree:t = Tree{ root: 0u64, allowance: allowance, live: false, enabled: false,
+        pending: Gather{ count: 0i64, items: [] } };
     if (allowance <= 0i64) { pass t; }
-    t.root = raw allocate();
+    t.root = raw allocate(PAGE_TABLE);
     if (t.root == 0u64) { pass t; }
     KernelState->:s = raw kernel_state();
     Root->:kernel = @s.root;
@@ -69,14 +86,95 @@ pub func:private_root = Tree(int64:allowance) never fails {
 };
 
 pub func:inactive_finish = NIL(Batch->:b) never fails {
-    for (int64:i in 0i64...b.count) { drop recycle(b.tables[i]); }
+    if (b.queued) { !!! Unreachable; }
+    if (b.detached != 0u64 && (b.before & OWNED) != 0u64) { drop recycle(b.detached, PRIVATE_PAGE); }
+    b.detached = 0u64;
+    for (int64:i in 0i64...b.count) { drop recycle(b.tables[i], PAGE_TABLE); }
     b.count = 0i64;
     pass NIL;
 };
 
+// Live tables are private to the boot CPU. A caller must finish before
+// accessing modified addresses or reusing their data. A detached table
+// stays out of the allocator until every invalidation has completed.
+pub func:gather_finish = NIL(Tree->:t) never fails {
+    Gather->:g = @t.pending;
+    if (g.count == 0i64) { pass NIL; }
+    if (!t.live || (raw read_cr3() =>! uint64) != t.root) { !!! Unreachable; }
+    if (g.count == g.items.len) {
+        drop invalidate_all();
+    } else {
+        for (int64:i in 0i64...g.count) { drop invalidate_page(g.items[i].virtual); }
+    }
+    for (int64:i in 0i64...g.count) { drop inactive_finish(@g.items[i]); }
+    g.count = 0i64;
+    pass NIL;
+};
+
+// A cached parent may still point to a detached child. Finish before
+// installing a new path or reusing an address in this batch.
+func:make_room = NIL(Tree->:t, uint64:v, bool:new_path) never fails {
+    Gather->:g = @t.pending;
+    bool:needed = new_path || g.count == g.items.len;
+    for (int64:i in 0i64...g.count) {
+        if (g.items[i].virtual == v) { needed = true; break; }
+    }
+    if (needed) { drop gather_finish(t); }
+    pass NIL;
+};
+
+pub func:start_private = bool(Tree->:t) never fails {
+    KernelState->:s = raw kernel_state();
+    Root->:kernel = @s.root;
+    bool:enabled = raw interrupts_save();
+    int64:control = raw read_cr4();
+    if (t.root == 0u64 || t.live || (raw read_cr3() =>! uint64) != kernel.physical
+        || (control & 20080hexi64) != 80hexi64) {          // PGE on, PCID off
+        drop interrupts_restore(enabled);
+        pass false;
+    }
+    drop install_root(t.root, control);
+    t.enabled = enabled;
+    t.live = true;
+    pass true;
+};
+
+pub func:stop_private = NIL(Tree->:t) never fails {
+    if (!t.live || (raw read_cr3() =>! uint64) != t.root) { !!! Unreachable; }
+    drop gather_finish(t);
+    KernelState->:s = raw kernel_state();
+    Root->:kernel = @s.root;
+    drop install_root(kernel.physical, raw read_cr4());
+    drop invalidate_all();                 // no private global survives the switch
+    t.live = false;
+    drop interrupts_restore(t.enabled);
+    pass NIL;
+};
+
+// Only hardware can race the single writer. Each failed exchange
+// observes at least one more A/D bit. Preserve both on a rights change.
+func:replace = uint64(int64:at, uint64:prior, uint64:next) never fails {
+    atomic<uint64>->:word = #wild_ptr<atomic<uint64>>(at) =>! atomic<uint64>->;
+    for (int64:i in 0i64...3i64) {
+        if (next != 0u64 && (prior & ADDRESS) == (next & ADDRESS)) {
+            next = next | (prior & HISTORY);
+        }
+        uint64:seen = word.compare_exchange(prior, next);
+        if (seen == prior) { pass prior; }
+        if ((seen | HISTORY) != (prior | HISTORY) || (seen & prior) != prior) { !!! Unreachable; }
+        prior = seen;
+    }
+    !!! Unreachable;
+};
+
 // Only descend into private children, at most three edges below the root.
 func:dispose = NIL(uint64:table, int64:level) never fails {
-    if (level > 1i64) {
+    if (level == 1i64) {
+        for (uint64:i in 0u64...512u64) {
+            uint64:e = raw load64((WINDOW + table + i * 8u64) =>! int64);
+            if ((e & OWNED) != 0u64) { drop recycle(e & ADDRESS, PRIVATE_PAGE); }
+        }
+    } else {
         uint64:stop = 512u64;
         if (level == 4i64) { stop = 256u64; }
         for (uint64:i in 0u64...stop) {
@@ -84,11 +182,12 @@ func:dispose = NIL(uint64:table, int64:level) never fails {
             if ((e & (PS | 1u64)) == 1u64) { drop dispose(e & ADDRESS, level - 1i64); }
         }
     }
-    drop recycle(table);
+    drop recycle(table, PAGE_TABLE);
     pass NIL;
 };
 
 pub func:table_drop = NIL(Tree->:t) never fails {
+    if (t.live) { !!! Unreachable; }
     if (t.root != 0u64) { drop dispose(t.root, 4i64); t.root = 0u64; }
     pass NIL;
 };
@@ -129,13 +228,16 @@ pub func:table_look = uint64(Tree->:t, uint64:v) never fails {
     pass raw translation(raw load64(raw slot(path[d], v, d)), v, d);
 };
 
-// Only explicitly lent program RAM may appear here. This also excludes
-// the image, kernel tables, holes, free memory and incompatible aliases.
+// A fresh page or a change to its rights carries an internal claim.
+// Calls that supply an address can only map explicitly lent program RAM.
 // The window uses PAT index zero. Other cache types await M2.21.
-func:allowed = bool(uint64:p, Rights:a) never fails {
-    if (!a.read || (a.write && a.run) || a.cache != Cache.WriteBack || p >= TOP
-        || p % PAGE != 0u64 || raw frame_of(WINDOW + p) == NIL) { pass false; }
+func:allowed = bool(uint64:p, Rights:a, bool:owned) never fails {
+    if (!a.read || (a.user && a.global_page) || (a.write && a.run) || a.cache != Cache.WriteBack
+        || p == 0u64 || p >= TOP || p % PAGE != 0u64 || raw frame_of(WINDOW + p) == NIL) {
+        pass false;
+    }
     Record->:r = raw record(p / PAGE);
+    if (owned) { pass r.kind.load() == PRIVATE_PAGE; }
     pass r.kind.load() == PROGRAM;
 };
 
@@ -154,21 +256,30 @@ func:expand = NIL(uint64:table, uint64:e, int64:depth) never fails {
 
 // Build the missing suffix off-tree. Even a double split can unwind
 // without changing a single byte of the old path.
-func:prepare = bool(Tree->:t, uint64[]:path, int64:d, uint64:v, uint64:e) never fails {
+func:prepare = uint64?(Tree->:t, uint64[]:path, int64:d, uint64:v, uint64:e) never fails {
     for (int64:i in (d + 1i64)...4i64) {
         uint64:p = 0u64;
-        if (i - d <= t.allowance) { p = raw allocate(); }
+        if (i - d <= t.allowance) { p = raw allocate(PAGE_TABLE); }
         if (p == 0u64) {
-            for (int64:j in (d + 1i64)...i) { drop recycle(path[j]); }
-            pass false;
+            for (int64:j in (d + 1i64)...i) { drop recycle(path[j], PAGE_TABLE); }
+            pass NIL;
         }
         path[i] = p;
-        if (e != 0u64) {
-            drop expand(p, e, i);
-            e = raw load64(raw slot(p, v, i));
+    }
+    if (d < 3i64 && e != 0u64) {
+        // Intel SDM 3A 5.10.4.2. Clear Present and invalidate the old
+        // large translation before publishing a different page size.
+        if (t.live) {
+            e = raw replace(raw slot(path[d], v, d), e, 0u64);
+            drop invalidate_all();
+        }
+        uint64:entry = e;
+        for (int64:i in (d + 1i64)...4i64) {
+            drop expand(path[i], entry, i);
+            entry = raw load64(raw slot(path[i], v, i));
         }
     }
-    pass true;
+    pass e;
 };
 
 // Work upwards until we reach an existing nonempty table. Only a
@@ -179,9 +290,11 @@ func:commit = NIL(uint64[]:path, int64:d, uint64:next, Batch->:b) never fails {
         int64:at = raw slot(path[i], b.virtual, i);
         uint64:prior = raw load64(at);
         Record->:r = raw record(path[i] / PAGE);
-        if (prior == 0u64) { r.first += 1u64; }
+        // A live split cleared the old leaf temporarily. Its slot still counts.
+        if (prior == 0u64 && !(i == d && b.span > PAGE)) { r.first += 1u64; }
         if (next == 0u64) { r.first -= 1u64; }
-        drop store64(at, next);
+        if (i == 3i64 && prior != 0u64) { b.before = raw replace(at, prior, next); }
+        else { drop store64(at, next); }
         if (i == 0i64) { break; }
         if (r.first == 0u64) {
             b.tables[b.count] = path[i];
@@ -190,6 +303,7 @@ func:commit = NIL(uint64[]:path, int64:d, uint64:next, Batch->:b) never fails {
         } else {
             if (i <= d) { break; }
             uint64:parent = raw load64(raw slot(path[i - 1i64], b.virtual, i - 1i64));
+            if (i - 1i64 == d && b.span > PAGE) { parent = b.before; }
             next = path[i] | 7u64 | (parent & ACCESSED);
         }
         i -= 1i64;
@@ -197,37 +311,66 @@ func:commit = NIL(uint64[]:path, int64:d, uint64:next, Batch->:b) never fails {
     pass NIL;
 };
 
-enum:Edit = { Enter; Change; Remove; };
+enum:Edit = { Enter; Fresh; Change; Remove; };
 
 func:edit = Batch(Tree->:t, uint64:v, Edit:op, uint64:p, Rights:a) never fails {
     Batch:b = Batch{ ok: false, virtual: v, before: 0u64, detached: 0u64,
-        span: 0u64, count: 0i64, tables: [] };
+        span: 0u64, count: 0i64, tables: [], queued: false };
     uint64[4]:storage = [];
     uint64[]:path = storage[0i64...4i64];
     int64:d = raw walk(t, v, path);
     if (d < 0i64) { pass b; }
     uint64:e = raw load64(raw slot(path[d], v, d));
-    if (op != Edit.Enter && e == 0u64) { pass b; }
+    if (op != Edit.Enter && op != Edit.Fresh && e == 0u64) { pass b; }
     uint64:before = raw translation(e, v, d);
     uint64:next = 0u64;
     if (op != Edit.Remove) {
         if (op == Edit.Change) { p = before & ADDRESS; }
-        if (!(raw allowed(p, a))) { pass b; }
+        bool:owned = op == Edit.Fresh || (op == Edit.Change && (before & OWNED) != 0u64);
+        if (!(raw allowed(p, a, owned))) { pass b; }
         next = p | 1u64;
+        if (owned) { next = next | OWNED; }
+        if (a.global_page) { next = next | GLOBAL; }
         if (a.write) { next = next | WRITE; }
         if (a.user) { next = next | USER; }
         if (!a.run) { next = next | NX; }
         if (p == (before & ADDRESS)) { next = next | (before & HISTORY); }
     }
     if (next != before) {
-        if (!(raw prepare(t, path, d, v, e))) { pass b; }
+        if (t.live) { drop make_room(t, v, d < 3i64 || e == 0u64); }
+        uint64?:prepared = raw prepare(t, path, d, v, e);
+        if (prepared == NIL) { pass b; }
+        before = raw translation(prepared ?? 0u64, v, d);
+        if (next != 0u64 && p == (before & ADDRESS)) { next = next | (before & HISTORY); }
         b.span = PAGE;
         if (e != 0u64) { b.span = 1u64 << raw shift(d); }
         if ((next & ADDRESS) != (before & ADDRESS)) { b.detached = before & ADDRESS; }
+        b.before = before;
         drop commit(path, d, next, @b);
-    }
-    b.before = before;
+    } else { b.before = before; }
     b.ok = true;
+    if (t.live && b.span == PAGE && b.before != 0u64) {
+        Gather->:g = @t.pending;
+        g.items[g.count] = b;
+        g.count += 1i64;
+        b.queued = true;
+    }
+    pass b;
+};
+
+// The PTE owns this frame until removal transfers it to the gather.
+// Entering by address only accepts loans, so no second owner can appear.
+pub func:table_fresh = Batch(Tree->:t, uint64:v, Rights:a) never fails {
+    if (!t.live) { !!! Unreachable; }
+    Gather->:g = @t.pending;
+    if (g.count == g.items.len) { drop gather_finish(t); }
+    uint64:p = raw allocate(PRIVATE_PAGE);
+    if (p == 0u64 && g.count != 0i64) {
+        drop gather_finish(t);
+        p = raw allocate(PRIVATE_PAGE);
+    }
+    Batch:b = raw edit(t, v, Edit.Fresh, p, a);
+    if (!b.ok && p != 0u64) { drop recycle(p, PRIVATE_PAGE); }
     pass b;
 };
 
@@ -240,6 +383,7 @@ pub func:table_change = Batch(Tree->:t, uint64:v, Rights:a) never fails {
 };
 
 pub func:table_remove = Batch(Tree->:t, uint64:v) never fails {
-    Rights:a = Rights{ read: false, write: false, run: false, user: false, cache: Cache.WriteBack };
+    Rights:a = Rights{ read: false, write: false, run: false, user: false,
+        global_page: false, cache: Cache.WriteBack };
     pass raw edit(t, v, Edit.Remove, 0u64, a);
 };

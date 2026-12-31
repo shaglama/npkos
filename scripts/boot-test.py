@@ -199,7 +199,7 @@ def boot(level, case, kvm, cpu):
     # The opt-in sweep faults in 6 GiB of host memory before the read pass.
     timeout = 180 if case.get("full_sweep") else SECONDS
     tables = case["kernel"] == "tables_test" and case.get("memory") == "6G"
-    frames = (case["kernel"] in ("frames_test", "buddy_test", "table_test")
+    frames = (case["kernel"] in ("frames_test", "buddy_test", "table_test", "flush_test")
               and case.get("module", False))
     problems = []
     try:

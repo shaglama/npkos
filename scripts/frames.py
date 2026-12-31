@@ -16,7 +16,7 @@ RECORD = struct.Struct("<IBBHQQII")
 
 
 def verify_frames(path, ram, size, kernel):
-    blocks = kernel in ("buddy_test", "table_test")
+    blocks = kernel in ("buddy_test", "table_test", "flush_test")
     image = Image(path)
     model = BlockModel() if blocks else None
     low = {"128M": 128 * MIB, "6G": 2 * GIB}[size]

@@ -1135,3 +1135,27 @@ checks = [
     "rights and addresses", "allocation rollback and siblings", "large leaf and access bits",
     "50000 edits against an array", "root and free lists",
 ]
+
+[[case]]
+name = "live page tables ordinary and global"
+kernel = "flush_test"
+command = "low"
+memory = "128M"
+module = true
+status = 0
+checks = [
+    "ordinary mappings", "global mappings", "full batch and reuse", "leaving a live root",
+    "live large leaf", "50000 live edits", "kernel root and free lists",
+]
+
+[[case]]
+name = "live page tables above 4 GiB"
+kernel = "flush_test"
+command = "high"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "ordinary mappings", "global mappings", "full batch and reuse", "leaving a live root",
+    "live large leaf", "50000 live edits", "kernel root and free lists",
+]

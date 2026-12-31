@@ -56,9 +56,11 @@ Four levels of page tables, 48-bit addresses. Every program has the lower half t
 
 The boot processor checks the current tables for global translations and verifies both mappings of the image. It loads the kernel root once, keeps write protection and NX enabled, and sets SMEP and UMIP when the processor table permits them. Allocation and table walks share a guard with this switch. They use physical addresses below 1 GiB directly before it and the RAM window afterwards. The three old tables remain in the reserved image.
 
-[Private roots](../src/nucleus/edits.npk) copy the 256 upper entries and own their lower tables. The editor accepts only page-aligned addresses below the last page of the lower half. It borrows zeroed program memory from the test fixture. The caller keeps that memory until the mappings and pending batches are gone. The editor accepts readable pages with the same cache policy as the window and forbids simultaneous write and execute permission. These private roots have never been installed on a processor.
+[Private roots](../src/nucleus/edits.npk) copy the 256 upper entries and own their lower tables. The editor accepts only page-aligned addresses below the last page of the lower half. It can allocate a zeroed page or accept a loan of program memory. The caller keeps borrowed memory until the mappings and pending batches are gone. Bit 9 in an ordinary leaf marks an owned page. The editor accepts readable pages with the same cache policy as the window and forbids simultaneous write and execute permission. The boot CPU can switch to one private tree with interrupts masked. It flushes global translations before leaving this interval.
 
-Each page table records its number of present entries in the first kind-specific word of its [frame record](../src/nucleus/buddy.npk). The boot processor counts after the last early grant. An edit builds any new levels before attaching them. A removal detaches empty tables into a batch, stopping at the first surviving sibling. Completion can recycle those tables immediately on an inactive root. [M2.6](steps/02-memory.md#m26-changing-page-tables) adds the invalidation needed for live edits.
+Each page table records its number of present entries in the first kind-specific word of its [frame record](../src/nucleus/buddy.npk). The boot processor counts after the last early grant. An edit builds any new levels before attaching them. A removal detaches empty tables into a batch, stopping at the first surviving sibling. Completion reclaims those tables and detached owned pages immediately on an inactive root.
+
+[Live edits](steps/02-memory.md#m26-changing-page-tables) collect replacements, removals and permission changes in a batch on the active root. Invalidate each address with `INVLPG` or flush a full batch by toggling `CR4.PGE`. Reclaim frames only after the entire batch finishes. A large-page split clears the old entry and flushes before installing the new page size. Only the boot CPU can use these mappings today.
 
 ## Memory
 
@@ -88,7 +90,8 @@ These are the boot kinds and the kinds planned for later owners.
 | `page` | one owner in the kernel, a `Page` |
 | `blocks`, `cells`, `tokens`, `locks` | the heap: a slab of equal blocks. The kind says what it means to give one back |
 | `large` | the heap: one block of more than 4 KiB, whose frames lie in a row |
-| `program` | a loan from the inactive test fixture today. Later, memory of programs with owners counted by mappings |
+| `private page` | a private leaf, then its pending batch until invalidation finishes |
+| `program` | a loan from the page table test fixture today. Later, memory of programs with owners counted by mappings |
 | `cached` | a file's pages in memory, and the page tables that show them |
 | `tail` | the head of its block |
 

@@ -148,7 +148,7 @@ Keep the raw operations private to the nucleus. A public operation that releases
 
 **After** M2.19
 
-**Files** `src/nucleus/{tables,door}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/flush_test.npk`
+**Files** `src/nucleus/{edits,door,flush_probe,table_probe}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/flush_test.{npk,asm}`, `scripts/check-flush.py`
 
 **Read** [Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), section 5.10
 
@@ -160,7 +160,17 @@ On one processor use `invlpg` for individual addresses or a full flush covering 
 
 **Must catch** a missing invalidation after warming a translation. Check the requested flushes independently and access the address immediately after removal for both kinds of page. An incidental TLB eviction must not hide the missing operation.
 
-**State** open
+**State** done (#34)
+
+**As built** [The editor](../../src/nucleus/edits.npk) can install one private root on the boot CPU. `start_private` checks that the kernel root is current, PGE is enabled and PCID is off. It saves and masks interrupts until `stop_private` finishes outstanding work, restores the kernel root and flushes global translations. Only supervisor pages can be global. The shared upper half stays intact.
+
+`table_fresh` installs a new zeroed page with one owner. Software bit 9 of the leaf distinguishes it from a loan. An edit transfers ownership of removed pages and empty tables to the tree's `Gather`. Finish before accessing changed addresses or reusing borrowed storage. `gather_finish` issues one `INVLPG` per address or toggles `CR4.PGE` for a full eight-entry batch. It returns frames only after the last invalidation. Editing the same address again, installing a new path or exceeding capacity first completes the old batch. Inactive removal after a switch and final teardown also reclaim owned pages.
+
+An atomic exchange loop preserves hardware changes to accessed and dirty bits. For a large leaf the editor allocates all required tables first, clears the entry, flushes including globals, then publishes the split ([Intel SDM volume 3A](https://cdrdv2-public.intel.com/843856/253668-sdm-vol-3a-dec-24.pdf), sections 5.8 and 5.10.4). The old leaf's history reaches every child.
+
+[The guest](../../src/nucleus/flush_probe.npk) warms ordinary and global translations and checks replacements, write protection and removal. [The observer](../../tests/kernel/flush_test.asm) records operations independently of faults and samples ownership and the cleared large entry at invalidation. [The shared model](../../src/nucleus/table_probe.npk) repeats 50,000 edits on a live root, reading the backing frame's marker through each surviving translation. The host rechecks the original kernel root and free lists.
+
+Omitting invalidation on table detachment failed both mapping tests on both guest sizes at both optimization levels, in emulation and with KVM. Reclaiming frames before invalidating failed the observer. Replacing `INVLPG` with `NOP` failed [the instruction check](../../scripts/check-flush.py) even with the trace intact.
 
 ### M2.7 Areas
 
@@ -440,9 +450,9 @@ Keep the raw edits private to the nucleus. Allocate missing tables on the way do
 
 **As built** [The frame inventory](../../src/nucleus/frames.npk) counts present entries after M2.4 has finished installing every backing leaf and directory. [The host](../../scripts/frames.py) reads the live root to check each count, including the 256 permanent upper children.
 
-[The editor](../../src/nucleus/edits.npk) operates on private, never-installed roots. It copies the upper half and edits only the usable lower half. The caller lends program pages and keeps them alive. Only the test fixture makes these loans today. Other kinds of storage, incompatible cache types, unreadable mappings and W+X are refused. `table_look` returns a 4 KiB translation with flags, or zero. `table_enter` inserts or replaces. Removing or changing a hole fails. An identical edit succeeds without changing the tree.
+[The editor](../../src/nucleus/edits.npk) first supported private, never-installed roots. M2.6 adds live roots. It copies the upper half and edits only the usable lower half. The test fixture lends program pages and keeps them alive. The editor refuses addresses outside the loan, incompatible cache types, unreadable mappings and W+X. `table_look` returns a 4 KiB translation with flags, or zero. `table_enter` inserts or replaces. Removing or changing a hole fails. An identical edit succeeds without changing the tree.
 
-New levels are zeroed and filled before attachment. Splitting a leaf distributes accessed and dirty bits to all children. Changing permissions keeps those bits. A replacement reports the old bits and starts the new frame clean. A batch holds the previous translation, the changed address and original page size, any detached data address and up to three empty tables. `inactive_finish` recycles only the empty tables. `table_drop` frees the remaining private levels. Live roots need M2.6 before they can use these operations.
+New levels are zeroed and filled before attachment. Splitting a leaf distributes accessed and dirty bits to all children. Changing permissions keeps those bits. A replacement reports the old bits and starts the new frame clean. A batch holds the previous translation, the changed address and original page size, any detached data address and up to three empty tables. `inactive_finish` recycles empty tables and `table_drop` frees the remaining private levels. M2.6 extends both to owned data pages. Loans stay with the caller.
 
 [The probe](../../src/nucleus/table_probe.npk) checks 50,000 edits against 256 slots in an array. It denies each allocation in turn and recounts entries and free space. Both guest sizes split a 2 MiB leaf. With 1 GiB pages the 6 GiB guest also removes one 4 KiB page from a supervisor-only view of high RAM. Erasing the adjacent directory entry on removal failed the sibling check on both guests at both optimization levels. Dropping the first child of a 1 GiB split failed only the high guest, as expected. The host rechecks every frame and both directions of the free lists after teardown.
 
