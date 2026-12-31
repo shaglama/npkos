@@ -59,9 +59,9 @@ The assembly is NASM's language, so NASM and LLD can build the same kernel. CI d
 
 ## What comes next
 
-[The plan](roadmap/README.md) goes from here to a system that runs Debian, a desktop, and Linux's own drivers for hardware that has no driver in Nitpick yet. It has 20 milestones with 304 cards. Each card is one piece of work that a person or an agent can finish and test.
+[The plan](roadmap/README.md) goes from here to a system that runs Debian, a desktop, and Linux's own drivers for hardware that has no driver in Nitpick yet. It has 20 milestones with more than 300 cards. Each card is one piece of work that a person or an agent can finish and test. None of them is done yet.
 
-The milestones on the way: programs without files, a shell with processes and files in memory, distributions, disks and a network in QEMU, real hardware. None of the cards is done yet.
+[The versions on the way](roadmap/README.md#versions) each show something new: a shell in QEMU, a network, real computers that start from a USB stick, disks and the first windows, containers, Wi-Fi, a whole desktop.
 
 If you want to work on npkos, read [AGENTS.md](AGENTS.md) first. It has the rules and the pitfalls, for people as well as for agents. Then `scripts/roadmap.py next` lists the cards that can be started.
 

@@ -42,14 +42,15 @@ Four levels of page tables, 48-bit addresses. Every program has the lower half t
 | `0x0000000000000000` | 128 TiB − 4 KiB | the program |
 | `0xffff800000000000` | 64 TiB | **the window**: all physical memory, in one piece |
 | `0xffffc00000000000` | 32 TiB | **areas**: stacks with a guard page below, registers of devices, big tables |
-| `0xffffe00000000000` | 1 TiB | the frame table |
+| `0xffffe00000000000` | 1 TiB | the frame table, and behind it a second one with the group that each frame counts for ([M14.7](steps/14-containers.md)) |
 | `0xffffffff80000000` | 2 GiB | the kernel's image |
 
 - The window is writable and never executable. Memory that isn't RAM is not in it.
 - The image: code is read and run, constants are only read, data is read and written. Nothing is writable and executable.
 - The upper half is the same in all address spaces: the 256 upper entries of the root table are filled at boot and never change.
+- There is one exception. On a processor with the flaw Meltdown, a program runs with a second root table, in which the kernel is missing but for the way in. Each entry begins there on a small stack and changes to the first one ([M17.4](steps/17-security.md)).
 - The kernel touches a program's memory only through the copy functions, with SMAP on where the processor has it.
-- Five levels of page tables come with [M18.13](steps/18-real-machines.md), if a machine needs them.
+- Five levels of page tables come with [M18.15](steps/18-real-machines.md), if a machine needs them.
 
 ## Memory
 
@@ -61,19 +62,19 @@ Four levels of page tables, 48-bit addresses. Every program has the lower half t
 | `free` | the buddy allocator, or a processor's small stock |
 | `page` | one owner in the kernel, a `Page` |
 | `blocks`, `cells`, `tokens`, `locks` | the heap: a slab of equal blocks. The kind says what it means to give one back |
-| `large` | the heap: one block of more than 4 KiB |
+| `large` | the heap: one block of more than 4 KiB, whose frames lie in a row |
 | `table` | a page table |
 | `program` | as many owners as page tables show it: memory of programs |
 | `cached` | a file's pages in memory, and the page tables that show them |
 | `tail` | the frame in front of it |
 
-**The heap** has slabs with blocks of 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1,024, 1,360, 2,048 and 4,096 bytes. Above that a block is a power of two of frames, up to 4 MiB. A bitmap in the slab's record says which blocks are taken, so giving a block back twice is found at once. Ordinary memory, shared objects, tokens (for areas, ports, interrupts and other rare things) and the lists of held locks are in slabs of different kinds, so the address alone tells what is being given back.
+**The heap** has slabs with blocks of 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1,024, 1,360, 2,048 and 4,096 bytes. Above that a block is 2ⁿ frames, up to 4 MiB: in a row if there are some, else in an area. A slab is always a single frame. So the heap never fails because free memory is in small pieces. A bitmap in the slab's record says which blocks are taken, so giving a block back twice is found at once. Ordinary memory, shared objects, tokens (for areas, ports, interrupts and other rare things) and the lists of held locks are in slabs of different kinds, so the address alone tells what is being given back.
 
 **Running out.** A trap in the middle of the kernel is no answer to a user who asks for too much.
 
-1. Whatever has a size that a user chooses goes through functions that can refuse: `Bytes`, `Table<T>` and pages. They answer `ENOMEM`.
-2. Everything small, which the compiler allocates by itself, never fails. Each processor keeps a reserve for it. The reserve is filled again before each system call and each page fault, where waiting is allowed, and that is where memory is reclaimed or a program is killed.
-3. If the reserve is empty anyway, the kernel stops with `HeapOom`. That is a mistake in the size of the reserve, and a test looks for it.
+1. Whatever has a size that a user chooses goes through functions that can refuse, and the program gets `ENOMEM`: pages, `Bytes`, lists from `list_try`, and containers, which say how much room they need before they grow.
+2. Everything small, which the compiler allocates by itself, never fails. The last frames of the machine are kept for it: 1/256 of memory, at least 2 MiB and at most 64 MiB. Before each system call and each page fault, where waiting is allowed, a thread looks whether there is more than that. If not, it waits until memory was reclaimed or a program was killed. The heap looks as well when it needs a new slab and the thread holds no lock.
+3. If even these frames are gone, the kernel stops with `HeapOom`. That is a mistake of ours, and tests look for it.
 
 ## Owners
 
@@ -87,7 +88,7 @@ Nitpick frees the text of a `string` that goes away, on every way out of a block
 | `Ref<T>` | the same; only through this one is the `T` reached | locals and parameters |
 | `Page` | one frame, or 2ⁿ, that only this value owns | anywhere |
 
-**The end of an object.** The last owner may go away while a lock is held or in an interrupt, where not everything is allowed. So a dying object goes on a list of the processor, and is taken apart as soon as no spin lock is held. If something has to be *done* at the end, such as sending a last packet, the object has an `Ending`: a job that then runs in a thread that can wait, and for a program's thread before it goes back to its program.
+**The end of an object.** The last owner may go away while a lock is held or in an interrupt, where not everything is allowed. So a dying object goes on a list of the thread, and is taken apart as soon as no spin lock is held. What dies in an interrupt is handed to a thread of the kernel. Giving back takes only the innermost locks, and never waits. If something has to be *done* at the end, such as sending a last packet, the object has an `Ending`: a job that then runs in a thread that can wait, and for a program's thread before it goes back to its program.
 
 Rules that `scripts/check-repo.py` enforces, because the compiler can't:
 
@@ -119,21 +120,22 @@ Every lock has a level, and a thread takes locks only in rising order. This is c
 | :--- | :--- | :--- |
 | 1 to 999 | sleeping locks | may be held while waiting; never taken while a spin lock is held |
 | 1000 to 4999 | spin locks | the thread is not interrupted by others while it holds one |
-| 5000 to 9999 | spin locks that interrupt handlers use | interrupts are off while one is held |
+| 5000 to 8999 | spin locks that interrupt handlers use | interrupts are off while one is held |
+| 9000 and up | the innermost: frames, heap, areas, holds | the same, and nothing else is called while one is held. So an owner may end anywhere |
 
-The levels are constants in `src/kernel/levels.npk`, with gaps of ten. Taking a level below 5000 in an interrupt handler stops the kernel. Two locks of one level, such as the directories of a `rename`, are taken together by `lock_two`, which sorts them by address.
+The levels are constants in `src/kernel/levels.npk`, with gaps of ten. Taking a level below 5000 in an interrupt handler stops the kernel. Two locks of one level, such as the queues of two processors, are taken together by `lock_two`, which sorts them by address. `rename` locks up to four directories at a time, so these have four levels. A thread holds at most 15 locks.
 
 The guards end with their block, in the reverse order. A thread that fails in the middle gives everything back.
 
-**Read much, written rarely.** Tables like mounts, routes and the names of devices are values that never change once they are published. A writer makes a new one and replaces the old one. A reader takes the current one without a lock (`Published<T>`, [M4.10](steps/04-all-processors.md)).
+**Read much, written rarely.** Tables like mounts, routes and the names of devices are values that never change once they are published. A writer makes a new one and replaces the old one. A reader takes the current one without a lock, also inside of another reader, and doesn't wait while it has it (`Published<T>`, [M4.9](steps/04-all-processors.md)).
 
 ## Threads, interrupts and waiting
 
 - **Threads** have a stack of 32 KiB, and below it 8 KiB for code without a stack check and a guard page. A thread can be interrupted by another one whenever it holds no spin lock.
 - **Interrupts** run on a stack of their own, one per processor, with interrupts off. A handler does the least possible: it quiets the device, and wakes a thread. The real work is in **interrupt threads**, which can take any lock and can wait.
-- **Double faults, NMIs and machine checks** have their own stacks.
+- **Double faults, NMIs, machine checks and debug exceptions** have their own stacks.
 - **Waiting**: a thread puts itself on a `Waiters` list, looks at the condition again, and sleeps. So no wake-up is lost. Waiting can end by a wake-up, a deadline, or a signal, and the caller learns which.
-- **Deferred work** goes to threads of the kernel. Their functions are objects with a trait, `Job`, because Nitpick has no closures.
+- **Deferred work** goes to threads of the kernel. Their functions are objects with a trait, `Job`, because Nitpick has no closures. `Ending`s that a program's thread has caused run on that thread before it returns, so a closed file is really closed.
 - **The scheduler** shares time fairly, by the published EEVDF algorithm, one queue per processor. Linux's real-time classes come before it.
 
 There is no `async` in the kernel. Its frames come from the heap, and a stack per thread is simpler to reason about.
@@ -149,8 +151,8 @@ There is no `async` in the kernel. Its frames come from the heap, and a stack pe
 
 ## From a program's call to an answer
 
-1. `syscall_entry` in the floor switches to the thread's kernel stack and saves the registers in the order of Linux's `user_regs_struct`, so that signals, `ptrace` and core files can use them as they are.
-2. `linux_call` fills the memory reserve, then finds the call's function by number: one `pick` over all 385 numbers, which becomes one jump.
+1. `syscall_entry` in the floor switches to the thread's kernel stack and saves the registers. Traps and interrupts save the same frame: the first 21 words of Linux's `user_regs_struct`, so that signals, `ptrace` and core files can use them as they are.
+2. `linux_call` looks whether there is enough memory left, then finds the call's function by number: one `pick` over all 385 numbers, which becomes one jump.
 3. The function gets the thread and up to six `Arg`s. It converts them, does its work with functions of `src/kernel/`, `src/files/` or `src/net/`, and returns a number or fails.
 4. On the way out: a signal is delivered, another thread runs if it is time, and the registers go back. Tracers and `seccomp` look in at the beginning and at the end.
 
@@ -169,10 +171,10 @@ Linux's `clone` can share almost anything between two threads. So the unit is th
 | `Where`: working directory, root, umask | `CLONE_FS` |
 | `Handlers`: what signals do | `CLONE_SIGHAND` |
 | `Process`: the group of threads, its number, its parent, its timers and limits | `CLONE_THREAD` |
-| `Credentials` | always; they are replaced, never changed |
-| `Namespaces` | always; replaced, never changed |
+| `Credentials` | nobody: each thread has its own, and replaces them as a whole. Threads may point to the same value |
+| `Namespaces` | nobody, in the same way |
 
-**An address space** is a sorted table of mappings and a tree of page tables. A mapping says which addresses, which rights, and what is behind them: nothing yet (`Anonymous`), a file, a shared object, or a device. A page fault finds the mapping, gets the frame and enters it. After `fork`, both sides see the same frames without the right to write, and the first writer gets a copy.
+**An address space** is a sorted table of mappings and a tree of page tables. A mapping says which addresses, which rights, and what is behind them: nothing yet (`Anonymous`), a file, a shared object, or a device. A page fault finds the mapping, gets the frame and enters it. After `fork`, both sides see the same frames of private mappings without the right to write, and the first writer gets a copy. Frames that a device is using right now are copied at once, because the device doesn't notice such a change.
 
 ## Files
 
@@ -210,16 +212,50 @@ The device can only reach memory that it was given, wherever the machine has an 
 Three ways to get a driver, in the order in which npkos prefers them:
 
 1. **Native**, in the kernel: for virtio and for classes of devices with a public standard, then for the most common network cards.
-2. **Linux's own, unmodified**, in a process. Linux runs as a library, drives one device through VFIO, and offers it back as a virtio device through VDUSE. Wi-Fi is the main use.
+2. **Linux's own, unmodified**, in a process. Linux runs as a library and drives one device: through VFIO, or through `/dev/bus/usb` if it hangs on a USB port. It offers the device back as a virtio device through VDUSE. Wi-Fi is the main use.
 3. **Linux's own, in a virtual machine**: graphics cards, with `/dev/kvm` and VFIO.
 
 What is above a driver doesn't notice which of the three it is. [The research note](../research/2026-12-31-linux-drivers.md) has the measurements and the reasons.
 
 ## Where npkos differs from Linux
 
-A program shouldn't notice any of these, or gets the answer that Linux gives when the feature is not configured:
+This is the whole list for version 1.0. For most lines a program gets the answer of a Linux that was built without the feature, and goes on without it. What could still come, and why not now, is in [later.md](later.md).
 
-- No loadable modules, no `/dev/mem`, no `/dev/port`, no `/proc/kcore`, no `kexec` at first.
-- Programs for 32-bit x86 are refused until [M20.7](steps/20-second-architecture.md).
-- A kernel mistake always stops the machine. There is no "oops" that kills one process and goes on.
-- `uname -r` says `6.18.0-npkos`. The table of system calls is that of Linux 7.0.
+| | On npkos |
+| :--- | :--- |
+| **The kernel itself** | |
+| Version | `uname -r` says `6.18.0-npkos`. The table of system calls is that of Linux 7.0 |
+| Modules | none can be loaded. `modprobe` succeeds for what is built in, and fails for the rest ([M8.13](steps/08-linux-userland.md)) |
+| A mistake in the kernel | always stops the machine. There is no "oops" that kills one process and goes on |
+| `/dev/mem`, `/dev/port`, `/proc/kcore`, writing MSRs, `kexec` | don't exist, not even for user 0 |
+| Memory above 16 TiB | isn't used, and the log says so ([M2.4](steps/02-memory.md)) |
+| `kprobes`, BTF, live patches | don't exist, so most scripts for `bpftrace` don't work. Trace points and probes in programs do ([M16.3](steps/16-performance.md)) |
+| Extended BPF | only for groups, sockets and socket filters ([M14.17](steps/14-containers.md)). No `tc`, XDP or LSM programs, so systemd's `RestrictFileSystems=` has no effect |
+| AppArmor, SELinux | not there; [M17.12](steps/17-security.md) decides |
+| **Programs** | |
+| 32-bit x86 | refused until [M20.7](steps/20-second-architecture.md). What Wine needs to run Windows's 32-bit programs is there from [M15.20](steps/15-screen-and-sound.md) on |
+| x32, the calls with the bit `0x40000000` | `ENOSYS` |
+| `iopl`, `ioperm` | `EPERM`, also for user 0 |
+| `memfd_secret` | `ENOSYS` until [M17.11](steps/17-security.md) |
+| Control groups, version 1 | refused |
+| Joining equal pages (KSM), SGX, `resctrl`, `binder` | not there |
+| Checkpoints (`criu`) | don't work |
+| **Disks** | |
+| Btrfs, XFS, NTFS, NFS, SMB | in a process, behind FUSE, and never as the root ([M10.18](steps/10-storage.md), [M11.26](steps/11-network.md)) |
+| Quotas | `ENOSYS` |
+| RAID 4, 5 and 6 with `md` | refused with a message. 0, 1 and 10 work ([M10.17](steps/10-storage.md)) |
+| **Network** | |
+| Families and protocols | the list is in [M11.24](steps/11-network.md) |
+| The old `iptables`, IPVS | refused; `iptables-nft` works |
+| `/proc/sys/net/bridge/` | always there, with 0 at first. On Linux it comes with a module, with 1 ([M11.17](steps/11-network.md)) |
+| **Devices** | |
+| Sleep onto the disk | not offered. `/sys/power/state` doesn't list it |
+| FireWire, tapes, USB gadgets, USB over the network | [M13.17](steps/13-linux-drivers.md) has the list by classes |
+| Computing on graphics cards | `/dev/kfd` and `/dev/accel` don't exist |
+| `/dev/input/mice`, `/dev/input/js0` | the old ways to mice and game controllers aren't there. Programs use `/dev/input/eventN` |
+
+And in the other direction, things that Linux doesn't have:
+
+- A driver process can be killed, and the device comes back with the same name ([M13.13](steps/13-linux-drivers.md)).
+- VDUSE also accepts sound and graphics ([M15.12](steps/15-screen-and-sound.md), [M15.17](steps/15-screen-and-sound.md)).
+- `/dev/npkos-serve`: a process serves a part of the kernel's interface ([M13.10](steps/13-linux-drivers.md)).

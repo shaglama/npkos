@@ -32,11 +32,11 @@ There is no way to kill "just the thread" after a failed check. The state that i
 
 ## D05: Every small allocation succeeds, every large one can fail
 
-`List`, strings and trait objects stop the program when memory runs out ([N10](../research/findings.md#n10-memory-that-runs-out-is-always-the-end)). So the kernel keeps a reserve for them, which is filled where waiting is allowed. Sizes that users choose go through functions that refuse.
+`List`, strings and trait objects stop the program when memory runs out ([N10](../research/findings.md#n10-memory-that-runs-out-is-always-the-end)). So the last frames of the machine are kept for them, and before that point a thread waits for memory where waiting is allowed ([architecture](architecture.md#memory)). Sizes that users choose go through functions that refuse.
 
 **Instead of** checking each small allocation: the language has no way to do it today, and Linux itself treats small ones as if they never fail.
 
-**Change when** the compiler gets lists that can fail. Then the reserve gets smaller.
+**Change when** the compiler gets lists that can fail. Then fewer frames have to be kept.
 
 ## D06: Shared objects are counted, and values give themselves back
 
@@ -60,11 +60,11 @@ Kernel code waits by stopping its thread. The language's `async` allocates frame
 
 ## D10: Native drivers for standards, Linux's drivers for the rest
 
-In this order: virtio, then NVMe, AHCI, xHCI with USB's classes, HD Audio, and common network cards. Each has a public specification. For everything else npkos runs Linux's own driver.
+In this order: virtio, then NVMe, AHCI, xHCI with USB's classes, HD Audio, and common network cards. Each has a public specification. The network cards of two clouds and the devices of Hyper-V and VMware follow, because they are the only ones there. For everything else npkos runs Linux's own driver.
 
 ## D11: Linux's drivers run in processes, not in the kernel
 
-Loading `.ko` files would need thousands of Linux's internal functions, with the exact memory layout of one build, and would put unchecked C code under the GPL into the kernel. The same drivers run unmodified in a process, with VFIO below and VDUSE above them, both Linux interfaces that are worth having in any case ([measurements](../research/2026-12-31-linux-drivers.md)).
+Loading `.ko` files would need thousands of Linux's internal functions, with the exact memory layout of one build, and would put unchecked C code under the GPL into the kernel. The same drivers run unmodified in a process, with VFIO below and VDUSE above them, both Linux interfaces that are worth having in any case ([measurements](../research/2026-12-31-linux-drivers.md)). A device on a USB port comes through `/dev/bus/usb` instead, and the Linux in the process believes that it's plugged into another computer.
 
 **Change if** a driver that many people need can't work this way. Then it goes into the virtual machine of D12.
 
@@ -72,7 +72,11 @@ Loading `.ko` files would need thousands of Linux's internal functions, with the
 
 A small Linux gets the card, and programs reach it through virtio-gpu with native contexts, which Mesa has. This needs `/dev/kvm`, which QEMU and many other programs want as well.
 
-**Change when** somebody writes a native driver. AMD and Intel publish the documents.
+This is the decision with the least evidence. [M15.16](steps/15-screen-and-sound.md) tries it on Linux alone, and can overturn it before anything is built on it.
+
+**NVIDIA.** Mesa has native contexts for cards of AMD, Intel and some others, not for NVIDIA's own driver. What could work is Vulkan over [Venus](https://docs.mesa3d.org/drivers/venus.html): Mesa names this driver, from version 570.86 on, among those that can be on the other side. With the driver inside of a virtual machine, as here, nobody has tried it. CUDA won't work. Until then such a card shows the firmware's picture, drawn by the processor.
+
+**Change when** M15.16 says so, or somebody writes a native driver. AMD and Intel publish the documents.
 
 ## D13: The network stack is native
 
@@ -94,7 +98,7 @@ Structures and constants of Linux's interface are in `abi/*.toml`. A script writ
 
 After `fork` a frame has two owners, and a write to a frame with more than one owner makes a copy. BSD's chains of shadow objects do the same with more structure and get long. Finding all page tables that show a frame is only needed for file pages at first, and those know their mappings.
 
-**Change when** swapping needs the way from a program's frame to its page tables ([M10.12](steps/10-storage.md)).
+Swapping, huge pages and broken memory need the way from a program's frame to its page tables as well. [M10.13](steps/10-storage.md) builds it once for all three, and decides how.
 
 ## D18: Published values instead of read-copy-update everywhere
 
@@ -106,7 +110,7 @@ A table that is read all the time is one value that is replaced as a whole. The 
 
 ## D20: `io_uring` waits
 
-Programs that use it fall back when the call answers `ENOSYS`. It touches nearly every part of the kernel and has had many security holes. It comes in [M16.8](steps/16-performance.md), when all operations behind it are stable.
+Programs that use it fall back when the call answers `ENOSYS`. It touches nearly every part of the kernel and has had many security holes. It comes in [M16.9](steps/16-performance.md), when all operations behind it are stable.
 
 ## D21: Tests compare with Linux
 
@@ -130,7 +134,7 @@ A file's name on Linux is any bytes but `/` and zero. The kernel keeps names in 
 
 ## D26: The time a processor's flaws cost is paid only where they exist
 
-Meltdown, MDS and their relatives need work at each entry into the kernel on processors that have them. npkos asks the processor, does what it needs, and says so in `/sys/devices/system/cpu/vulnerabilities`. Until [M17](steps/17-security.md) none of this is there, and the README says that npkos doesn't protect against them.
+Meltdown, MDS and their relatives need work at each entry into the kernel on processors that have them. npkos asks the processor, does what it needs, and says so in `/sys/devices/system/cpu/vulnerabilities`. Until [M17.4](steps/17-security.md), M17.6 and M17.15 none of this is there, and the README says that npkos doesn't protect against them. So [M17.14](steps/17-security.md) comes before containers and browsers are promised to anybody.
 
 ## D27: What a distribution brings is not part of npkos
 
@@ -143,3 +147,11 @@ Unpackers, terminal screens, cryptography and fonts are needed elsewhere, too. I
 **Why.** Two versions of the same parser are twice the mistakes, and using each other's libraries is a good test for both. What is missing goes to the other project as an issue, since other repositories are read-only from here.
 
 **Known so far.** [npkcompress](https://github.com/shaglama/npkcompress) unpacks DEFLATE, Zstandard and LZ4, with limits. In December 2026, 3 of its 24 files use `sys` or raw memory, so not all of it fits yet. [nitty](https://github.com/shaglama/nitty) has a parser and a grid for terminals.
+
+## D29: Each version shows something
+
+Version 0.1 comes when a shell runs in QEMU, not when everything is done, and two previews come before it. Each later one adds something that people can see: `ssh`, a laptop that starts, containers, Wi-Fi, a desktop. [The table of versions](README.md#versions) names the cards that a version needs, and `scripts/roadmap.py next` offers those of the nearest version first.
+
+**Why.** People who try it find mistakes that no test has. Real computers find others than QEMU, so they come as soon as there is a text on the screen, long before the disks are done. And a project of several years needs something to be glad about in between.
+
+**Instead of** finishing one milestone after the other: ten milestones would pass before anybody else could use anything.

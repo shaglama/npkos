@@ -8,7 +8,7 @@ npkos on 64-bit ARM, later on RISC-V, and programs for 32-bit x86 on the machine
 
 ### M20.1 What belongs to the processor
 
-**After** M4.11
+**After** M4.10
 
 **Files** `src/nucleus/`, `src/floor/x86_64/`, `scripts/check-repo.py`
 
@@ -16,7 +16,7 @@ npkos on 64-bit ARM, later on RISC-V, and programs for 32-bit x86 on the machine
 
 It is cheap to do this early and to keep it with a check: no name of an x86 register outside of these folders.
 
-**Done when** the check is in place, and the kernel's image is the same to the byte as before.
+**Done when** the check is in place, all tests pass, and no measurement that exists by then is slower.
 
 **Must catch** a file outside of the folders that names a bit of `cr4`.
 
@@ -30,7 +30,7 @@ It is cheap to do this early and to keep it with a check: no name of an x86 regi
 
 **Do** When `npkc` can compile for `aarch64`: what does it call at run time, where does it expect the stack limit, which system registers may its code use (`tpidr_el0`, `x18`), does it use vector registers for copies, what about `sys`? The same questions as in the first research for x86-64. Assembly by LLVM if npkasm has no ARM; the reference image as before.
 
-**Done when** a program without a runtime prints a letter in `qemu-system-aarch64 -M virt`.
+**Done when** a program without a runtime prints a letter in `qemu-system-aarch64 -M virt -cpu cortex-a57`. Without the last two words this machine has a processor with 32 bits.
 
 **Must catch** a wrong place of the stack limit: a deep recursion must stop.
 
@@ -46,7 +46,9 @@ It is cheap to do this early and to keep it with a check: no name of an x86 regi
 
 **Do** Start at exception level 1 or 2, page tables with 4 KiB and 48 bits, attributes of memory, the 16 entries of the vector table, switching threads, system calls by `svc`, user access without privileges (`ldtr`), PAN, breaking before making when an entry changes, cleaning the instruction cache after code is written.
 
-**Done when** the tests of M1 to M3 pass, those of x86 left out.
+Where the memory and the serial port (PL011) are is in the device tree, whose address arrives in `x0`. Read only these two here; the rest comes with [M20.5](#m205-machines-that-describe-themselves).
+
+**Done when** the tests of M1 and M2 pass, and those of M3 that need no timer. Those of x86 are left out.
 
 **Must catch** code that was loaded and is run before the instruction cache knows about it.
 
@@ -60,11 +62,11 @@ It is cheap to do this early and to keep it with a check: no name of an x86 regi
 
 **Read** Arm's GICv3 and v4 architecture specification; "Power State Coordination Interface"
 
-**Do** The interrupt controller with messages (ITS), the architecture's timer, starting and stopping processors by PSCI, messages between them, IOMMU (SMMUv3).
+**Do** Two interrupt controllers: first version 2, which many small boards have, then version 3 with messages from devices (ITS). Choose them with `-M virt,gic-version=2` and `3`. The architecture's timer, messages between processors, IOMMU (SMMUv3). Processors start by a call to the firmware (PSCI); on some boards they wait for an address in memory instead.
 
-**Done when** the torture test of M4 passes with 8 processors on a real ARM machine, because QEMU hides wrong orders of memory.
+**Done when** all tests of M3 and M4 pass in QEMU with 8 processors and with both controllers.
 
-**Must catch** a missing barrier: with one planted, the test must fail on the real machine.
+**Must catch** the timer's interrupt that stays on, because the handler hasn't set the next time yet: it would come again without end.
 
 **State** open
 
@@ -76,17 +78,17 @@ It is cheap to do this early and to keep it with a check: no name of an x86 regi
 
 **Read** the [Devicetree Specification](https://www.devicetree.org/specifications/)
 
-**Do** ARM boards have a device tree instead of ACPI; servers have ACPI. Parse it as input from outside, find the serial port (PL011), the memory, the processors, PCI. Virtio over MMIO. Then one board that is easy to get.
+**Do** ARM boards have a device tree instead of ACPI; servers have ACPI. Parse it as input from outside, find the processors, the interrupt controller, PCI and the other devices. Virtio over MMIO. Then one board that is easy to get.
 
-**Done when** npkos starts on QEMU's `virt`, on a virtual machine in a cloud, and on a board.
+**Done when** npkos starts on QEMU's `virt`, on a virtual machine in a cloud, and on a board; there the torture test of M4 runs for a night. QEMU hides wrong orders of memory, and only a real ARM processor shows them.
 
-**Must catch** a node whose size cells don't fit its parent.
+**Must catch** a node whose size cells don't fit its parent; a barrier that was taken out on purpose: the test on the board has to fail.
 
 **State** open
 
 ### M20.6 Linux's interface for ARM
 
-**After** M20.4, M8.4
+**After** M8.4, M16.4, M20.5
 
 **Files** `abi/`, `src/linux/table_generic.npk`
 
@@ -100,11 +102,11 @@ It is cheap to do this early and to keep it with a check: no name of an x86 regi
 
 ### M20.7 32-bit programs on x86-64
 
-**After** M8.11, M14.13
+**After** M8.11, M14.14, M15.20
 
 **Files** `src/linux/i386/*.npk`, `src/floor/x86_64/entry_32.asm`, `abi/i386/*.toml`
 
-**Do** Wine's older programs, Steam and many games are 32-bit x86. They need code segments of 32 bits, `int 0x80` and `sysenter` through a vDSO, a table of about 440 calls with their own numbers, structures with 32-bit pointers and times, 64-bit values in two registers, `set_thread_area`, `modify_ldt`, signal frames, `ptrace` and core files, `ioctl`s with structures of other sizes (sound and graphics have many).
+**Do** Wine's older programs, Steam and many games are 32-bit x86. The segments are there since [M15.20](15-screen-and-sound.md). What is missing: `int 0x80` for all calls, `sysenter` and, on AMD's processors, `syscall` from 32-bit code (`CSTAR`), both through a vDSO; a table of about 460 calls with their own numbers, structures with 32-bit pointers and times, 64-bit values in two registers, signal frames, `ptrace` and core files, `ioctl`s with structures of other sizes (sound and graphics have many).
 
 Each of these is one more way into the kernel. So it is a part of its own that a setting can turn off, and it only translates: it calls the same functions as the 64-bit table, never does anything itself.
 
@@ -124,7 +126,7 @@ Until then `qemu-user` runs such programs ([M8.11](08-linux-userland.md)).
 
 **Read** the RISC-V privileged specification; the SBI and AIA specifications
 
-**Do** The third one shows whether the division of M20.1 is right. The same steps: tools, floor, interrupts (PLIC, then AIA), device tree, table of calls (the generic one, again).
+**Do** Not before 1.0. The third one shows whether the division of M20.1 is right. The same steps: tools, floor, interrupts (PLIC, then AIA), device tree, table of calls (the generic one, again).
 
 **Done when** Debian for riscv64 starts in QEMU and on one board; what had to be changed outside of the folders for this processor is written down, and is less than 100 lines.
 

@@ -32,9 +32,24 @@ use() { # use ADDRESS MODE LEVEL: Linux's driver in a process of user 1000
     grep -oE "ioctl\([0-9]+, [A-Z_0-9]+" /tmp/trace | sed "s/.*, //" | sort | uniq -c
 }
 
+use_usb() { # use_usb MODE LEVEL: the same for the only USB device that isn't a hub
+    while [ ! -e /sys/bus/usb/devices/[0-9]-[0-9]/idVendor ]; do sleep 0.1; done
+    device=$(echo /sys/bus/usb/devices/[0-9]-[0-9])
+    file=$(printf /dev/bus/usb/%03d/%03d $(cat $device/busnum $device/devnum))
+    chown 1000 $file; chmod 600 $file
+    echo "== $(cat $device/idVendor):$(cat $device/idProduct) $file"
+    if [ -z "$TRACE" ]; then /drv $file $1 $2 2>&1 | grep -v "^$"; return; fi
+    strace -f -qq -o /tmp/trace /drv $file $1 $2 2>&1 | grep RESULT
+    echo IOCTLS
+    grep -oE "ioctl\([0-9]+, [A-Z_0-9]+" /tmp/trace | sed "s/.*, //" | sort | uniq -c
+}
+
 LEVEL=4
 for word in $(cat /proc/cmdline); do
     case $word in LEVEL=*) LEVEL=${word#LEVEL=} ;; TRACE) TRACE=1 ;; NATIVE) NATIVE=1 ;; dev=*) DEVICE=${word#dev=} ;; esac
 done
-if [ -n "$NATIVE" ]; then native ${DEVICE##*,}; else use ${DEVICE%%,*} ${DEVICE##*,} $LEVEL; fi
+if [ -n "$NATIVE" ]; then native ${DEVICE##*,}
+elif [ ${DEVICE%%,*} = usb ]; then use_usb ${DEVICE##*,} $LEVEL
+else use ${DEVICE%%,*} ${DEVICE##*,} $LEVEL
+fi
 echo done; poweroff -f

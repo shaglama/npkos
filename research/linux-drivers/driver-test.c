@@ -1,11 +1,13 @@
-/* Boots Linux as a library in an ordinary process, gives it one PCI device through VFIO, and uses
- * the device with Linux's own driver.
+/* Boots Linux as a library in an ordinary process, gives it one device, and uses the device with
+ * Linux's own driver. A PCI device comes through VFIO, a USB device through usb-bridge.c.
  *
  *     driver-test 0000:00:03.0 disk|net [LOGLEVEL]
+ *     driver-test /dev/bus/usb/001/002 disk|net [LOGLEVEL]
  *
  * Build it inside LKL's tree, in tools/lkl, after `make`:
  *
- *     gcc -O2 -D_FILE_OFFSET_BITS=64 -Iinclude -o drv driver-test.c liblkl.a -lpthread -lrt -static
+ *     gcc -O2 -D_FILE_OFFSET_BITS=64 -Iinclude -o drv driver-test.c usb-bridge.c liblkl.a \
+ *         -lpthread -lrt -static
  *
  * The program that comes out contains Linux, so it is under the GPL, version 2. It is a test and is
  * not part of npkos. For comparison, this makes the same test for the driver of the kernel it runs on:
@@ -26,6 +28,8 @@
 #ifndef NATIVE
 #include <lkl.h>
 #include <lkl_host.h>
+int usb_bridge(const char *path);
+void usb_bridge_report(void);
 #else
 #include <net/if.h>
 #include <sys/stat.h>
@@ -100,9 +104,10 @@ static int net(void)
     int index = -1;
     for (int i = 0; i < 50 && index < 0; i++) {
         index = lkl_ifname_to_ifindex("eth0");
+        if (index < 0) index = lkl_ifname_to_ifindex("usb0");
         if (index < 0) usleep(100000);
     }
-    if (index < 0) { printf("RESULT no eth0\n"); return 1; }
+    if (index < 0) { printf("RESULT no network card\n"); return 1; }
     printf("up %d\n", lkl_if_up(index));
     printf("address %d\n", lkl_if_set_ipv4(index, inet_addr("10.0.2.15"), 24));
 
@@ -145,12 +150,18 @@ int main(int argc, char **argv)
     if (getuid() == 0 && (setgroups(0, NULL) || setgid(1000) || setuid(1000))) return 9;
 
     char words[200];
-    snprintf(words, sizeof words, "mem=256M loglevel=%s lkl_pci=vfio%s", argc > 3 ? argv[3] : "4", argv[1]);
+    int at_usb = !strncmp(argv[1], "/dev/", 5);
+    snprintf(words, sizeof words, "mem=256M loglevel=%s %s%s", argc > 3 ? argv[3] : "4",
+             at_usb ? "" : "lkl_pci=vfio", at_usb ? "" : argv[1]);
     lkl_init(&lkl_host_ops);
     r = lkl_start_kernel(words);
     printf("start %ld, user %d\n", r, getuid());
+    if (at_usb && usb_bridge(argv[1])) return 1;
 #endif
     r = !strcmp(argv[2], "disk") ? disk() : net();
+#ifndef NATIVE
+    if (at_usb) usb_bridge_report();
+#endif
     fflush(stdout);
     _exit(r);
 }

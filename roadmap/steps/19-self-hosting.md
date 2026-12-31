@@ -1,14 +1,14 @@
 # M19: A system of its own
 
-So far npkos was a kernel for other people's systems. Now it becomes a system that people can download: with programs in Nitpick where they exist, releases, documentation, and updates.
+So far npkos was a kernel for other people's systems. Now it becomes a system that people can install: with programs in Nitpick where they exist, documentation, updates, and a promise about what stays the same.
 
-**Ends with**: version 1.0, an image that anyone can start in QEMU or on a PC, built on npkos itself.
+**Ends with**: version 1.0, which anyone can start in QEMU or install on a PC, built on npkos itself.
 
 **Read first**: decision [D27](../decisions.md#d27-what-a-distribution-brings-is-not-part-of-npkos). Which programs in Nitpick exist changes every week: look at the current state of each project before starting a card.
 
 ### M19.1 npkos is developed on npkos
 
-**After** M8.7, M10.6, M11.21
+**After** M8.7, M10.7, M11.22, M13.16
 
 **Files** `docs/`
 
@@ -22,7 +22,7 @@ So far npkos was a kernel for other people's systems. Now it becomes a system th
 
 ### M19.2 The first process
 
-**After** M14.5
+**After** M6.21, M14.3, M14.4, M14.5
 
 **Files** a program outside of the kernel: `npkos-init`; `docs/`
 
@@ -38,7 +38,7 @@ It isn't a replacement for systemd. Distributions keep theirs.
 
 ### M19.3 Devices and drivers, for users
 
-**After** M19.2, M13.9
+**After** M13.9, M19.2
 
 **Files** a program outside of the kernel: the device service
 
@@ -66,13 +66,29 @@ What is missing for npkos goes to these projects as issues.
 
 **State** open
 
-### M19.5 The image
+### M19.5 A desktop without C
 
-**After** M19.2, M19.4, M18.3
+**After** M15.21, M19.2, M19.4
+
+**Files** `images/`, `tests/suites/npkgui/`
+
+**Do** A session in which everything from the kernel to the window is written in Nitpick: the first process, [npkgui](https://github.com/shaglama/npkgui), a terminal, the shell and the tools. With a compositor if there is one in Nitpick by then. Otherwise the terminal has the screen for itself, and other programs with windows take turns.
+
+It is a showpiece and a test, not a rule: whoever wants GNOME takes GNOME.
+
+**Done when** such a session starts from an image whose list of parts has no program in C.
+
+**Must catch** a library that quietly starts a program of the distribution.
+
+**State** open
+
+### M19.6 The image
+
+**After** M10.16, M11.22, M12.17, M14.14, M15.8, M19.3, M19.4
 
 **Files** `scripts/make-image.py`, `images/*.toml`
 
-**Do** Three images from descriptions: "small" (kernel, first process, shell, below 32 MB), "server" (network, `sshd`, containers), "desktop" ([M15.15](15-screen-and-sound.md) or a free desktop). The system is read-only with `verity`, settings and data are on a partition of their own. Each program and each file has a known source and license; the list is part of the image.
+**Do** Three images from descriptions: "small" (kernel, first process, shell, below 32 MB), "server" (network, `sshd`, containers), "desktop" ([M19.5](#m195-a-desktop-without-c) or a free one). The system is read-only with `verity`, settings and data are on a partition of their own. Each program and each file has a known source and license; the list is part of the image.
 
 **Done when** the three images are built in CI, start in QEMU, and pass a test of what they are for.
 
@@ -80,25 +96,49 @@ What is missing for npkos goes to these projects as issues.
 
 **State** open
 
-### M19.6 Releases
+### M19.7 Onto the disk
 
-**After** M19.5, M17.9
+**After** M10.8, M18.1, M19.6
 
-**Files** `.github/workflows/release.yml`, `CHANGELOG.md`, `docs/`
+**Files** a program outside of the kernel: `npkos-install`; `src/formats/partitions.npk`, `docs/`
 
-**Do** Numbers by [semantic versioning](https://semver.org/): what counts as the interface is Linux's plus `/dev/npkos-serve`. A tag builds, tests on all suites, signs and publishes. Notes for users: what is new, what works, what is known to be broken. A release every few months; repairs of security holes at once.
+**Do** The image runs from a stick. Now it can stay. The program asks as little as possible: which disk, whether everything on it may go or how much room to take next to another system, a name and a password, and whether to encrypt.
 
-The table of the [survey](08-linux-userland.md) and the list of machines are part of each release.
+- It shows what is on each disk in words that people know ("Windows, 80 GB free"), and repeats what will be lost. Nothing is written before the last question has its answer.
+- Partitions: the one for the firmware, two for the system ([M19.8](#m198-updates)), and the rest for settings and data, with LUKS if wanted. An existing file system isn't made smaller; the page for users says which tools do that.
+- The firmware starts a boot manager that can count tries, because [updates](#m198-updates) need that: `systemd-boot`, until there is one in Nitpick. It gets an entry in the firmware's menu, and the file at the fixed place (`EFI/BOOT/BOOTX64.EFI`) if the firmware forgets entries and nobody else uses that place.
+- Each copy of the system has one file in `EFI/Linux/`, a [unified kernel image](https://uapi-group.org/specifications/specs/unified_kernel_image/): the kernel, the first archive, and a command line with the root's partition and the hash of its `verity` tree. So a kernel never starts with the root of the other copy.
+- The same without questions, from a file with the answers: for tests and servers.
 
-**Done when** version 0.1 is out by the workflow alone, and someone else has started it.
+**Done when** in QEMU an empty disk, one with Debian and one with the partitions of Windows get npkos, and the others still start. It is cut off at 100 random moments: another system on the disk always starts afterwards, and on a disk that npkos has for itself, the stick finds out how far it came, and goes on or begins again. It works on three real computers.
 
-**Must catch** a release from a commit whose nightly tests failed.
+**Must catch** the wrong disk: the stick itself, or a disk that got another name between the question and the writing.
 
 **State** open
 
-### M19.7 A handbook
+### M19.8 Updates
 
-**After** M19.5
+**After** M17.10, M19.7
+
+**Files** `docs/`, a program outside of the kernel, `npkos-init`
+
+**Read** the [Boot Loader Specification](https://uapi-group.org/specifications/specs/boot_loader_specification/), "Boot counting"
+
+**Do** Two copies of the system on the disk ([M19.7](#m197-onto-the-disk)). The new one is written next to the running one, started on trial, and kept if it reports that all is well; else the old one comes back by itself. Signed, with a protection against older versions. Data and settings are never touched.
+
+- The new copy's file in `EFI/Linux/` comes last, with the number of tries in its name: `npkos_1.3.0+3-0.efi`. The boot manager counts down at each start. At 0 the entry counts as bad, and the last good one is taken.
+- [`npkos-init`](#m192-the-first-process) decides whether a start was good: all services that the image names have run for two minutes. Then it takes the numbers out of the name.
+- The firmware's partition is FAT, where nothing protects a half-written name. So the file is written under another name and flushed, and only then renamed. If the partition is broken nevertheless, the stick repairs it.
+
+**Done when** 100 updates in a row in QEMU always end in a system that works: some of them broken on purpose, some cut off by a power failure, also in the moments when a file is written, counted down or marked as good.
+
+**Must catch** an update whose signature is right but whose contents were cut off; a copy that is marked as good and whose services end a minute later.
+
+**State** open
+
+### M19.9 A handbook
+
+**After** M19.6
 
 **Files** `docs/`
 
@@ -110,7 +150,7 @@ The table of the [survey](08-linux-userland.md) and the list of machines are par
 
 **State** open
 
-### M19.8 A new compiler
+### M19.10 A new compiler
 
 **After** M1.8
 
@@ -126,23 +166,31 @@ What breaks is a finding: a small program, what it should do, what it does. Don'
 
 **State** open
 
-### M19.9 Updates
+### M19.11 Version 1.0
 
-**After** M19.6, M18.3
+**After** M8.15, M16.14, M17.13, M18.14, M19.5, M19.8, M19.9
 
-**Files** `docs/`, a program outside of the kernel
+**Files** `docs/`, `CHANGELOG.md`, `README.md`, `.github/workflows/release.yml`
 
-**Do** Two copies of the system: the new one is written next to the running one, started once on trial, and kept if it reports that all is well; else the old one comes back by itself. Signed, with a protection against older versions. The boot loader's counters (as in the Boot Loader Specification) do most of it. Data and settings are never touched.
+**Read** [semantic versioning](https://semver.org/)
 
-**Done when** 100 updates in a row in QEMU, some of them broken on purpose or cut off by a power failure, always end in a system that works.
+**Do** The versions so far came out of the workflow of [M8.15](08-linux-userland.md), and could change everything. From 1.0 on there is a promise:
 
-**Must catch** an update whose signature is right but whose contents were cut off.
+- What counts as the interface is Linux's plus `/dev/npkos-serve`. What a program could do with 1.0, it can do with each 1.x.
+- For how long a version gets repairs, and how fast a hole in its security is closed.
+- Each difference is in ["Where npkos differs from Linux"](../architecture.md#where-npkos-differs-from-linux), and each thing that was put off is in [the list of what comes later](../later.md).
+
+Everything that [the table of versions](../README.md#versions) names for 1.0 is done. The table of the [survey](08-linux-userland.md), the list of machines and the report on speed belong to the release.
+
+**Done when** 1.0.0 is out; three people who don't know the project have installed it with the instructions alone, and used it for a week.
+
+**Must catch** a change that breaks programs of the last version: its suites, built back then, run against the new one.
 
 **State** open
 
-### M19.10 Showing it
+### M19.12 Showing it
 
-**After** M19.6
+**After** M19.11
 
 **Files** `docs/`, `research/`
 

@@ -2,7 +2,7 @@
 
 Today npkos boots, prints a line and stops. An exception of the processor resets the machine, because nobody listens. After this milestone every interrupt and exception reaches Nitpick code, a fault in the kernel ends in a readable report, and there are tools to test parts of the kernel from the inside.
 
-**Ends with**: a kernel that is interrupted 4,000 times while it computes, and a list of faults, from a null pointer to a broken stack, each with its report.
+**Ends with**: a kernel that is interrupted 4,000 times while it computes, and a list of faults, from an address that isn't mapped to a broken stack, each with its report.
 
 **Read first**: [architecture.md](../architecture.md), the [prototype's note](../../research/2026-12-31-a-kernel-in-nitpick.md#interrupts-and-errors), and in Intel's *Software Developer's Manual*, volume 3A, the chapters "Interrupt and Exception Handling" and "Task Management". The prototype did most of this: `git show prototype-2:src/floor/x86_64/boot.asm`.
 
@@ -12,17 +12,17 @@ Today npkos boots, prints a line and stops. An exception of the processor resets
 
 **Files** `src/floor/x86_64/{boot,entry}.asm`, `src/floor/x86_64/layout.toml`, `scripts/{layout.py,build.sh,test.sh}`
 
-**Do** Split the assembly: `boot.asm` keeps the way from the loader to `floor_start`, a new `entry.asm` gets everything that runs later. `build.sh` and the reference build in `test.sh` take every `.asm` file in the folder.
+**Do** Split the assembly: `boot.asm` keeps the way from the loader to `floor_start`, a new `entry.asm` gets everything that runs later. `build.sh` and the reference build in `test.sh` take every `.asm` file in the folder, in the order of their names.
 
-Offsets that assembly, LLVM IR and Nitpick share are written in three languages by hand today. Describe them once, in `layout.toml`: a structure, its fields in order, the size of each and what it is for. `scripts/layout.py` writes
+Offsets that assembly, LLVM IR and Nitpick share are written in three languages by hand today. Describe them once, in `layout.toml`: the size of each structure, and its fields with offset, width, number of elements and purpose. Gaps are fields, too. `scripts/layout.py` writes
 
 - `layout.inc` with `equ` lines, for `%include`,
-- `layout.ll` with one small `alwaysinline` function for each field of the per-processor block that IR code uses, returning its address in address space 256,
+- `layout.ll` with one small `alwaysinline` function for each field of the per-processor block that IR code uses, returning its address in address space 256. It is linked in before LLVM optimizes, so an access is one instruction with `%gs:`,
 - `src/nucleus/layout.npk` with the `struct`, and with `fixed` offsets for fields that Nitpick reaches through the door.
 
-Commit what it writes. `scripts/layout.py --check` belongs to stage 1 of `test.sh` and fails if a file is out of date. Start with the block at `%gs`: panic flag at `0x40`, error trail at `0x44` and `0x48`, stack limit at `0x70`, which LLVM fixes.
+Commit what it writes. `scripts/layout.py --check` belongs to stage 1 of `test.sh` and fails if a file is out of date. Start with the block at `%gs`: panic flag at `0x40`, 4 bytes; error trail with its count at `0x44` and eight entries of 4 bytes from `0x48`; stack limit at `0x70`, 8 bytes. LLVM fixes that last one, so the script refuses to move it.
 
-**Done when** all boots of today pass, NASM and LLD still build the same image, and no number of an offset is left in `floor.ll` or in the assembly.
+**Done when** all boots of today pass, NASM and LLD still build the same image, and no number of an offset is left in `floor.ll` or in the assembly. A test kernel compares where Nitpick finds each field with where assembly finds it.
 
 **Must catch** a field moved by hand in `layout.inc`: `--check` complains.
 
@@ -43,14 +43,16 @@ Commit what it writes. `scripts/layout.py --check` belongs to stage 1 of `test.s
 | `0x08` | kernel, 32-bit code, only for booting | `0x00cf9b000000ffff` |
 | `0x10` | kernel code | `0x00af9b000000ffff` |
 | `0x18` | kernel data | `0x00cf93000000ffff` |
-| `0x20` | user, 32-bit code; as a selector `0x23` | `0x00cffb000000ffff` |
+| `0x20` | user, 32-bit code; as a selector `0x23` | `0x00cf7b000000ffff`: not present |
 | `0x28` | user data; `0x2b` | `0x00cff3000000ffff` |
 | `0x30` | user code; `0x33` | `0x00affb000000ffff` |
 | `0x40` | the task state, 16 bytes | made at boot |
 
-The task state has 104 bytes: the stack for traps from user mode at +4, three interrupt stacks at `+0x24`, `+0x2c` and `+0x34` for NMI, double fault and machine check, and 104 at `+0x66`, which means "no I/O bitmap". Give each of the three 8 KiB with a limit word of its own.
+The code segment for 32 bits stays "not present" until [M15.20](15-screen-and-sound.md), which needs it for Wine. A program that could jump there would have ways into the kernel that nobody has written yet: on AMD's processors `syscall` in 32-bit code goes to an entry of its own.
 
-Set the control registers in one place, each bit with its name: `CR0` PE, MP, ET, NE, WP and PG, without EM and TS; `CR4` PAE, PGE, OSFXSR and OSXMMEXCPT; `EFER` SCE, LME and NXE.
+The task state has 104 bytes: the stack for traps from user mode at +4, four interrupt stacks at `+0x24`, `+0x2c`, `+0x34` and `+0x3c` for NMI, double fault, machine check and debug exception, and 104 at `+0x66`, which means "no I/O bitmap". Each of the four has 16 KiB, like the stack for a panic: 8 KiB above its limit word, and below that the reserve for code without a stack check. The address in the task state is 16 bytes below the top; what lies above it belongs to the entry code ([M5.4](05-first-programs.md)).
+
+Set the control registers in one place, each bit with its name: `CR0` PE, MP, ET, NE, WP, AM and PG, without EM and TS (AM lets a program ask for alignment checks); `CR4` PAE, PGE, OSFXSR and OSXMMEXCPT; `EFER` SCE, LME and NXE.
 
 **Done when** all boots pass at both levels with `-cpu max` and with `-cpu qemu64`, and a kernel prints the selectors it runs with: `cs 0x10, ss 0x18, tr 0x40`.
 
@@ -86,12 +88,14 @@ A port or an MSR can break memory: some devices copy data where they are told. S
 
 **Do** One stub for each vector, made with `%rep`, 16 bytes apart. Each pushes the vector's number, and a zero before it if the processor doesn't push an error code. It does so for 8, 10 to 14, 17, 21, 29 and 30. All stubs go to `trap_entry`, which
 
-- builds the frame in the order of Linux's `user_regs_struct`: r15, r14, r13, r12, rbp, rbx, r11, r10, r9, r8, rax, rcx, rdx, rsi, rdi, number, rip, cs, flags, rsp, ss,
+- builds the frame in the order of Linux's `user_regs_struct`: r15, r14, r13, r12, rbp, rbx, r11, r10, r9, r8, rax, rcx, rdx, rsi, rdi, one word, rip, cs, flags, rsp, ss,
 - clears the direction flag, aligns the stack to 16 bytes, and sets rbp to zero,
 - calls `floor_trap`, which saves the compiler's error trail (36 bytes from `0x44` of the block), calls `trap_handle(frame, vector)` in Nitpick, and puts the trail back,
 - restores everything and returns with `iretq`.
 
-All gates are interrupt gates (`0x8e`). NMI, double fault and machine check use their own stacks, and the limit word changes with the stack. `swapgs` when the interrupted code was a program: write it now, test it in [M5.4](05-first-programs.md).
+These 21 words are the first 168 bytes of `user_regs_struct`; the rest, the segment registers and their bases, belongs to the thread. The one word between `rdi` and `rip` is the error code, or 0. For a system call it is the call's number, `orig_rax`. The stub has pushed two words, so `trap_entry` exchanges the vector with `rdi`: `xchg rdi, [rsp]`. From then on the vector is in the register, and `rdi` in its place.
+
+All gates are interrupt gates (`0x8e`). Vectors 2, 8, 18 and 1 (NMI, double fault, machine check, debug exception) use their own stacks, and the limit word changes with the stack. `swapgs` when the interrupted code was a program: write it now, test it in [M5.4](05-first-programs.md).
 
 **Done when** `int3` in the middle of a computation returns to it with all registers as before. The test kernel puts a known number into each register, and compares after the interrupt; this part is assembly in `tests/kernel/`.
 
@@ -105,13 +109,13 @@ All gates are interrupt gates (`0x8e`). NMI, double fault and machine check use 
 
 **Files** `src/kernel/exceptions.npk`, `src/kernel/panic.npk`, `tests/kernel/faults.{npk,asm}`, `tests/boot/cases.toml`
 
-**Do** An exception in the kernel is a mistake, so it ends in a panic with everything that helps to find it: the exception's name and number, the error code in words (for a page fault: read or write, present or not, by a program or the kernel, a reserved bit, an instruction fetch), `cr2`, `rip`, the flags, all registers in hexadecimal, and the lines of the error trail if there are any. Then `failsafe` gets `MachineFault`.
+**Do** An exception in the kernel is a mistake, so it ends in a panic with everything that helps to find it: the exception's name and number, the error code in words (for a page fault: read or write, present or not, by a program or the kernel, a reserved bit, an instruction fetch), `cr2`, `rip`, the flags, all registers in hexadecimal, and the lines of the error trail if there are any. Then `failsafe` gets `MachineFault`. (Once there are programs, a debug exception in the kernel can be their doing: [M5.4](05-first-programs.md).)
 
 A test kernel can have assembly of its own: `build.sh` adds `tests/kernel/NAME.asm` if it exists. Operations of the door from 1000 on go to its function `test_sys6`, which `floor.ll` declares `extern_weak`.
 
-`faults.npk` makes the fault that the command line names: `read-null`, `write-text`, `non-canonical` (a general protection fault), `undefined` (`ud2`), `breakpoint`, `bad-stack` (rsp points to nothing, then a push: a double fault).
+`faults.npk` makes the fault that the command line names: `read-nothing` and `write-nothing` (an address above the first GiB), `non-canonical` (a general protection fault), `undefined` (`ud2`), `breakpoint`, `bad-stack` (rsp points to nothing, then a push: a double fault). Reading address 0 or writing to code is no fault yet, because the start maps the first GiB for everything. Those two come with [M2.3](02-memory.md).
 
-**Done when** there is a case for each, and it compares the whole report except for the registers that differ between `-O0` and `-O2`. `cases.toml` needs a way to say "some number here". A fault in the middle of the report ends with status 70.
+**Done when** there is a case for each, and it compares the whole report except for the registers that differ between `-O0` and `-O2`. `cases.toml` needs a way to say "some number here". A fault in the middle of the report ends with status 70, so the flag for that is set before the first line is written.
 
 **Must catch** the double fault's gate without its own stack: the machine resets itself, and `boot-test.py` says so.
 
@@ -123,7 +127,7 @@ A test kernel can have assembly of its own: `build.sh` adds `tests/kernel/NAME.a
 
 **Files** `src/floor/x86_64/{entry.asm,layout.toml}`, `src/nucleus/percpu.npk`
 
-**Do** Each processor has a block of 4 KiB at `%gs:0`. Its first fields, 8 bytes each unless noted: its own address `0x00`, top of the running thread's kernel stack `0x08`, a program's stack pointer during `syscall` `0x10`, depth of interrupts `0x18`, reasons not to switch threads `0x20`, "a switch is due" `0x28`, the running thread `0x30`, the list of held locks `0x38`, panic flag `0x40`, error trail `0x44` to `0x67`, the processor's number `0x68`, stack limit `0x70`. The task state follows at `0x400`.
+**Do** Each processor has a block of 4 KiB at `%gs:0`. Its first fields, 8 bytes each unless noted: its own address `0x00`, top of the running thread's kernel stack `0x08`, a program's stack pointer during `syscall` `0x10`, depth of interrupts `0x18`, reasons not to switch threads `0x20`, "a switch is due" `0x28`, the running thread `0x30`, the list of held locks `0x38`, panic flag `0x40`, error trail `0x44` to `0x67`, the processor's number `0x68`, stack limit `0x70`. The task state follows at `0x400`, and the table of descriptors at `0x480`: each processor needs its own, because the entry of the task state is different.
 
 An interrupt from a device (vector 32 and up) that hits the kernel moves to the interrupt stack of 32 KiB, if it isn't there yet, and changes the limit word with it. An exception stays on the stack it hit. `percpu.npk` has the functions `cpu_number`, `in_interrupt` and `thread_here`.
 
@@ -195,7 +199,7 @@ With `--check` it only says which files are out of date. That is part of stage 1
 
 ### M1.10 Planted faults
 
-**After** M1.8
+**After** M1.5, M1.7, M1.8, M1.9
 
 **Files** `scripts/plant.py`, `tests/faults/*.toml`, `.github/workflows/nightly.yml`
 
@@ -211,7 +215,7 @@ A new workflow runs all of them each night, with a time limit, on `main` only. I
 
 ### M1.11 The kernel's log
 
-**After** M1.3, M1.8
+**After** M1.7, M1.8
 
 **Files** `src/kernel/log.npk`, `src/kernel/write.npk`, `src/drivers/uart.npk`
 
@@ -235,9 +239,11 @@ It must work in an interrupt handler, before memory management exists, and in a 
 
 **Do** Linux's rules, since boot loaders and people know them: words divided by blanks, double quotes around blanks, `name=value`, `-` and `_` in names are the same, and everything after `--` is for the first program. Functions: `word_is(name)`, `word_value(name)`, `word_number(name)` with `K`, `M` and `G`, `words_for_init()`. Splitting is a parser in `src/formats/`, with host tests.
 
-A word that nobody asked for goes to the first program as an argument, or as part of its environment if it has a `=`, like on Linux. `console=`, `quiet`, `loglevel=`, `panic=` (seconds until a restart, with -1 for at once), `init=`, `root=`, `rw`, `trace` are the first ones that npkos will know.
+One table lists every word that npkos knows, with its meaning, or with the reason why it is ignored, such as `splash`. The first ones: `console=`, `quiet`, `loglevel=`, `panic=` (seconds until a restart, with -1 for at once), `init=`, `rdinit=`, `mem=`, `maxcpus=`, `clearcpuid=`, `trace`. Those for the root follow in [M10.4](10-storage.md).
 
-**Done when** host tests cover quotes that don't end, 2,048 bytes without a blank, the same name twice (the last one counts), and an empty value.
+Any other word goes to the first program as an argument, or as part of its environment if it has a `=`. But a name with a dot goes nowhere, because on Linux that is an option of a module (`usbcore.autosuspend=-1`). The [description of the command line](https://docs.kernel.org/admin-guide/kernel-parameters.html) says so.
+
+**Done when** host tests cover quotes that don't end, 2,048 bytes without a blank, the same name twice (the last one counts), an empty value, and the command lines of the installers of Debian, Fedora and Arch.
 
 **Must catch** a value read past the end of the line.
 
