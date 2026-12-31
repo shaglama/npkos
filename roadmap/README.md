@@ -28,11 +28,11 @@ npkos in more than 300 cards. A card is one piece of work that one person or age
 | [M6 Processes](steps/06-processes.md) | 23 | `fork`, signals, futexes, `ptrace`, `seccomp` |
 | [M7 Files, and everything that looks like one](steps/07-files.md) | 30 | busybox runs from memory, with `/proc`, `/sys`, terminals and pipes |
 | [M8 Programs from Linux distributions](steps/08-linux-userland.md) | 15 | Alpine's and Debian's tools, compilers and package managers work |
-| [M9 Devices, first the virtual ones](steps/09-devices.md) | 15 | Disk, screen, keyboard and folders in QEMU |
-| [M10 Disks and file systems](steps/10-storage.md) | 19 | ext4 that survives a power failure, swapping, RAID, FUSE |
+| [M9 Devices, first the virtual ones](steps/09-devices.md) | 16 | Disk, screen, keyboard and folders in QEMU |
+| [M10 Disks and file systems](steps/10-storage.md) | 22 | ext4 that survives a power failure, swapping, RAID, FUSE |
 | [M11 The network](steps/11-network.md) | 26 | TCP/IP, netlink, a firewall, WireGuard, and a fuzzer for the whole interface |
 | [M12 Real hardware, with drivers in Nitpick](steps/12-native-drivers.md) | 21 | A USB stick starts a PC: NVMe, SATA, USB, common network cards. The clouds, VMware and VirtualBox, too |
-| [M13 Linux's drivers, unchanged](steps/13-linux-drivers.md) | 17 | Wi-Fi and Bluetooth through a process, virtual machines with KVM's interface |
+| [M13 Linux's drivers, unchanged](steps/13-linux-drivers.md) | 18 | Wi-Fi and Bluetooth through a process, virtual machines with KVM's interface |
 | [M14 Containers and systemd](steps/14-containers.md) | 17 | Debian with systemd, Docker, Chrome's sandbox |
 | [M15 Screen, sound, and a desktop](steps/15-screen-and-sound.md) | 21 | A Wayland desktop with sound, graphics cards, Wine |
 | [M16 Speed](steps/16-performance.md) | 14 | Measured against Linux, `io_uring`, huge pages |
@@ -77,7 +77,7 @@ A milestone is a subject. A version is something that others can try, and it usu
 | **0.1** | One command starts QEMU, and there is a shell with Alpine's tools. npkos compiles itself | M8.15 |
 | **0.2** | A network: npkos gets an address, `ssh` leads into it, `apt` and `curl` lead out. All files are in memory. Fuzzers attack the interface from outside and the nucleus from inside | M9.9, M9.12, M9.15, M11.23, M11.25, M17.2 |
 | **0.3** | It starts real computers from a USB stick, with text on the screen, a keyboard and a wired network. VMware and VirtualBox start it, too | M12.10, M12.18, M12.19 |
-| **0.4** | Disks: ext4 that survives a power failure, swapping, RAID, FUSE. And a first desktop in QEMU, with windows, a mouse and a terminal | M10.4, M10.8, M10.12, M10.15, M10.17, M10.18, M10.19, M15.5 |
+| **0.4** | Disks: ext4 that survives a power failure, swapping, RAID, FUSE. And a first desktop in QEMU, with windows, a mouse and a terminal | M10.4, M10.8, M10.12, M10.15, M10.17, M10.18, M10.19, M10.21, M15.5 |
 | **0.5** | Debian with systemd, and containers. Programs of strangers may run in them, because the flaws of processors are dealt with. Three clouds, and a place next to an installed Linux | M11.24, M12.20, M12.21, M17.14, M18.11 |
 | **0.6** | Linux's own drivers: Wi-Fi and Bluetooth | M13.2, M13.12, M13.13, M13.17 |
 | **0.7** | A desktop on real computers, with sound, a browser, and folders on servers | M11.26, M15.21, M18.17 |

@@ -89,7 +89,7 @@ Errors: a command without an answer after 30 seconds is aborted, then the contro
 
 ### M12.5 SCSI
 
-**After** M9.7
+**After** M9.7, M12.4
 
 **Files** `src/drivers/scsi/{core,disk,cd,generic}.npk`, `src/drivers/virtio/scsi.npk`, `src/formats/scsi.npk`, `tests/host/scsi.npk`
 
@@ -99,7 +99,7 @@ Errors: a command without an answer after 30 seconds is aborted, then the contro
 
 First through `virtio-scsi`, then `ahci` for CD drives.
 
-**Done when** `fio` verifies on `virtio-scsi`; `sg_inq`, `sdparm` and `smartctl` work; a CD image in QEMU can be mounted and changed.
+**Done when** `fio` verifies on `virtio-scsi`; `sg_inq`, `sdparm` and `smartctl` work; a CD in QEMU gives the same bytes as its image, on `virtio-scsi` and on `ahci`, also after the image was changed in the monitor.
 
 **Must catch** sense data that says "again", handled as an error.
 
@@ -268,7 +268,7 @@ QEMU has none of them: develop on real hardware by VFIO.
 
 ### M12.15 Memory cards
 
-**After** M9.6
+**After** M9.4, M9.6
 
 **Files** `src/drivers/sd/*.npk`
 
@@ -302,7 +302,7 @@ In a virtual machine, `/dev/ptp0` shows the host's clock, from KVM (its call tha
 
 ### M12.17 An image that starts
 
-**After** M8.9, M11.18, M12.2, M12.8, M12.11
+**After** M8.9, M11.18, M12.2, M12.8, M12.9, M12.11
 
 **Files** `scripts/make-image.py`, `images/live.toml`, `docs/`
 
@@ -312,8 +312,8 @@ In a virtual machine, `/dev/ptp0` shows the host's clock, from KVM (its call tha
 
 - Everything is in memory: the kernel, and a system in its archive. So npkos needs no driver for the stick that it came from, and the stick can be pulled out. This is how to look at a computer whose disk doesn't work yet.
 - For UEFI, the kernel is its own loader: `EFI/BOOT/BOOTX64.EFI` on a FAT partition, with a menu by systemd-boot if there is more than one entry. For the old BIOS, a free boot loader, named with its license. The disc needs the same files once more in the way of "El Torito".
-- Entries: normal; with `nomodeset`, all other processors off and the oldest interrupt lines, for machines that don't start; and one that writes the log to the stick.
-- The system gets an address by DHCP on every wired card it knows, and has `ssh`, an editor and the tools that show devices.
+- Entries: normal; with `nomodeset`, all other processors off and the oldest interrupt lines, for machines that don't start; and one that writes the log to the stick, into a partition of its own without a file system. A script prints it on another computer.
+- The system gets an address by DHCP on every wired card that npkos knows by then, and has `ssh`, an editor and the tools that show devices.
 - Made without root, and the same to the byte each time.
 
 **Done when** the image starts in QEMU with OVMF and SeaBIOS, as a disk, as a stick and as a disc, and on five real computers.
@@ -346,7 +346,9 @@ Real devices are slower, faster, and wrong in other ways than QEMU's. Each findi
 
 **Read** Intel's manual for the "PCI/PCI-X Family of Gigabit Ethernet Controllers" (82540EM); OpenBSD's `vmx` and `vmwpvs` drivers, under the ISC license
 
-**Do** Many people try a new system in VirtualBox or VMware. VirtualBox emulates AHCI, which works already, and a network card from 2002, the Intel 82540EM. It has the rings of [M12.12](#m1212-network-cards-from-intel) in an older form, and only one interrupt line. VMware has devices of its own: `vmxnet3` for the network, `pvscsi` for disks.
+**Do** Many people try a new system in VirtualBox or VMware. VirtualBox emulates AHCI, which works already, and a network card from 2002, the Intel 82540EM. It has the rings of [M12.12](#m1212-network-cards-from-intel) in an older form, and only one interrupt line. Where that one arrives, VirtualBox's firmware says in AML, which npkos reads from [M18.2](18-real-machines.md) on. Until then there is a fixed table, like the one for QEMU in [M9.4](09-devices.md). To make it, let the card interrupt by its register `ICS`, and see which line comes.
+
+VMware has devices of its own: `vmxnet3` for the network, `pvscsi` for disks.
 
 QEMU emulates all three.
 
@@ -358,7 +360,7 @@ QEMU emulates all three.
 
 ### M12.20 The network cards of two clouds
 
-**After** M12.3, M12.5, M12.12
+**After** M12.3, M12.5, M12.12, M12.17
 
 **Files** `src/drivers/net/{ena,gve}.npk`, `src/formats/{ena,gve}.npk`, `tests/host/{ena,gve}.npk`
 
@@ -378,7 +380,7 @@ Trying it costs money. The maintainer decides when.
 
 ### M12.21 Hyper-V
 
-**After** M11.20, M12.2, M12.5, M12.10
+**After** M11.20, M12.2, M12.5, M12.10, M12.17
 
 **Files** `src/drivers/hyperv/{bus,net,disk,input,services}.npk`, `src/formats/hyperv.npk`, `src/nucleus/hypercall.npk`, `tests/host/hyperv.npk`
 
@@ -387,6 +389,8 @@ Trying it costs money. The maintainer decides when.
 **Do** Azure, and the virtual machines of Windows itself. They have no PCI devices at first: disk, network and keyboard are reached through VMbus, a set of channels in shared memory that the host offers by number.
 
 The page for calls to the hypervisor, its interrupt controller with pages for messages and events, the clock page; then the channels with their two rings. On top: disks, which speak the SCSI of [M12.5](#m125-scsi); the network, whose messages are RNDIS as in [M12.10](#m1210-network-and-serial-ports-over-usb); keyboard; and the services for shutting down, time and signs of life. The picture comes from the firmware.
+
+The second generation has no 8254 to count the processor's cycles against ([M3.5](03-threads-and-time.md)). If bit 8 of `edx` in leaf `0x40000003` is set, MSR `0x40000022` has the rate. Otherwise compare with MSR `0x40000020`, which counts 100 ns.
 
 Azure's faster way past this network, straight to a card, isn't used in 1.0. The slow way works without it.
 

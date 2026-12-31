@@ -8,15 +8,17 @@ A native stack, from the card to the socket, that Linux's own tools configure an
 
 The pattern for each protocol: a parser in `src/formats/`, a pure state machine in `src/net/` that gets a packet and the time and answers with what to do, and a thin part that holds the locks. So the difficult half runs in host tests, against made-up time and made-up losses.
 
-Order of locks: a socket first, then a bucket of a table. A packet comes from the other side. It finds the socket in the bucket, takes a `Ref` to it, lets go of the bucket, and only then locks the socket and looks whether it still is the right one.
+A socket has two kinds of locks. For each direction a sleeping lock, which a program holds while it copies. And one spin lock for its state and its queues, which nobody holds while copying. The threads of the network take only the spin lock. So a program whose memory is slow, because it shows a file that a hanging process serves, stops nobody but itself.
+
+The order: direction, state, then a bucket of a table. A packet comes from the other side. It finds the socket in the bucket, takes a `Ref` to it, lets go of the bucket, and only then locks the state and looks whether it still is the right one.
 
 ### M11.1 Packets and interfaces
 
-**After** M7.26, M9.3
+**After** M7.26, M9.16
 
 **Files** `src/net/{packet,interface,loopback}.npk`, `src/linux/ioctl_interface.npk`, `tests/kernel/net_test.npk`
 
-**Do** A `Packet` owns its bytes: one buffer with room in front for headers, and optionally up to 17 lent pages behind. It moves from owner to owner, and whoever drops it frees it. Reading a header copies it out through a parser. Marks for checksums, times, the interface it came from, and the mark that programs can set.
+**Do** A `Packet` owns its bytes: one buffer with room in front for headers, and optionally up to 17 pages behind: its own, or those of a file that `sendfile` sends. For the card its own are lent ([M9.3](09-devices.md)), and the others pinned ([M9.16](09-devices.md)). It moves from owner to owner, and whoever drops it frees it. Reading a header copies it out through a parser. Marks for checksums, times, the interface it came from, and the mark that programs can set.
 
 An `Interface` is a trait for sending, with a name of up to 15 bytes, a number, an address, an MTU, flags, counters. Received packets go to one of the threads for the network, chosen by a hash of the addresses, so that packets of one connection stay in order. Under load the driver's thread takes up to 64 packets at a time and leaves interrupts off meanwhile.
 
@@ -150,7 +152,7 @@ A simulator joins two machines with a network that loses, doubles, delays and re
 
 **Read** RFC 6298, 2018, 2883, 8985 (RACK-TLP), 6937, 5682
 
-**Do** Measure the round-trip time. As long as nothing was measured, wait 1 second before the first repetition, afterwards never less than 200 ms. Double the time with each repetition. Give up after 6 of the first segment (`tcp_syn_retries`), 5 of the answer to it (`tcp_synack_retries`), and 15 of data (`tcp_retries2`). Selective acknowledgements in both directions. RACK: a segment is lost if one that was sent sufficiently later has arrived. A probe for the tail. Undo when a repetition was not needed.
+**Do** Measure the round-trip time. As long as nothing was measured, wait 1 second before the first repetition, afterwards never less than 200 ms. Double the time with each repetition. Give up after 5 of the answer to a first segment (`tcp_synack_retries`), and 15 of data (`tcp_retries2`). The first segment itself has a rule of its own: 4 repetitions one second apart (`tcp_syn_linear_timeouts`), then 6 more, whose times begin at 1 second again and double (`tcp_syn_retries`). So `connect` ends with `ETIMEDOUT` after about 131 seconds. Selective acknowledgements in both directions. RACK: a segment is lost if one that was sent sufficiently later has arrived. A probe for the tail. Undo when a repetition was not needed.
 
 Out-of-order data is limited by the receive buffer.
 
@@ -168,7 +170,7 @@ Out-of-order data is limited by the receive buffer.
 
 **Read** RFC 5681, 9438 (CUBIC), 6928, 3168 (ECN), 9406 (HyStart++)
 
-**Do** Congestion control is a trait, chosen per socket (`TCP_CONGESTION`). CUBIC first, Reno for comparison. Start with 10 segments. ECN if the other side asks. Send evenly spread if `SO_MAX_PACING_RATE` or the algorithm wants it. Buffers grow with the product of speed and delay, up to 6 and 4 MiB (`tcp_rmem`, `tcp_wmem`).
+**Do** Congestion control is a trait, chosen per socket (`TCP_CONGESTION`). CUBIC first, Reno for comparison. Start with 10 segments. ECN if the other side asks. Send evenly spread if `SO_MAX_PACING_RATE` or the algorithm wants it. Buffers grow with the product of speed and delay, up to 32 MiB for receiving (`tcp_rmem`; less on a machine with little memory) and 4 MiB for sending (`tcp_wmem`).
 
 **Done when** in the simulator two connections share a line evenly to within 10% after 30 seconds; on a line of 100 Mbit/s with 100 ms one connection reaches 90%; a Linux guest and npkos share a bottleneck (`tc netem` on the host) fairly.
 
@@ -186,7 +188,7 @@ Out-of-order data is limited by the receive buffer.
 
 **Do** The table of connections with a lock for each bucket. Half-open connections are small and don't have a socket. The two limits, for half-open and waiting ones (`somaxconn` 4,096); beyond them cookies: the state is in the number that we send, a keyed hash (SipHash). `TIME_WAIT` for 60 seconds as a small entry, too, reused when time stamps allow. `SO_REUSEPORT` groups, `accept4`, keepalive (7,200 s, 75 s, 9 times), `TCP_DEFER_ACCEPT`, `TCP_USER_TIMEOUT`, Fast Open with its cookies, orphans.
 
-A reset counts only with exactly the number that is expected. If the number is another one inside the window, the answer is a challenge: an acknowledgement, to which an honest sender replies with the right number. There is a limit per second for these.
+A reset counts only with exactly the number that is expected. If the number is another one inside the window, the answer is a challenge: an acknowledgement, to which an honest sender replies with the right number. Each connection sends at most one of these in 500 ms (`tcp_invalid_ratelimit`). A limit for all connections together would be a hole: whoever counts the answers learns whether a guessed connection exists (CVE-2016-5696).
 
 **Done when** a server on npkos takes 10,000 connections per second from the host for a minute, and memory is back afterwards; `hping3`-like floods with false senders leave it working.
 
@@ -304,8 +306,9 @@ The expressions `ct`, `nat`, `masq`, `redir` and `notrack` for [M11.15](#m1115-t
 
 **Do** What Docker and Kubernetes need on top:
 
-- A bridge hands packets from port to port, below IPv4 and IPv6. If `bridge-nf-call-iptables` in `/proc/sys/net/bridge/` is 1, they go through the rules for forwarded packets as well; the same for `ip6tables` and `arptables`. The start value is 0. Docker and `kubelet` set it.
-- The matches that `iptables-nft` asks for by name: `addrtype`, `conntrack`, `mark`, `comment`, `multiport`, `statistic`, and the targets `MASQUERADE`, `DNAT`, `REDIRECT`, `MARK`.
+- A bridge hands packets from port to port, below IPv4 and IPv6. If `bridge-nf-call-iptables` in `/proc/sys/net/bridge/` is 1, they go through the rules of IPv4 as well: before routing, forwarded, after routing, with connection tracking and translation. Without the last two, a container that asks for the address of a service, and is served by another one on the same bridge, gets an answer from an address that it never asked. `bridge-nf-call-ip6tables` and `bridge-nf-call-arptables` do the same for their rules.
+- On Linux this folder comes with the module `br_netfilter`, and the values are 1 then. Here nobody tells the kernel that a program asked for a module ([M8.13](08-linux-userland.md)). So the folder is always there, and the values are 0 at first, which is what a Linux without the module does. Docker and Kubernetes set them.
+- The matches that `iptables-nft` asks for by name: `addrtype`, `conntrack`, `mark`, `comment`, `multiport`, `statistic`, `recent`, and the targets `MASQUERADE`, `SNAT`, `DNAT`, `REDIRECT`, `REJECT`, `MARK`.
 - VXLAN, for networks that reach over several machines, and `ipvlan`.
 - IPVS and the old `iptables-legacy` are refused, with a line under [Where npkos differs](../architecture.md#where-npkos-differs-from-linux).
 
@@ -428,7 +431,7 @@ Compare speed and delay with Linux in the same virtual machine: `iperf3`, `netpe
 
 **Files** `src/linux/calls_socket.npk`, `tests/linux/families.c`, `roadmap/later.md`
 
-**Do** Linux has more than anybody needs at once. For version 1.0 these are left out, and the answer is the one that a Linux built without them gives: `EAFNOSUPPORT`, `EPROTONOSUPPORT` or `EOPNOTSUPP`. Programs then go on without them, and this card makes sure of that.
+**Do** Linux has more than anybody needs at once. For version 1.0 these are left out, and the answer is the one that a Linux built without them gives: `EAFNOSUPPORT`, `EPROTONOSUPPORT` or `EOPNOTSUPP`, and `ENOENT` if a socket is asked for TLS (`TCP_ULP`). Programs then go on without them, and this card makes sure of that.
 
 | | Instead |
 | :--- | :--- |

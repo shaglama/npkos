@@ -65,7 +65,7 @@ If anything fails half way, everything made so far goes away, and the caller get
 - **Private**, from a file and unchanged, or not there yet: nothing to do, a fault brings it.
 - **Shared**: the child's mapping points to the same object. Nothing loses the right to write, and nothing is ever copied.
 - `MADV_DONTFORK` leaves a mapping out, `MADV_WIPEONFORK` makes it empty in the child, and `mlock` isn't passed on.
-- A page that a device uses at the moment is copied at once ([M9.3](09-devices.md)). Otherwise the parent's next write would get a new page, while the device goes on with the old one.
+- A page that a device uses at the moment is copied at once ([M9.16](09-devices.md)). Otherwise the parent's next write would get a new page, while the device goes on with the old one.
 
 Then the parent's own translations are flushed on all processors where it runs. Until that is done, `fork` holds the lock of the mappings, so that other threads of the parent can neither fault nor change them.
 

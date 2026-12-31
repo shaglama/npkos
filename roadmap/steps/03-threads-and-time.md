@@ -110,7 +110,9 @@ The guard lists are per thread, so they survive a switch.
 
 **Read** Intel SDM volume 3B, "Time-Stamp Counter"; for KVM, the [description of its clock](https://docs.kernel.org/virt/kvm/x86/msr.html)
 
-**Do** Time is counted by the processor's cycle counter. Its rate comes from `cpuid` leaf `0x15`, or from a hypervisor's leaf `0x40000010`, or by counting against timer 2 of the 8254 for 50 ms, three times, taking the middle one.
+**Do** Time is counted by the processor's cycle counter. Its rate comes from `cpuid` leaf `0x15`, if none of its three numbers is 0, or from a hypervisor's leaf `0x40000010`, or by counting against timer 2 of the 8254 for 50 ms, three times, taking the middle one.
+
+Some machines have no 8254, such as the second generation of Hyper-V ([M12.21](12-native-drivers.md)). So this wait, like every wait for an old device, has a limit, counted in cycles. Then the rate comes from leaf `0x16`, which is less exact. If that is missing, too, stop with a message that says so.
 
 The processor should promise that this rate never changes (leaf `0x80000007`, bit 8 of `edx`). QEMU's own emulation doesn't, neither with `-cpu max` nor with `qemu64`. Without the promise, use the counter if the three measurements agree to 0.1%. If they don't, measure again, up to ten times, and then take the middle one. In both cases the log says so. [M4.8](04-all-processors.md) compares the counter with the HPET later, and changes over if it has to.
 
@@ -120,7 +122,7 @@ The time of day is the time since boot plus an offset. At boot it comes from the
 
 **Done when** one second by our clock is one second for the host to within 0.1% (compare time stamps on the serial port, by hand); a million readings never go backwards; the calendar agrees with Python's for 100,000 random dates.
 
-**Must catch** a factor that overflows after some hours: the test sets the counter's start far into the past.
+**Must catch** a factor that overflows after some hours: the test sets the counter's start far into the past; a wait for the 8254 that never ends (`-machine q35,pit=off`).
 
 **State** open
 

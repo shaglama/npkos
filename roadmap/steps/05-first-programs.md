@@ -51,6 +51,7 @@ From that the script writes Nitpick: `pub fixed` constants, and structures whose
 **Do** `Outside` is an address range in a program: `outside(address, size)` fails with `EFAULT` unless it lies below `0x7ffffffff000`, and the sum doesn't overflow. From then on every function takes an `Outside`, never a bare number.
 
 - `copy_in(@o, bytes)`, `copy_out(@o, bytes)`: in assembly, `stac`, `rep movsb`, `clac`. If the page isn't there, the fault is handled as usual, and may wait for a disk. If there is nothing to be had, the handler sees that the address of the instruction lies in the copy function and goes on at its exit, which reports how many bytes were left.
+- `copy_in_now(@o, bytes)`, `copy_out_now(@o, bytes)`: the same, but they never wait. They stop at a page that isn't there, and report what is left. They are for a caller that holds something a fault could wait for, such as a page of a file ([M7.10](07-files.md)). It lets go, brings the program's page in with an ordinary copy, and tries again.
 - `copy_in_as<T>` and `copy_out_as` for types from `abi/`.
 - `copy_in_text(address, most)`: up to a zero byte, for paths; `ENAMETOOLONG` if there is none.
 - `outside_peek` and `outside_exchange` for the 32-bit words of futexes: an atomic read, and an atomic comparison with exchange, in the program's memory. They never wait. If the page isn't there, or can't be written right now because it is shared after a `fork` or is the common page of zeros, they fail at once. So they are the only ones allowed under a spin lock. The caller lets go of its lock, brings the page with an ordinary access of the same kind, and tries again.
@@ -123,6 +124,8 @@ An argument is an `Arg` with a hidden number. It can only be converted: `arg_fd`
 **Do** A `Space` owns a root table whose upper 256 entries are the kernel's, and whose lower half starts empty. Switching to a thread with another space loads `cr3`. If the processor has `pcid`, each processor remembers the last six spaces it used under numbers 1 to 6, each with the generation that it has seen ([M4.5](04-all-processors.md)). It remembers a space by a number of 64 bits that is never used for another one, not by its address, which a new space can get. It switches back without a flush if the generation is still the same. A processor with only a remembered number needs no message. A new space that gets a number begins with a flush of it.
 
 The nucleus offers `space_enter(space, address, page, rights)`, `space_remove(range)` and `space_change`. It refuses addresses outside of the lower half and pages that belong to the kernel. A thread of the kernel keeps the space that was there before, but may not use it. As long as any processor has a root loaded, the space stays alive.
+
+Each table of the lowest level has a spin lock in its frame's record. Whoever looks at an entry or changes it holds this lock. The lock of the space's mappings isn't enough for that: whoever writes back a file or looks for memory starts from a frame, and must not wait for that one ([M7](07-files.md)).
 
 When the last owner of a space goes, its tables and frames are given back piece by piece, with a chance to switch threads in between, because it can take a long time.
 

@@ -247,6 +247,7 @@ This is the whole list for version 1.0. For most lines a program gets the answer
 | **Network** | |
 | Families and protocols | the list is in [M11.24](steps/11-network.md) |
 | The old `iptables`, IPVS | refused; `iptables-nft` works |
+| `/proc/sys/net/bridge/` | always there, with 0 at first. On Linux it comes with a module, with 1 ([M11.17](steps/11-network.md)) |
 | **Devices** | |
 | Sleep onto the disk | not offered. `/sys/power/state` doesn't list it |
 | FireWire, tapes, USB gadgets, USB over the network | [M13.17](steps/13-linux-drivers.md) has the list by classes |

@@ -79,7 +79,7 @@ Turn on `smep`, `umip` and `pge` where they exist, and `CR0.WP`. The switch is o
 | 4 | kind |
 | 5 | order of the block, or class of the slab |
 | 6–7 | flags |
-| 8–15, 16–23 | depend on the kind: a slab's bitmap, or a file and a page number |
+| 8–15, 16–23 | depend on the kind: a slab's bitmap; the lock of a page table and its number of entries; or a file and the number of a page in it. This number has at most 51 bits, and the 13 above it count how many devices use the page at the moment ([M9.16](09-devices.md)) |
 | 24–31 | neighbours in a list, as two frame numbers of 32 bits |
 
 `frame_of(address)` answers for an address in the window, and fails for any other. A frame number has 32 bits, which is enough for 16 TiB. If a machine has more, use the first 16 TiB and say so.
@@ -261,7 +261,7 @@ New rules for `check-repo.py`:
 
 **Do** The last frames are kept for small blocks of the heap. `min` is 1/256 of memory, at least 2 MiB and at most 64 MiB. Below `min`, `frames_take` answers 0 to everybody except the heap's slabs, the thread that reclaims memory, and threads that are being killed.
 
-- `reserve_check()` compares the number of free frames with `min`. It is called before each system call, before each page fault is handled, and in every loop that allocates for each item of a list a user controls. If there is too little, it wakes the thread that reclaims, waits, and in the end kills a program. Reclaiming and killing come later ([M10.2](10-storage.md)). Until then it fails with `NoMemory`: a system call answers `ENOMEM`, and a page fault ends the program.
+- `reserve_check()` compares the number of free frames with `min`. It is called before each system call, before each page fault is handled, and in every loop that allocates for each item of a list a user controls. If there is too little, it wakes the thread that reclaims, waits, and in the end kills a program. Reclaiming and killing come later ([M10.2](10-storage.md), [M10.21](10-storage.md)). Until then it fails with `NoMemory`: a system call answers `ENOMEM`, and a page fault ends the program.
 - The heap makes the same check by itself when it needs a new slab, if the thread holds no lock and this is no interrupt. So a loop that somebody forgot waits, too, and doesn't eat the reserve.
 - `heap_keep(size)` takes a block of this size, or fails with `NoMemory`. The thread's next request for this size gets exactly this block. To ask first and take later would leave a gap, in which another thread takes the last one. What it returns is an owner: if nobody has asked for the block when that goes away, the heap gets it back.
 - `list_try::<T>(count)` keeps a block, and only then calls `list_init`, which allocates exactly once (tried with `2ab8d2c4`). `list_grow_try(@list, count)` does the same before `list_reserve`. It has to compute the size that `list_reserve` will ask for: nothing if there is room; exactly `count` elements if the list has no block yet; else the capacity, doubled until it is enough. Both refuse a size that overflows, and fail instead of stopping.

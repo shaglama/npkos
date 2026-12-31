@@ -72,7 +72,7 @@ The same test, with a virtual machine that keeps its xHCI controller, and a proc
 
 The network adapter works at 12 Mbit/s, so its test can't be much faster than that.
 
-The process needs `/dev/bus/usb` with these requests: `GET_SPEED`, `CLAIMINTERFACE`, `RELEASEINTERFACE`, `IOCTL` (to take the device from its driver), `SETCONFIGURATION`, `SUBMITURB` and `REAPURB`. Programs with `libusb` use the same ones.
+The process needs `/dev/bus/usb` with these requests: `GET_SPEED`, `CLAIMINTERFACE`, `RELEASEINTERFACE`, `IOCTL` (to take the device from its driver), `SETCONFIGURATION`, `SETINTERFACE`, `CLEAR_HALT`, `SUBMITURB`, `REAPURB`, and `DISCARDURB` to cancel. Programs with `libusb` use the same ones.
 
 Not tried: a transfer that is cancelled (none was), transfers at a fixed rate, which Bluetooth needs for speech and which the bridge doesn't have yet, and real devices.
 

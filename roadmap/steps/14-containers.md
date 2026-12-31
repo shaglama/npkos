@@ -24,7 +24,7 @@ The simple kinds with this card: UTS (names), IPC (M7.28 is ready for it), time 
 
 `setns` with a descriptor of a process changes several at once.
 
-**Done when** the tests agree with Linux for each kind; `unshare`, `nsenter` and `lsns` work.
+**Done when** the tests agree with Linux for each kind; `unshare`, `nsenter` and `lsns` work; a directory on which another namespace has mounted something can be removed, and the mount is gone there ([M7.22](07-files.md)).
 
 **Must catch** a namespace that lives on because its own file is mounted inside of it; `unshare` in one thread that changes the others; a process that has changed its time and still reads the old one.
 
@@ -123,7 +123,7 @@ A controller is a trait: a state for each group, and calls for "made", "gone", "
 
 ### M14.7 Shares of memory
 
-**After** M10.14, M14.5, M14.6
+**After** M10.14, M10.21, M14.5, M14.6
 
 **Files** `src/kernel/groups/memory.npk`, `src/nucleus/frames.npk`, `src/kernel/{reclaim,out_of_memory}.npk`
 
@@ -240,7 +240,7 @@ Protocol 5: direct and indirect mounts, and packets that ask to take a mount off
 
 ### M14.13 systemd
 
-**After** M7.21, M7.29, M8.11, M8.13, M9.14, M11.13, M14.8, M14.11, M14.12, M14.16, M14.17
+**After** M7.21, M7.29, M8.11, M8.13, M9.14, M10.4, M10.19, M11.13, M14.8, M14.11, M14.12, M14.16, M14.17
 
 **Files** `tests/suites/systemd/`, `tests/rootfs/debian-systemd.toml`
 
@@ -250,7 +250,7 @@ Make a table of all options in `systemd.exec(5)` and `systemd.resource-control(5
 
 `systemd-analyze` measures the time to boot against Linux.
 
-**Done when** `systemctl is-system-running` answers `running`, a hundred times in a row; systemd's test suite has a list; Fedora boots, too, installed on ext4.
+**Done when** `systemctl is-system-running` answers `running`, a hundred times in a row; the cloud images of Debian and Ubuntu start with npkos as their kernel, and grow at the first boot; systemd's test suite has a list; Fedora boots, too, installed on ext4.
 
 **Must catch** a unit that says it is protected when the kernel ignored the option, and which isn't in the table.
 

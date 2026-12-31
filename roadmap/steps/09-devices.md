@@ -57,18 +57,15 @@ A driver is an object with the trait `Driver`: which devices it knows (vendor an
 
 **Do** `DmaMemory` is a block of frames that a device can reach, with an address for the device. Its functions copy: `get_32(offset)`, `put_32`, `copy_from`, `copy_to`, all as real accesses that the compiler can't drop or repeat, with the order that x86 guarantees. `publish_16` writes an index after everything before it. There is no function that returns a slice.
 
-For data that shouldn't be copied there are two ways, because there are two kinds of owners:
-
-- `lend(move page, direction)` is for a `Page`, which has one owner. It turns into a `Lent`, tied to the device. While it is lent, nobody in the kernel can touch it. `take_back` returns it when the device is done, or when it was stopped. So the compiler makes sure that no one reads a page into which a device writes.
-- `pin(frame, direction)` is for frames that others have as well: pages of the file cache and of programs. It gives a `Pinned`, tied to the device, and a count in the frame's record. As long as that isn't 0, the frame isn't given back or written to swap, and `fork` copies it at once instead of sharing it ([M6.3](06-processes.md)). Other owners can still read and write it, as on Linux.
+Data that shouldn't be copied is lent. `lend(move page, direction)` takes a `Page`, which has one owner, and turns it into a `Lent`, tied to the device. While it is lent, nobody in the kernel can touch it. `take_back` returns it when the device is done, or when it was stopped. So the compiler makes sure that no one reads a page into which a device writes. Pages of files and of programs have more than one owner; [M9.16](#m916-pages-that-others-have-too) is about these.
 
 Some devices reach only 32 bits: a limit in the call chooses the zone.
 
 Until [M13.3](13-linux-drivers.md) the address is the physical one, and a hostile device could reach everything.
 
-**Done when** the `edu` device copies memory back and forth 100,000 times with random sizes; tests in `tests/refuse/` show that a lent page can't be read; a pinned frame whose last owner goes away stays until the device is done.
+**Done when** the `edu` device copies memory back and forth 100,000 times with random sizes; tests in `tests/refuse/` show that a lent page can't be read.
 
-**Must catch** a `Lent` or a `Pinned` that is dropped while the device still works on it: it must stop the device or keep the frame.
+**Must catch** a `Lent` that is dropped while the device still works on it: it must stop the device or keep the frame.
 
 **State** open
 
@@ -98,9 +95,9 @@ Legacy lines stay quiet when messages are used.
 
 **Read** the standard, chapters 2, 3 and 4.1
 
-**Do** Find the four structures in the vendor capabilities, reset, negotiate features (`VERSION_1` is required, unknown bits are never accepted), set up the queues, `DRIVER_OK`.
+**Do** Find the four structures in the vendor capabilities, reset, negotiate features, set up the queues, `DRIVER_OK`. Bit 32, `VERSION_1`, is required, and unknown bits are never accepted. Bit 33, `ACCESS_PLATFORM`, is accepted whenever it is offered: it means that the device goes through the IOMMU, if there is one ([M13.3](13-linux-drivers.md)).
 
-A queue takes a request: lent pages or small copies, some to read and some to write for the device, and a number for the answer. Split and packed form, indirect lists, `EVENT_IDX`. An answer has an index and a length, both from the device: an index that isn't waiting, or a length larger than the buffer, marks the device as broken. It is stopped, its requests fail, and the kernel goes on.
+A queue takes a request: lent pages or small copies, some to read and some to write for the device, and a number for the answer. ([M9.16](#m916-pages-that-others-have-too) adds pinned pages.) Split and packed form, indirect lists, `EVENT_IDX`. An answer has an index and a length, both from the device: an index that isn't waiting, or a length larger than the buffer, marks the device as broken. It is stopped, its requests fail, and the kernel goes on.
 
 The device can also change what the driver has written into the shared memory. So the driver keeps its own copy of every request, and uses only that when the answer comes.
 
@@ -118,11 +115,11 @@ The other transport, `virtio_mmio.device=` on the command line, is for Firecrack
 
 ### M9.6 Disks as such
 
-**After** M7.16, M9.3
+**After** M7.16, M9.16
 
 **Files** `src/files/block/{disk,requests,cache}.npk`, `tests/kernel/block_test.npk`
 
-**Do** `Disk` is a trait: size, sector size (512 and 4,096), limits, `start(move request)`, and what it can do: flush, write through, discard, zeros, zones refused. A `DiskRequest` has the kind, the sector, and lent pages, and finishes exactly once with a result, whatever happens; the type makes sure of that, because its owner has an ending.
+**Do** `Disk` is a trait: size, sector size (512 and 4,096), limits, `start(move request)`, and what it can do: flush, write through, discard, zeros, zones refused. A `DiskRequest` has the kind, the sector, and lent or pinned pages, and finishes exactly once with a result, whatever happens; the type makes sure of that, because its owner has an ending.
 
 Neighbouring requests are joined. Each disk has queues per processor and a limit for what is on its way. A request without an answer after 30 seconds is an error, and the driver resets the device.
 
@@ -287,12 +284,36 @@ Netlink sockets begin here, with the family for these events: a message of zero-
 **Do** What a host expects from a virtual machine:
 
 - **The power button.** `system_powerdown` in QEMU, `virsh shutdown` and every cloud press it. The table `FACP` says where its registers are and which line interrupts. If bit 0 of the control register isn't set, write the value for "ACPI on" to the port it names, and wait for the bit. A press becomes `KEY_POWER` from an input device called "Power Button", on which `logind` and `acpid` listen.
-- **The balloon.** The host asks for pages, and gets them as long as more than four times `min` ([M2.12](02-memory.md)) are free. It gives them back when told, or by itself before anybody has to be killed. Report free pages, too, and the numbers that the host asks for.
+- **The balloon.** The host asks for pages, and gets them as long as more than four times `min` ([M2.12](02-memory.md)) are free. npkos takes them back when it is told to. By itself it may do that only if bit 2, `DEFLATE_ON_OOM`, was negotiated, and then before anybody has to be killed. Report free pages, too, and the numbers that the host asks for.
 - **`fw_cfg`**: files that the host gives along, shown in `/sys/firmware/qemu_fw_cfg/by_name/`, only for user 0. systemd takes its credentials from there.
 - **`pvpanic`**: one write, so that the host knows of a panic.
 
 **Done when** the button ends a Debian in order; the balloon grows to three quarters of memory and shrinks again while a compiler runs; a file given with `-fw_cfg` can be read; QEMU reports `GUEST_PANICKED` after a panic.
 
 **Must catch** a balloon that takes frames of the reserve.
+
+**State** open
+
+### M9.16 Pages that others have, too
+
+**After** M5.8, M6.3, M9.3
+
+**Files** `src/nucleus/{dma,frames}.npk`, `src/kernel/space.npk`, `src/drivers/virtio/queue.npk`, `tests/kernel/pin_test.npk`
+
+**Do** [M9.3](#m93-memory-for-devices) lends a device pages that have a single owner. A page of the file cache or of a program can have several, and they go on reading and writing it while the device works, as on Linux. For these there is `pin(frame, direction)`. It gives a `Pinned`, tied to the device, and counts in the frame's record ([M2.4](02-memory.md)). If that count is full, at 8,191, it fails with `ENOMEM`. As long as it isn't 0:
+
+- the frame isn't given back, not even when its last owner goes;
+- it isn't written to swap ([M10.14](10-storage.md));
+- `fork` copies it at once instead of sharing it ([M6.3](06-processes.md)).
+
+`pin_outside(@o, direction)` is for the memory of a program. It takes the address, gets each page through the fault handler ([M5.8](05-first-programs.md)), and counts under the lock of the page table. If the device will write, this is a write by the program. So a device never gets the common page of zeros, or a page that is still shared after a `fork`.
+
+When a `Pinned` ends into which the device could write, the page is marked as changed. Otherwise what the device wrote is lost when memory gets scarce.
+
+Whoever wants to take a frame away removes its entries, flushes, and only then looks at the count, and puts them back if it isn't 0. The other way round, a `pin` could slip in between.
+
+**Done when** the `edu` device writes into memory of a program that forks, unmaps and ends in the meantime, 10,000 times; each time the program finds what the device wrote if the memory is still there, the child never sees it, and all frames are back at the end; memory that was never touched gets a frame of its own.
+
+**Must catch** a device that writes into the common page of zeros; a frame that is pinned between the look at its count and the end of its entries.
 
 **State** open

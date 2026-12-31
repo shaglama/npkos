@@ -6,12 +6,28 @@ On Linux almost everything has a descriptor: files, pipes, terminals, sockets, e
 
 **Read first**: [Files](../architecture.md#files); in the manual `path_resolution(7)`, `inode(7)`, `open(2)`; [pjdfstest](https://github.com/pjd/pjdfstest), whose 8,000 checks are a good description of the rules; and the order of locks below.
 
-Order of the sleeping locks: mounts being changed, then the lock for moves within a file system, then directories, then a file's contents, then a file system's own locks, then pages. The spin locks behind them: name cache, descriptors, wait lists.
+**The order of locks.** First the sleeping ones, from the outside to the inside:
+
+1. mounts being changed;
+2. the position of an open file;
+3. the lock for moves within a file system, then directories, then a file's contents;
+4. the mappings of a space;
+5. a file system's own locks, among them ext4's open handle ([M10.6](10-storage.md));
+6. a page of a file;
+7. the list of the mappings that show a file.
+
+The spin locks behind them: page tables, name cache, descriptors, wait lists. Four rules follow:
+
+- **Copying to or from a program can fault, and a fault takes the mappings.** So a sleeping lock that is held during such a copy comes before them. This is also true for pipes, terminals and sockets.
+- **A page isn't a `SleepLock`.** A request can hold hundreds of pages, and often another thread lets go of them: the one that hears from the disk. So "locked" is a bit in the page's record, and whoever waits for it is in one of 256 wait lists, chosen by the frame's number.
+- **Whoever starts from a page never wants the mappings of a space.** Writing back, shortening a file and getting memory back do that, and look for those who show the page. A fault that holds the mappings may be waiting for just this page. So they take the list in number 7, and then only the spin lock of each page table ([M5.6](05-first-programs.md)). `munmap` takes its mapping off this list before it gives tables back.
+- **An overlay calls the common code for its layers** while it holds its own directory ([M10.10](10-storage.md)). So the locks in number 3 exist three times. A file system on a disk has depth 0, and an overlay one more than its deepest layer, at most 2. Depth 2 comes first and 0 last. An overlay's own locks belong to its depth.
 
 One call can need up to four directories. So their locks have four levels in a row: parent, second parent, child, second child. The rules are the ones in Linux's description of [directory locking](https://docs.kernel.org/filesystems/directory-locking.html):
 
 - Creating a name takes the parent. Removing a directory takes the parent, then the directory.
-- A move from one directory to another, and every `EXCHANGE`, takes the file system's lock for moves first. While somebody holds it, no directory changes its place, so it is certain whether one parent lies above the other. That one is taken first. If neither does, the one with the lower address is. After them come the directories that are moved or replaced.
+- A move within one directory takes this directory, and then the one that is replaced, if there is one. The one that is moved keeps its parent, so it isn't locked.
+- A move from one directory to another takes the file system's lock for moves first. While somebody holds it, no directory changes its place, so it is certain whether one parent lies above the other. That one is taken first. If neither does, the source's is. Then comes a look in both directions, because neither source nor target may lie above the other's parent ([M7.6](#m76-directories-and-changing-names)). Only after that are the directories locked that are moved or replaced, the source first.
 
 So everybody locks from the root downwards, and no circle is possible.
 
@@ -100,7 +116,7 @@ The name cache knows (directory, name) → node or "not there". It is limited, a
 
 `open`, `openat`, `openat2`, `creat` with all flags: `EXCL`, `TRUNC`, `APPEND`, `DIRECTORY`, `NOFOLLOW`, `PATH`, `TMPFILE`, `NOATIME`, `NONBLOCK`, `CLOEXEC`, `SYNC`, `DSYNC`, `DIRECT` (here `EINVAL` where a file system can't). `close`, `close_range`, `dup`, `dup2`, `dup3`; `fcntl` with `DUPFD`, `DUPFD_CLOEXEC`, `GETFD`, `SETFD`, `GETFL`, `SETFL`, `DUPFD_QUERY`, `CREATED_QUERY`.
 
-`ioctl` goes to whatever the descriptor is. `FIOCLEX`, `FIONCLEX`, `FIONBIO`, `FIOASYNC` and `FIONREAD` are the same for all. A request that nobody knows is `ENOTTY`.
+`ioctl` goes to whatever the descriptor is. Only `FIOCLEX`, `FIONCLEX` and `FIONBIO` are the same for all. `FIONREAD` on a file answers its size minus the position, also below 0. Pipes, terminals, streams and `inotify` say how much can be read. Directories, `eventfd`, `timerfd`, `signalfd`, `pidfd` and netlink sockets answer `ENOTTY`, and `epoll` `EINVAL`. `FIOASYNC` is `ENOTTY` for all that can't send `SIGIO`: files, directories, `epoll`, and the four with `fd` in their names. A request that nobody knows is `ENOTTY`.
 
 `close` first takes the number away. Then it calls the open file's `flush`, each time and at once, also if other owners are left: the record locks of the process end there ([M7.20](#m720-locks-on-files)), and a file system can report an error, which becomes the answer of `close`. What has to happen when the last owner goes is the open file's `Ending`. That can come later, and can't report anything to anybody.
 
@@ -127,7 +143,7 @@ Two programs that race for `O_CREAT | O_EXCL`: exactly one wins.
 - The shared position is locked during a call on a normal file, so two writers don't write over each other.
 - `APPEND` finds the end and writes there in one step, under the file's lock.
 - Beyond `RLIMIT_FSIZE`: up to it, then `SIGXFSZ` and `EFBIG`.
-- Writing takes away the set-user-ID bit, the set-group-ID bit if the group may run the file, and always the attribute `security.capability`. Making a file shorter or longer does the same. Only the two bits stay for a program with `CAP_FSETID`.
+- Writing takes away the set-user-ID bit, the set-group-ID bit if the group may run the file or the writer isn't in it, and always the attribute `security.capability`. Making a file shorter or longer does the same. Only the two bits stay for a program with `CAP_FSETID`.
 
 `lseek` with `SEEK_DATA` and `SEEK_HOLE`. `RWF_*`: what a file system can't do answers `EOPNOTSUPP`.
 
@@ -149,13 +165,13 @@ Two programs that race for `O_CREAT | O_EXCL`: exactly one wins.
 
 **Do** `getdents64`, `getdents`, `mkdir`, `rmdir`, `unlink`, `link`, `symlink`, `mknod`, `readlink`, `rename` with their `at` forms, `renameat2` with `NOREPLACE`, `EXCHANGE` and `WHITEOUT`, `getcwd`, `chdir`, `fchdir`.
 
-`rename` is the hard one. The order of its locks is at the beginning of this milestone. `SleepLock` gets `lock_take_as(@lock, step)` for it: a lock that was made with several levels in a row is taken at one of them. While the lock for moves is held, a look upwards from the target is enough to know that no directory moves below itself (`EINVAL`). An existing target is replaced in one step: whoever looks sees the old one or the new one. Two names of the same file: nothing happens, and that is success.
+`rename` is the hard one. The order of its locks is at the beginning of this milestone. `SleepLock` gets `lock_take_as(@lock, step)` for it: a lock that was made with several levels in a row is taken at one of them. When both parents are locked, and before anything below them is, two looks upwards decide whether the move is possible. If the source is the target's parent or lies above it, the answer is `EINVAL`. If the target is the source's parent or lies above it, it's `ENOTEMPTY`, also if the source is a file; with `EXCHANGE` `EINVAL`, and with `NOREPLACE` `EEXIST`. An existing target is replaced in one step: whoever looks sees the old one or the new one. Two names of the same file: nothing happens, and that is success.
 
 A directory that is removed while it is somebody's working directory lives on, empty. `getcwd` answers `ENOENT`.
 
 **Done when** the file operations of pjdfstest pass; 8 threads rename directories at random in one tree for 10 seconds, and afterwards each node is reachable exactly once.
 
-**Must catch** two moves at the same time that hang two directories below each other; a `rmdir` and a `rename` that wait for each other: the test runs both without a pause on the same three directories.
+**Must catch** `rename("a/b", "a")`, which would lock `a` twice, and so stop every move in the file system; two moves at the same time that hang two directories below each other; a `rmdir` and a `rename` that wait for each other: the test runs both without a pause on the same three directories, and with them moves within one directory.
 
 **State** open
 
@@ -195,7 +211,7 @@ Extended attributes: the 12 old calls and the 4 with `at`. A name has up to 255 
 
 | Prefix | Who |
 | :--- | :--- |
-| `user.` | files and directories only; whoever may read or write the file |
+| `user.` | files and directories only; whoever may read or write the file. If a directory has the sticky bit, only its owner may write them |
 | `trusted.` | only `CAP_SYS_ADMIN` |
 | `security.` | everybody may read. Writing needs `CAP_SYS_ADMIN`, or `CAP_SETFCAP` for `security.capability`, which `execve` reads |
 | `system.` | what the kernel defines: the access lists `system.posix_acl_access` and `_default`, 4 bytes with version 2, then 8 bytes for each entry |
@@ -238,6 +254,7 @@ Then start `/init`, or what `rdinit=` names, as process 1, with `HOME=/` and `TE
 - Private mappings show it until the first write, then a copy.
 - A fault also enters up to 16 neighbours that are in the cache.
 - A shorter file: its pages leave all mappings, and touching them is `SIGBUS`.
+- `write` holds a page while it fills it. The program's memory can be a mapping of just this page, and an ordinary copy would then wait for itself. So it copies with `copy_in_now` ([M5.3](05-first-programs.md)).
 - `msync`; `MAP_SHARED_VALIDATE`; `remap_file_pages`, which Linux turns into several mappings, too.
 
 Programs are now mapped from the cache instead of copied. So 100 shells share one copy of the code.
@@ -246,7 +263,7 @@ Reading ahead: if a file is read in order, get more than was asked, up to 128 Ki
 
 **Done when** a write through one mapping is seen by `read` at once, and the other way round; a test with `ftruncate` and four threads that touch the end never sees old data; a write through a mapping into a hole of a full tmpfs is `SIGBUS`; a child sees what its parent had changed in a private mapping before the `fork` ([M6.3](06-processes.md)); two copies of a program take the memory of one.
 
-**Must catch** a page that was changed through a mapping and isn't marked.
+**Must catch** a page that was changed through a mapping and isn't marked; a file that is written from its own mapping, and hangs.
 
 **State** open
 
@@ -334,7 +351,7 @@ The serial port becomes `ttyS0`, the console `/dev/console`, and `/dev/tty` is t
 
 **Read** `pty(7)`, `pts(4)`, `ioctl_tty(2)`
 
-**Do** Opening `ptmx` makes a pair. The slave appears in the file system `devpts` with a number, owner and rights from the mount options. These are `mode=600,ptmxmode=000` if nobody says otherwise; distributions mount it with `gid=5,mode=620,ptmxmode=666`. `TIOCSPTLCK`, `TIOCGPTN`, `TIOCGPTPEER`, packet mode (`TIOCPKT`), `EXTPROC`. Every mount of `devpts` is an instance of its own, which containers need. `/dev/pts/ptmx` belongs to its instance. `/dev/ptmx`, the device 5:2, takes the instance that is mounted at `pts` in the same directory.
+**Do** Opening `ptmx` makes a pair. The slave appears in the file system `devpts` with a number, owner and rights from the mount options. These are `mode=600,ptmxmode=000` if nobody says otherwise. Distributions add `gid=5`, older ones with `mode=620`, and containers `ptmxmode=666`. `TIOCSPTLCK`, `TIOCGPTN`, `TIOCGPTPEER`, packet mode (`TIOCPKT`), `EXTPROC`. Every mount of `devpts` is an instance of its own, which containers need. `/dev/pts/ptmx` belongs to its instance. `/dev/ptmx`, the device 5:2, takes the instance that is mounted at `pts` in the same directory.
 
 Closing the master hangs up the slave. The master reads `EIO` when no slave is open any more, but gets what was written before.
 
@@ -479,9 +496,11 @@ New mounts, `BIND` and `REC`, `MOVE`, `REMOUNT` with its two meanings, and share
 
 `umount2` with `DETACH`, `EXPIRE`, `NOFOLLOW`, and `EBUSY` while something is open. `pivot_root` with all its conditions. `chroot`. `/proc/mounts` and `mountinfo` tell the truth, and wake those who `poll` them.
 
+Somebody can remove a name on which something is mounted. In the caller's own namespace that is `EBUSY`. In another one ([M14.1](14-containers.md)) it must not be, or any user with a namespace of their own could keep others from replacing their files. So `rmdir`, `unlink` and `rename` succeed, let go of the directories, then take the lock for mounts, and detach what lies there as `MNT_DETACH` does. The other way round, `mount` looks under the directory's lock whether the place was removed in the meantime (`ENOENT`).
+
 **Done when** the tests agree with Linux, including `mountinfo` after 100 random operations; LTP's `fs_bind` passes.
 
-**Must catch** a mount that is removed from one peer and stays on the others.
+**Must catch** a mount that is removed from one peer and stays on the others; one on a directory that was removed in the same moment.
 
 **State** open
 
@@ -580,13 +599,13 @@ One rule holds for all of them: the folder exists only if the file system does, 
 
 A socket can carry itself, or two can carry each other. Then their owners form a circle, and nobody can reach them any more. Files that `io_uring` keeps can be part of such a circle, too, and join this search with [M16.9](16-performance.md).
 
-The end of the last owner can't start the search, because in a circle it never comes. So each `close` of a descriptor does, if its socket is on its way somewhere at that moment. The search looks at the graph of sockets and messages. A group whose owners are all inside itself is taken apart. It is a pure function over numbers.
+The end of the last owner can't start the search, because in a circle it never comes. So three things start it, as long as any descriptor is on its way: a Unix socket ends, a message with descriptors is thrown away, or somebody closes a descriptor for a socket that is on its way. The first two are needed because the last one to hold a circle can be the queue of an ordinary socket. The search looks at the graph of sockets and messages. A group whose owners are all inside itself is taken apart. It is a pure function over numbers.
 
 One lock is held from the beginning of the search until the group is apart. Sending and receiving descriptors takes it as well. Otherwise somebody could receive a socket out of a group that was just found to be lost.
 
 **Done when** the host test agrees with a simple search from outside for 100,000 random graphs; a program that builds circles for 10 seconds, while others receive from them, leaves nothing behind.
 
-**Must catch** a socket that is taken apart while somebody still holds a descriptor for it.
+**Must catch** a socket that is taken apart while somebody still holds a descriptor for it; a circle that is left over when the ordinary socket ends whose queue held it.
 
 **State** open
 
@@ -630,7 +649,7 @@ Everything belongs to an IPC namespace value from the start.
 
 ### M7.30 All files at once
 
-**After** M7.18, M7.20, M7.21, M7.24, M7.25, M7.27, M7.28, M7.29
+**After** M7.9, M7.13, M7.18, M7.20, M7.21, M7.23, M7.24, M7.25, M7.27, M7.28, M7.29
 
 **Files** `tests/suites/`, `tests/linux/file_torture.c`
 
