@@ -129,7 +129,7 @@ All gates are interrupt gates (`0x8e`). Vectors 2, 8, 18 and 1 (NMI, double faul
 
 **Must catch** the double fault's gate without its own stack: the machine resets itself, and `boot-test.py` says so.
 
-**State** open
+**State** in work (m1.5/exception-reports)
 
 ### M1.6 The processor's own block and the stack for interrupts
 
