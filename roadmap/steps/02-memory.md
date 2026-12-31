@@ -29,7 +29,7 @@ The kernel owns all of the machine's memory and hands it out in pieces that can'
 
 **Must catch** a reservation at the end of the input ignored after 512 earlier ranges. Its frame must be absent even if it splits the largest run.
 
-**State** open
+**State** in work (m2.1/memory-map)
 
 ### M2.2 The first frames
 
