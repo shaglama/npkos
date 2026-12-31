@@ -12,20 +12,28 @@ func:main = int32(cstring[]:_~argv) {
     // Use a copy on the boot stack. The processor needs its own limit word throughout.
     Cpu[2]:blocks = [];
     Cpu->:cpu = @blocks[0i64];
-    if (!(raw field_matches(cpu, @cpu.prefix[0i64], 0i64))) { !!! DoorMismatch; }
-    if (!(raw field_matches(cpu, @cpu.panic_flag, 1i64))) { !!! DoorMismatch; }
-    if (!(raw field_matches(cpu, @cpu.trail_count, 2i64))) { !!! DoorMismatch; }
-    if (!(raw field_matches(cpu, @cpu.trail_sites[0i64], 3i64))) { !!! DoorMismatch; }
     int64:last = CPU_TRAIL_SITES_COUNT - 1i64;
-    if (!(raw field_matches(cpu, @cpu.trail_sites[last], 4i64))) { !!! DoorMismatch; }
-    if (!(raw field_matches(cpu, @cpu.spare, 5i64))) { !!! DoorMismatch; }
-    if (!(raw field_matches(cpu, @cpu.stack_limit, 6i64))) { !!! DoorMismatch; }
-    if (!(raw field_matches(cpu, @cpu.before_task_state[0i64], 7i64))) { !!! DoorMismatch; }
-    if (!(raw field_matches(cpu, @cpu.task_state[0i64], 8i64))) { !!! DoorMismatch; }
-    if (!(raw field_matches(cpu, @cpu.before_gdt[0i64], 9i64))) { !!! DoorMismatch; }
-    if (!(raw field_matches(cpu, @cpu.gdt[0i64], 10i64))) { !!! DoorMismatch; }
-    if (!(raw field_matches(cpu, @cpu.tail[0i64], 11i64))) { !!! DoorMismatch; }
-    if (!(raw field_matches(cpu, @blocks[1i64], 12i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.own_address, 0i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.kernel_top, 1i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.user_rsp, 2i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.interrupt_depth, 3i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.preempt_count, 4i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.reschedule, 5i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.current_thread, 6i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.held_locks, 7i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.panic_flag, 8i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.trail_count, 9i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.trail_sites[0i64], 10i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.trail_sites[last], 11i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.number, 12i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.stack_limit, 13i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.interrupt_top, 14i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.before_task_state[0i64], 15i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.task_state[0i64], 16i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.before_gdt[0i64], 17i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.gdt[0i64], 18i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.tail[0i64], 19i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @blocks[1i64], 20i64))) { !!! DoorMismatch; }
 
     Uart:console = raw uart_console();
     drop uart_write(@console, "processor layout fine\n");

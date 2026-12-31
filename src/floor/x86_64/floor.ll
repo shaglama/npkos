@@ -14,6 +14,9 @@ declare { i8, i32 } @"npk.trap.trap_handle"(ptr, i64)
 declare { i32 } @"npk.exceptions.report"(ptr, i64, i64)
 declare void @floor_panic_stack(i32, ptr, i64, i64) noreturn
 
+declare ptr addrspace(256) @cpu_number()
+declare ptr addrspace(256) @cpu_interrupt_depth()
+declare ptr addrspace(256) @cpu_current_thread()
 declare ptr addrspace(256) @cpu_panic_flag()
 declare ptr addrspace(256) @cpu_trail_count()
 declare ptr addrspace(256) @cpu_trail_sites()
@@ -253,6 +256,9 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 28, label %store32
     i64 29, label %load64
     i64 30, label %store64
+    i64 31, label %cpu_number
+    i64 32, label %interrupt_depth
+    i64 33, label %current_thread
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -415,6 +421,21 @@ load64:
 store64:
   %to64 = inttoptr i64 %a to ptr
   store volatile i64 %b, ptr %to64
+  ret i64 0
+; Read through GS on each call. These words can change across a thread switch.
+cpu_number:
+  %number_slot = call ptr addrspace(256) @cpu_number()
+  %processor = load volatile i64, ptr addrspace(256) %number_slot
+  ret i64 %processor
+interrupt_depth:
+  %depth_slot = call ptr addrspace(256) @cpu_interrupt_depth()
+  %nesting = load volatile i64, ptr addrspace(256) %depth_slot
+  ret i64 %nesting
+current_thread:
+  %thread_slot = call ptr addrspace(256) @cpu_current_thread()
+  %running = load volatile i64, ptr addrspace(256) %thread_slot
+  %thread_out = inttoptr i64 %a to ptr
+  store i64 %running, ptr %thread_out
   ret i64 0
 test_trap:
   %has_trap = icmp ne ptr @test_trap, null

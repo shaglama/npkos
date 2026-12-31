@@ -126,6 +126,10 @@ test_sys6:
         add     rdi, 8
         dec     ecx
         jnz     .ist
+        ; The interrupt stack starts after the last 16-byte IST header.
+        add     rax, 16 + 32768
+        cmp     [rdx + 0x78], rax
+        jne     .bad
         mov     eax, 1
         ret
 .bad:   xor     eax, eax

@@ -16,11 +16,19 @@ rm -f "$out.elf"
 # What the assembly calls, and what LLVM may call by name. Everything else is private to the
 # image, so that LLVM can drop and inline it.
 entries=floor_start,floor_trap,floor_panic,floor_stack_exhausted,memcpy,memmove,memset,memcmp,bcmp
-# The interrupt test calls its inspector from assembly. The fault test sets a
-# hardware breakpoint at the start of the register dump.
+# These tests call inspectors from assembly or set a breakpoint on the register
+# dump. npkc accepts noinline but omits it from IR (N15). Keep the two different
+# stack needs in separate functions and the breakpoint on a real call.
+attributes=(-force-attribute=noredzone)
 case "$2" in
     */interrupts.npk) entries+=,npk.interrupts.inspect ;;
-    */faults.npk) entries+=,npk.exceptions.registers ;;
+    */interrupt_stack.npk)
+        entries+=,npk.interrupt_stack.inspect
+        attributes+=(-force-attribute=npk.interrupt_stack.twenty:noinline
+                     -force-attribute=npk.interrupt_stack.forty:noinline) ;;
+    */faults.npk)
+        entries+=,npk.exceptions.registers
+        attributes+=(-force-attribute=npk.exceptions.registers:noinline) ;;
 esac
 
 .tools/npk/npkc "$2" --extra-picky=no-wildx -o "$out.ll"
@@ -28,7 +36,7 @@ esac
 # Merge identical constants here. At -O0 npkld merges them and LLD keeps them (N14).
 # Interrupts use the stack below the pointer, so no function may keep data there.
 "$LLVM_BIN/opt" -passes="internalize,forceattrs,default<${1#-}>,globaldce,constmerge" \
-    -internalize-public-api-list="$entries" -force-attribute=noredzone "$out.bc" -o "$out.opt.bc"
+    -internalize-public-api-list="$entries" "${attributes[@]}" "$out.bc" -o "$out.opt.bc"
 # The kernel leaves the vector registers to user programs.
 "$LLVM_BIN/llc" "$1" -filetype=asm -relocation-model=static -code-model=kernel \
     -mattr=-mmx,-sse,-sse2,-x87,+soft-float "$out.opt.bc" -o "$out.linux.s"

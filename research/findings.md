@@ -173,3 +173,16 @@ The [test for named checks](../tests/kernel/check_test.npk) says `"text"` three 
 - **To see it**, remove `,constmerge` from [build.sh](../scripts/build.sh), run `scripts/test.sh` and look at the ends of `objdump -s -j .rodata build/O0/check_test{,.reference}.elf`.
 - **What npkos does** is run LLVM's `constmerge` pass after unused globals are removed, at both levels. This leaves the image comparison intact.
 - **What would help** is an option to give both linkers the same rule for merging and ordering these constants.
+
+## N15: noinline is missing from the LLVM output
+
+The pinned compiler accepts `noinline` on a function. Its LLVM definition has no `noinline` attribute. In the [interrupt stack test](../tests/kernel/interrupt_stack.npk), LLVM at `-O2` inlined both helpers into the inspector. The inspector then checked for a 40 KiB frame even on the path that needed only 20 KiB.
+
+- **To see it**, run `.tools/npk/npkc tests/kernel/interrupt_stack.npk -o build/probe.ll` and look at the definition of `npk.interrupt_stack.twenty`. Even a function this small shows the omission.
+
+  ```nitpick
+  noinline func:separate = int64(int64:n) never fails { pass n; };
+  ```
+
+- **What npkos does** is give LLVM the attribute by name through `forceattrs` in [build.sh](../scripts/build.sh). Only two test images need this. One checks both stack sizes and the other places a hardware breakpoint on the call to `registers`.
+- **What would help** is for `npkc` to emit the attribute. The test should still check how much stack the optimized code actually uses.

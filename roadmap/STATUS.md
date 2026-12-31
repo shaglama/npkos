@@ -2,9 +2,9 @@
 
 Whoever stops working brings this page up to date. It is for the one who comes next, and it is short: what is finished is in the cards and in the history.
 
-**2026-12-31.** [M1.1 through M1.5 and M1.8](steps/01-machine.md) are done. All 256 gates lead to Nitpick. A processor exception gets a register dump and the interrupted error trail, even in the test with an unusable stack. Maskable interrupts are still off.
+**2026-12-31.** [M1.1 through M1.6 and M1.8](steps/01-machine.md) are done. All 256 gates lead to Nitpick. A processor exception gets a register dump and the interrupted error trail, even in the test with an unusable stack. Device vectors use the processor’s own stack. The tests enter them with software interrupts. Maskable interrupts are still off.
 
-The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Take M1.6 next for the processor block and interrupt stack, then M1.7 for the timer. Run `scripts/roadmap.py next` for the full list.
+The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Take M1.7 next for the interrupt controller and timer. Run `scripts/roadmap.py next` for the full list.
 
 ## In work
 

@@ -4,6 +4,7 @@ use "./check.npk".{Checks, checks_start, check, checks_finish};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/nucleus/door.npk".{DoorMismatch};
 use "../../src/nucleus/layout.npk".{Frame};
+use "../../src/nucleus/percpu.npk".{in_interrupt};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/testing.npk".{processor_test};
 
@@ -19,6 +20,7 @@ func:inside = int64() { fail Inside; };
 // The test's assembly calls this on the actual trap stack. The outer error
 // has two sites. Replace it with one different site while the handler runs.
 pub func:inspect = NIL(Frame->:f, int64:vector) never fails {
+    if (raw in_interrupt() != (vector >= 32i64)) { !!! BadFrame; }
     if (chain_depth() != 0i32 || chain_site(0i32) != 0i32) { !!! BadFrame; }
     Result<int64>:own = inside();
     if (!own.is_error || chain_depth() != 1i32 || site_line(chain_site(0i32)) <= 0i32) {

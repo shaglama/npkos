@@ -4,11 +4,62 @@
 size = 4096
 
 [[Cpu.fields]]
-name = "prefix"
-offset = 0
+name = "own_address"
+offset = 0x00
 width = 8
-count = 8
-purpose = "Reserved for the running thread and interrupt state"
+count = 1
+purpose = "Address of this processor block"
+
+[[Cpu.fields]]
+name = "kernel_top"
+offset = 0x08
+width = 8
+count = 1
+purpose = "Top of the running kernel stack, also held in TSS.RSP0"
+
+[[Cpu.fields]]
+name = "user_rsp"
+offset = 0x10
+width = 8
+count = 1
+purpose = "Program stack pointer saved on syscall entry"
+
+[[Cpu.fields]]
+name = "interrupt_depth"
+offset = 0x18
+width = 8
+count = 1
+purpose = "Device interrupts active on this processor"
+ir = true
+
+[[Cpu.fields]]
+name = "preempt_count"
+offset = 0x20
+width = 8
+count = 1
+purpose = "Reasons the running thread cannot be switched out"
+
+[[Cpu.fields]]
+name = "reschedule"
+offset = 0x28
+width = 8
+count = 1
+purpose = "A thread switch is due"
+
+[[Cpu.fields]]
+name = "current_thread"
+offset = 0x30
+width = 8
+count = 1
+purpose = "Running thread identity, zero before there are threads"
+ir = true
+
+[[Cpu.fields]]
+name = "held_locks"
+offset = 0x38
+width = 8
+count = 1
+purpose = "Address of the list of held locks"
 
 [[Cpu.fields]]
 name = "panic_flag"
@@ -35,11 +86,12 @@ purpose = "The first sites of the error trail, oldest first"
 ir = true
 
 [[Cpu.fields]]
-name = "spare"
+name = "number"
 offset = 0x68
 width = 8
 count = 1
-purpose = "Reserved for the processor number"
+purpose = "Processor number, zero for the boot processor"
+ir = true
 
 [[Cpu.fields]]
 name = "stack_limit"
@@ -49,10 +101,17 @@ count = 1
 purpose = "Lowest stack pointer allowed by LLVM's split stack check"
 
 [[Cpu.fields]]
-name = "before_task_state"
+name = "interrupt_top"
 offset = 0x78
+width = 8
+count = 1
+purpose = "Top of this processor's device interrupt stack"
+
+[[Cpu.fields]]
+name = "before_task_state"
+offset = 0x80
 width = 1
-count = 904
+count = 896
 purpose = "Space for per-processor state"
 
 [[Cpu.fields]]
