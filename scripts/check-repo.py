@@ -131,8 +131,11 @@ def check_imports(name, text):
             if match[1] or not name.startswith(NUCLEUS):
                 complain(name, line, f"{target.name} is private to the nucleus")
         if target == ROOT / NUCLEUS / "table_probe.npk":
-            if match[1] or name != "tests/kernel/table_test.npk":
-                complain(name, line, "only table_test may import the page table probes")
+            if match[1] or name not in ("tests/kernel/table_test.npk", "src/nucleus/flush_probe.npk"):
+                complain(name, line, "only the two page table tests may use the shared probes")
+        if target == ROOT / NUCLEUS / "flush_probe.npk":
+            if match[1] or name != "tests/kernel/flush_test.npk":
+                complain(name, line, "only flush_test may import the live mapping probes")
         if target == ROOT / NUCLEUS / "frame_probe.npk":
             if match[1] or name != "tests/kernel/buddy_test.npk":
                 complain(name, line, "only buddy_test may import the allocator probes")

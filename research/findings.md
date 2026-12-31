@@ -24,6 +24,8 @@ Every function compares the stack pointer with `%fs:0x70`. LLVM chooses that pla
 
 Section 1.5 of `MEMORY_REFERENCE.md` has `wild int8->:page = #wild_ptr<int8->>(addr);`. The compiler refuses it with ``expected `int8->`, found `int8->->` ``. `BUILTIN_REFERENCE.md` has the form that works, `#wild_ptr<int8>(addr)`.
 
+The element can itself be atomic. [The page table editor](../src/nucleus/edits.npk) uses `#wild_ptr<atomic<uint64>>(at) =>! atomic<uint64>->` on an aligned entry in RAM. On 2026-12-31 on an Intel Xeon Gold 6146, `scripts/build.sh -O2 tests/kernel/flush_test.npk` and the same command with `-O0` both gave `cmpxchg` with `seq_cst` for success and failure in `npk.edits.replace` in the generated `flush_test.ll`. Both assembly files contained `lock cmpxchgq` for that function. Device registers still require the door ([N06](#n06-a-read-from-a-device-can-disappear)).
+
 ## N04: a wildcard import costs time that grows with the square of the names
 
 `use "./a.npk".*;` asks for each symbol of `a` by its position, and [each answer walks the list of symbols twice](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/src/frontend/symbols.npk#L1351). The names that `a` imported itself are in the list, too.

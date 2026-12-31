@@ -14,7 +14,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.19](steps/02-memory.md#m219-page-table-operations-on-an-inactive-root) counts every boot table and edits private inactive roots. Data pages stay with the caller. Only the test image currently lends them to the editor.
 
-Start [M2.6](steps/02-memory.md#m26-changing-page-tables) with live edits on one processor. Keep detached frames until invalidation completes, including global translations and page-size changes. Preserve hardware updates to accessed and dirty bits during an edit.
+[M2.6](steps/02-memory.md#m26-changing-page-tables) edits a live private root on the boot CPU. The root owns fresh data pages and the gather keeps detached pages and tables until invalidation. The live model, fault probes and host inventory cover ordinary and global mappings.
+
+Start [M2.20](steps/02-memory.md#m220-guarded-kernel-areas) with the kernel area range. The current editor handles only private lower mappings. Keep the permanent upper children and the window and image permissions intact when adding area operations.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

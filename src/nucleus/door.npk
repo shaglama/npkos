@@ -49,6 +49,8 @@ fixed int64:OP_IMAGE_BOUNDS = 37i64;
 fixed int64:OP_IMAGE_SECTIONS = 38i64;
 fixed int64:OP_BOOTSTRAP_ROOT = 39i64;
 fixed int64:OP_INSTALL_ROOT = 40i64;
+fixed int64:OP_INVALIDATE_PAGE = 41i64;
+fixed int64:OP_INVALIDATE_ALL = 42i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 
@@ -152,6 +154,18 @@ pub func:install_root = NIL(uint64:physical, int64:control) never fails {
     if (r.is_error || (raw read_cr3() =>! uint64) != physical || raw read_cr4() != control) {
         !!! DoorMismatch;
     }
+    pass NIL;
+};
+
+pub func:invalidate_page = NIL(uint64:virtual) never fails {
+    Result<int64>:r = sys(OP_INVALIDATE_PAGE, virtual =>! int64);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+pub func:invalidate_all = NIL() never fails {
+    Result<int64>:r = sys(OP_INVALIDATE_ALL);
+    if (r.is_error) { !!! DoorMismatch; }
     pass NIL;
 };
 
