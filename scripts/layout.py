@@ -55,6 +55,8 @@ def validate(layout):
                 sys.exit("the 64-bit TSS needs 104 bytes, ending with the I/O map offset")
             if where == "Cpu.gdt" and (width, count) != (8, 10):
                 sys.exit("the GDT in boot.asm needs ten 8-byte slots")
+            if where == "Cpu.trail_sites" and count != 8:
+                sys.exit("floor_trap saves eight sites on the interrupted processor")
             # These are i32 loads and stores in floor.ll, even if a field changes place.
             if block == "Cpu" and name in ("panic_flag", "trail_count", "trail_sites"):
                 if width != 4 or not field.get("ir"):

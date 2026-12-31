@@ -10,6 +10,7 @@ target triple = "x86_64-unknown-linux-gnu"
 
 declare i32 @main({ ptr, i64 })
 declare i32 @npk_failsafe(i32)
+declare { i32 } @"npk.trap.trap_handle"(ptr, i64)
 declare void @floor_panic_stack(i32) noreturn
 
 declare ptr addrspace(256) @cpu_panic_flag()
@@ -17,7 +18,8 @@ declare ptr addrspace(256) @cpu_trail_count()
 declare ptr addrspace(256) @cpu_trail_sites()
 declare i32 @cpu_trail_sites_count()
 
-; Only a test kernel may supply this. Bind locally to avoid an orphan .got in the image.
+; Only test kernels supply these. Bind locally to avoid an orphan .got in the image.
+declare extern_weak dso_local i64 @test_trap(ptr, i64)
 declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 
 @start_info = internal global i64 0
@@ -46,6 +48,21 @@ halt:
 }
 
 ; ---- traps ------------------------------------------------------------------------
+
+; An interrupt can arrive between any two updates of the error trail, including
+; another handler's. Save all of it locally, even the slots past the count.
+define void @floor_trap(ptr %frame, i64 %vector) {
+  %count = call ptr addrspace(256) @cpu_trail_count()
+  %sites = call ptr addrspace(256) @cpu_trail_sites()
+  %depth = load i32, ptr addrspace(256) %count
+  %saved = load [8 x i32], ptr addrspace(256) %sites
+  store i32 0, ptr addrspace(256) %count
+  store [8 x i32] zeroinitializer, ptr addrspace(256) %sites
+  %handled = call { i32 } @"npk.trap.trap_handle"(ptr %frame, i64 %vector)
+  store [8 x i32] %saved, ptr addrspace(256) %sites
+  store i32 %depth, ptr addrspace(256) %count
+  ret void
+}
 
 ; Every check the compiler emits ends here with its error's negative code. The
 ; program's failsafe then runs on the panic stack and never returns to the fault.
@@ -210,6 +227,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 29, label %load64
     i64 30, label %store64
     i64 1000, label %test
+    i64 1001, label %test_trap
   ]
 port_in8:
   %in_port = trunc i64 %a to i16
@@ -371,6 +389,13 @@ store64:
   %to64 = inttoptr i64 %a to ptr
   store volatile i64 %b, ptr %to64
   ret i64 0
+test_trap:
+  %has_trap = icmp ne ptr @test_trap, null
+  br i1 %has_trap, label %run_trap, label %unknown
+run_trap:
+  %frame = inttoptr i64 %a to ptr
+  %seen = call i64 @test_trap(ptr %frame, i64 %b)
+  ret i64 %seen
 test:
   %present = icmp ne ptr @test_sys6, null
   br i1 %present, label %run_test, label %unknown

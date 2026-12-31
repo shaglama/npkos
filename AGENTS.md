@@ -44,6 +44,7 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 
 - A kernel in `tests/kernel/` can use [check.npk](tests/kernel/check.npk). Start with `Checks:t = raw checks_start();` and end with `exit raw checks_finish(@t);`. Put the names in order in `checks` in [cases.toml](tests/boot/cases.toml). Use `serial` for exact output such as a panic.
 - Use `check(@t, "name", condition)`, `check_equal(@t, "name", expected, actual)` for signed numbers and `check_equal_text` for strings. The compiler refuses overloading by argument type (`NITPICK-RESOLVE-001`).
+- A test kernel can supply `test_sys6` and `test_trap` in its own assembly file. [interrupts.asm](tests/kernel/interrupts.asm) shows both. Only return 1 from `test_trap` when the frame is ready to resume. An unhandled trap reaches `failsafe` as `MachineFault`.
 - Each `.npk` under `tests/host/` is a program that exits with zero for success. Host tests, `src/formats/` and `src/structures/` must keep the nucleus out of all their imports, including indirect ones.
 
 ## How Nitpick behaves here
