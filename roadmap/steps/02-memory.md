@@ -470,7 +470,7 @@ New levels are zeroed and filled before attachment. Splitting a leaf distributes
 
 **Must catch** a present upper guard on a request one page short of a power of two.
 
-**State** open
+**State** in work (m2.20/guarded-areas)
 
 ### M2.21 Device mappings and firmware reads
 
