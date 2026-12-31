@@ -62,7 +62,7 @@ Set the control registers in one place, each bit with its name: `CR0` PE, MP, ET
 
 **Must catch** the busy type `0x8b` instead of `0x89` in the task state's descriptor: `ltr` faults and the machine resets.
 
-**State** open
+**State** in work (m1.2/task-state)
 
 ### M1.3 The door, second edition
 
