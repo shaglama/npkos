@@ -6,6 +6,17 @@
         extern  npk.log_test.replace, npk.log_test.crash, npk.log_test.tick
         global  test_sys6
 test_sys6:
+        cmp     esi, 4
+        jb      .journal
+        ; Only IRQ0 is active. Pause before EOI and resume from main once
+        ; both streams have been checked through the same batch.
+        mov     al, 0xff
+        je      .mask
+        mov     al, 0xfe
+.mask:  out     0x21, al
+        xor     eax, eax
+        ret
+.journal:
         cmp     esi, 3
         jne     .arm
         mov     rax, 0x7ffffffffffffffe         ; one number left, with interrupts off

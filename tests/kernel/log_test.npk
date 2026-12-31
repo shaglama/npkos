@@ -76,9 +76,16 @@ func:line = Buffer(int64:level, int64:n) never fails {
     pass b;
 };
 
+// A delayed virtual CPU can receive more than a ring's worth of consecutive
+// interrupts. Pause IRQ0 every half ring so main can verify every record.
+fixed int64:BATCH = 512i64;
+fixed int64:COUNT = 10000i64;
+
 pub func:tick = NIL() never fails {
-    Buffer:b = raw line(WARNING, raw pit_ticks());
+    int64:n = raw pit_ticks();
+    Buffer:b = raw line(WARNING, n);
     if (raw log_put(WARNING, @b) == 0i64) { !!! BadLog; }
+    if ((n + 1i64) % BATCH == 0i64) { discard(raw processor_test(4i64)); }
     pass NIL;
 };
 
@@ -89,11 +96,11 @@ func:concurrent = NIL(Checks->:t) never fails {
     int64:main_count = 0i64;
     int64:interrupt_count = 0i64;
     int64:previous = 0i64;
-    if (!(raw pit_start(10000i64))) { !!! BadLog; }
-    // Keep up with the timer, verifying both streams before the next wrap.
+    int64:resume_at = BATCH;
+    if (!(raw pit_start(COUNT))) { !!! BadLog; }
     // A missing interrupt is caught by the boot timeout.
-    while (checked < 20000i64) unbounded {
-        if (sent < 10000i64 && sent <= raw pit_ticks()) {
+    while (checked < COUNT * 2i64) unbounded {
+        if (sent < COUNT && sent <= raw pit_ticks()) {
             Buffer:b = raw line(INFO, sent);
             if (raw log_put(INFO, @b) == 0i64) { !!! BadLog; }
             sent += 1i64;
@@ -114,6 +121,11 @@ func:concurrent = NIL(Checks->:t) never fails {
             }
             Buffer:expected = raw line(m.level, n);
             if (!(raw same(@m.text, @expected))) { !!! BadLog; }
+        }
+        if (interrupt_count > resume_at) { !!! BadLog; }
+        if (resume_at < COUNT && interrupt_count == resume_at && main_count >= resume_at) {
+            discard(raw processor_test(5i64));
+            resume_at += BATCH;
         }
     }
     if (!(raw pit_finish())) { !!! BadLog; }

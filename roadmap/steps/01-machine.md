@@ -257,7 +257,7 @@ It must work in an interrupt handler, before memory management exists, and in a 
 
 The [console](../../src/kernel/log.npk) drains a snapshot up to a fixed number. Times count delivered PIT ticks and stay zero before the first tick, pending M3.5. A panic prints up to eight recent messages, then tries to record each diagnostic line and sends it straight to the UART even when the writer is busy. A door mismatch bypasses the log entirely.
 
-[The test](../../tests/kernel/log_test.npk) uses a hardware watchpoint to replace a record during a read and to panic during a write. It also checks 10,000 messages each from main and the timer handler. [Host tests](../../tests/host/write_test.npk) cover formatting and truncation.
+[The test](../../tests/kernel/log_test.npk) uses a hardware watchpoint to replace a record during a read and to panic during a write. It also checks 10,000 messages each from main and the timer handler. The test pauses IRQ0 every 512 ticks until both streams have been verified through that batch. This keeps a burst of interrupts from overwriting unchecked messages when a virtual CPU falls behind. [Host tests](../../tests/host/write_test.npk) cover formatting and truncation.
 
 ### M1.12 The command line
 
