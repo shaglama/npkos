@@ -8,7 +8,7 @@ npkos on 64-bit ARM, later on RISC-V, and programs for 32-bit x86 on the machine
 
 ### M20.1 What belongs to the processor
 
-**After** M4.11
+**After** M4.10
 
 **Files** `src/nucleus/`, `src/floor/x86_64/`, `scripts/check-repo.py`
 
@@ -16,7 +16,7 @@ npkos on 64-bit ARM, later on RISC-V, and programs for 32-bit x86 on the machine
 
 It is cheap to do this early and to keep it with a check: no name of an x86 register outside of these folders.
 
-**Done when** the check is in place, and the kernel's image is the same to the byte as before.
+**Done when** the check is in place, all tests pass, and no measurement that exists by then is slower.
 
 **Must catch** a file outside of the folders that names a bit of `cr4`.
 
@@ -60,7 +60,7 @@ It is cheap to do this early and to keep it with a check: no name of an x86 regi
 
 **Read** Arm's GICv3 and v4 architecture specification; "Power State Coordination Interface"
 
-**Do** The interrupt controller with messages (ITS), the architecture's timer, starting and stopping processors by PSCI, messages between them, IOMMU (SMMUv3).
+**Do** Two interrupt controllers: first version 2, which many small boards have, then version 3 with messages from devices (ITS). The architecture's timer, messages between processors, IOMMU (SMMUv3). Processors start by a call to the firmware (PSCI); on some boards they wait for an address in memory instead.
 
 **Done when** the torture test of M4 passes with 8 processors on a real ARM machine, because QEMU hides wrong orders of memory.
 
@@ -86,7 +86,7 @@ It is cheap to do this early and to keep it with a check: no name of an x86 regi
 
 ### M20.6 Linux's interface for ARM
 
-**After** M20.4, M8.4
+**After** M8.4, M16.4, M20.5
 
 **Files** `abi/`, `src/linux/table_generic.npk`
 
@@ -100,11 +100,11 @@ It is cheap to do this early and to keep it with a check: no name of an x86 regi
 
 ### M20.7 32-bit programs on x86-64
 
-**After** M8.11, M14.13
+**After** M8.11, M14.14, M15.20
 
 **Files** `src/linux/i386/*.npk`, `src/floor/x86_64/entry_32.asm`, `abi/i386/*.toml`
 
-**Do** Wine's older programs, Steam and many games are 32-bit x86. They need code segments of 32 bits, `int 0x80` and `sysenter` through a vDSO, a table of about 440 calls with their own numbers, structures with 32-bit pointers and times, 64-bit values in two registers, `set_thread_area`, `modify_ldt`, signal frames, `ptrace` and core files, `ioctl`s with structures of other sizes (sound and graphics have many).
+**Do** Wine's older programs, Steam and many games are 32-bit x86. The segments are there since [M15.20](15-screen-and-sound.md). What is missing: `int 0x80` for all calls, `sysenter` and, on AMD's processors, `syscall` from 32-bit code (`CSTAR`), both through a vDSO; a table of about 460 calls with their own numbers, structures with 32-bit pointers and times, 64-bit values in two registers, signal frames, `ptrace` and core files, `ioctl`s with structures of other sizes (sound and graphics have many).
 
 Each of these is one more way into the kernel. So it is a part of its own that a setting can turn off, and it only translates: it calls the same functions as the 64-bit table, never does anything itself.
 
@@ -124,7 +124,7 @@ Until then `qemu-user` runs such programs ([M8.11](08-linux-userland.md)).
 
 **Read** the RISC-V privileged specification; the SBI and AIA specifications
 
-**Do** The third one shows whether the division of M20.1 is right. The same steps: tools, floor, interrupts (PLIC, then AIA), device tree, table of calls (the generic one, again).
+**Do** Not before 1.0. The third one shows whether the division of M20.1 is right. The same steps: tools, floor, interrupts (PLIC, then AIA), device tree, table of calls (the generic one, again).
 
 **Done when** Debian for riscv64 starts in QEMU and on one board; what had to be changed outside of the folders for this processor is written down, and is less than 100 lines.
 

@@ -8,33 +8,37 @@ npkos uses every processor of the machine. This comes before programs do, becaus
 
 ### M4.1 The firmware's tables
 
-**After** M2.7, M1.11
+**After** M1.11, M2.7
 
 **Files** `src/formats/acpi.npk`, `src/kernel/firmware.npk`, `tests/host/acpi.npk`, `tests/data/acpi/`
 
 **Read** the [ACPI specification](https://uefi.org/specs/ACPI/6.5/), chapter 5
 
-**Do** The start info has the address of the root pointer at +32. Check its signature, both checksums and the revision, and go on to the XSDT, or to the RSDT if there is none. Each table has a header of 36 bytes with its length and a checksum. A table with a wrong checksum is used, but logged: firmware is like that.
+**Do** The start info has the address of the root pointer at +32. If it is 0, look for `RSD PTR ` from `0xe0000` to `0xfffff`, at multiples of 16. Read everything with `firmware_copy` ([M2.7](02-memory.md)).
+
+The root pointer has 20 bytes: a signature, a checksum over them, the revision at +15 and the address of the RSDT at +16. Revision 0, which QEMU gives, ends there. Only from revision 2 on there is more: a length at +20, the address of the XSDT at +24, and a second checksum over all of it. Prefer the XSDT if there is one.
+
+Each table has a header of 36 bytes with its length and a checksum. A table with a wrong checksum is used, but logged: firmware is like that.
 
 Parse into plain values:
 
 - `APIC`: processors (types 0 and 9), I/O controllers (1), overrides of old interrupt lines (2), NMI lines (4 and 10), another address of the local controller (5),
-- `FACP`: the reset register and its value, the ports for power, the timer,
+- `FACP`: the reset register and its value, which a restart after a panic now tries first, the ports for power, the timer,
 - `HPET`, `MCFG` (where the PCI configuration is), `SPCR` (which serial port is the console), `SRAT` and `SLIT` (which memory is near which processor).
 
-`DMAR` and `IVRS` come with [M13.1](13-linux-drivers.md). The code in ACPI's own language, AML, comes with [M18.4](18-real-machines.md).
+`DMAR` and `IVRS` come with [M13.1](13-linux-drivers.md). The code in ACPI's own language, AML, comes with [M18.2](18-real-machines.md).
 
 Tests use tables from QEMU with several options and from real machines, stored as files, and each file cut off after every byte.
 
 **Done when** host tests pass on all files, and a boot with `-smp 4,sockets=2` lists the four processors, the I/O controller and the overrides.
 
-**Must catch** an entry of length 0: a parser that adds it to its position never ends.
+**Must catch** an entry of length 0: a parser that adds it to its position never ends; a parser that reads 36 bytes of a root pointer of revision 0.
 
 **State** open
 
 ### M4.2 Interrupt lines and vectors
 
-**After** M4.1, M3.11
+**After** M3.11, M4.1
 
 **Files** `src/nucleus/{ioapic,vectors}.npk`, `src/kernel/interrupts.npk`
 
@@ -44,7 +48,7 @@ Tests use tables from QEMU with several options and from real machines, stored a
 
 The I/O controller has an index register at +0 and a data register at +`0x10`. Its registers `0x10 + 2n` and `0x11 + 2n` route line n: vector, delivery, polarity (bit 13), trigger (bit 15), mask (bit 16), and the processor in the upper word. Old ISA lines go through the overrides; line 0 is usually line 2 there. Lines that are triggered by level are masked until the thread has served them.
 
-For messages, a device writes `vector` to the address `0xfee00000 + (processor << 12)`. `vector_message(v)` gives both numbers to the nucleus's PCI code only.
+For messages, a device writes `vector` to the address `0xfee00000 + (processor << 12)`. `vector_message(v)` gives both numbers to the nucleus's PCI code only. The field for the processor has 8 bits, here and in the I/O controller. So only processors with a number up to 254 can be reached until interrupts are remapped ([M13.1](13-linux-drivers.md)). A line for any other one is refused.
 
 A line can move to another processor while it is in use.
 
@@ -56,19 +60,21 @@ A line can move to another processor while it is in use.
 
 ### M4.3 Starting the others
 
-**After** M4.2, M3.8
+**After** M3.8, M4.2
 
 **Files** `src/floor/x86_64/start_other.asm`, `src/nucleus/processors.npk`
 
 **Read** Intel SDM volume 3A, "MP Initialization Protocol"
 
-**Do** A processor that starts is in 16-bit mode at an address below 1 MiB that is a multiple of 4 KiB. Copy `start_other.asm` there: it loads a small descriptor table, turns on protection, then long mode with the kernel's page tables. The root table's address must fit in 32 bits, so take it from the `low` zone. Then it jumps to the high half, and there finds its own block, its stack and its task state, which the first processor has prepared.
+**Do** A processor that starts is in 16-bit mode at an address below 1 MiB that is a multiple of 4 KiB. Copy `start_other.asm` there: it loads a small descriptor table, turns on protection, then long mode.
 
-The sequence for each: INIT, 10 ms, start message with the page's number, 200 µs, once more. With x2APIC both go to MSR `0x830`, else to registers `0x310` and `0x300`. If a processor doesn't answer within 1 second, log it and go on without it.
+The final page tables have nothing at low addresses, so with them the processor would lose the ground under its feet in the moment when paging goes on. It needs a root of its own for the start. This one maps the start page at its low address, and the kernel. It has to lie below 4 GiB, because code of 32 bits can't load a longer address: take it from the `low` zone. Then the processor jumps to the high half and loads the final root. There it finds what the first processor has prepared: its own block, its stack, and a descriptor table with its own task state.
+
+The sequence for each: INIT, 10 ms, start message with the page's number, 200 µs, once more. With x2APIC both go to MSR `0x830`, else to registers `0x310` and `0x300`. If a processor doesn't answer within 1 second, log it and go on without it. The start page and its tables stay reserved for good. A processor that comes too late finds a word that says so, and halts there.
 
 Every processor sets its own control registers, page attributes, `syscall` registers, local controller and timer. Do it with the same function that the first one uses. Compare the features of each with the first one's table: if one is missing, the feature is off for all.
 
-**Done when** boots with `-smp` 1, 2, 4, 64 and 255 list all of them, and each runs a thread that says so.
+**Done when** boots with `-smp` 1, 2, 4 and 64 list all of them, and each runs a thread that says so; the same with 255, by hand with KVM; a boot in which one processor is held back for 2 seconds goes on without it.
 
 **Must catch** a processor that skips one of the control registers: a check reads them on all processors and compares.
 
@@ -76,7 +82,7 @@ Every processor sets its own control registers, page attributes, `syscall` regis
 
 ### M4.4 Messages between processors
 
-**After** M4.3
+**After** M3.12, M4.3
 
 **Files** `src/nucleus/messages.npk`, `src/kernel/panic.npk`
 
@@ -84,9 +90,13 @@ Every processor sets its own control registers, page attributes, `syscall` regis
 
 `run_on(processors, move job, wait)` puts the job into a mailbox of each processor. It runs in the interrupt handler there, so it must be short. A processor that waits for an answer with interrupts off keeps serving its own mailbox. Otherwise two that wait for each other would wait forever.
 
+The code that an NMI runs must not cause an exception. The `iretq` at the end of that exception would let the next NMI in, and it would write over the stack of the first one.
+
 After a panic, the first processor that panics stops all others, waits up to 100 ms, and then prints. A second one that panics at the same time stops quietly.
 
-**Done when** 100,000 messages from all to all arrive; two processors that send to each other with interrupts off both finish; a panic on processor 3 prints one report that isn't mixed with others, and says it was processor 3.
+This is also the place for the third guard of M3.12. Each processor counts its timer interrupts, and is made to have at least one in 2 seconds. Every 4 seconds it looks at the next processor's count. If that hasn't changed for 10 seconds, it sends an NMI, which prints the frames of the one that hangs, and stops the kernel.
+
+**Done when** 100,000 messages from all to all arrive; two processors that send to each other with interrupts off both finish; a panic on processor 3 prints one report that isn't mixed with others, and says it was processor 3; a processor that loops with interrupts off is found, and the report has the loop's address.
 
 **Must catch** the waiting processor that doesn't serve its mailbox.
 
@@ -94,25 +104,29 @@ After a panic, the first processor that panics stops all others, waits up to 100
 
 ### M4.5 Removed pages, on all processors
 
-**After** M4.4, M2.6
+**After** M2.6, M4.4
 
 **Files** `src/nucleus/{tables,flush}.npk`, `tests/kernel/flush_test.npk`
 
-**Do** `gather_finish` now has to reach every processor that may remember a translation. Each root table knows the processors that use it. Kernel areas concern all of them. Send one message for the whole gather; up to 32 pages are flushed one by one, for more everything goes. Frames are given back only after all have answered.
+**Do** `gather_finish` now has to reach every processor that may remember a translation. Kernel areas concern all of them. A program's pages concern those that have its root table loaded.
 
-A processor that is idle or only runs threads of the kernel needn't be woken for a program's pages: it notes that it has to flush before it uses that root again.
+- Each root has a set of processors and a generation, a number that every gather counts up. A processor that loads a root first enters itself into the set, then reads the generation, and flushes if it isn't the one it saw last. The gather first counts the generation up and then reads the set. So one of the two always sees the other.
+- Send one message for the whole gather. Up to 32 pages are flushed one by one, for more everything goes.
+- Frames are given back only after all have answered.
+
+A processor that is idle or runs a thread of the kernel can still have a program's root loaded. For removed pages it needn't be woken: it notes that it has to flush before it goes back to that program. But if a *table* is to be given back, it has to answer or to load the kernel's root first. A processor may read the tables that it has loaded at any time, even if no instruction asks for it. For the same reason, a root stays alive while any processor has it loaded.
 
 This must not be called with interrupts off or with a spin lock held. The nucleus checks that.
 
 **Done when** a test on 4 processors maps, writes, removes and reuses frames while others read the same addresses: nobody ever sees the next owner's data; and with 100,000 rounds the count of messages shows that idle processors aren't bothered.
 
-**Must catch** frames given back before the answers.
+**Must catch** frames given back before the answers; a processor that reads the generation first and enters the set afterwards (the test makes it wait in between).
 
 **State** open
 
 ### M4.6 A queue for each processor
 
-**After** M4.4, M3.9
+**After** M3.9, M4.4
 
 **Files** `src/kernel/{balance,schedule}.npk`, `tests/host/balance.npk`
 
@@ -120,11 +134,13 @@ This must not be called with interrupts off or with a spin lock held. The nucleu
 
 A thread can be tied to a set of processors. Interrupt threads follow their line. The order of processors by shared caches comes from `cpuid` leaf 4 and `0x1f`.
 
+A thread that was taken from another processor starts only when that one has left its stack: the word of [M3.1](03-threads-and-time.md) says so.
+
 Decisions are pure functions over a table of numbers, with host tests; only the move itself needs both locks, taken with `lock_two`.
 
 **Done when** 8 equal threads on 4 processors get within 5% of the same time in 2 seconds; 5 threads on 4 processors get within 10%; a pinned thread never runs elsewhere; the torture test passes.
 
-**Must catch** a thread that is in two queues at once: the nucleus's check of states finds it.
+**Must catch** a thread that is in two queues at once: the nucleus's check of states finds it; a thread that starts on a second processor while the first still stands on its stack.
 
 **State** open
 
@@ -137,43 +153,28 @@ Decisions are pure functions over a table of numbers, with host tests; only the 
 **Do** One lock for all frames and one for the heap would be the first thing that all processors fight over. So:
 
 - Each processor has up to 128 single frames. It takes and gives them without a lock, 32 at a time from the common store.
-- Each processor has one slab in use per size and kind. The bitmap in the record is changed with atomic operations, so another processor can give a block back without a lock.
+- Each processor has one slab in use per size and kind, and only it takes blocks from there. The bitmap in the record is changed with atomic operations, so another processor can give a block back without a lock.
+- A slab in use stays where it is, even when all of its blocks came back. One that isn't in use changes its list, or goes back to the frames, only under the heap's lock. Whoever gave back a block looks at the slab again after taking the lock, from its kind on: in between, somebody else may have done the same.
 
 Interrupts are off for these few instructions, because a handler may allocate, too.
 
 When memory is short, the stocks are given back, by a message to all.
 
-**Done when** the model tests of frames and heap pass with 4 processors that give back each other's blocks; a pair of alloc and free costs the same on 1 and on 4 busy processors to within 20%, under KVM on a machine with enough real ones.
+**Done when** the model tests of frames and heap pass with 4 processors that give back each other's blocks; so does a test in which one processor gives back the last block of a slab while its owner takes from it, and while the stocks are given back; a pair of alloc and free costs the same on 1 and on 4 busy processors to within 20%, under KVM on a machine with enough real ones.
 
-**Must catch** a stock that is changed with interrupts on: the test allocates in a timer handler.
-
-**State** open
-
-### M4.8 Locks that many want
-
-**After** M4.6
-
-**Files** `src/nucleus/{spin,lock}.npk`, `tests/speed/locks.npk`
-
-**Read** Mellor-Crummey and Scott, "Algorithms for Scalable Synchronization", 1991
-
-**Do** With a simple word, the processor that is closest to the memory gets the lock again and again. Use a queue lock: each waiter spins on its own word, and the holder passes the lock on. The entry in the list of held locks is the natural place for that word. The case without a fight must stay as fast as before.
-
-Measure both on the same machine and write the result into `research/`. If nothing in the kernel ever has more than 4 waiters, a ticket lock is simpler and good enough. Decide by the numbers.
-
-**Done when** 16 threads on 8 processors get the lock equally often to within 10%, and no test got slower.
-
-**Must catch** a waiter that is forgotten when two leave at the same time.
+**Must catch** a stock that is changed with interrupts on: the test allocates in a timer handler; a slab that goes back to the frames while a processor uses it.
 
 **State** open
 
-### M4.9 One clock for all
+### M4.8 One clock for all
 
-**After** M4.3, M3.5
+**After** M3.5, M4.1, M4.3
 
 **Files** `src/kernel/time.npk`, `src/nucleus/clock.npk`
 
-**Do** The cycle counters of the processors should show the same. Check it: two processors take turns writing what they read, 100,000 times, and any value that goes backwards shows an offset. A small one is corrected by adding to each processor's start value. If it changes over time, the counter can't be used, and the HPET takes over. A hypervisor's clock (KVM's, with its page of factors for each processor) is used if it says it is stable.
+**Do** The cycle counters of the processors should show the same. Check it: two processors take turns writing what they read, 100,000 times, and any value that goes backwards shows an offset. A small one is corrected by adding to each processor's start value. If it changes over time, the counter can't be used, and the HPET takes over. That also happens if a counter without a promise ([M3.5](03-threads-and-time.md)) and the HPET drift apart by more than 0.1%, compared each second in the first minute, and each minute afterwards.
+
+The HPET's first register has the length of a tick in femtoseconds in its upper half, and in bit 13 whether the counter has 64 bits. The counter is at +`0xf0`, and bit 0 at +`0x10` starts it. With 32 bits and QEMU's 100 MHz it begins again after 43 seconds, so a timer reads it every 10 seconds and counts the upper half. A hypervisor's clock (KVM's, with its page of factors for each processor) is used if it says it is stable.
 
 **Done when** a test in which a thread reads the time on one processor and another one later on another never sees it go back, over 10 seconds on all pairs; and a boot with counters that QEMU sets apart is corrected or falls back.
 
@@ -181,9 +182,9 @@ Measure both on the same machine and write the result into `research/`. If nothi
 
 **State** open
 
-### M4.10 Values that are replaced as a whole
+### M4.9 Values that are replaced as a whole
 
-**After** M4.6, M2.11
+**After** M2.11, M4.6
 
 **Files** `src/nucleus/published.npk`, `scripts/check-repo.py`, `tests/kernel/published_test.npk`, `tests/refuse/`
 
@@ -191,7 +192,8 @@ Measure both on the same machine and write the result into `research/`. If nothi
 
 **Do** `Published<T>` holds one `T` that never changes. `seen(@p)` returns a guard `Seen<T>` that reads without a lock and without writing to shared memory. `publish(@p, move new)` replaces the value, and the old one goes away when nobody can be reading it any more.
 
-- A reader marks its processor with the current epoch, and may not wait or be switched while it has the guard. So the guard counts as a spin lock for the checks.
+- A reader first marks its processor with the current epoch, and only then loads the pointer. It may not wait or be switched while it has the guard. So the guard counts as a spin lock for the checks.
+- Guards nest: a function that has one calls another that takes one, and an interrupt reads while the interrupted thread does. So a processor counts its guards, and its mark stays the one of the first until the last has ended.
 - The epoch moves on when every processor was seen without a guard, or in a newer epoch. What was replaced two epochs ago is dropped, by a job.
 - Writers use a lock of their own: take the lock, build the new value from the old one, publish.
 
@@ -199,13 +201,13 @@ Measure both on the same machine and write the result into `research/`. If nothi
 
 **Done when** 3 processors read a table of 1,000 entries that a fourth replaces 100,000 times, and each reader always sees one complete version; memory stays bounded; reading costs less than 40 cycles at `-O2`.
 
-**Must catch** a value dropped one epoch too early. With `poison` the reader sees `0xdd`.
+**Must catch** a value dropped one epoch too early, and a second guard that sets the mark anew. With `poison` the reader sees `0xdd`.
 
 **State** open
 
-### M4.11 All together on all processors
+### M4.10 All together on all processors
 
-**After** M4.7, M4.8, M4.9, M4.10
+**After** M3.13, M4.7, M4.8, M4.9
 
 **Files** `tests/kernel/torture.npk`, `research/`
 

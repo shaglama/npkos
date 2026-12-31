@@ -1,16 +1,61 @@
-# M12: Drivers in Nitpick for real hardware
+# M12: Real hardware, with drivers in Nitpick
 
-Classes of devices with a public standard, so that one driver serves the devices of all makers: disks, USB, and the network cards that most machines have.
+npkos starts on ordinary computers and uses what most of them have. The drivers are for classes of devices with a public standard, so that one driver serves the devices of all makers: disks, USB, and the most common network cards. Then the devices that only exist in clouds and other hypervisors.
 
-**Ends with**: npkos on a real computer (started by GRUB, or with its devices passed into QEMU) uses its disk, keyboard, mouse, USB sticks and wired network with native drivers.
+**Ends with**: a USB stick with npkos starts a PC, which then uses its screen, disk, keyboard, mouse, USB sticks and wired network with native drivers. The same system starts at two large clouds, in Hyper-V, in VMware and in VirtualBox.
 
 **Read first**: [Devices and drivers](../architecture.md#devices-and-drivers) and all of [M9](09-devices.md). The manual that a card names is the source. FreeBSD's and OpenBSD's drivers may be read to find out about broken hardware; name them in the file, and keep their notice if the code follows them closely.
 
-All of these can be developed in QEMU, which emulates each controller of this milestone but the Realtek cards. The last card tries them on real ones. A driver for a device that can be pulled out must end cleanly at any moment: reading `0xffffffff` from a register means that it is gone.
+Most of these can be developed in QEMU, which emulates each controller of this milestone but the cards from Realtek and those of the clouds. [M12.18](#m1218-on-real-devices) tries them on real ones. A driver for a device that can be pulled out must end cleanly at any moment: reading `0xffffffff` from a register means that it is gone.
 
-### M12.1 NVMe
+### M12.1 Started by the firmware
 
-**After** M9.6, M9.4
+**After** M1.12, M2.7, M4.1
+
+**Files** `src/floor/x86_64/efi_start.asm`, `src/formats/{pe,boot_params}.npk`, `src/nucleus/boot.npk`, `scripts/{build.sh,make-image.py}`
+
+**Read** the UEFI specification, chapters 2, 4, 7 and 12; Linux's [boot protocol](https://docs.kernel.org/arch/x86/boot.html), which is a public interface
+
+**Do** Boot loaders know how to start a Linux: `bzImage` with its header, and, for UEFI, a PE file with an entry point. If npkos looks like that, then GRUB, systemd-boot, the firmware itself and QEMU's `-kernel` can start it, with an initramfs and a command line.
+
+- A PE file with the sections `.text`, `.data`, `.reloc` and `.sbat`, whose code gets the memory map, the screen's framebuffer, the ACPI address and the files (`LoadFile2` with Linux's GUID for the initramfs), leaves the boot services, and goes on in long mode. The firmware loads it anywhere, so this code runs from any address, and moves the kernel to where the memory map has room for it. This part is assembly plus Nitpick with the calling convention of UEFI, if `npkc` can do it; else a small loader of its own.
+- The header at `0x1f1` for machines without UEFI. Three entries belong to it. GRUB on an old BIOS jumps to the one in 32-bit mode, at the beginning of the loaded part. The one in 64-bit mode is at +`0x200`. The third is 16-bit code at the beginning of the file, for loaders that let the kernel ask the BIOS itself. It gets the memory map and goes on in 32 bits, or says on the screen that this way isn't supported.
+- PVH stays for QEMU: `-kernel` takes it if the file is an ELF with the right note.
+
+All ways end in the same start data, a value that `src/formats/` makes and tests.
+
+**Done when** QEMU starts npkos in each of these ways: by OVMF alone, systemd-boot, GRUB with UEFI and with SeaBIOS, and `-kernel`; the start data are the same but for what the ways can't know; real maps of memory from five computers (`/sys/firmware/memmap`) pass the test of [M2.1](02-memory.md).
+
+**Must catch** a memory map that has changed between asking and leaving: ask again.
+
+**State** open
+
+### M12.2 Text on the firmware's picture
+
+**After** M9.10, M12.1
+
+**Files** `src/drivers/screen/framebuffer.npk`, `src/kernel/panic.npk`, `tests/boot/cases.toml`, `tests/machines/`
+
+**Read** the UEFI specification, "Graphics Output Protocol"
+
+**Do** Real computers have no serial port. What they have is a picture that the firmware leaves in memory: its address, width, height, the length of a line, and the order of the colours. [M12.1](#m121-started-by-the-firmware) finds them, whichever way npkos was started.
+
+- Check the numbers: a line isn't shorter than its pixels, and the whole picture lies outside of ordinary memory. Map it write-combining.
+- The text console of [M9.10](09-devices.md) draws there. It keeps a copy in ordinary memory, because reading from the screen is very slow. On screens with more than 2,560 pixels in a line, letters are twice as large.
+- The panic report goes there, without a lock.
+- The log is shown from the moment when the final address space is in use. So a machine that stops early shows why.
+
+The size can't be changed. That takes a driver for the graphics card ([M15.18](15-screen-and-sound.md)).
+
+**Done when** the log appears in QEMU with OVMF in three sizes and both orders of colours, compared with stored pictures in CI; npkos starts from a USB stick with GRUB on three real computers, and a photo of each screen is in `tests/machines/`.
+
+**Must catch** a picture whose lines are longer than its width: the text leans to one side.
+
+**State** open
+
+### M12.3 NVMe
+
+**After** M9.4, M9.6
 
 **Files** `src/drivers/nvme/*.npk`, `src/formats/nvme.npk`, `tests/host/nvme.npk`
 
@@ -26,15 +71,15 @@ Errors: a command without an answer after 30 seconds is aborted, then the contro
 
 **State** open
 
-### M12.2 SATA
+### M12.4 SATA
 
-**After** M12.1
+**After** M12.3
 
 **Files** `src/drivers/ahci/*.npk`, `src/formats/ata.npk`, `tests/host/ata.npk`
 
 **Read** "Serial ATA AHCI 1.3.1 Specification" from Intel; the ATA command set, ACS-3
 
-**Do** Take the controller over from the firmware, find ports with a device, spin up, identify. Command lists of 32, frames, tables of memory. Native command queuing, 48-bit addresses, flush, `DATA SET MANAGEMENT` for discard, FUA. Errors: read the log page 10h, start the port again, slow down from 6 to 3 Gbit/s if it keeps happening. Disks that come and go. CD drives through packets come with M12.3.
+**Do** Take the controller over from the firmware, find ports with a device, spin up, identify. Command lists of 32, frames, tables of memory. Native command queuing, 48-bit addresses, flush, `DATA SET MANAGEMENT` for discard, FUA. Errors: read the log page 10h, start the port again, slow down from 6 to 3 Gbit/s if it keeps happening. Disks that come and go. CD drives through packets come with M12.5.
 
 **Done when** `fio` verifies in QEMU with 1 and 32 commands at once; pulling a disk out in QEMU's monitor fails its requests and nothing else.
 
@@ -42,7 +87,7 @@ Errors: a command without an answer after 30 seconds is aborted, then the contro
 
 **State** open
 
-### M12.3 SCSI
+### M12.5 SCSI
 
 **After** M9.7
 
@@ -60,7 +105,7 @@ First through `virtio-scsi`, then `ahci` for CD drives.
 
 **State** open
 
-### M12.4 The USB controller
+### M12.6 The USB controller
 
 **After** M9.4
 
@@ -70,7 +115,7 @@ First through `virtio-scsi`, then `ahci` for CD drives.
 
 **Do** Registers for capabilities, operation, runtime and doorbells; take over from the firmware; scratch pages; rings of entries of 16 bytes with a cycle bit, for commands, events and each endpoint; contexts of 32 or 64 bytes; ports for USB 2 and 3 and how they pair. Commands: enable a slot, address, configure, evaluate, reset, stop. Transfers of the four kinds, large ones in chains, streams for UASP. Interrupts are held back by 40 µs.
 
-The older controllers (EHCI and before) aren't planned: machines since about 2015 don't need them.
+The older controllers (EHCI and before) are [for later](../later.md#devices): machines since about 2015 don't need them.
 
 **Done when** in QEMU a device on each port gets an address and answers with its descriptor, 10,000 times plugged in and out by a script.
 
@@ -78,9 +123,9 @@ The older controllers (EHCI and before) aren't planned: machines since about 201
 
 **State** open
 
-### M12.5 USB devices and hubs
+### M12.7 USB devices and hubs
 
-**After** M12.4, M9.14
+**After** M9.14, M12.6
 
 **Files** `src/drivers/usb/{core,hub,files}.npk`, `src/formats/usb.npk`, `tests/host/usb.npk`, `tests/data/usb/`
 
@@ -96,9 +141,9 @@ The older controllers (EHCI and before) aren't planned: machines since about 201
 
 **State** open
 
-### M12.6 Keyboards, mice and game controllers
+### M12.8 Keyboards, mice and game controllers
 
-**After** M12.5, M9.11
+**After** M9.11, M12.7
 
 **Files** `src/drivers/usb/hid.npk`, `src/drivers/input/hid.npk`, `src/formats/hid.npk`, `tests/host/hid.npk`, `tests/data/hid/`
 
@@ -114,15 +159,15 @@ The parser is separate from USB, because Bluetooth, I²C and `uhid` use it as we
 
 **State** open
 
-### M12.7 USB sticks and disks
+### M12.9 USB sticks and disks
 
-**After** M12.5, M12.3
+**After** M12.5, M12.7
 
 **Files** `src/drivers/usb/{storage,uas}.npk`
 
 **Read** "USB Mass Storage Class Bulk-Only Transport", 1.0; "USB Attached SCSI", from usb.org and T10
 
-**Do** The simple protocol: a wrapper of 31 bytes, the data, a status of 13 bytes, with its rules for resets, which many sticks get wrong. Then UASP with streams. Both are carriers for M12.3. When the stick is pulled out while mounted, its requests fail, and the file system says so once.
+**Do** The simple protocol: a wrapper of 31 bytes, the data, a status of 13 bytes, with its rules for resets, which many sticks get wrong. Then UASP with streams. Both are carriers for M12.5. When the stick is pulled out while mounted, its requests fail, and the file system says so once.
 
 **Done when** `fio` verifies on both of QEMU's devices, and on three real sticks by pass-through; pulling out at any time does no harm.
 
@@ -130,9 +175,9 @@ The parser is separate from USB, because Bluetooth, I²C and `uhid` use it as we
 
 **State** open
 
-### M12.8 Network and serial ports over USB
+### M12.10 Network and serial ports over USB
 
-**After** M12.5, M11.3
+**After** M11.3, M12.7
 
 **Files** `src/drivers/usb/{cdc_net,cdc_serial,serial_chips}.npk`
 
@@ -146,9 +191,9 @@ The parser is separate from USB, because Bluetooth, I²C and `uhid` use it as we
 
 **State** open
 
-### M12.9 PS/2
+### M12.11 PS/2
 
-**After** M9.11, M4.2
+**After** M4.2, M9.11
 
 **Files** `src/drivers/input/i8042.npk`, `src/drivers/input/{ps2_keyboard,ps2_mouse}.npk`
 
@@ -162,15 +207,15 @@ The key combination for the functions of [M3.12](03-threads-and-time.md) works f
 
 **State** open
 
-### M12.10 Network cards from Intel
+### M12.12 Network cards from Intel
 
-**After** M11.19, M9.4
+**After** M9.4, M11.20
 
 **Files** `src/drivers/net/intel/{e1000e,igb,igc}.npk`
 
 **Read** Intel's data sheets for the 82574, 82576, I210 and I225/I226
 
-**Do** The three families that desktops, laptops and small servers have. They resemble each other: registers, rings of descriptors, the management of the physical layer, address from the EEPROM. Reset, link and its speed, receive and send with checksums and segments, several queues, statistics, `ethtool`, groups. Wake on LAN and sleeping links with [M18.5](18-real-machines.md).
+**Do** The three families that desktops, laptops and small servers have. They resemble each other: registers, rings of descriptors, the management of the physical layer, address from the EEPROM. Reset, link and its speed, receive and send with checksums and segments, several queues, statistics, `ethtool`, groups. Wake on LAN and sleeping links with [M18.6](18-real-machines.md).
 
 Put what they share into one module, as pure functions over the layout of descriptors.
 
@@ -180,15 +225,38 @@ Put what they share into one module, as pure functions over the layout of descri
 
 **State** open
 
-### M12.11 Network cards from Realtek
+### M12.13 Files for devices
 
-**After** M12.10
+**After** M7.19, M9.2, M10.9
+
+**Files** `src/kernel/device_files.npk`, `src/linux/settings.npk`, `tests/linux/device_files.c`
+
+**Read** Linux's description of the [search path](https://docs.kernel.org/driver-api/firmware/fw_search_path.html)
+
+**Do** Many devices are computers of their own and get their program from the driver at each start. Distributions ship these files, and their names are fixed: `rtl_nic/rtl8125b-2.fw`. A driver asks `device_file(name)` and gets the contents or an error.
+
+- Look into the folder from `firmware_class.path=`, then `updates/6.18.0-npkos`, `updates`, `6.18.0-npkos` below `/lib/firmware`, and `/lib/firmware` itself. A file can be packed: `.zst`, `.xz`.
+- A driver can start before the root is there. Then the archive in memory is asked first, and whoever doesn't find a file there is asked again after the root was mounted.
+- A name never has `..` in it, and a file has at most 128 MiB. Its contents are input from outside for the kernel, but the device trusts them. So only user 0 may be able to write these folders: say so in the log if that isn't true.
+- If a file is missing, the log names it once, with the package that has it, if that is known.
+
+Processes that drive a device get their files in the same way ([M13.9](13-linux-drivers.md)).
+
+**Done when** a driver of the test gets files from each place in the right order, plain and packed; one that asks early gets its file from the root.
+
+**Must catch** a name that a device has sent, with `..` in it.
+
+**State** open
+
+### M12.14 Network cards from Realtek
+
+**After** M12.12, M12.13
 
 **Files** `src/drivers/net/realtek.npk`
 
 **Read** the data sheet of the RTL8111B/8168B; FreeBSD's `re` and OpenBSD's `rge` drivers, both under the BSD license, for the many versions
 
-**Do** The most common chips on cheap mainboards: RTL8111/8168 with 1 Gbit/s and RTL8125 with 2.5. There is no complete manual, so this driver follows the BSD ones, and says so with their notices. Recognize versions by the register for the configuration; those that need a firmware file ask for it ([M13.9](13-linux-drivers.md)) and run without it if possible.
+**Do** The most common chips on cheap mainboards: RTL8111/8168 with 1 Gbit/s and RTL8125 with 2.5. There is no complete manual, so this driver follows the BSD ones, and says so with their notices. Recognize versions by the register for the configuration; those that need a file ask for it ([M12.13](#m1213-files-for-devices)) and run without it if possible.
 
 QEMU has none of them: develop on real hardware by VFIO.
 
@@ -198,7 +266,7 @@ QEMU has none of them: develop on real hardware by VFIO.
 
 **State** open
 
-### M12.12 Memory cards
+### M12.15 Memory cards
 
 **After** M9.6
 
@@ -214,9 +282,9 @@ QEMU has none of them: develop on real hardware by VFIO.
 
 **State** open
 
-### M12.13 The small things of a PC
+### M12.16 The small things of a PC
 
-**After** M9.14
+**After** M4.8, M9.14
 
 **Files** `src/drivers/{rtc,watchdog,sensors}.npk`
 
@@ -224,24 +292,106 @@ QEMU has none of them: develop on real hardware by VFIO.
 
 **Do** `/dev/rtc0` with alarms, so that `hwclock` and sleeping until a time work. `/dev/watchdog` for the timer in Intel's chipsets and QEMU's `i6300esb`, plus one in software. Temperatures of processors (`coretemp`, `k10temp`) and the common chips on mainboards in `/sys/class/hwmon`. The speaker, for a beep.
 
-**Done when** `hwclock`, `sensors` and `wdctl` work; a machine whose program stops feeding the watchdog restarts.
+In a virtual machine, `/dev/ptp0` shows the host's clock, from KVM (its call that reads both clocks at once) or from virtio's clock device. `chrony` keeps the time with it, much better than over the network.
+
+**Done when** `hwclock`, `sensors` and `wdctl` work; `chrony` follows `/dev/ptp0` in QEMU to within 100 µs; a machine whose program stops feeding the watchdog restarts.
 
 **Must catch** a watchdog that is closed without the letter `V` and stops.
 
 **State** open
 
-### M12.14 On real devices
+### M12.17 An image that starts
 
-**After** M12.1, M12.2, M12.7, M12.10
+**After** M8.9, M12.2, M12.8, M12.11
+
+**Files** `scripts/make-image.py`, `images/live.toml`, `docs/`
+
+**Read** the [Boot Loader Specification](https://uapi-group.org/specifications/specs/boot_loader_specification/)
+
+**Do** One file that is written to a USB stick or burnt to a disc, and starts PCs with UEFI and with the old BIOS.
+
+- Everything is in memory: the kernel, and a system in its archive. So npkos needs no driver for the stick that it came from, and the stick can be pulled out. This is how to look at a computer whose disk doesn't work yet.
+- For UEFI, the kernel is its own loader: `EFI/BOOT/BOOTX64.EFI` on a FAT partition, with a menu by systemd-boot if there is more than one entry. For the old BIOS, a free boot loader, named with its license. The disc needs the same files once more in the way of "El Torito".
+- Entries: normal; with `nomodeset`, all other processors off and the oldest interrupt lines, for machines that don't start; and one that writes the log to the stick.
+- The system can bring the network up, and has `ssh`, an editor and the tools that show devices.
+- Made without root, and the same to the byte each time.
+
+**Done when** the image starts in QEMU with OVMF and SeaBIOS, as a disk, as a stick and as a disc, and on five real computers.
+
+**Must catch** an image that starts only in QEMU because it needs a virtio disk.
+
+**State** open
+
+### M12.18 On real devices
+
+**After** M12.3, M12.4, M12.9, M12.14, M12.15, M12.17
 
 **Files** `tests/machines/`, `scripts/pass-through.sh`
 
-**Do** Pass real devices into QEMU with VFIO and run the same tests as with emulated ones, on a developer's machine. A list in `tests/machines/devices.tsv`: maker, numbers, version, which tests passed, date. Then start npkos directly on a machine with GRUB (Multiboot or a small loader; [M18.1](18-real-machines.md) does it properly).
+**Do** Pass real devices into QEMU with VFIO and run the same tests as with emulated ones, on a developer's machine. A list in `tests/machines/devices.tsv`: maker, numbers, version, which tests passed, date. Then start npkos directly on a machine, with the image of [M12.17](#m1217-an-image-that-starts), and run them again.
 
 Real devices are slower, faster, and wrong in other ways than QEMU's. Each finding becomes a test with a made-up device, if possible.
 
 **Done when** at least three disks, two USB controllers and two network cards are on the list.
 
 **Must catch** nothing new: the tests are those of the other cards.
+
+**State** open
+
+### M12.19 VMware and VirtualBox
+
+**After** M12.5, M12.12, M12.17
+
+**Files** `src/drivers/net/{vmxnet3,intel/e1000}.npk`, `src/drivers/scsi/pvscsi.npk`
+
+**Read** Intel's manual for the "PCI/PCI-X Family of Gigabit Ethernet Controllers" (82540EM); OpenBSD's `vmx` and `vmwpvs` drivers, under the ISC license
+
+**Do** Many people try a new system in VirtualBox or VMware. VirtualBox emulates AHCI, which works already, and a network card from 2002, the Intel 82540EM. It has the rings of [M12.12](#m1212-network-cards-from-intel) in an older form, and only one interrupt line. VMware has devices of its own: `vmxnet3` for the network, `pvscsi` for disks.
+
+QEMU emulates all three.
+
+**Done when** `iperf3` and `fio` with verification run for an hour with each in QEMU; the image of [M12.17](#m1217-an-image-that-starts) starts in VirtualBox and in a product of VMware, and gets an address.
+
+**Must catch** the 82540EM's register with the causes of an interrupt, read twice: the first read clears it.
+
+**State** open
+
+### M12.20 The network cards of two clouds
+
+**After** M12.3, M12.5, M12.12
+
+**Files** `src/drivers/net/{ena,gve}.npk`, `src/formats/{ena,gve}.npk`, `tests/host/{ena,gve}.npk`
+
+**Read** Linux's descriptions of [ENA](https://docs.kernel.org/networking/device_drivers/ethernet/amazon/ena.html) and [gVNIC](https://docs.kernel.org/networking/device_drivers/ethernet/google/gve.html); FreeBSD's `ena` and `gve` drivers, both under a BSD license
+
+**Do** Amazon's machines have NVMe disks and a serial console, which npkos knows, and ENA for the network, without which nobody can reach them. Google's newer types have gVNIC. Both cards work alike: a queue for orders, one for news from the device, and pairs of rings for packets. ENA sends a sign of life each second, and is reset if it stops. On newer types of machines, the first bytes of each packet are written into the device's own memory.
+
+There is no emulation. So the parts that talk to the device are pure and get a made-up device in a host test, with all errors that the descriptions name.
+
+Trying it costs money. The maintainer decides when.
+
+**Done when** npkos starts on two types of machines at each of both clouds, gets its address, lets `ssh` in, and runs `iperf3` for an hour; how to make the images is written down.
+
+**Must catch** a device that stops giving signs of life.
+
+**State** open
+
+### M12.21 Hyper-V
+
+**After** M11.20, M12.2, M12.5, M12.10
+
+**Files** `src/drivers/hyperv/{bus,net,disk,input,services}.npk`, `src/formats/hyperv.npk`, `src/nucleus/hypercall.npk`, `tests/host/hyperv.npk`
+
+**Read** Microsoft's [Hypervisor Top-Level Functional Specification](https://learn.microsoft.com/en-us/virtualization/hyper-v-on-windows/tlfs/tlfs); Linux's [description of Hyper-V guests](https://docs.kernel.org/virt/hyperv/index.html); FreeBSD's `hyperv` drivers, under a BSD license
+
+**Do** Azure, and the virtual machines of Windows itself. They have no PCI devices at first: disk, network and keyboard are reached through VMbus, a set of channels in shared memory that the host offers by number.
+
+The page for calls to the hypervisor, its interrupt controller with pages for messages and events, the clock page; then the channels with their two rings. On top: disks, which speak the SCSI of [M12.5](#m125-scsi); the network, whose messages are RNDIS as in [M12.10](#m1210-network-and-serial-ports-over-usb); keyboard; and the services for shutting down, time and signs of life. The picture comes from the firmware.
+
+Azure's faster way past this network, straight to a card, isn't used in 1.0. The slow way works without it.
+
+**Done when** npkos starts in a virtual machine of the second generation on a Windows computer and in Azure; `fio` verifies for an hour, `iperf3` runs for an hour, and Windows can shut it down.
+
+**Must catch** a message whose length goes beyond its ring.
 
 **State** open

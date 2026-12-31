@@ -10,7 +10,7 @@ The rule for this milestone: **first a measurement, then a change, then the same
 
 ### M16.1 What to measure
 
-**After** M8.7, M10.6
+**After** M8.7, M10.7, M11.22
 
 **Files** `tests/speed/`, `scripts/speed.py`, `research/`
 
@@ -28,13 +28,16 @@ The same virtual machine starts Linux and npkos with the same root. `speed.py` w
 
 ### M16.2 Counters, and interrupts that can't be turned off
 
-**After** M4.11, M6.18
+**After** M4.10, M6.20, M7.18, M7.19
 
 **Files** `src/nucleus/{counters,nmi}.npk`, `src/kernel/perf/*.npk`, `src/linux/calls_perf.npk`, `tests/linux/perf.c`
 
 **Read** Intel SDM volume 3B, "Performance Monitoring"; AMD's manual, volume 2, chapter 13; `perf_event_open(2)`
 
-**Do** Without a view into the kernel all of this is guessing. The processor's counters per thread and per processor, with overflow as an NMI that takes the address and the chain of frames. An NMI can hit everywhere: it only writes into a buffer of its own processor, takes no lock and touches no page that could be missing.
+**Do** Without a view into the kernel all of this is guessing. The processor's counters per thread and per processor, with overflow as an NMI that takes the address and the chain of frames.
+
+- An NMI can hit everywhere. It only writes into a buffer of its own processor, takes no lock and touches no page that could be missing. So it follows only the kernel's own frames, and leaves a mark. Those of the program are read on the way back to it, where a fault is allowed.
+- The processor holds back a second NMI until the next `iretq`, whoever does it. A fault or a breakpoint inside of the handler ends with one. The entry code has to survive an NMI at any place in the first one, although both begin on the same stack.
 
 `perf_event_open` for hardware, software and trace-point events, the shared ring for samples, groups, reading by `rdpmc`, inheritance. `/sys/bus/event_source`, `perf_event_paranoid`. The kernel's names come from [M1.14](01-machine.md) through `/proc/kallsyms`, for those who may see them.
 
@@ -42,37 +45,62 @@ The same NMI notices processors that hang with interrupts off ([M3.12](03-thread
 
 **Done when** `perf stat`, `perf record -g`, `perf top` and `perf report` show the functions of programs and the kernel; an hour of samples at 10 kHz under the torture test does no harm.
 
-**Must catch** an NMI in the middle of the switch between two threads.
+**Must catch** an NMI in the middle of the switch between two threads; an NMI inside of an NMI.
 
 **State** open
 
-### M16.3 The time without a call
+### M16.3 Events of programs and calls
 
-**After** M16.1, M4.9
+**After** M7.24, M11.13, M16.2
+
+**Files** `src/kernel/trace/{events,probes}.npk`, `src/files/tracefs.npk`, `src/linux/netlink/taskstats.npk`, `tests/linux/trace.c`
+
+**Read** Linux's documents on [events](https://docs.kernel.org/trace/events.html), [probes in programs](https://docs.kernel.org/trace/uprobetracer.html) and [statistics of tasks](https://docs.kernel.org/accounting/taskstats.html)
+
+**Do** Fixed places in the kernel that report what happens: the beginning and end of each system call, a switch between threads, a thread that is woken, page faults, requests to disks. A place that is switched off costs one look at a word. Each has a description in `tracefs`, such as `events/sched/sched_switch/format`, with Linux's names and fields where they mean the same.
+
+- Probes in programs: a breakpoint at a place of a file, for all programs that map it (`uprobes`). Many programs and libraries have such places ready.
+- `taskstats` over netlink: how long a thread waited for the processor, disks and memory. `iotop` shows that.
+
+Probes at any place of the kernel (`kprobes`) and Linux's description of its own structures (BTF) don't exist here, so many scripts for `bpftrace` can't work. Say so in ["Where npkos differs from Linux"](../architecture.md#where-npkos-differs-from-linux).
+
+**Done when** `perf trace`, `trace-cmd record -e sched_switch`, `iotop` and `perf probe -x` for a function of the C library show the same as on Linux.
+
+**Must catch** the breakpoint of a probe that gets into the file on the disk.
+
+**State** open
+
+### M16.4 The time without a call
+
+**After** M4.8, M14.1, M16.1
 
 **Files** `src/vdso/`, `scripts/build-vdso.sh`, `src/kernel/start.npk`, `tests/linux/vdso.c`
 
 **Read** `vdso(7)`
 
-**Do** A small shared library that the kernel shows to each program: `__vdso_clock_gettime`, `gettimeofday`, `time`, `clock_getres`, `getcpu`, `getrandom` (its keys live in the program's memory). It reads a page that the kernel updates, with a counter in front and behind so that a reader notices a change in between. Written in Nitpick if the compiler can make a library without its runtime, else in assembly. `AT_SYSINFO_EHDR` names it, `gdb` and `libunwind` read its tables.
+**Do** A small shared library that the kernel shows to each program: `__vdso_clock_gettime`, `gettimeofday`, `time`, `clock_getres`, `getcpu`, `getrandom` (its keys live in the program's memory). It reads a page that the kernel updates, with a counter in front and behind so that a reader notices a change in between. `AT_SYSINFO_EHDR` names it, `gdb` and `libunwind` read its tables.
 
-**Done when** `clock_gettime` costs less than 30 ns, a million times compared with the call: never backwards, never apart; programs that check the symbols' version (`LINUX_2.6`) find them.
+- Written in Nitpick if the compiler can make a library without its runtime, else in assembly. Nitpick's functions check their stack against a word at `%fs:0x70`. In a foreign program this word is the program's own, so the check has to be left out here.
+- Each time namespace has a page of its own, with its offsets added.
+- `getrandom` wants memory that may disappear when it gets scarce, and is empty in a child: `MAP_DROPPABLE`. Add it to the mappings with this card.
+
+**Done when** `clock_gettime` costs less than 30 ns, a million times compared with the call: never backwards, never apart; programs that check the symbols' version (`LINUX_2.6`) find them; programs with glibc, with musl and in Go all use it.
 
 **Must catch** a reader that sees half of an update.
 
 **State** open
 
-### M16.4 Huge pages
+### M16.5 Huge pages
 
-**After** M16.1, M10.2
+**After** M10.13, M16.1
 
 **Files** `src/nucleus/{frames,space}.npk`, `src/kernel/{huge,faults}.npk`, `src/files/hugetlbfs.npk`, `tests/linux/huge.c`
 
 **Read** Linux's document on [transparent huge pages](https://docs.kernel.org/admin-guide/mm/transhuge.html); `mmap(2)` on `MAP_HUGETLB`
 
-**Do** Large mappings of anonymous memory get 2 MiB at once if there are some free, as `enabled` and `madvise` say; parts removed or changed split them; a slow thread joins small ones. `mremap`, `fork`, swapping. `hugetlbfs` and `MAP_HUGETLB` with 2 MiB and 1 GiB from a reserved store, which databases, DPDK and QEMU want.
+**Do** Large mappings of anonymous memory get 2 MiB at once if there are some free, as `enabled` and `madvise` say; parts removed or changed split them; a slow thread joins small ones. `mremap`, `fork`, swapping. `hugetlbfs` and `MAP_HUGETLB` with 2 MiB and 1 GiB from a reserved store, which databases, DPDK and QEMU want. Pages of 1 GiB are larger than any block that the store of frames can give. `hugepagesz=` and `hugepages=` on the command line take them out of the memory map before that store gets the rest.
 
-To have some free later on, frames must lie together: keep movable ones (programs, cache) apart from those that can't move, and move the former when needed.
+To have some free later on, frames must lie together: keep movable ones (programs, cache) apart from those that can't move, and move the former when needed. [M10.13](10-storage.md) knows who maps them.
 
 **Done when** a program with 8 GiB of random access gets faster by the factor that it gains on Linux; `AnonHugePages` is right; nothing is lost in an hour of random `mmap`, `madvise`, `fork` and faults.
 
@@ -80,7 +108,7 @@ To have some free later on, frames must lie together: keep movable ones (program
 
 **State** open
 
-### M16.5 Page faults side by side
+### M16.6 Page faults side by side
 
 **After** M16.1
 
@@ -96,13 +124,13 @@ Also: enter neighbours together, and prepare zeroed frames while idle.
 
 **State** open
 
-### M16.6 Paths without locks
+### M16.7 Paths without locks
 
 **After** M16.1
 
 **Files** `src/files/{walk,name_cache}.npk`
 
-**Do** Every `open` and `stat` walks a path, and all begin at the same root. Today each step takes the count of a node and a bucket's lock, and all processors write to the same words. Read names under the epoch of [M4.10](04-all-processors.md): the guard covers the whole walk as long as everything is in the cache, each directory has a counter for changes, and only the last node is counted. If anything has changed, walk again in the old way.
+**Do** Every `open` and `stat` walks a path, and all begin at the same root. Today each step takes the count of a node and a bucket's lock, and all processors write to the same words. Read names under the epoch of [M4.9](04-all-processors.md): the guard covers the whole walk as long as everything is in the cache, each directory has a counter for changes, and only the last node is counted. If anything has changed, walk again in the old way.
 
 **Done when** `stat` of a path with 5 names costs at most 1.5 times what it does on Linux, and 8 processors do 6 times as many.
 
@@ -110,9 +138,9 @@ Also: enter neighbours together, and prepare zeroed frames while idle.
 
 **State** open
 
-### M16.7 Memory that is near
+### M16.8 Memory that is near
 
-**After** M16.4
+**After** M14.6, M16.5
 
 **Files** `src/nucleus/frames.npk`, `src/kernel/near.npk`, `src/linux/calls_numa.npk`, `tests/linux/numa.c`
 
@@ -126,9 +154,9 @@ Also: enter neighbours together, and prepare zeroed frames while idle.
 
 **State** open
 
-### M16.8 `io_uring`
+### M16.9 `io_uring`
 
-**After** M11.21, M10.11
+**After** M10.12, M11.22, M11.23
 
 **Files** `src/files/uring/*.npk`, `src/linux/calls_uring.npk`, `tests/linux/uring.c`
 
@@ -138,17 +166,19 @@ Also: enter neighbours together, and prepare zeroed frames while idle.
 
 In steps, each a pull request: the rings with `NOP`; read, write, `fsync`, `poll`, timeouts; files (`openat`, `close`, `statx`); sockets; links and draining; registered files and buffers; buffer rings; many answers for one request; the thread of the kernel that looks by itself (`SQPOLL`), and `ublk` if [M13.7](13-linux-drivers.md) wants it. `IORING_REGISTER_PROBE` tells the truth about what is there, because programs ask.
 
-An operation uses the credentials of who set it up, like any other call. Each goes through the same functions as the system call does, never past their checks.
+**Whose rights count.** An operation uses the credentials of the thread that submits it, or others that were registered before (`IORING_REGISTER_PERSONALITY`), and not those of whoever made the ring. Tried on Linux on 2026-12-31: a ring made by root opened a file that nobody may read, and answered `EACCES` after the same thread had given up root. Only the kernel's own thread for `SQPOLL` uses those of the ring's maker. Each operation goes through the same functions as the system call does, never past their checks.
 
-**Done when** `liburing`'s tests have a list; `fio` with `io_uring` and Node with it work; the fuzzer of [M17.6](17-security.md) runs on it for a week.
+`seccomp` sees `io_uring_enter` and not the operations. So filters forbid the whole ring, and `kernel.io_uring_disabled` switches it off for all. A ring can travel through a socket and hold that socket at the same time: add it to the search of [M7.27](07-files.md).
 
-**Must catch** a request that is still running when its ring, its process or its file is gone.
+**Done when** `liburing`'s tests have a list; `fio` with `io_uring` and Node with it work; the fuzzer of [M11.23](11-network.md) runs on it for a week.
+
+**Must catch** a request that is still running when its ring, its process or its file is gone; one that opens a file with rights that its thread has given up.
 
 **State** open
 
-### M16.9 Faults that a program answers
+### M16.10 Faults that a program answers
 
-**After** M16.5
+**After** M16.6
 
 **Files** `src/files/userfaultfd.npk`, `tests/linux/userfaultfd.c`
 
@@ -164,23 +194,28 @@ A fault inside of the kernel's own copy then waits for a program: no lock may be
 
 **State** open
 
-### M16.10 Locks for many readers, if they are needed
+### M16.11 Locks that many want
 
 **After** M16.1, M16.2
 
-**Files** `src/kernel/sleep_lock.npk`, `research/`
+**Files** `src/nucleus/{spin,lock}.npk`, `src/kernel/sleep_lock.npk`, `tests/speed/locks.npk`, `research/`
 
-**Do** Look with `perf` for locks that processors wait for. For each of the worst five: can the work under it be less, can the table be divided, can it be `Published`? Only if all three don't help: a lock that lets many readers in, with a design that doesn't let readers write to one shared word.
+**Read** Mellor-Crummey and Scott, "Algorithms for Scalable Synchronization", 1991
 
-**Done when** the five are written down with numbers before and after, and a decision is in [decisions.md](../decisions.md).
+**Do** Look with `perf` for locks that processors wait for. For each of the worst five: can the work under it be less, can the table be divided, can it be `Published`? If that doesn't help, there are two better kinds of lock:
 
-**Must catch** a writer that never gets its turn.
+- **In turn.** With a simple word, the processor that is closest to the memory gets the lock again and again. In a queue lock each waiter spins on its own word, and the holder passes the lock on. The entry in the list of held locks is the natural place for that word. If never more than 4 wait, a lock with two numbers, "now serving" and "next", is simpler and good enough. The case without a fight must stay as fast as before.
+- **Many readers at once**, with a design that doesn't let them write to one shared word.
+
+**Done when** the five are written down with numbers before and after; 16 threads on 8 processors get a lock equally often to within 10%; the decision is in [decisions.md](../decisions.md).
+
+**Must catch** a writer that never gets its turn; a waiter that is forgotten when two leave at the same time.
 
 **State** open
 
-### M16.11 In and out
+### M16.12 In and out
 
-**After** M16.2
+**After** M1.15, M16.2
 
 **Files** `src/floor/x86_64/entry.asm`, `src/nucleus/threads.npk`
 
@@ -196,7 +231,7 @@ See whether stacks can be 16 KiB, with the numbers of [M1.15](01-machine.md).
 
 **State** open
 
-### M16.12 What the compiler could do better
+### M16.13 What the compiler could do better
 
 **After** M16.2
 
@@ -212,13 +247,13 @@ Sort them by how much npkos would gain.
 
 **State** open
 
-### M16.13 The report
+### M16.14 The report
 
-**After** M16.3, M16.5, M16.6, M16.11
+**After** M16.4, M16.5, M16.6, M16.7, M16.12
 
 **Files** `research/`, `README.md`
 
-**Do** All measurements of M16.1 again, on two different real machines, npkos against the same version of Debian's Linux, with and without its protections against the processors' flaws ([M17](17-security.md)). Say where npkos is slower and why. Give the commands, so that others can repeat them.
+**Do** All measurements of M16.1 again, on two different real machines, npkos against the same version of Debian's Linux. Compare equal with equal: both with their protections against the processors' flaws if [M17.6](17-security.md) is done, else both without (`mitigations=off`). Say where npkos is slower and why. Give the commands, so that others can repeat them.
 
 **Done when** the goal of the milestone is reached or the reasons are written down, and the README links the report.
 

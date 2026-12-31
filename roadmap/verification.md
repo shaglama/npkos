@@ -16,7 +16,7 @@ Each card names a fault to plant, under **Must catch**. Before the pull request,
 | Program tests | `tests/linux/` | always | One program, run on Linux and on npkos. Both outputs must be the same |
 | Suites | `tests/suites/` | nightly | Other people's tests at pinned versions: LTP, gVisor's, libc-test, packetdrill, test suites of the programs themselves |
 | Crash tests | `tests/crash/` | nightly | A disk is cut off after each write, then checked and read |
-| Fuzzing | `tests/fuzz/` | nightly, some minutes each | Random and broken input for parsers, system calls and devices |
+| Fuzzing | `tests/fuzz/` | nightly, some minutes each; syzkaller all the time on a machine of its own, from [M11.23](steps/11-network.md) on | Random and broken input for parsers, system calls and devices |
 | Proofs | `proofs/` | always, once they are fast enough | What z3 proves about the nucleus. The number may only grow |
 | Speed | `tests/speed/` | by hand | Measurements against Linux on the same machine, recorded in `research/` |
 | Machines | `tests/machines/` | by hand | What works on which real computer |

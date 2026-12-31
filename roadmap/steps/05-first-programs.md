@@ -32,11 +32,11 @@ From that the script writes Nitpick: `pub fixed` constants, and structures whose
 
 **Files** `src/kernel/errors.npk`, `src/linux/errno.npk`
 
-**Do** One `error:` for each name in `errno.h`, 133 numbers and a few names that share one: `EWOULDBLOCK` is `EAGAIN`, `EDEADLOCK` is `EDEADLK`, `ENOTSUP` is `EOPNOTSUPP`. `errno_of(Error)` is one `pick`. Errors of the nucleus that a program can cause are translated there, too: `NoMemory` becomes `ENOMEM`. An error that has no number stops the kernel, because it means that a mistake of ours was about to become a wrong answer.
+**Do** One `error:` for each name in `errno.h`. That makes 131 numbers from 1 to 133, because 41 and 58 are not in use, and a few names that share one: `EWOULDBLOCK` is `EAGAIN`, `EDEADLOCK` is `EDEADLK`, `ENOTSUP` is `EOPNOTSUPP`. `errno_of(Error)` is one `pick`. Errors of the nucleus that a program can cause are translated there, too: `NoMemory` becomes `ENOMEM`. An error that has no number stops the kernel, because it means that a mistake of ours was about to become a wrong answer.
 
-`Restart` is an error that never reaches a program: the call is to be made again after a signal ([M6.7](06-processes.md)).
+`Restart` is an error that never reaches a program: the call is to be made again after a signal ([M6.8](06-processes.md)).
 
-**Done when** the numbers agree with the header for all names.
+**Done when** the numbers agree with the header for all names, and 41 and 58 have none.
 
 **Must catch** two names with their numbers exchanged.
 
@@ -53,13 +53,15 @@ From that the script writes Nitpick: `pub fixed` constants, and structures whose
 - `copy_in(@o, bytes)`, `copy_out(@o, bytes)`: in assembly, `stac`, `rep movsb`, `clac`. If the page isn't there, the fault is handled as usual, and may wait for a disk. If there is nothing to be had, the handler sees that the address of the instruction lies in the copy function and goes on at its exit, which reports how many bytes were left.
 - `copy_in_as<T>` and `copy_out_as` for types from `abi/`.
 - `copy_in_text(address, most)`: up to a zero byte, for paths; `ENAMETOOLONG` if there is none.
-- `outside_exchange` for the 32-bit words of futexes: an atomic comparison in the program's memory, with the same way out.
+- `outside_peek` and `outside_exchange` for the 32-bit words of futexes: an atomic read, and an atomic comparison with exchange, in the program's memory. They never wait. If the page isn't there, they fail at once, so they are the only ones allowed under a spin lock.
 
-Turn on SMAP, so that any other access to a program's memory is a fault. The flag that allows it (`AC`) is cleared at each entry into the kernel, and a switch of threads in the middle of a copy keeps it with the thread.
+Turn on SMAP where the processor has it, so that any other access to a program's memory is a fault. The flag that allows it (`AC`) is cleared at each entry into the kernel, and a switch of threads in the middle of a copy keeps it with the thread.
 
-Copying happens with no spin lock held, because it may wait. The nucleus checks this.
+`stac` and `clac` are invalid instructions on a processor without SMAP, such as QEMU's `qemu64`. So the assembly keeps a table of all places where it uses them, and if SMAP is missing, each is replaced at boot by a `nop` of three bytes, before the code becomes read-only.
 
-**Done when** copies that start, end, or cross into nothing report the exact number of bytes; addresses in the kernel's half are refused at both ends; a structure is never copied in part without the error; at `-O2` a copy of 8 bytes costs less than 60 cycles.
+Everything else happens with no spin lock held, because it may wait. The nucleus checks this.
+
+**Done when** copies that start, end, or cross into nothing report the exact number of bytes; addresses in the kernel's half are refused at both ends; a structure is never copied in part without the error; all this with `-cpu max` and with `-cpu qemu64`; at `-O2` a copy of 8 bytes costs less than 60 cycles.
 
 **Must catch** a missing check of the upper end: a program could read the kernel through `write`.
 
@@ -77,16 +79,18 @@ Copying happens with no spin lock held, because it may wait. The nucleus checks 
 
 `syscall_entry`: `swapgs`, keep the program's stack pointer at `%gs:0x10`, take the thread's stack from `%gs:0x08`, build the same frame as for traps. All of the traps:
 
-- `sysret` with an address that isn't canonical faults in the kernel, on the program's stack. So return with `iretq` unless `rip` is below `0x7ffffffff000` and `rflags` has neither the trap nor the resume flag.
-- An NMI, a debug exception or a machine check can hit between `syscall` and `swapgs`. Then the code segment says "kernel", but `%gs` is still the program's. These three have stacks of their own ([M1.2](01-machine.md)); keep the address of the processor's block at the top of each, and write it to `%gs`'s base in any case, after saving the old one.
+- `sysret` with an address that isn't canonical faults in the kernel, on the program's stack. It also takes `rip` from `rcx` and the flags from `r11`, and a signal handler or a tracer may have changed one without the other. So use it only if all of this is true: `rcx` equals the frame's `rip`, `r11` equals its flags, the selectors are `0x33` and `0x2b`, `rip` is below `0x7ffffffff000`, and neither the trap nor the resume flag is set. Everything else goes back with `iretq`.
+- `iretq` faults in the kernel as well, if the frame is wrong. So the last step before it checks the frame: these two selectors, only flags that a program may have, an address in the lower half. If the address isn't, don't try it. The program gets its `SIGSEGV`.
+- An NMI, a debug exception or a machine check can hit between `syscall` and `swapgs`, or after the `swapgs` on the way out. Then the code segment says "kernel", but `%gs` is still the program's. These three have stacks of their own ([M1.2](01-machine.md)), with the address of the processor's block at the top of each. They read the base that they find, write ours, and put back exactly what they found. They never use `swapgs`, and never switch threads.
 - A debug exception can be delayed by the program until the first instruction of the kernel (`mov ss`, then `syscall`). So vector 1 gets a stack of its own, too.
 - After `swapgs` on the way in from a program, an `lfence` keeps the processor from guessing with the wrong base.
+- There are two more ways in that nobody should use. `CSTAR`, for `syscall` in 32-bit code on AMD's processors, leads to an entry that ends the program. The MSR with the selector for `sysenter` is 0, which makes that instruction a fault.
 
 A program can use vectors 3 and 4 itself (`int3`, `int 4`). All others with `int` give it a general protection fault.
 
 The other registers a program sees: `fs` and `gs` bases are switched with the thread; `ds` and `es` are 0. `fsgsbase` is turned on if the processor has it.
 
-**Done when** a program of a few lines of assembly calls the kernel 1,000,000 times and finds all its registers unchanged but `rax`, `rcx` and `r11`; it is interrupted by the timer while it does so; it returns to an address that isn't canonical, and gets a fault of its own.
+**Done when** a program of a few lines of assembly calls the kernel 1,000,000 times and finds all its registers unchanged but `rax`, `rcx` and `r11`; it is interrupted by the timer while it does so; it returns to an address that isn't canonical, and gets a fault of its own; NMIs that arrive all the time, by QEMU's monitor command `nmi`, change nothing.
 
 **Must catch** `sysret` used in every case: the test with the bad address must end in a kernel panic, not in a passed test.
 
@@ -94,11 +98,11 @@ The other registers a program sees: `fs` and `gs` bases are switched with the th
 
 ### M5.5 System calls and their arguments
 
-**After** M5.4, M5.3
+**After** M5.3, M5.4
 
 **Files** `src/linux/{table,arguments}.npk`, `scripts/check-calls.py`
 
-**Do** `linux_call(thread, frame)` is one `pick` over the call's number, with one line for each call that exists. 385 numbers compile in 0.6 seconds to one jump table. Everything else answers `ENOSYS`, and the log names the number and the program once.
+**Do** `linux_call(thread, frame)` is one `pick` over the call's number, with one line for each call that exists. 385 numbers compile in 0.6 seconds to one jump table. The number is in the lower 32 bits of `rax`. Linux doesn't look at the upper ones: `0x100000027` is `getpid`. Everything else answers `ENOSYS`, also the numbers from `0x40000000` on, and the log names the number and the program once.
 
 An argument is an `Arg` with a hidden number. It can only be converted: `arg_fd`, `arg_int32` (Linux ignores the upper half of an `int`), `arg_size` (`EINVAL` or `EFAULT` for sizes from 2⁶³ on, as the call says), `arg_address`, `arg_flags(known)`, which fails with `EINVAL` if a bit is set that isn't in `known`, and `arg_flags_ignoring` for old calls that ignore unknown bits. Which one is right is in the manual page, and the test on Linux decides.
 
@@ -112,13 +116,13 @@ An argument is an `Arg` with a hidden number. It can only be converted: `arg_fd`
 
 ### M5.6 Address spaces
 
-**After** M4.5, M5.4
+**After** M2.14, M4.5, M5.4
 
 **Files** `src/nucleus/space.npk`, `src/kernel/space.npk`
 
-**Do** A `Space` owns a root table whose upper 256 entries are the kernel's, and whose lower half starts empty. Switching to a thread with another space loads `cr3`. If the processor has `pcid`, each processor remembers the last six spaces it used under numbers 1 to 6, and switches back without a flush, unless pages were removed in the meantime. [M4.5](04-all-processors.md)'s messages know which processors those are.
+**Do** A `Space` owns a root table whose upper 256 entries are the kernel's, and whose lower half starts empty. Switching to a thread with another space loads `cr3`. If the processor has `pcid`, each processor remembers the last six spaces it used under numbers 1 to 6, each with the generation that it has seen ([M4.5](04-all-processors.md)). It switches back without a flush if the generation is still the same. A processor with only a remembered number needs no message. A new space that gets a number begins with a flush of it.
 
-The nucleus offers `space_enter(space, address, page, rights)`, `space_remove(range)` and `space_change`. It refuses addresses outside of the lower half and pages that belong to the kernel. A thread of the kernel keeps the space that was there before, but may not use it.
+The nucleus offers `space_enter(space, address, page, rights)`, `space_remove(range)` and `space_change`. It refuses addresses outside of the lower half and pages that belong to the kernel. A thread of the kernel keeps the space that was there before, but may not use it. As long as any processor has a root loaded, the space stays alive.
 
 When the last owner of a space goes, its tables and frames are given back piece by piece, with a chance to switch threads in between, because it can take a long time.
 
@@ -130,7 +134,7 @@ When the last owner of a space goes, its tables and frames are given back piece 
 
 ### M5.7 Mappings
 
-**After** M5.6, M2.15
+**After** M2.15, M5.5, M5.6
 
 **Files** `src/kernel/mappings.npk`, `src/linux/calls_memory.npk`, `tests/host/mappings.npk`, `tests/linux/mmap.npk`
 
@@ -141,9 +145,9 @@ When the last owner of a space goes, its tables and frames are given back piece 
 - `mmap` anonymous, private and shared, with a wish, `MAP_FIXED`, `MAP_FIXED_NOREPLACE`, `MAP_NORESERVE`, `MAP_POPULATE`, `MAP_STACK` and `MAP_GROWSDOWN`. Free places are searched from the top down. Below 64 KiB nothing can be mapped without the right to it. More than 65,530 mappings answer `ENOMEM`.
 - `munmap` of a range that isn't mapped is no error. `mprotect` of one with a hole changes what is before the hole and answers `ENOMEM`.
 - `brk` moves the end of the data, never into another mapping, and answers the old end if it can't.
-- Each space counts what it has promised. More than half of memory plus swap can only be promised if the user allowed it: `overcommit_memory` with its three modes.
+- Each space counts what it has promised: private memory that can be written, and shared anonymous memory. `overcommit_memory` says what is refused. With 0, the default, only a single request that is larger than all memory and swap together. With 1, nothing. With 2, whatever brings the sum of all spaces above swap plus half of memory (`overcommit_ratio`, 50%).
 
-**Done when** the pure part passes 1,000,000 random steps against a simple model with one entry for each page; the test on Linux and npkos makes the same 200 calls and prints the same answers and the same `/proc/self/maps`-like list, made with `mincore` and `msync` as long as there is no `/proc`.
+**Done when** the pure part passes 1,000,000 random steps against a simple model with one entry for each page; `tests/linux/mmap.npk` makes 200 calls on Linux and prints the answers and the list of mappings, which are stored in `tests/linux/expected/`. Until programs can start, a test in the kernel makes the same calls and compares. From [M5.15](#m515-the-same-test-on-linux-and-npkos) on, the program runs on both.
 
 **Must catch** a cut that forgets the part behind the hole.
 
@@ -151,25 +155,28 @@ When the last owner of a space goes, its tables and frames are given back piece 
 
 ### M5.8 Page faults of programs
 
-**After** M5.7, M2.12
+**After** M2.12, M5.7
 
 **Files** `src/kernel/faults.npk`, `tests/linux/faults.npk`
 
 **Do** The handler finds the mapping, compares the rights with what was tried, and gets the frame:
 
-- Anonymous memory that is only read shows one common frame of zeros. The first write gets a frame of its own.
-- A write to a frame with more than one owner (after `fork`) copies it. If the thread is the only owner by now, the frame is used as it is.
+- Anonymous memory that is only read shows one common frame of zeros. The first write gets a frame of its own. The common one is never made writable, whatever its count of owners says.
+- A write to a *private* mapping copies the frame if somebody else has it, too: another space after `fork`, or the cache of a file. If this space is the only owner by now, the frame is used as it is. A frame of the cache is never written that way.
+- A *shared* mapping is never copied. Every side sees every write, also after `fork`.
 - A fault just below a stack that grows makes it larger, down to the limit, but not closer than 1 MiB to the next mapping.
 - Shared anonymous memory belongs to an object that all owners point to.
 - Nothing there, or not allowed: `SIGSEGV` with the address and the reason (`SEGV_MAPERR`, `SEGV_ACCERR`). Behind the end of a file: `SIGBUS`.
 
-Two threads can fault on the same page at once. The second one sees that the work is done. The table of mappings is locked with a sleeping lock while a fault is handled; [M16.5](16-performance.md) makes that faster.
+If there is no frame, the program ends. [M10.2](10-storage.md) finds better ways.
+
+Two threads can fault on the same page at once. The second one sees that the work is done. The table of mappings is locked with a sleeping lock while a fault is handled; [M16.6](16-performance.md) makes that faster.
 
 A fault in the kernel's copy functions comes here, too, but every other fault in the kernel is a panic.
 
-**Done when** the test program touches memory in every one of these ways with 4 threads, and prints the same as on Linux; 10,000 faults at once on 4 processors on the same pages leave the right number of frames.
+**Done when** `tests/linux/faults.npk` touches memory in every one of these ways with 4 threads. Until programs have threads ([M6.2](06-processes.md)), threads of the kernel do the same in one space, through the copy functions, and the results are compared with those from Linux; 10,000 faults at once on 4 processors on the same pages leave the right number of frames.
 
-**Must catch** a copy that is skipped: parent and child see each other's writes. (Without `fork` the test shares a frame with a call only for tests.)
+**Must catch** a copy that is skipped: parent and child see each other's writes; a copy that is made in a shared mapping: they don't. (Without `fork` the test shares a frame with a call only for tests.)
 
 **State** open
 
@@ -185,9 +192,11 @@ A fault in the kernel's copy functions comes here, too, but every other fault in
 
 Turn on what the processor has and we know: x87, SSE, AVX, AVX-512, protection keys. AMX only after a thread asked with `arch_prctl(ARCH_REQ_XCOMP_PERM)`, because of its size. Save with `xsavec` or `xsaveopt` if they are there, else `xsave`, else `fxsave`.
 
+`xsavec` leaves gaps out, so where a register lies depends on what is in use. Programs never see that form. Signal frames, `ptrace` and core files have the standard one, with each part at the offset that leaf `0xd` names. `vector_standard` and `vector_from_standard` translate. What comes from a program is copied first and then checked: a bit that the processor doesn't know, in `MXCSR` or in the header, would fault in the kernel's `xrstor`.
+
 A new program starts with control words `0x37f` and `0x1f80`, and everything else zero. Nothing of another program may be left in the registers.
 
-**Done when** 8 threads on 2 processors, each with its own values in all registers, compute for 5 seconds and are never wrong; a new program finds only zeros; it works with `-cpu qemu64` (`fxsave` only) and `max`.
+**Done when** 8 threads on 2 processors, each with its own values in all registers, compute for 5 seconds and are never wrong (each in a space of its own, until [M6.2](06-processes.md)); a new program finds only zeros; both forms translate into each other without a loss, and a header with an unknown bit is refused; it works with `-cpu qemu64` (`fxsave` only) and `max`.
 
 **Must catch** registers that aren't cleared for a new program.
 
@@ -199,17 +208,23 @@ A new program starts with control words `0x37f` and `0x1f80`, and everything els
 
 **Files** `src/formats/elf.npk`, `tests/host/elf.npk`, `tests/data/elf/`
 
-**Read** the ELF part of the System V ABI; `git show prototype-2:src/kernel/elf.npk`
+**Read** the ELF part of the System V ABI; `execve(2)`; `git show prototype-2:src/kernel/elf.npk`
 
-**Do** From the first 4 KiB of a file, make a value that says everything the loader has to do, or fail with the error that Linux gives (`ENOEXEC`, `EINVAL`, `ELIBBAD`, `ENOMEM`):
+**Do** Turn a file into a value that says everything the loader has to do, or fail with the error that Linux gives. The reader asks for each piece that it needs, because the headers can lie anywhere: first the 64 bytes at the beginning, then the table of program headers, then the interpreter's path.
 
-- 64 bits, little-endian, x86-64, `ET_EXEC` or `ET_DYN`; header size 56, at most 64 KiB of headers,
-- `PT_LOAD`: sorted, not overlapping, file size not larger than memory size, offset and address equal modulo the page size, all sums without overflow, below the end of a program's half,
-- `PT_INTERP`: a path of 2 to 4,096 bytes with a zero at its end, at most one,
-- `PT_GNU_STACK` (may the stack be run), `PT_GNU_PROPERTY`, `PT_TLS` ignored, `PT_PHDR` for the auxiliary vector,
-- a file that begins with `#!`: the interpreter and one optional argument, at most 255 bytes, as `execve(2)` says.
+npkos follows what Linux does with odd files, not what the ABI says about them. Linux 7.0 was asked with files made for the purpose, on 2026-12-31:
 
-**Done when** it reads the programs in `/usr/bin` of the host, about 1,500 files, and agrees with `readelf -lW`; every file cut off at each of its first 1,000 bytes fails without a trap; and it was fuzzed for an hour.
+| Answer | For |
+| :--- | :--- |
+| `ENOEXEC` | wrong magic, another machine, a type other than `ET_EXEC` and `ET_DYN`, headers of a size other than 56, no headers, more than 1,170 of them (64 KiB), a table that goes beyond the end of the file, an empty file, text without `#!` |
+| accepted | class, byte order, versions and size of the first header, whatever they say; segments out of order, or on top of each other (the later one wins), or of size 0; an alignment of 3; a segment that is longer than the file |
+| `SIGSEGV`, when the old program is already gone | more bytes in the file than in memory, offset and address that differ modulo 4,096, address 0, addresses beyond the program's half, no `PT_LOAD` at all |
+
+- `PT_INTERP` has 2 to 4,096 bytes with a zero at the end, else `ENOEXEC`. The path ends at its first zero. If its file is missing, that is `ENOENT`. A directory, or a file that may not be run, is `EACCES`, a script or a file of 3 bytes `EIO`, a program for another machine `ELIBBAD`.
+- `PT_GNU_STACK` says whether the stack may be run, `PT_PHDR` goes into the auxiliary vector, `PT_GNU_PROPERTY` is kept, `PT_TLS` is not for the kernel.
+- `#!`: the line ends at a newline, at a zero, or at the end of the file. Blanks in front of the interpreter don't count. The rest is one argument, with the blanks inside it, but not those at its end. The interpreter must end within the first 256 bytes, or it is `ENOEXEC`. An argument that doesn't fit is cut. Only `#!` is `EACCES`, and `#!` with only blanks behind it `ENOEXEC`.
+
+**Done when** it reads the programs in `/usr/bin` of the host, about 1,500 files, and agrees with `readelf -lW`; it gives the answers of the table for the files that `scripts/make-elf.py` makes, headers beyond the first 4 KiB included; every file cut off after each of its first 1,000 bytes gives an answer and no trap; and it was fuzzed for an hour.
 
 **Must catch** a segment whose offset plus size overflows.
 
@@ -235,17 +250,17 @@ A new program starts with control words `0x37f` and `0x1f80`, and everything els
 
 ### M5.12 Starting a program
 
-**After** M5.8, M5.9, M5.10, M5.11
+**After** M1.12, M5.8, M5.9, M5.10, M5.11
 
 **Files** `src/kernel/start.npk`, `src/linux/first_stack.npk`, `tests/linux/start.npk`
 
-**Do** Map the segments: file data where it belongs, zeros behind it up to the end of the page and on. Rights come from the flags. A program that can be moved goes to `0x555555554000` plus a random offset, its interpreter to where `mmap` puts it.
+**Do** Map the segments: file data where it belongs, zeros behind it up to the end of the page and on. Rights come from the flags. A program that can be moved goes to `0x555555554000` plus a random offset, its interpreter to where `mmap` puts it. Everything that [M5.10](#m510-reading-a-program) can only find out while mapping ends the program with `SIGSEGV`.
 
 The first stack, from high to low: the file's name, the strings of the environment and the arguments, `x86_64`, 16 random bytes, alignment, the auxiliary vector, zero, pointers to the environment, zero, pointers to the arguments, their number, to which `rsp` points and which is a multiple of 16. All registers are zero.
 
-The vector has `AT_PHDR`, `AT_PHENT`, `AT_PHNUM`, `AT_PAGESZ`, `AT_BASE`, `AT_FLAGS`, `AT_ENTRY`, `AT_UID`, `AT_EUID`, `AT_GID`, `AT_EGID`, `AT_SECURE`, `AT_RANDOM`, `AT_HWCAP` (`cpuid` 1, `edx`), `AT_HWCAP2`, `AT_CLKTCK` (100), `AT_EXECFN`, `AT_PLATFORM`, `AT_MINSIGSTKSZ`, `AT_RSEQ_FEATURE_SIZE`, `AT_RSEQ_ALIGN`. There is no `AT_SYSINFO_EHDR` until [M16.3](16-performance.md), and glibc accepts that.
+The vector has `AT_PHDR`, `AT_PHENT`, `AT_PHNUM`, `AT_PAGESZ`, `AT_BASE`, `AT_FLAGS`, `AT_ENTRY`, `AT_UID`, `AT_EUID`, `AT_GID`, `AT_EGID`, `AT_SECURE`, `AT_RANDOM`, `AT_HWCAP` (`cpuid` 1, `edx`), `AT_HWCAP2`, `AT_CLKTCK` (100), `AT_EXECFN`, `AT_PLATFORM`, `AT_MINSIGSTKSZ`, `AT_RSEQ_FEATURE_SIZE`, `AT_RSEQ_ALIGN`. There is no `AT_SYSINFO_EHDR` until [M16.4](16-performance.md), and glibc accepts that.
 
-Stack, `mmap` area, program and `brk` each start at a random place: 22, 28, 28 and 13 bits of pages, as on Linux.
+Stack, `mmap` area, program and `brk` each start at a random place: 22, 28, 28 and 18 bits of pages, as on Linux. For `mmap` and programs the number is `vm.mmap_rnd_bits`. Some distributions raise it to 32.
 
 Until there are files, the program is the first module of the boot loader, and its arguments are the words after `--` on the command line.
 
@@ -265,7 +280,7 @@ Until there are files, the program is the first module of the boot loader, and i
 
 **Do** What static programs need: `write`, `writev`, `exit`, `exit_group`, `arch_prctl` (`ARCH_SET_FS`, `ARCH_GET_FS`, `ARCH_SET_GS`, `ARCH_GET_GS`, and `ARCH_CET_STATUS` with `EINVAL`), `set_tid_address`, `getpid`, `gettid`, `clock_gettime`, `gettimeofday`, `time`, `uname`. And, with only the answers these programs need until their own cards replace them: `rt_sigaction`, `rt_sigprocmask`, `sigaltstack`, `prlimit64`, `set_robust_list`, `rseq` (`ENOSYS`), `fcntl` (`F_GETFD` on 0, 1 and 2), `fstat`, `ioctl` (`ENOTTY`), `readlinkat` (`ENOENT`).
 
-Descriptors 1 and 2 are the console. Mark each short cut with `// until M6.5` and the like, so that `git grep` finds them.
+Descriptors 1 and 2 are the console. Mark each short cut with `// until M6.6` and the like, so that `git grep` finds them.
 
 **Done when** the three programs of the milestone print the same on Linux and npkos, at both levels of the kernel.
 
@@ -275,7 +290,7 @@ Descriptors 1 and 2 are the console. Mark each short cut with `// until M6.5` an
 
 ### M5.14 Watching a program's calls
 
-**After** M5.5
+**After** M5.13
 
 **Files** `src/linux/trace.npk`, `scripts/trace-diff.py`
 
@@ -311,7 +326,18 @@ A program says with one line when it can't run on this host, for example because
 
 **Files** `src/kernel/faults.npk`, `tests/linux/crash.npk`, `tests/fuzz/calls.npk`
 
-**Do** Every exception in a program becomes a signal: divide error `SIGFPE`, debug and breakpoint `SIGTRAP`, invalid instruction `SIGILL`, alignment `SIGBUS`, everything else `SIGSEGV`. Until M6 has signals, the program ends, with the status that a shell shows as 128 plus the signal, and the log has a line with the program, the address and the reason.
+**Do** Every exception in a program becomes a signal:
+
+| Vector | Signal |
+| :--- | :--- |
+| 0, 16, 19 | `SIGFPE`. For 16 and 19 the reason comes from the status word of x87 or from `MXCSR`: `FPE_FLTDIV`, `FPE_FLTOVF`, `FPE_FLTUND`, `FPE_FLTRES`, `FPE_FLTINV` |
+| 1, 3 | `SIGTRAP` |
+| 6 | `SIGILL` |
+| 11, 12, 17 | `SIGBUS` |
+| 14 | `SIGSEGV`, or `SIGBUS` as in [M5.8](#m58-page-faults-of-programs) |
+| all others | `SIGSEGV` |
+
+Until M6 has signals, the program ends, with the status that a shell shows as 128 plus the signal, and the log has a line with the program, the address and the reason.
 
 Then the opposite test: a program that makes random system calls with random arguments, mixed with values that are often interesting: -1, 0, the edges of the address space, its own memory, its own code. It prints its seed. The kernel must survive it. This runs for ten seconds in each pull request and for longer at night, and grows with every new call.
 
@@ -327,7 +353,7 @@ Then the opposite test: a program that makes random system calls with random arg
 
 **Files** `src/kernel/mappings.npk`, `src/linux/calls_memory.npk`, `tests/linux/memory.c`
 
-**Do** `mremap` with all three flags; `madvise`: `DONTNEED`, `FREE`, `WILLNEED`, `POPULATE_READ` and `_WRITE`, `DONTFORK`, `WIPEONFORK`, `DONTDUMP`, `COLD` and `PAGEOUT`, `HUGEPAGE` and `NOHUGEPAGE` (accepted, without effect until M16), `GUARD_INSTALL` and `_REMOVE`, `HWPOISON` refused; `mincore`; `mlock`, `mlock2`, `munlock`, `mlockall`, `munlockall` with their limit; `mseal`; `pkey_alloc`, `pkey_free`, `pkey_mprotect`; `process_madvise`; `map_shadow_stack` answers `EOPNOTSUPP` until [M17.7](17-security.md); `memfd_secret` and `remap_file_pages`: see [syscalls.tsv](../syscalls.tsv).
+**Do** `mremap` with all three flags; `madvise`: `DONTNEED`, `FREE`, `WILLNEED`, `POPULATE_READ` and `_WRITE`, `DONTFORK`, `WIPEONFORK`, `DONTDUMP`, `COLD` and `PAGEOUT`, `HUGEPAGE` and `NOHUGEPAGE` (accepted, without effect until M16), `GUARD_INSTALL` and `_REMOVE`, `HWPOISON` refused; `mincore`; `mlock`, `mlock2`, `munlock`, `mlockall`, `munlockall` with their limit; `mseal`; `pkey_alloc`, `pkey_free`, `pkey_mprotect`; `process_madvise`; `map_shadow_stack` answers `EOPNOTSUPP` until [M17.8](17-security.md); `memfd_secret` and `remap_file_pages`: see [syscalls.tsv](../syscalls.tsv).
 
 **Done when** the tests on both systems agree, including the errors for each wrong argument.
 

@@ -8,9 +8,11 @@ What a person sees and hears. The kernel's part is Linux's interface for screens
 
 Without a driver for the graphics card everything is drawn by the processor (Mesa's `llvmpipe`). That is enough for a desktop, not for games.
 
+[M15.16](#m1516-the-experiment-for-graphics-cards) needs nothing but Linux. The earlier somebody does it, the better: D12 rests on its answer.
+
 ### M15.1 Screens
 
-**After** M9.14, M7.13
+**After** M7.13, M7.24, M9.14
 
 **Files** `src/drivers/screen/{core,objects,atomic,memory}.npk`, `src/linux/ioctl_drm.npk`, `tests/linux/drm.c`
 
@@ -20,7 +22,7 @@ Memory for pictures: dumb buffers that a program can map, with handles per open 
 
 A driver is a trait: which modes, check a state, show a state, cursor.
 
-First driver: one without hardware, like Linux's `vkms`, that computes a checksum of the picture. So tests run anywhere.
+First driver: one without hardware, like Linux's `vkms`, that computes a checksum of the picture. So tests run anywhere. `igt` reads these checksums in debugfs, from `dri/0/crtc-0/crc/`.
 
 **Done when** `modetest`, `kmscube` in software and the generic tests of `igt-gpu-tests` run on the driver without hardware as on `vkms`.
 
@@ -30,7 +32,7 @@ First driver: one without hardware, like Linux's `vkms`, that computes a checksu
 
 ### M15.2 The virtio screen
 
-**After** M15.1, M9.10
+**After** M9.10, M15.1
 
 **Files** `src/drivers/virtio/gpu.npk`
 
@@ -46,11 +48,11 @@ First driver: one without hardware, like Linux's `vkms`, that computes a checksu
 
 ### M15.3 The picture that the firmware left
 
-**After** M15.1
+**After** M12.2, M15.1
 
 **Files** `src/drivers/screen/simple.npk`, `src/formats/edid.npk`
 
-**Do** UEFI leaves a framebuffer with fixed size and format, whose address comes with the boot data ([M18.1](18-real-machines.md)). One mode, one plane; the picture is copied from ordinary memory, only what has changed, into write-combining memory. It works on every PC without knowing the card. In QEMU: the `bochs` interface of the standard card, which can also change modes.
+**Do** The picture of [M12.2](12-native-drivers.md) behind DRM, so that a desktop can use it. One mode, one plane. Programs draw into ordinary memory, and only what has changed is copied to the screen. It works on every PC without knowing the card. In QEMU: the `bochs` interface of the standard card, which can also change modes.
 
 When a real driver takes over the device, this one lets go of it.
 
@@ -62,13 +64,15 @@ When a real driver takes over the device, this one lets go of it.
 
 ### M15.4 Virtual terminals
 
-**After** M15.1, M9.10, M9.11
+**After** M9.10, M9.11, M15.1
 
 **Files** `src/drivers/screen/terminals.npk`, `src/linux/ioctl_console.npk`, `tests/linux/console.c`
 
 **Read** `ioctl_console(2)`, `console_codes(4)`, `vcs(4)`
 
 **Do** `tty1` to `tty63`, each with its own screen of cells, switching by Ctrl+Alt+F1 and `chvt`. Graphics mode: a program takes a terminal over (`KDSETMODE`, `VT_SETMODE`) and is asked before the switch. Keyboard modes, layouts, lights, fonts, colours, `/dev/vcs`. Old programs draw through `/dev/fb0`: a small part of that interface over DRM.
+
+Whoever hands out the devices has to know which terminal is in front: `/sys/class/tty/tty0/active` and `/sys/class/tty/console/active` say so, and `poll` reports a change. `brltty` reads the screen from `/dev/vcsa` for people who can't see it, and types through `uinput` ([M13.6](13-linux-drivers.md)).
 
 Text is drawn by the console on any DRM driver. After a panic too, by a path without locks.
 
@@ -78,7 +82,21 @@ Text is drawn by the console on any DRM driver. After a panic too, by a path wit
 
 **State** open
 
-### M15.5 Sharing pictures between programs and devices
+### M15.5 A first desktop
+
+**After** M7.27, M8.8, M15.2, M15.4
+
+**Files** `tests/suites/desktop/weston.toml`, `scripts/make-image.py`, `README.md`
+
+**Do** The first picture that one can show to others, long before systemd runs. Alpine's packages in the archive in memory; `seatd` hands out screen, keyboard and mouse; Weston draws with its own renderer in software; `weston-terminal` has a shell. A script moves the mouse and types through QEMU's monitor.
+
+**Done when** the picture of the screen is the stored one except for the clock; `ls`, typed in the terminal, shows its files; a recording is in the README.
+
+**Must catch** keys that arrive at the desktop and also at the text terminal behind it: a password would end up in a shell.
+
+**State** open
+
+### M15.6 Sharing pictures between programs and devices
 
 **After** M15.2
 
@@ -94,13 +112,13 @@ Text is drawn by the console on any DRM driver. After a panic too, by a path wit
 
 **State** open
 
-### M15.6 Who sits at the computer
+### M15.7 Who sits at the computer
 
-**After** M15.4, M14.12
+**After** M14.13, M15.4
 
 **Files** `src/files/access_lists.npk`, `tests/suites/seat/`
 
-**Do** Only the person in front of the machine may use screen, keyboard, sound and camera. `logind` and `seatd` do that with access lists on device files, by taking the master of DRM away and by `EVIOCREVOKE`. The kernel must make both effective at once, also for programs that have the device open.
+**Do** Only the person in front of the machine may use screen, keyboard, sound and camera. `logind` and `seatd` do that with access lists on device files, by taking the master of DRM away and by `EVIOCREVOKE`. For the screen and for input, the kernel must make this effective at once, also for programs that have the device open. For sound and cameras Linux has no such way: there the new rights count for the next `open`, and npkos does the same.
 
 **Done when** two users switch between their desktops, and neither can read the other's keys or see the picture.
 
@@ -108,13 +126,13 @@ Text is drawn by the console on any DRM driver. After a panic too, by a path wit
 
 **State** open
 
-### M15.7 Desktops
+### M15.8 Desktops
 
-**After** M15.6, M15.5
+**After** M15.6, M15.7
 
 **Files** `tests/suites/desktop/`
 
-**Do** Weston, Sway, then GNOME and KDE, with Xwayland, and X.Org with its `modesetting` driver, all in software. Toolkits: GTK, Qt, SDL. Compare pictures of the screen with those of a Linux guest. Every difference goes the same way as in [M8](08-linux-userland.md).
+**Do** Sway, then GNOME and KDE, with Xwayland, and X.Org with its `modesetting` driver, all in software. Toolkits: GTK, Qt, SDL. Orca, which reads the screen aloud, with GNOME. Compare pictures of the screen with those of a Linux guest. Every difference goes the same way as in [M8](08-linux-userland.md).
 
 **Done when** Debian's GNOME session starts in QEMU, a text editor is opened and closed by a script, and nothing in the journal points to the kernel.
 
@@ -122,15 +140,15 @@ Text is drawn by the console on any DRM driver. After a panic too, by a path wit
 
 **State** open
 
-### M15.8 Sound
+### M15.9 Sound
 
-**After** M9.3, M7.16
+**After** M7.16, M9.3
 
 **Files** `src/drivers/sound/{core,stream,controls,timer}.npk`, `src/linux/ioctl_sound.npk`, `tests/linux/pcm.c`
 
 **Read** ALSA's [library documentation on PCM](https://alsa-project.org/alsa-doc/alsa-lib/pcm.html), `sound/asound.h`
 
-**Do** `/dev/snd/controlC0`, `pcmC0D0p` and the others. A stream has a ring that the program fills, a position that the device moves, states from open to draining, and an agreement about format, rate, channels, period and buffer: ranges and lists that are narrowed step by step until both sides fit. Mapped rings with the shared status and control pages, time stamps, underruns, linked streams. Controls for volume with events, `/dev/snd/timer`, MIDI (`rawmidi`), the sequencer later.
+**Do** `/dev/snd/controlC0`, `pcmC0D0p` and the others. A stream has a ring that the program fills, a position that the device moves, states from open to draining, and an agreement about format, rate, channels, period and buffer: ranges and lists that are narrowed step by step until both sides fit. Mapped rings with the shared status and control pages, time stamps, underruns, linked streams. Controls for volume with events, `/dev/snd/timer`, MIDI (`rawmidi`). The sequencer is [for later](../later.md).
 
 First driver: one without hardware (`snd-dummy`), and a loop from output to input for tests.
 
@@ -140,17 +158,17 @@ First driver: one without hardware (`snd-dummy`), and a loop from output to inpu
 
 **State** open
 
-### M15.9 Sound chips
+### M15.10 Sound chips
 
-**After** M15.8, M13.3
+**After** M13.3, M15.9
 
 **Files** `src/drivers/sound/hda/*.npk`, `src/drivers/virtio/sound.npk`, `src/formats/hda.npk`
 
 **Read** Intel's "High Definition Audio Specification", 1.0a; the virtio standard, 5.14
 
-**Do** The controller: reset, ring buffers for commands, streams with their lists of buffers. The codec behind it is a graph of small parts: find a path from the stream to the plugs, set amplifiers and power. The firmware says which plug is where; notice when headphones are plugged in. The digital output of graphics cards.
+**Do** The controller: reset, ring buffers for commands, streams with their lists of buffers. The codec behind it is a graph of small parts: find a path from the stream to the plugs, set amplifiers and power. The firmware says which plug is where; notice when headphones are plugged in. Sound over HDMI and DisplayPort comes with the graphics card's driver ([M15.18](#m1518-the-cards-screens)), which switches these outputs on.
 
-Many laptops need special settings. A table by the machine's numbers, from public documentation or our own tests, not copied from Linux. Newer laptops have their sound behind a signal processor (SOF): those use a driver process.
+Many laptops need special settings. A table by the machine's numbers, from public documentation or our own tests, not copied from Linux. Newer laptops have their sound behind a signal processor: [M15.12](#m1512-sound-from-a-driver-process).
 
 **Done when** sound works in QEMU (`intel-hda` and `virtio-sound`, compared with the recorded file) and on three real machines.
 
@@ -158,9 +176,9 @@ Many laptops need special settings. A table by the machine's numbers, from publi
 
 **State** open
 
-### M15.10 USB headsets
+### M15.11 USB headsets
 
-**After** M15.8, M12.5
+**After** M12.7, M15.9
 
 **Files** `src/drivers/sound/usb.npk`
 
@@ -168,15 +186,33 @@ Many laptops need special settings. A table by the machine's numbers, from publi
 
 **Do** Descriptors of terminals and units, transfers at a fixed rate, the clock that the device or the host determines (feedback), volumes, both directions.
 
-**Done when** QEMU's `usb-audio` and two real headsets play and record for an hour without a gap.
+**Done when** two real headsets, also passed into QEMU, play and record for an hour without a gap. (QEMU's own `usb-audio` can only play.)
 
 **Must catch** a feedback value that says 0 samples.
 
 **State** open
 
-### M15.11 Sound for the desktop
+### M15.12 Sound from a driver process
 
-**After** M15.9, M15.7
+**After** M13.8, M15.10
+
+**Files** the package of M13.8, `src/files/vduse.npk`, `docs/`
+
+**Read** the virtio standard, 5.14; the documents of [Sound Open Firmware](https://thesofproject.github.io/latest/)
+
+**Do** In most laptops with Intel's processors since about 2020, the microphones and often all sound are behind a signal processor. The program that runs on it is free, but each model is wired in another way, and Linux's drivers know how. They run in a process ([M13.8](13-linux-drivers.md)), which offers a virtio sound device: streams, plugs and volumes. The driver of M15.10 is the other side.
+
+On Linux, VDUSE accepts only disks, network cards and file systems. That sound may come this way is an addition of npkos: say so in ["Where npkos differs from Linux"](../architecture.md#where-npkos-differs-from-linux).
+
+**Done when** loudspeakers, headphones and microphones of two such laptops work with PipeWire.
+
+**Must catch** a position from the process that lies beyond what it was given.
+
+**State** open
+
+### M15.13 Sound for the desktop
+
+**After** M13.12, M15.8, M15.10, M15.11
 
 **Files** `tests/suites/sound/`
 
@@ -188,15 +224,15 @@ Many laptops need special settings. A table by the machine's numbers, from publi
 
 **State** open
 
-### M15.12 Cameras
+### M15.14 Cameras
 
-**After** M12.5, M15.5
+**After** M12.7, M15.6
 
 **Files** `src/drivers/video/{core,uvc}.npk`, `src/linux/ioctl_video.npk`, `tests/linux/video.c`
 
 **Read** Linux's document on [Video4Linux](https://docs.kernel.org/userspace-api/media/v4l/v4l2.html); the USB Video Class specification 1.5
 
-**Do** `/dev/video0`: formats, sizes, rates, queues of buffers that are mapped, given by the program or shared as `dma-buf`, controls. The driver for USB cameras, which nearly all built-in ones are, too. Newer laptops with their cameras on MIPI use a driver process or have to wait.
+**Do** `/dev/video0`: formats, sizes, rates, queues of buffers that are mapped, given by the program or shared as `dma-buf`, controls. The driver for USB cameras, which nearly all built-in ones are, too. Newer laptops have their cameras on MIPI, and those are [for later](../later.md#devices).
 
 **Done when** QEMU passes a real camera through, and `v4l2-ctl`, `ffplay` and a browser show its picture.
 
@@ -204,61 +240,141 @@ Many laptops need special settings. A table by the machine's numbers, from publi
 
 **State** open
 
-### M15.13 Graphics in three dimensions, in virtual machines
+### M15.15 Graphics in three dimensions, in virtual machines
 
-**After** M15.5
+**After** M15.6
 
 **Files** `src/drivers/virtio/gpu_3d.npk`, `src/linux/ioctl_virtgpu.npk`
 
 **Read** the virtio standard, 5.7, on contexts and blobs; Mesa's documents on [VirGL](https://docs.mesa3d.org/drivers/virgl.html) and [Venus](https://docs.mesa3d.org/drivers/venus.html); `drm/virtgpu_drm.h`
 
-**Do** `/dev/dri/renderD128`: contexts of the kinds that the host offers, command buffers, resources, shared memory, fences per ring. Mesa does the rest: OpenGL over the host's card, Vulkan over Venus, and native contexts, where the real driver of AMD or Intel runs in the program.
+**Do** `/dev/dri/renderD128`: contexts of the kinds that the host offers, command buffers, resources, shared memory, fences per ring. Mesa does the rest: OpenGL over the host's card, Vulkan over Venus, and native contexts, where the real driver of AMD or Intel runs in the program. Films are decoded this way, too. Computing on graphics cards (`/dev/kfd`, `/dev/accel`) doesn't come with 1.0.
 
-**Done when** `glmark2` and `vkcube` run in QEMU on the host's card, and a native context works on a host with an AMD or Intel card.
+For native contexts, QEMU needs `drm_native_context=on`, with `hostmem` and `blob`. 10.2.1 doesn't have it yet, the version in development on 2026-12-31 does.
+
+**Done when** `glmark2` and `vkcube` run in QEMU on the host's card, and a native context works on a host with an AMD or Intel card; `vainfo` lists the host's decoders there.
 
 **Must catch** a fence of one context that ends the wait of another.
 
 **State** open
 
-### M15.14 A real graphics card, driven by Linux
+### M15.16 The experiment for graphics cards
 
-**After** M15.13, M13.16
+**After** nothing
 
-**Files** a package outside of the kernel, `docs/`
+**Files** `research/`, `roadmap/decisions.md`
 
-**Do** Decision [D12](../decisions.md#d12-graphics-cards-run-in-a-virtual-machine-at-first). A small virtual machine with a normal Linux gets the card through VFIO, with all of its drivers. Inside a program serves virtio-gpu with native contexts; [rutabaga](https://github.com/magma-gpu/rutabaga_gfx) or `virglrenderer` do most of it. npkos's own virtio driver is the other side. Programs on npkos draw with Mesa's real drivers, and the machine only passes on their requests.
+**Do** Decision [D12](../decisions.md#d12-graphics-cards-run-in-a-virtual-machine-at-first) says that a small virtual machine with a normal Linux gets the card and draws for everybody. Try it before anybody builds on it. This takes a computer with two graphics cards and Linux, and nothing of npkos: a second virtual machine plays npkos.
 
-The questions to answer first, with an experiment on Linux alone: how the queue gets from the machine to npkos's kernel (VDUSE), how memory of the card is shown to programs, how the screen's picture is changed without a copy, what a frame costs.
+The first machine gets one card through VFIO, with all of Linux's drivers. A program in it serves a virtio-gpu with native contexts; [rutabaga](https://github.com/magma-gpu/rutabaga_gfx) or `virglrenderer` do most of it. The second machine draws with Mesa's real drivers.
 
-If the machine crashes, the screen comes back with the simple driver, and programs lose their context, as after a reset of the card.
+Questions:
 
-**Done when** a desktop and a game run on a card of AMD or Intel; the cost against Linux is measured and written down.
+- How do the requests get from one to the other? `vhost-user-gpu` here, and VDUSE on npkos? Linux's VDUSE has no graphics.
+- How does memory of the card become visible to programs outside?
+- How does the picture reach the screen without a copy?
+- What do a frame, a start and a gibibyte of textures cost against Linux alone?
+- What happens to the programs if the first machine crashes?
+- What about NVIDIA's cards, whose own driver has no native contexts?
+
+**Done when** the numbers are in `research/`, with the machine and the date, and D12 is confirmed or changed.
+
+**Must catch** a result that hides the cost: compare a program that sends many small requests with one that sends few large ones.
+
+**State** open
+
+### M15.17 A graphics card, driven by Linux
+
+**After** M13.4, M13.5, M13.16, M15.15, M15.16
+
+**Files** a package outside of the kernel, `src/files/vduse.npk`, `docs/`
+
+**Do** The way that M15.16 has found, on npkos: a small virtual machine with a normal Linux gets the card through VFIO, with its whole group. It offers virtio-gpu, and npkos's own driver from M15.15 is the other side. This card draws into memory, without a screen.
+
+The machine gets nothing else from npkos: no disk, no network, and only the memory that programs share with the card. It starts within seconds, from an image that is built with its complete source like the package of [M13.8](13-linux-drivers.md).
+
+**Done when** Vulkan's and OpenGL's conformance tests (`deqp`) have the same failures as on Linux, on one card of AMD and one of Intel; what small and large requests cost is measured and written down.
+
+**Must catch** a program that names memory of another one in its request.
+
+**State** open
+
+### M15.18 The card's screens
+
+**After** M15.3, M15.4, M15.10, M15.17
+
+**Files** as M15.17, `src/drivers/screen/*.npk`
+
+**Do** The plugs of the card appear in npkos as DRM connectors: modes, several screens, plugging in, colours, a changing rate, a cursor in hardware. The firmware's picture of [M15.3](#m153-the-picture-that-the-firmware-left) stays until the first one of the new driver is there, and it comes back if the machine doesn't start.
+
+With the outputs come their sound, brightness on laptops, and `Xwayland` with the card.
+
+**Done when** a desktop and a game run on both cards of M15.17 on two screens; a film in 4K uses the card's decoder; the time from a key to the picture is at most one frame longer than on Linux.
+
+**Must catch** a picture that is shown before it's finished.
+
+**State** open
+
+### M15.19 When the graphics machine dies
+
+**After** M13.13, M15.18
+
+**Files** as M15.17
+
+**Do** If the virtual machine crashes or is killed, the screen goes back to the firmware's picture or stays as it is, programs lose their context as after a reset of the card, and a new machine starts. Text and keyboard work all the time. The card is reset in between; some cards can't do that properly, so the list of [M13.9](13-linux-drivers.md) names those that work.
+
+Sleep takes the same way: the machine lets its Linux sleep first ([M18.6](18-real-machines.md)).
+
+**Done when** the machine is killed 100 times under a running desktop, and the desktop is back each time within 5 seconds.
 
 **Must catch** a virtual machine that ends while programs have its memory mapped.
 
 **State** open
 
-### M15.15 npkos's own desktop
+### M15.20 What Wine needs
 
-**After** M15.3, M15.8
+**After** M7.16, M8.11, M15.8
 
-**Files** `tests/suites/npkgui/`, a session of its own
+**Files** `src/nucleus/tables.npk`, `src/linux/calls_segments.npk`, `src/files/ntsync.npk`, `tests/linux/{segments,ntsync}.c`
 
-**Do** [npkgui](https://github.com/shaglama/npkgui) and its libraries draw with the processor or Vulkan, straight to DRM or to Wayland; [npkterm](https://github.com/shaglama/npkterm) and nitty are terminals. Run their tests on npkos. Then a session in which everything from the kernel to the window is written in Nitpick: a compositor if there is one by then, a terminal, the shell of [M19.4](19-self-hosting.md).
+**Read** `modify_ldt(2)`, `set_thread_area(2)`; Linux's document on [ntsync](https://docs.kernel.org/userspace-api/ntsync.html); Intel SDM volume 3A, "Protected-Mode Memory Management", on segment descriptors
 
-**Done when** such a session starts from the image, without any program in C.
+**Do** Many Windows programs are for 32 bits. Wine can run them as a 64-bit process: it switches the processor to 32-bit code only while the Windows program's own instructions run. So Linux's 32-bit calls aren't needed, but a few old things are:
+
+- The segment for 32-bit code in the GDT, with Linux's number, `0x23`. Signals, `ptrace` and core files keep a program's segments.
+- `modify_ldt`: up to 8,192 segments for each address space. The nucleus makes the entries itself, always with the rights of a program, and without gates. A stack segment of 16 bits is refused: on the way back to one, the processor leaves a part of the kernel's stack pointer behind.
+- `set_thread_area`, and both calls by `int 0x80`, which Wine uses. All other numbers there answer `ENOSYS` until [M20.7](20-second-architecture.md).
+- `/dev/ntsync`: semaphores, mutexes and events as Windows has them, waiting for one or for all.
+
+**Done when** Wine's own tests for `ntdll` and `kernel32` fail in the same places as on Linux; a 32-bit and a 64-bit Windows program show their windows.
+
+**Must catch** a segment that a program made with the rights of the kernel.
+
+**State** open
+
+### M15.21 npkgui on npkos
+
+**After** M15.3, M15.8, M15.9
+
+**Files** `tests/suites/npkgui/`
+
+**Do** [npkgui](https://github.com/shaglama/npkgui) and its libraries draw with the processor or with Vulkan, straight to DRM or to Wayland. [npkterm](https://github.com/shaglama/npkterm) and nitty are terminals. Run their tests on npkos, and compare the pictures with those of a Linux guest. What the libraries lack is written down for their projects, not repaired here.
+
+A whole session in Nitpick follows in [M19.5](19-self-hosting.md).
+
+**Done when** the tests pass as on Linux; npkterm runs with npkgui directly on DRM, without a desktop.
 
 **Must catch** a library that quietly uses a program of the distribution.
 
 **State** open
 
-### M15.16 A day with it
+### M15.22 A day with it
 
-**After** M15.7, M15.11, M12.10
+**After** M12.8, M12.9, M12.11, M12.14, M12.17, M13.11, M15.3, M15.8, M15.13, M15.14
 
 **Files** `research/`
 
-**Do** Someone uses npkos on a real computer for a whole day: browser, mail, video call, office, editor, compiler, a USB stick, printing, sleep if [M18.5](18-real-machines.md) is there. Write down every problem, however small. Each gets a card or a line in "Where npkos differs from Linux".
+**Do** Someone uses npkos on a real computer for a whole day: browser, mail, video call, office, editor, compiler, a USB stick, printing, sleep if [M18.6](18-real-machines.md) is there. Until the mistakes of processors are dealt with ([M17.4](17-security.md), M17.6), do this with accounts that don't matter. Write down every problem, however small. Each gets a card or a line in "Where npkos differs from Linux".
 
 Then the same with somebody who doesn't know the project.
 

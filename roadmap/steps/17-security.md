@@ -6,7 +6,9 @@ A kernel in a language with checks is a promise. This milestone tries to break i
 
 **Read first**: [Layers](../architecture.md#layers), [verification.md](../verification.md), decision [D26](../decisions.md#d26-the-time-a-processors-flaws-cost-is-paid-only-where-they-exist).
 
-The fuzzers for single parsers began long before, in the milestones where the parsers were written. Here comes the whole.
+The fuzzers for single parsers began long before, in the milestones where the parsers were written, and one for the whole interface runs since [M11.23](11-network.md).
+
+[M17.4](#m174-meltdown-and-spectre) and M17.6 don't have to wait for the rest. They come before anybody runs programs of strangers on npkos, in containers or in a browser.
 
 ### M17.1 What we protect against
 
@@ -42,7 +44,7 @@ Then read it: every function with `wild` or `sys`, line by line, by somebody who
 
 ### M17.3 A kernel that lies elsewhere each time
 
-**After** M5.11, M4.11
+**After** M4.10, M5.11
 
 **Files** `scripts/build.sh`, `src/floor/x86_64/{boot.asm,relocate.asm}`, `src/nucleus/tables.npk`
 
@@ -58,7 +60,7 @@ No address of the kernel may reach a program: go through `/proc`, `/sys`, `ioctl
 
 ### M17.4 Meltdown and Spectre
 
-**After** M17.1, M16.2
+**After** M16.2, M17.1
 
 **Files** `src/nucleus/flaws.npk`, `src/floor/x86_64/entry.asm`, `src/kernel/processor.npk`
 
@@ -70,6 +72,7 @@ No address of the kernel may reach a program: go through `/proc`, `/sys`, `ioctl
 - Spectre 1: an index from a program that was checked can be used wrongly before the check is decided. The compiler's bounds checks don't protect against that. Find the places with a script (an `Arg` that becomes an index), and mask it: `index_nospec` in the nucleus.
 - Spectre 2: indirect jumps. `dyn` calls and jump tables become `retpoline`s (LLVM can do that) or the processor guards them (enhanced IBRS). A barrier when one process follows another. Branch history (BHI), Retbleed, SRSO, each where it applies.
 - Speculative store bypass, and `PR_SET_SPECULATION_CTRL`.
+- Each file that Linux has in `/sys/devices/system/cpu/vulnerabilities` exists here, too: 19 of them in Linux 7.0. The flaws of M17.6 say "Vulnerable" until that card is done, and so do L1TF, "iTLB multihit" and VMSCAPE until [M13.16](13-linux-drivers.md) is, if virtual machines are allowed.
 
 **Done when** the published test programs for each, run on a processor that has the flaw, read nothing; `/sys/devices/system/cpu/vulnerabilities` says what is done; the cost of each is measured.
 
@@ -77,45 +80,61 @@ No address of the kernel may reach a program: go through `/proc`, `/sys`, `ioctl
 
 **State** open
 
-### M17.5 Leftovers in the processor's buffers
+### M17.5 Microcode
 
-**After** M17.4
+**After** M7.9, M12.1
+
+**Files** `src/formats/microcode.npk`, `src/nucleus/microcode.npk`
+
+**Read** Intel SDM volume 3A, "Microcode Update Facilities"; AMD's description in its processor manuals
+
+**Do** Load the update that fits the processor as early as possible, from the first archive of the initramfs (`kernel/x86/microcode/`), on every processor, before features and flaws are looked at. Check signature, version, checksum and family. `/proc/cpuinfo` shows the version. Never while running, but again for each processor that was without power: after sleep, and after it was switched off.
+
+**Done when** two real machines show the new version; a file for another processor is left alone.
+
+**Must catch** an update on only one of the processors; a processor that comes back after sleep with the old version.
+
+**State** open
+
+### M17.6 Leftovers in the processor's buffers
+
+**After** M17.4, M17.5
 
 **Files** `src/nucleus/flaws.npk`, `src/floor/x86_64/entry.asm`
 
-**Do** MDS, TAA, MMIO stale data, register file sampling, gather data sampling, L1TF for virtual machines, VMSCAPE, transient scheduler attacks, indirect target selection: most of them need buffers cleared (`verw`) before a program or a guest runs, some a microcode ([M18.8](18-real-machines.md)). Two threads of one core that don't trust each other: `nosmt`, core scheduling (`PR_SCHED_CORE`).
+**Do** MDS, TAA, MMIO stale data, register file sampling, special register buffers (SRBDS), gather data sampling, transient scheduler attacks, indirect target selection: most of them need buffers cleared (`verw`) before a program or a guest runs, some a microcode ([M17.5](#m175-microcode)). `old_microcode` says whether there is a newer one. Two threads of one core that don't trust each other: `nosmt`, core scheduling (`PR_SCHED_CORE`).
 
 `mitigations=off` and `auto` as on Linux.
 
-**Done when** the same as in M17.4 for each of them.
+**Done when** the same as in M17.4 for each of them; what all protections cost together is written down, next to Linux on the same machine.
 
 **Must catch** a way out to the program that skips the clearing, such as the return from an NMI.
 
 **State** open
 
-### M17.6 A fuzzer for the whole interface
+### M17.7 The fuzzer sees where it goes
 
-**After** M8.12, M16.2
+**After** M7.24, M11.23
 
-**Files** `tests/fuzz/syzkaller/`, `src/files/coverage.npk`
+**Files** `tests/fuzz/syzkaller/`, `src/files/coverage.npk`, `scripts/build.sh`
 
-**Read** the documents of [syzkaller](https://github.com/google/syzkaller); Linux's `kcov` document
+**Read** the documents of [syzkaller](https://github.com/google/syzkaller) on coverage; Linux's [document on `kcov`](https://docs.kernel.org/dev-tools/kcov.html)
 
-**Do** syzkaller knows the whole interface of Linux and makes programs from random calls that fit together. It needs to know which code each call reached: build a kernel in which each block reports itself (LLVM's `sanitizer-coverage`, if the way through `npkc`'s output allows it; else the last branches from the processor), and `/sys/kernel/debug/kcov`.
+**Do** The fuzzer of [M11.23](11-network.md) picks its programs blindly. If it knows which code each call has reached, it keeps the programs that found something new and changes those. So build a kernel in which each block reports itself (LLVM's `sanitizer-coverage`, if the way through `npkc`'s output allows it; else the last branches from the processor), and offer that as `/sys/kernel/debug/kcov`, as Linux does.
 
-It runs on Linux as the host and starts npkos in QEMU, many at once. A panic is a finding. A bug that is found becomes a test of ten lines.
+Describe npkos's own interface to it, too: `/dev/npkos-serve`.
 
 Also compare: the same program on Linux and npkos, where the answers differ without a reason.
 
 **Done when** it has run for a month on a machine with 16 processors, all findings are repaired, and it runs on.
 
-**Must catch** a planted panic behind three calls that depend on each other.
+**Must catch** a planted panic behind three calls that depend on each other, within a day.
 
 **State** open
 
-### M17.7 Shadow stacks
+### M17.8 Shadow stacks
 
-**After** M17.4, M5.17
+**After** M5.17, M17.4
 
 **Files** `src/nucleus/shadow_stack.npk`, `src/linux/calls_memory.npk`, `tests/linux/shadow_stack.c`
 
@@ -123,15 +142,17 @@ Also compare: the same program on Linux and npkos, where the answers differ with
 
 **Do** The processor keeps a second stack with only the return addresses and compares. For programs: `map_shadow_stack`, `arch_prctl(ARCH_SHSTK_*)`, signals, `clone`, `ptrace`. For the kernel: its own shadow stack per thread, and marks at the targets of indirect jumps (IBT), if LLVM's output allows it.
 
+This needs a processor with CET: Intel's since 2020, AMD's since Zen 3. QEMU 10.2.1 can't show it to a guest, so its tests are run by hand, and CI only checks that nothing changes without it.
+
 **Done when** glibc with shadow stacks turned on runs its tests; overwriting a return address on purpose ends the program with `SEGV_CPERR`.
 
 **Must catch** a signal handler that returns to an address of its choice.
 
 **State** open
 
-### M17.8 Proofs
+### M17.9 Proofs
 
-**After** M4.11, M2.15
+**After** M2.15, M4.10
 
 **Files** `proofs/`, `scripts/prove.py`
 
@@ -155,7 +176,7 @@ The number of proved statements is a file, and CI refuses when it falls.
 
 **State** open
 
-### M17.9 The same source, the same kernel
+### M17.10 The same source, the same kernel
 
 **After** M8.7
 
@@ -171,9 +192,9 @@ The number of proved statements is a file, and CI refuses when it falls.
 
 **State** open
 
-### M17.10 Memory that even the kernel doesn't see
+### M17.11 Memory that even the kernel doesn't see
 
-**After** M16.4
+**After** M16.5
 
 **Files** `src/files/secret.npk`, `src/nucleus/tables.npk`, `tests/linux/memfd_secret.c`
 
@@ -187,7 +208,7 @@ The number of proved statements is a file, and CI refuses when it falls.
 
 **State** open
 
-### M17.11 Rules from the administrator
+### M17.12 Rules from the administrator
 
 **After** M14.9, M17.1
 
@@ -197,7 +218,7 @@ The number of proved statements is a file, and CI refuses when it falls.
 
 **Do** Decide with a prototype which one of the large ones is worth having: AppArmor (Debian, Ubuntu, Snap) or SELinux (Fedora, Android). Both read a policy in a format of their own that must be described without looking into Linux's source, which may make this impossible; then write that down and stop.
 
-In any case: the audit log over netlink with rules for system calls and files, as `auditd` and `journald` read it; `lsm_*` calls with true answers; `/sys/kernel/security`; lockdown as the state that npkos is always in.
+In any case: the audit log over netlink with rules for system calls and files, as `auditd` and `journald` read it; `lsm_*` calls with true answers; `/sys/kernel/security`; lockdown as the state that npkos is always in: no way for root to change the running kernel, so no unsigned `kexec`, no `/dev/mem`, no writing of MSRs.
 
 **Done when** `ausearch` shows a login and a refused access; there is a decision about the rest.
 
@@ -205,9 +226,9 @@ In any case: the audit log over netlink with rules for system calls and files, a
 
 **State** open
 
-### M17.12 Eyes from outside
+### M17.13 Eyes from outside
 
-**After** M17.2, M17.6, M17.8
+**After** M17.2, M17.7, M17.9
 
 **Files** `docs/security.md`, `research/`
 

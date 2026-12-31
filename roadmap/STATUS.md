@@ -2,7 +2,9 @@
 
 Whoever stops working brings this page up to date. It is for the one who comes next, and it is short: what is finished is in the cards and in the history.
 
-**2026-12-31.** The repository, CI, the research and the plan are there. No card has been started. M1.1, M1.8, M1.9, M1.15 and M5.1 wait for nothing. Begin with M1.1 and M1.8, because most others wait for them.
+**2026-12-31.** The repository, CI, the research and the plan are there. The plan has been read a second time, by three reviewers who hadn't written it, and corrected. No card has been started.
+
+The goal is [version 0.1](README.md#versions). M1.1, M1.8, M1.9, M1.15 and M5.1 wait for nothing. Begin with M1.1 and M1.8, because nearly all others wait for them. M15.16, the experiment for graphics cards, needs no line of npkos, only a computer with two graphics cards.
 
 ## In work
 

@@ -8,9 +8,11 @@ A native stack, from the card to the socket, that Linux's own tools configure an
 
 The pattern for each protocol: a parser in `src/formats/`, a pure state machine in `src/net/` that gets a packet and the time and answers with what to do, and a thin part that holds the locks. So the difficult half runs in host tests, against made-up time and made-up losses.
 
+Order of locks: a socket first, then a bucket of a table. A packet comes from the other side. It finds the socket in the bucket, takes a `Ref` to it, lets go of the bucket, and only then locks the socket and looks whether it still is the right one.
+
 ### M11.1 Packets and interfaces
 
-**After** M7.25, M9.3
+**After** M7.26, M9.3
 
 **Files** `src/net/{packet,interface,loopback}.npk`, `src/linux/ioctl_interface.npk`, `tests/kernel/net_test.npk`
 
@@ -30,17 +32,17 @@ The loopback interface `lo` is the first. Everything belongs to a `NetSpace` val
 
 ### M11.2 The virtio network card
 
-**After** M11.1, M9.5
+**After** M9.5, M11.1
 
 **Files** `src/drivers/virtio/net.npk`, `scripts/run.sh`
 
 **Read** the virtio standard, 5.1
 
-**Do** Receive into lent buffers that are filled up again at once, send, address, status of the link, MTU, several pairs of queues with the control queue, filters for addresses. The header of 12 bytes. Checksums and large segments come with M11.19, joined buffers (`MRG_RXBUF`) here.
+**Do** Receive into lent buffers that are filled up again at once, send, address, status of the link, MTU, several pairs of queues with the control queue, filters for addresses. The header of 12 bytes. Checksums and large segments come with M11.20, joined buffers (`MRG_RXBUF`) here.
 
 **Done when** frames that a Python program sends through a socket of QEMU come back from an echo test unchanged, 1,000,000 of all sizes; a device that announces a frame longer than its buffer is stopped.
 
-**Must catch** a receive queue that runs dry under load and never starts again.
+**Must catch** a receive queue that runs dry under load and never starts again, and one that isn't filled after a reset of the device ([M9.5](09-devices.md)).
 
 **State** open
 
@@ -52,7 +54,7 @@ The loopback interface `lo` is the first. Everything belongs to a `NetSpace` val
 
 **Read** RFC 826, RFC 5227, RFC 4861 section 7.3 for the states
 
-**Do** Send and receive frames by type, broadcast, several addresses, VLAN tags recognized. The table of neighbours with the states that `ip neigh` shows: incomplete, reachable, stale, delay, probe, failed, permanent. While an address is unknown, up to 3 packets wait for it. The table is limited (128, 512, 1,024) and old entries go.
+**Do** Send and receive frames by type, broadcast, several addresses, VLAN tags recognized. The table of neighbours with the states that `ip neigh` shows: incomplete, reachable, stale, delay, probe, failed, permanent. While an address is unknown, up to 101 packets with 212,992 bytes wait for it, and the oldest goes first (`unres_qlen` and `unres_qlen_bytes`). The table is limited (128, 512, 1,024) and old entries go.
 
 It is the same structure that IPv6 uses later, so the protocol is a parameter.
 
@@ -68,7 +70,7 @@ It is the same structure that IPv6 uses later, so the protocol is a parameter.
 
 **Files** `src/formats/{ipv4,icmp,checksum}.npk`, `src/net/{ipv4,routes,fragments,icmp}.npk`, `tests/host/{routes,fragments}.npk`
 
-**Read** RFC 791, 792, 1122, 1812, 1191, 5722 (for overlapping pieces), 6864
+**Read** RFC 791, 792, 1122, 1812, 1191, 1858 and 3128 (attacks with overlapping pieces), 6864
 
 **Do** Check the header, options accepted but source routes refused, forwarding if `ip_forward` is on, TTL.
 
@@ -84,7 +86,7 @@ It is the same structure that IPv6 uses later, so the protocol is a parameter.
 
 ### M11.5 Setting it up with netlink
 
-**After** M11.4, M9.14
+**After** M9.14, M11.4
 
 **Files** `src/net/netlink.npk`, `src/linux/netlink/{link,address,route,neighbour,rule}.npk`, `src/formats/netlink.npk`, `tests/linux/rtnetlink.c`
 
@@ -96,7 +98,7 @@ It is the same structure that IPv6 uses later, so the protocol is a parameter.
 
 The old `ioctl`s for addresses and routes end in the same functions.
 
-**Done when** `ip` with `-d -s` shows the same as a Linux guest that is set up in the same way; `dhclient`, `systemd-networkd` and `NetworkManager` get an address from QEMU; `ip monitor` reports changes.
+**Done when** `ip` with `-d -s` shows the same as a Linux guest that is set up in the same way; `ip monitor` reports changes. (Programs that ask for an address by DHCP need [M11.18](#m1118-raw-packets).)
 
 **Must catch** an attribute whose length is 0 or goes beyond the message.
 
@@ -148,7 +150,7 @@ A simulator joins two machines with a network that loses, doubles, delays and re
 
 **Read** RFC 6298, 2018, 2883, 8985 (RACK-TLP), 6937, 5682
 
-**Do** Measure the round-trip time, wait at least 200 ms before the first repetition, double each time, give up after 15 (`tcp_retries2`). Selective acknowledgements in both directions. RACK: a segment is lost if one that was sent sufficiently later has arrived. A probe for the tail. Undo when a repetition was not needed.
+**Do** Measure the round-trip time. As long as nothing was measured, wait 1 second before the first repetition, afterwards never less than 200 ms. Double the time with each repetition. Give up after 6 of the first segment (`tcp_syn_retries`), 5 of the answer to it (`tcp_synack_retries`), and 15 of data (`tcp_retries2`). Selective acknowledgements in both directions. RACK: a segment is lost if one that was sent sufficiently later has arrived. A probe for the tail. Undo when a repetition was not needed.
 
 Out-of-order data is limited by the receive buffer.
 
@@ -166,7 +168,7 @@ Out-of-order data is limited by the receive buffer.
 
 **Read** RFC 5681, 9438 (CUBIC), 6928, 3168 (ECN), 9406 (HyStart++)
 
-**Do** Congestion control is a trait, chosen per socket (`TCP_CONGESTION`). CUBIC first, Reno for comparison; BBR later. Start with 10 segments. ECN if the other side asks. Send evenly spread if `SO_MAX_PACING_RATE` or the algorithm wants it. Buffers grow with the product of speed and delay, up to 6 and 4 MiB (`tcp_rmem`, `tcp_wmem`).
+**Do** Congestion control is a trait, chosen per socket (`TCP_CONGESTION`). CUBIC first, Reno for comparison. Start with 10 segments. ECN if the other side asks. Send evenly spread if `SO_MAX_PACING_RATE` or the algorithm wants it. Buffers grow with the product of speed and delay, up to 6 and 4 MiB (`tcp_rmem`, `tcp_wmem`).
 
 **Done when** in the simulator two connections share a line evenly to within 10% after 30 seconds; on a line of 100 Mbit/s with 100 ms one connection reaches 90%; a Linux guest and npkos share a bottleneck (`tc netem` on the host) fairly.
 
@@ -182,11 +184,13 @@ Out-of-order data is limited by the receive buffer.
 
 **Read** RFC 4987, 5961, 7413; `listen(2)`, `accept(2)`
 
-**Do** The table of connections with a lock for each bucket. Half-open connections are small and don't have a socket. The two limits, for half-open and waiting ones (`somaxconn` 4,096); beyond them cookies: the state is in the number that we send, a keyed hash (SipHash). `TIME_WAIT` for 60 seconds as a small entry, too, reused when time stamps allow. `SO_REUSEPORT` groups, `accept4`, keepalive (7,200 s, 75 s, 9 times), `TCP_DEFER_ACCEPT`, `TCP_USER_TIMEOUT`, orphans, resets only with the exact number.
+**Do** The table of connections with a lock for each bucket. Half-open connections are small and don't have a socket. The two limits, for half-open and waiting ones (`somaxconn` 4,096); beyond them cookies: the state is in the number that we send, a keyed hash (SipHash). `TIME_WAIT` for 60 seconds as a small entry, too, reused when time stamps allow. `SO_REUSEPORT` groups, `accept4`, keepalive (7,200 s, 75 s, 9 times), `TCP_DEFER_ACCEPT`, `TCP_USER_TIMEOUT`, Fast Open with its cookies, orphans.
+
+A reset counts only with exactly the number that is expected. If the number is another one inside the window, the answer is a challenge: an acknowledgement, to which an honest sender replies with the right number. There is a limit per second for these.
 
 **Done when** a server on npkos takes 10,000 connections per second from the host for a minute, and memory is back afterwards; `hping3`-like floods with false senders leave it working.
 
-**Must catch** a listener that is closed while connections wait to be accepted.
+**Must catch** a listener that is closed while connections wait to be accepted; a reset with a guessed number that ends a connection.
 
 **State** open
 
@@ -212,9 +216,9 @@ Out-of-order data is limited by the receive buffer.
 
 **Files** `src/formats/{ipv6,icmp6}.npk`, `src/net/{ipv6,discovery,address_choice}.npk`, `tests/linux/ipv6.c`
 
-**Read** RFC 8200, 4291, 4443, 4861, 4862, 6724, 8981, 7217, 3810, 8201
+**Read** RFC 8200, 5722, 4291, 4443, 4861, 4862, 6724, 8981, 7217, 3810, 8201
 
-**Do** Extension headers with a limit for their number, fragments, neighbour discovery with the table of M11.3, router advertisements, addresses made from them (stable and temporary ones), detection of doubles, groups with MLD, choice of the source, `::1`, link-local addresses with their scope, and sockets that serve both versions with mapped addresses (`IPV6_V6ONLY`). The options of `IPPROTO_IPV6`. Routes are the same structure with 128 bits.
+**Do** Extension headers with a limit for their number, fragments (overlapping ones are thrown away whole), neighbour discovery with the table of M11.3, router advertisements, addresses made from them (stable and temporary ones), detection of doubles, groups with MLD, choice of the source, `::1`, link-local addresses with their scope, and sockets that serve both versions with mapped addresses (`IPV6_V6ONLY`). The options of `IPPROTO_IPV6`. Routes are the same structure with 128 bits.
 
 **Done when** the tests agree with Linux; npkos gets addresses from QEMU's router and from `radvd`; the relevant scripts of the IPv6 Ready logo programme or `scapy` pass.
 
@@ -246,9 +250,9 @@ Out-of-order data is limited by the receive buffer.
 
 **Read** Linux's [description of TUN/TAP](https://docs.kernel.org/networking/tuntap.html); IEEE 802.1D for the learning of bridges; `bridge(8)`
 
-**Do** TUN and TAP with several queues and the virtio header, which VPNs and virtual machines use; `veth` pairs; a bridge that learns addresses, ages them, with VLANs, without the spanning tree at first; VLANs; `dummy`; `macvlan`. Each is made by `RTM_NEWLINK` with `IFLA_INFO_KIND`.
+**Do** TUN and TAP with several queues and the virtio header, which VPNs and virtual machines use; `veth` pairs; a bridge that learns addresses, ages them, with VLANs, but without the spanning tree; VLANs; `dummy`; `macvlan`. Each is made by `RTM_NEWLINK` with `IFLA_INFO_KIND`.
 
-**Done when** QEMU inside of a Linux guest isn't needed for this: two namespaces on npkos, joined by `veth` and a bridge, talk; `openvpn` works over TUN.
+**Done when** two `NetSpace` values in one kernel, joined by `veth` and a bridge, talk; `openvpn` works over TUN; a program that opens TAP with four queues gets each packet once.
 
 **Must catch** a circle of two bridges: packets must not multiply without end. (Limit the depth.)
 
@@ -262,13 +266,13 @@ Out-of-order data is limited by the receive buffer.
 
 **Read** `nft(8)`; `linux/netfilter/nf_tables.h`; the [nftables wiki](https://wiki.nftables.org/)
 
-**Do** The five places where a packet can be stopped. Tables, chains with priorities and policies, rules, sets, maps, all changed in one transaction, published as one value. A rule is a list of expressions over 16 registers of 32 bits: `payload`, `meta`, `cmp`, `bitwise`, `lookup`, `immediate`, `counter`, `limit`, `reject`, `log`, `ct`, `nat`, `masq`, `queue`, … about 30. The checker knows that every register is written before it is read, and that jumps don't form circles.
+**Do** The five places where a packet can be stopped. Tables, chains with priorities and policies, rules, sets, maps, all changed in one transaction, published as one value. A rule is a list of expressions over registers: number 0 is the verdict, and 64 bytes for data are used as 4 registers of 16 bytes (numbers 1 to 4) or as 16 of 4 bytes (numbers 8 to 23). `payload`, `meta`, `cmp`, `bitwise`, `lookup`, `immediate`, `counter`, `limit`, `reject`, `log`, `queue`, … about 30. `ct`, `nat` and `masq` come with the next card. The checker knows that every register is written before it is read, and that jumps don't form circles.
 
 `iptables` in its `nft` variant uses the same, with `compat` expressions for a few old matches. Programs to divert packets: `NFQUEUE`, `NFLOG`.
 
-**Done when** the test suite of `nftables` passes with a list; `firewalld` and `ufw` set up their rules.
+**Done when** the test suite of `nftables` passes with a list; the rules that `ufw` writes work, but for those that need connections.
 
-**Must catch** a transaction that fails in the middle and leaves half of it.
+**Must catch** a transaction that fails in the middle and leaves half of it; a rule that writes one of the 16 registers and reads it through one of the 4 before the rest was written.
 
 **State** open
 
@@ -282,15 +286,38 @@ Out-of-order data is limited by the receive buffer.
 
 **Do** A table of connections by both directions, with the states of TCP, UDP, ICMP and the rest, times for each, a limit, and "related" for errors and for FTP. NAT for sources and targets, masquerade, ports chosen again if they are taken, and packets that come back translated in the other direction, with corrected checksums, also in the ICMP errors that carry a packet inside.
 
-**Done when** a container on a bridge reaches the internet through npkos, and a port of the host leads into it; the simulator with 100,000 connections finds each one's answer.
+The expressions `ct`, `nat`, `masq`, `redir` and `notrack` for [M11.15](#m1115-the-firewall).
+
+**Done when** a second virtual machine that is connected only to npkos reaches the internet through it, and a port of npkos leads into it; `firewalld` and `ufw` set up all of their rules; the simulator with 100,000 connections finds each one's answer.
 
 **Must catch** two connections that get the same outer port to the same target.
 
 **State** open
 
-### M11.17 Raw packets
+### M11.17 The firewall and bridges
 
-**After** M11.11, M6.19
+**After** M11.14, M11.16
+
+**Files** `src/net/filter/{bridge,matches}.npk`, `src/net/virtual/{vxlan,ipvlan}.npk`, `tests/linux/bridge_filter.sh`
+
+**Read** RFC 7348; Linux's descriptions of [bridges](https://docs.kernel.org/networking/bridge.html) and [IPVLAN](https://docs.kernel.org/networking/ipvlan.html)
+
+**Do** What Docker and Kubernetes need on top:
+
+- A bridge hands packets from port to port, below IPv4 and IPv6. If `bridge-nf-call-iptables` in `/proc/sys/net/bridge/` is 1, they go through the rules for forwarded packets as well; the same for `ip6tables` and `arptables`. The start value is 0. Docker and `kubelet` set it.
+- The matches that `iptables-nft` asks for by name: `addrtype`, `conntrack`, `mark`, `comment`, `multiport`, `statistic`, and the targets `MASQUERADE`, `DNAT`, `REDIRECT`, `MARK`.
+- VXLAN, for networks that reach over several machines, and `ipvlan`.
+- IPVS and the old `iptables-legacy` are refused, with a line under [Where npkos differs](../architecture.md#where-npkos-differs-from-linux).
+
+**Done when** a rule for forwarded packets stops two machines on one bridge from talking if the setting is 1, and doesn't if it is 0; the rules that Docker and `kube-proxy` write, stored in `tests/data/`, are accepted and do the same as on Linux; npkos and a Linux talk over VXLAN.
+
+**Must catch** a packet that runs through the same rules twice, once for the bridge and once for the route.
+
+**State** open
+
+### M11.18 Raw packets
+
+**After** M6.21, M11.11
 
 **Files** `src/net/{raw,packet_socket,socket_filter}.npk`, `tests/linux/packet.c`
 
@@ -300,13 +327,13 @@ Out-of-order data is limited by the receive buffer.
 
 The ring is memory that a program can write at any time. It is treated as such.
 
-**Done when** `tcpdump`, `dhclient`, `arping`, `nmap` and Wireshark's `dumpcap` work, and what `tcpdump` on npkos writes agrees with what the host sees.
+**Done when** `dhclient`, busybox's `udhcpc` and `systemd-networkd` get an address from QEMU; `tcpdump`, `arping`, `nmap` and Wireshark's `dumpcap` work, and what `tcpdump` on npkos writes agrees with what the host sees.
 
 **Must catch** a program that changes the ring's state words while the kernel fills it.
 
 **State** open
 
-### M11.18 Who may send first
+### M11.19 Who may send first
 
 **After** M11.9
 
@@ -322,9 +349,9 @@ The ring is memory that a program can write at any time. It is treated as such.
 
 **State** open
 
-### M11.19 Fewer, larger packets
+### M11.20 Fewer, larger packets
 
-**After** M11.9, M11.2
+**After** M11.2, M11.9
 
 **Files** `src/net/{segments,join,steering}.npk`, `src/drivers/virtio/net.npk`, `src/linux/calls_socket.npk`
 
@@ -338,9 +365,9 @@ Measure each step before and after, and leave out what brings less than 5%.
 
 **State** open
 
-### M11.20 WireGuard
+### M11.21 WireGuard
 
-**After** M11.14, M10.13
+**After** M10.16, M11.6, M11.12, M11.13, M11.14
 
 **Files** `src/net/wireguard/*.npk`, `src/structures/{curve25519,poly1305,blake2s}.npk`, `src/linux/netlink/wireguard.npk`
 
@@ -358,9 +385,9 @@ See first whether another Nitpick project has them by then ([D28](../decisions.m
 
 **State** open
 
-### M11.21 The network against its suites
+### M11.22 The network against its suites
 
-**After** M11.13, M11.16, M11.17, M11.19
+**After** M11.17, M11.18, M11.19, M11.20, M11.21
 
 **Files** `tests/suites/{packetdrill,network}/`, `research/`
 
@@ -374,15 +401,48 @@ Compare speed and delay with Linux in the same virtual machine: `iperf3`, `netpe
 
 **State** open
 
-### M11.22 Families and protocols that are missing
+### M11.23 A fuzzer for the whole interface
 
-**After** M11.21
+**After** M7.15, M8.12, M11.10
 
-**Files** `roadmap/syscalls.tsv`, `docs/`
+**Files** `tests/fuzz/syzkaller/`, `scripts/syzkaller.sh`, `.github/workflows/nightly.yml`
 
-**Do** Decide for each of the rest, with the survey's programs in mind: IPsec (`xfrm`), SCTP, MPTCP, QUIC in the kernel, `AF_XDP`, `AF_CAN`, TIPC, RDS, PPP, VXLAN, GRE, bonding, kernel TLS. Either write a card for it here, or see that `socket` answers `EAFNOSUPPORT` or `EPROTONOSUPPORT`, as on a Linux without it, and that programs then go on. VXLAN, bonding and kernel TLS are the most likely ones to be needed, for clusters of containers and for servers.
+**Read** [syzkaller's documentation](https://github.com/google/syzkaller/tree/master/docs)
 
-**Done when** there is a table in this file with a decision and a reason for each.
+**Do** The random program of [M5.16](05-first-programs.md) knows only numbers. syzkaller knows what they mean: it opens something, uses the descriptor in the next call, does so from many threads at once, and shortens whatever stopped the kernel to a few lines of C. It runs on the host, starts QEMU, and talks to the guest by `ssh`.
+
+- A pinned version, built outside of our repository. It finds out by itself which calls npkos has.
+- It recognizes a crash by the text on the serial port. So the first line of our report begins with words that it knows, `Kernel panic - not syncing:`, followed by our own.
+- It works without knowing which code it reaches. [M17.7](17-security.md) changes that.
+- Two hours each night, and a weekend before each release. Every finding becomes a small test in `tests/linux/`.
+
+**Done when** 24 hours on 4 virtual machines at both levels are over, and each finding is repaired or has a card.
+
+**Must catch** a mistake that is planted in a rarely used call: it is found within a day.
+
+**State** open
+
+### M11.24 Families and protocols that aren't there
+
+**After** M11.22
+
+**Files** `src/linux/calls_socket.npk`, `tests/linux/families.c`, `roadmap/later.md`
+
+**Do** Linux has more than anybody needs at once. For version 1.0 these are left out, and the answer is the one that a Linux built without them gives: `EAFNOSUPPORT`, `EPROTONOSUPPORT` or `EOPNOTSUPP`. Programs then go on without them, and this card makes sure of that.
+
+| | Instead |
+| :--- | :--- |
+| IPsec (`xfrm`) | WireGuard, TUN; strongSwan can work in a process |
+| MPTCP, QUIC in the kernel, kernel TLS | programs go back to TCP and do it themselves |
+| SCTP, RDS, TIPC, CAN, `AF_XDP` | nothing |
+| PPP, GRE, IP in IP | nothing |
+| Bonding, VRF, MACsec, Open vSwitch | nothing; they are for servers with several cards |
+| NFS server | `nfs-ganesha`, in a process |
+| iSCSI, NVMe over TCP | nothing; NBD for disks over the network ([M13.7](13-linux-drivers.md)) |
+
+Whoever needs one of them writes a card here. The first candidates are bonding and kernel TLS.
+
+**Done when** the test asks for each of them in every way there is, and gets the answer of a Linux without it; `ip`, `systemd-networkd` and NetworkManager say clearly what is missing and set up the rest.
 
 **Must catch** a family that is announced in `/proc/net/protocols` and doesn't work.
 

@@ -28,7 +28,7 @@ Boot with `scripts/run.sh --root alpine`.
 
 ### M8.2 Shared libraries
 
-**After** M8.1, M7.10
+**After** M7.10, M8.1
 
 **Files** `tests/linux/dynamic.py`
 
@@ -44,7 +44,7 @@ A program that behaves differently goes on a list with the reason.
 
 ### M8.3 Busybox as the whole system
 
-**After** M8.2
+**After** M6.15, M7.30, M8.2
 
 **Files** `tests/suites/busybox/`
 
@@ -58,7 +58,7 @@ A program that behaves differently goes on a list with the reason.
 
 ### M8.4 Suites for the interface
 
-**After** M8.2
+**After** M5.16, M6.10, M6.11, M6.16, M6.17, M6.22, M6.23, M7.13, M7.30, M8.2
 
 **Files** `scripts/suites.py`, `tests/suites/{ltp,gvisor,libc-test}/`, `.github/workflows/nightly.yml`
 
@@ -66,7 +66,7 @@ A program that behaves differently goes on a list with the reason.
 
 `expected.tsv` has a line for each test that doesn't pass: name, reason, card. The result is compared with it. A test on the list that passes fails the run. Nightly CI runs all of it in several jobs, a pull request a chosen part.
 
-A first run comes early, in M6: only its results are allowed to be bad.
+A first run comes early, by hand, as soon as M7.9 can start programs from an archive. Its results are allowed to be bad.
 
 **Done when** all three suites run to their end, and every failure has a line. Count them in `STATUS.md`.
 
@@ -76,11 +76,13 @@ A first run comes early, in M6: only its results are allowed to be bad.
 
 ### M8.5 Shells and tools
 
-**After** M8.3
+**After** M6.20, M8.3
 
-**Files** `tests/suites/{bash,coreutils,findutils,grep,sed,gawk,tar,diffutils}/`
+**Files** `tests/suites/{bash,coreutils,findutils,grep,sed,gawk,tar,diffutils,procps,strace,gdb}/`
 
 **Do** The test suites of the programs themselves, built on Debian in a container, run on npkos. They find rare things: `sparse` files, times with nanoseconds, signals during pipes, 40 MB arguments, directories 1,000 deep.
+
+`strace -f` on the programs of these suites shows the same calls as on Linux. `gdb` works on a program with threads: break, step, watch a variable, change it, follow `fork` both ways, open a core file. Both use most of `ptrace` ([M6.19](06-processes.md), [M6.20](06-processes.md)).
 
 **Done when** the lists on Linux and npkos agree, but for reasons.
 
@@ -140,7 +142,7 @@ This is also the best load that we have for memory and processes. Measure the ti
 
 **Files** `tests/suites/init/`
 
-**Do** Alpine with OpenRC, and Debian with `sysvinit`, start to a login prompt and stop in order. `getty`, `login`, `su`, `sudo`, PAM, `cron`, `syslog`, `udevd` as far as it goes without devices. systemd needs control groups and follows in [M14.12](14-containers.md).
+**Do** Alpine with OpenRC, and Debian with `sysvinit`, start to a login prompt and stop in order. `getty`, `login`, `su`, `sudo`, PAM, `cron`, `syslog`, `udevd` as far as it goes without devices. systemd needs control groups and follows in [M14.13](14-containers.md).
 
 **Done when** both systems start, a user logs in and out, and `poweroff` ends QEMU; the boot messages have no error that Linux doesn't have too.
 
@@ -150,7 +152,7 @@ This is also the best load that we have for memory and processes. Measure the ti
 
 ### M8.10 Servers and databases without a network
 
-**After** M8.5
+**After** M6.10, M8.5
 
 **Files** `tests/suites/{sqlite,postgres,redis}/`
 
@@ -162,17 +164,19 @@ This is also the best load that we have for memory and processes. Measure the ti
 
 **State** open
 
-### M8.11 Programs for other processors
+### M8.11 Programs for other processors and from other times
 
-**After** M5.10
+**After** M6.5, M7.18, M7.22
 
-**Files** `src/kernel/start.npk`, `src/linux/table.npk`, `tests/linux/foreign.c`
+**Files** `src/kernel/{start,faults}.npk`, `src/linux/table.npk`, `src/files/binfmt_misc.npk`, `tests/linux/foreign.c`
 
 **Do** npkos doesn't run programs for 32-bit x86 yet ([M20.7](20-second-architecture.md)), nor the rare ones for x32. Make the refusal clear: `ENOEXEC` for the files, with one line in the log that says why; a fault for `int 0x80`, and `ENOSYS` for numbers with the bit `0x40000000`.
 
-`binfmt_misc`: a table in `/proc/sys/fs/binfmt_misc` of patterns and interpreters. With it, `qemu-user` runs programs for other processors, also those for 32-bit x86.
+`binfmt_misc` is a file system that is mounted at `/proc/sys/fs/binfmt_misc`. A line written to `register` has a name, a pattern of bytes or an ending, an interpreter, and the flags `P`, `O`, `C` and `F`. `status` and one file for each entry turn it on and off. With it, `qemu-user` runs programs for other processors, also those for 32-bit x86.
 
-**Done when** the test agrees with a Linux that was built without these; an ARM program runs through `qemu-user`, also in a `chroot` (flag `F`).
+Static programs from before 2012 call the kernel at fixed addresses: `gettimeofday` at `0xffffffffff600000`, `time` at +`0x400`, `getcpu` at +`0x800`. Nothing is mapped there. If a program jumps to one of the three, the page fault answers the call and goes on at the return address. Reading there is a `SIGSEGV`, and `/proc/self/maps` has the line `--xp … [vsyscall]`, as Linux has today.
+
+**Done when** the test agrees with a Linux that was built without these; an ARM program runs through `qemu-user`, also in a `chroot` (flag `F`); `bash` from CentOS 6 starts.
 
 **Must catch** a table entry whose pattern is longer than what was read from the file.
 
@@ -180,11 +184,11 @@ This is also the best load that we have for memory and processes. Measure the ti
 
 ### M8.12 Long and hard
 
-**After** M8.6, M8.10
+**After** M4.10, M8.6, M8.10
 
 **Files** `tests/suites/stress/`, `scripts/soak.py`
 
-**Do** `stress-ng` with each of its classes one after the other, then all together, for a night, with little memory. Afterwards the kernel must be as at the beginning: the counts of frames, objects, threads and descriptors are compared.
+**Do** `stress-ng` with each of its classes one after the other, then all together, for a night, with little memory. The same with `trinity`, which calls the kernel with arguments that are almost right. Afterwards the kernel must be as at the beginning: the counts of frames, objects, threads and descriptors are compared.
 
 Until [M10.2](10-storage.md) frees memory by itself, choose sizes that fit.
 
@@ -194,7 +198,27 @@ Until [M10.2](10-storage.md) frees memory by itself, choose sizes that fit.
 
 **State** open
 
-### M8.13 The survey, on npkos
+### M8.13 Modules that are built in
+
+**After** M7.24, M8.5
+
+**Files** `abi/modules.toml`, `scripts/modules.py`, `src/linux/proc_system.npk`, `tests/linux/modules.sh`
+
+**Read** `modprobe(8)`, `modules.dep(5)`; "Kconfig" in Linux's build documentation
+
+**Do** npkos loads no modules ([D11](../decisions.md#d11-linuxs-drivers-run-in-processes-not-in-the-kernel)), but many programs ask for one: `modprobe overlay` in Docker's scripts, `systemd-modules-load`, `iptables`. They look into `/lib/modules/6.18.0-npkos/`. With the right files there, `modprobe` is content with what the kernel has, and fails clearly for what it doesn't have.
+
+- `abi/modules.toml` names each of Linux's modules whose work npkos does, with its aliases (`fs-ext4`, `net-pf-10`) and the card that brought it. A test compares the list with what the kernel registers, so that it never promises too much.
+- From it come `modules.builtin`, `modules.builtin.modinfo`, `modules.order`, an empty `modules.dep`, and what `depmod` makes of them.
+- `/boot/config-6.18.0-npkos` and `/proc/config.gz` say the same in the form of Linux's configuration: `CONFIG_OVERLAY_FS=y`. Installers read them. Only lines for things that exist.
+
+**Done when** `modprobe overlay` succeeds as soon as overlayfs exists, and not before; `modprobe nouveau` says that there is no such module; `lsmod` prints an empty list; Docker's `check-config.sh` shows what is there and what is missing.
+
+**Must catch** a name on the list whose feature was taken out of the kernel.
+
+**State** open
+
+### M8.14 The survey, on npkos
 
 **After** M8.9
 
@@ -207,5 +231,28 @@ This is what users look at first. It is honest, and it is repeated at the end of
 **Done when** the table is in `research/` and the README, made by a script.
 
 **Must catch** a program that has stopped working since the last time.
+
+**State** open
+
+### M8.15 Version 0.1
+
+**After** M8.8, M8.10, M8.11, M8.12, M8.13, M8.14
+
+**Files** `.github/workflows/release.yml`, `CHANGELOG.md`, `scripts/try.sh`, `README.md`
+
+**Read** [semantic versioning](https://semver.org/)
+
+**Do** The first version that others can try without building anything: one command starts QEMU, and there is a shell.
+
+- A tag starts the workflow. It builds the kernel twice and compares, runs all tests and suites, and publishes the kernel, the script, a list of hashes and a signature. A tag on a commit whose nightly run wasn't green is refused.
+- `try.sh` gets Alpine's small root file system from Alpine's own server, checks its hash against the one in the release, makes the archive for boot, and starts QEMU, with KVM if there is one. So no program of other people is part of our release.
+- `CHANGELOG.md`: what is new, what works, what is known to be broken. While the first number is 0, everything can change; say so.
+- The table of M8.14 belongs to the release, and so do the measurements against Linux.
+
+Later versions are the rows of [the table of versions](../README.md#versions).
+
+**Done when** version 0.1.0 is out by the workflow alone; on a new Ubuntu and a new Fedora with nothing but QEMU installed, the script leads to a shell in which `apk info` works; the README begins with how to try it.
+
+**Must catch** a release from a commit whose nightly tests failed.
 
 **State** open

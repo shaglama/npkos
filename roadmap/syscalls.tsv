@@ -12,10 +12,10 @@ number	name	programs	card	note
 10	mprotect	32	M5.7
 11	munmap	29	M5.7
 12	brk	30	M5.7
-13	rt_sigaction	30	M6.5	a first form in M5.13
-14	rt_sigprocmask	28	M6.5	a first form in M5.13
-15	rt_sigreturn	20	M6.6
-16	ioctl	28	M7.28	a first form in M5.13; each device brings its own requests
+13	rt_sigaction	30	M6.6	a first form in M5.13
+14	rt_sigprocmask	28	M6.6	a first form in M5.13
+15	rt_sigreturn	20	M6.7
+16	ioctl	28	M7.4	a first form in M5.13; each device brings its own requests
 17	pread64	28	M7.5
 18	pwrite64	2	M7.5
 19	readv	1	M7.5
@@ -23,58 +23,58 @@ number	name	programs	card	note
 21	access	29	M7.8
 22	pipe	0	M7.11
 23	select	0	M7.12
-24	sched_yield	3	M6.15
+24	sched_yield	3	M6.16
 25	mremap	2	M5.17
 26	msync	1	M7.10	means something from M10.1 on
 27	mincore	0	M5.17
 28	madvise	12	M5.17
-29	shmget	0	M7.27
-30	shmat	0	M7.27
-31	shmctl	0	M7.27
+29	shmget	0	M7.28
+30	shmat	0	M7.28
+31	shmctl	0	M7.28
 32	dup	5	M7.4
 33	dup2	14	M7.4
-34	pause	0	M6.7
-35	nanosleep	0	M6.14
-36	getitimer	0	M6.14
-37	alarm	0	M6.14
-38	setitimer	1	M6.14
+34	pause	0	M6.8
+35	nanosleep	0	M6.15
+36	getitimer	0	M6.15
+37	alarm	0	M6.15
+38	setitimer	1	M6.15
 39	getpid	26	M5.13
-40	sendfile	1	M7.24
-41	socket	12	M7.25	families come with M7.25, M9.13, M9.14 and M11
-42	connect	10	M7.25
-43	accept	0	M7.25
-44	sendto	5	M7.25
-45	recvfrom	3	M7.25
-46	sendmsg	3	M7.25
-47	recvmsg	3	M7.25
-48	shutdown	1	M7.25
-49	bind	5	M7.25
-50	listen	3	M7.25
-51	getsockname	5	M7.25
-52	getpeername	0	M7.25
-53	socketpair	3	M7.25
-54	setsockopt	5	M7.25
-55	getsockopt	5	M7.25
+40	sendfile	1	M7.25
+41	socket	12	M7.26	families come with M7.26, M9.13, M9.14 and M11
+42	connect	10	M7.26
+43	accept	0	M7.26
+44	sendto	5	M7.26
+45	recvfrom	3	M7.26
+46	sendmsg	3	M7.26
+47	recvmsg	3	M7.26
+48	shutdown	1	M7.26
+49	bind	5	M7.26
+50	listen	3	M7.26
+51	getsockname	5	M7.26
+52	getpeername	0	M7.26
+53	socketpair	3	M7.26
+54	setsockopt	5	M7.26
+55	getsockopt	5	M7.26
 56	clone	14	M6.2	namespaces come with M14.1
-57	fork	0	M6.2
+57	fork	0	M6.3
 58	vfork	15	M6.2
-59	execve	32	M6.3
+59	execve	32	M6.5
 60	exit	9	M6.4	a first form in M5.13
 61	wait4	23	M6.4
-62	kill	3	M6.5
-63	uname	16	M6.21	a first form in M5.13
-64	semget	0	M7.27
-65	semop	0	M7.27
-66	semctl	0	M7.27
-67	shmdt	0	M7.27
-68	msgget	0	M7.27
-69	msgsnd	0	M7.27
-70	msgrcv	0	M7.27
-71	msgctl	0	M7.27
+62	kill	3	M6.6
+63	uname	16	M6.23	a first form in M5.13
+64	semget	0	M7.28
+65	semop	0	M7.28
+66	semctl	0	M7.28
+67	shmdt	0	M7.28
+68	msgget	0	M7.28
+69	msgsnd	0	M7.28
+70	msgrcv	0	M7.28
+71	msgctl	0	M7.28
 72	fcntl	29	M7.4	a first form in M5.13; locks come with M7.20
 73	flock	2	M7.20
-74	fsync	2	M7.24	means something from M10.1 on
-75	fdatasync	2	M7.24	means something from M10.1 on
+74	fsync	2	M7.5	means something from M10.1 on
+75	fdatasync	2	M7.5	means something from M10.1 on
 76	truncate	0	M7.7
 77	ftruncate	4	M7.7
 78	getdents	0	M7.6
@@ -96,89 +96,89 @@ number	name	programs	card	note
 94	lchown	0	M7.8
 95	umask	11	M7.8
 96	gettimeofday	0	M5.13
-97	getrlimit	0	M6.13
-98	getrusage	5	M6.13
-99	sysinfo	6	M6.21
-100	times	0	M6.13
-101	ptrace	2	M6.18
-102	getuid	24	M6.12
-103	syslog	0	M6.21
-104	getgid	22	M6.12
-105	setuid	3	M6.12
-106	setgid	2	M6.12
-107	geteuid	25	M6.12
-108	getegid	20	M6.12
-109	setpgid	1	M6.11
-110	getppid	16	M6.11
-111	getpgrp	4	M6.11
-112	setsid	2	M6.11
-113	setreuid	0	M6.12
-114	setregid	0	M6.12
-115	getgroups	2	M6.12
-116	setgroups	0	M6.12
-117	setresuid	1	M6.12
-118	getresuid	5	M6.12
-119	setresgid	0	M6.12
-120	getresgid	5	M6.12
-121	getpgid	0	M6.11
-122	setfsuid	3	M6.12
-123	setfsgid	3	M6.12
-124	getsid	0	M6.11
-125	capget	5	M6.12
-126	capset	3	M6.12
-127	rt_sigpending	0	M6.5
-128	rt_sigtimedwait	0	M6.7
-129	rt_sigqueueinfo	0	M6.5
-130	rt_sigsuspend	0	M6.7
-131	sigaltstack	11	M6.5	a first form in M5.13
+97	getrlimit	0	M6.14
+98	getrusage	5	M6.14
+99	sysinfo	6	M6.23
+100	times	0	M6.14
+101	ptrace	2	M6.19
+102	getuid	24	M6.13
+103	syslog	0	M6.23
+104	getgid	22	M6.13
+105	setuid	3	M6.13
+106	setgid	2	M6.13
+107	geteuid	25	M6.13
+108	getegid	20	M6.13
+109	setpgid	1	M6.12
+110	getppid	16	M6.12
+111	getpgrp	4	M6.12
+112	setsid	2	M6.12
+113	setreuid	0	M6.13
+114	setregid	0	M6.13
+115	getgroups	2	M6.13
+116	setgroups	0	M6.13
+117	setresuid	1	M6.13
+118	getresuid	5	M6.13
+119	setresgid	0	M6.13
+120	getresgid	5	M6.13
+121	getpgid	0	M6.12
+122	setfsuid	3	M6.13
+123	setfsgid	3	M6.13
+124	getsid	0	M6.12
+125	capget	5	M6.13
+126	capset	3	M6.13
+127	rt_sigpending	0	M6.6
+128	rt_sigtimedwait	0	M6.8
+129	rt_sigqueueinfo	0	M6.6
+130	rt_sigsuspend	0	M6.8
+131	sigaltstack	11	M6.6	a first form in M5.13
 132	utime	0	M7.7
 133	mknod	0	M7.6
 134	uselib	0	-	Linux has the number and no call behind it: ENOSYS
-135	personality	1	M6.16
+135	personality	1	M6.17
 136	ustat	0	M7.7
 137	statfs	15	M7.7
 138	fstatfs	5	M7.7
-139	sysfs	0	M7.28
-140	getpriority	1	M6.15
-141	setpriority	2	M6.15
-142	sched_setparam	0	M6.15
-143	sched_getparam	1	M6.15
-144	sched_setscheduler	1	M6.15
-145	sched_getscheduler	1	M6.15
-146	sched_get_priority_max	1	M6.15
-147	sched_get_priority_min	1	M6.15
-148	sched_rr_get_interval	0	M6.15
+139	sysfs	0	M7.29
+140	getpriority	1	M6.16
+141	setpriority	2	M6.16
+142	sched_setparam	0	M6.16
+143	sched_getparam	1	M6.16
+144	sched_setscheduler	1	M6.16
+145	sched_getscheduler	1	M6.16
+146	sched_get_priority_max	1	M6.16
+147	sched_get_priority_min	1	M6.16
+148	sched_rr_get_interval	0	M6.16
 149	mlock	0	M5.17
 150	munlock	0	M5.17
 151	mlockall	0	M5.17
 152	munlockall	0	M5.17
-153	vhangup	0	M6.21
-154	modify_ldt	0	M6.21	ENOSYS until M20.7, as on a Linux built without it
+153	vhangup	0	M7.14
+154	modify_ldt	0	M15.20	ENOSYS until then, as on a Linux built without it
 155	pivot_root	1	M7.22
 156	_sysctl	0	-	Linux has the number and no call behind it: ENOSYS
-157	prctl	13	M6.16
-158	arch_prctl	32	M6.16	the base of thread-local storage from M5.13 on
-159	adjtimex	0	M6.14
-160	setrlimit	0	M6.13
+157	prctl	13	M6.17
+158	arch_prctl	32	M6.17	the base of thread-local storage from M5.13 on
+159	adjtimex	0	M6.15
+160	setrlimit	0	M6.14
 161	chroot	1	M7.22
-162	sync	0	M7.24	means something from M10.1 on
-163	acct	0	M6.21
-164	settimeofday	0	M6.14
+162	sync	0	M7.5	means something from M10.1 on
+163	acct	0	M7.29
+164	settimeofday	0	M6.15
 165	mount	1	M7.22
 166	umount2	1	M7.22
-167	swapon	0	M10.12
-168	swapoff	0	M10.12
-169	reboot	0	M6.21	really off with M18.5
-170	sethostname	0	M6.21
-171	setdomainname	0	M6.21
-172	iopl	0	M6.21	EPERM in any case
-173	ioperm	0	M6.21	EPERM in any case
+167	swapon	0	M10.14
+168	swapoff	0	M10.14
+169	reboot	0	M6.23	really off with M18.6
+170	sethostname	0	M6.23
+171	setdomainname	0	M6.23
+172	iopl	0	M6.23	EPERM in any case
+173	ioperm	0	M6.23	EPERM in any case
 174	create_module	0	-	Linux has the number and no call behind it: ENOSYS
 175	init_module	0	-	npkos has no modules (D11): ENOSYS, as on a Linux built without them
 176	delete_module	0	-	npkos has no modules (D11): ENOSYS, as on a Linux built without them
 177	get_kernel_syms	0	-	Linux has the number and no call behind it: ENOSYS
 178	query_module	0	-	Linux has the number and no call behind it: ENOSYS
-179	quotactl	0	M10.15	ENOSYS, as on a Linux built without quotas
+179	quotactl	0	M10.19	ENOSYS, as on a Linux built without quotas
 180	nfsservctl	0	-	Linux has the number and no call behind it: ENOSYS
 181	getpmsg	0	-	Linux has the number and no call behind it: ENOSYS
 182	putpmsg	0	-	Linux has the number and no call behind it: ENOSYS
@@ -186,7 +186,7 @@ number	name	programs	card	note
 184	tuxcall	0	-	Linux has the number and no call behind it: ENOSYS
 185	security	0	-	Linux has the number and no call behind it: ENOSYS
 186	gettid	14	M5.13
-187	readahead	0	M7.24
+187	readahead	0	M7.25
 188	setxattr	0	M7.8
 189	lsetxattr	0	M7.8
 190	fsetxattr	0	M7.8
@@ -199,17 +199,17 @@ number	name	programs	card	note
 197	removexattr	0	M7.8
 198	lremovexattr	0	M7.8
 199	fremovexattr	0	M7.8
-200	tkill	0	M6.5
+200	tkill	0	M6.6
 201	time	0	M5.13
-202	futex	24	M6.8
-203	sched_setaffinity	0	M6.15
-204	sched_getaffinity	16	M6.15
+202	futex	24	M6.9
+203	sched_setaffinity	0	M6.16
+204	sched_getaffinity	16	M6.16
 205	set_thread_area	0	-	only for 32-bit programs; ENOSYS for others, as on Linux
-206	io_setup	0	M10.11
-207	io_destroy	0	M10.11
-208	io_getevents	0	M10.11
-209	io_submit	0	M10.11
-210	io_cancel	0	M10.11
+206	io_setup	0	M10.12
+207	io_destroy	0	M10.12
+208	io_getevents	0	M10.12
+209	io_submit	0	M10.12
+210	io_cancel	0	M10.12
 211	get_thread_area	0	-	only for 32-bit programs; ENOSYS for others, as on Linux
 212	lookup_dcookie	0	-	Linux has the number and no call behind it: ENOSYS
 213	epoll_create	0	M7.12
@@ -218,44 +218,44 @@ number	name	programs	card	note
 216	remap_file_pages	0	M7.10
 217	getdents64	19	M7.6
 218	set_tid_address	30	M5.13	its effect at the end of a thread comes with M6.4
-219	restart_syscall	1	M6.7
-220	semtimedop	0	M7.27
-221	fadvise64	4	M7.24
-222	timer_create	0	M6.14
-223	timer_settime	0	M6.14
-224	timer_gettime	0	M6.14
-225	timer_getoverrun	0	M6.14
-226	timer_delete	0	M6.14
-227	clock_settime	0	M6.14
+219	restart_syscall	1	M6.8
+220	semtimedop	0	M7.28
+221	fadvise64	4	M7.25
+222	timer_create	0	M6.15
+223	timer_settime	0	M6.15
+224	timer_gettime	0	M6.15
+225	timer_getoverrun	0	M6.15
+226	timer_delete	0	M6.15
+227	clock_settime	0	M6.15
 228	clock_gettime	3	M5.13
-229	clock_getres	0	M6.14
-230	clock_nanosleep	6	M6.14
+229	clock_getres	0	M6.15
+230	clock_nanosleep	6	M6.15
 231	exit_group	32	M6.4	a first form in M5.13
 232	epoll_wait	4	M7.12
 233	epoll_ctl	5	M7.12
-234	tgkill	1	M6.5
+234	tgkill	1	M6.6
 235	utimes	0	M7.7
 236	vserver	0	-	Linux has the number and no call behind it: ENOSYS
-237	mbind	0	M16.7
-238	set_mempolicy	0	M16.7
-239	get_mempolicy	0	M16.7
-240	mq_open	0	M7.27
-241	mq_unlink	0	M7.27
-242	mq_timedsend	0	M7.27
-243	mq_timedreceive	0	M7.27
-244	mq_notify	0	M7.27
-245	mq_getsetattr	0	M7.27
-246	kexec_load	0	M18.15	ENOSYS until then
+237	mbind	0	M16.8
+238	set_mempolicy	0	M16.8
+239	get_mempolicy	0	M16.8
+240	mq_open	0	M7.28
+241	mq_unlink	0	M7.28
+242	mq_timedsend	0	M7.28
+243	mq_timedreceive	0	M7.28
+244	mq_notify	0	M7.28
+245	mq_getsetattr	0	M7.28
+246	kexec_load	0	M18.16	ENOSYS until then, EPERM afterwards
 247	waitid	1	M6.4
 248	add_key	0	M14.11
 249	request_key	0	M14.11
 250	keyctl	0	M14.11
-251	ioprio_set	0	M6.15
-252	ioprio_get	0	M6.15
+251	ioprio_set	0	M6.16
+252	ioprio_get	0	M6.16
 253	inotify_init	1	M7.21
 254	inotify_add_watch	2	M7.21
 255	inotify_rm_watch	0	M7.21
-256	migrate_pages	0	M16.7
+256	migrate_pages	0	M16.8
 257	openat	30	M7.4
 258	mkdirat	1	M7.6
 259	mknodat	1	M7.6
@@ -272,22 +272,22 @@ number	name	programs	card	note
 270	pselect6	2	M7.12
 271	ppoll	2	M7.12
 272	unshare	2	M14.1
-273	set_robust_list	30	M6.9	a first form in M5.13
-274	get_robust_list	0	M6.9
-275	splice	2	M7.24
-276	tee	0	M7.24
-277	sync_file_range	0	M7.24	means something from M10.1 on
-278	vmsplice	0	M7.24
-279	move_pages	0	M16.7
+273	set_robust_list	30	M6.10	a first form in M5.13
+274	get_robust_list	0	M6.10
+275	splice	2	M7.25
+276	tee	0	M7.25
+277	sync_file_range	0	M7.5	means something from M10.1 on
+278	vmsplice	0	M7.25
+279	move_pages	0	M16.8
 280	utimensat	5	M7.7
 281	epoll_pwait	2	M7.12
 282	signalfd	0	M7.13
 283	timerfd_create	1	M7.13
 284	eventfd	0	M7.13
-285	fallocate	1	M7.24
+285	fallocate	1	M7.25
 286	timerfd_settime	1	M7.13
 287	timerfd_gettime	0	M7.13
-288	accept4	0	M7.25
+288	accept4	0	M7.26
 289	signalfd4	4	M7.13
 290	eventfd2	7	M7.13
 291	epoll_create1	8	M7.12
@@ -296,91 +296,91 @@ number	name	programs	card	note
 294	inotify_init1	1	M7.21
 295	preadv	0	M7.5
 296	pwritev	0	M7.5
-297	rt_tgsigqueueinfo	0	M6.5
+297	rt_tgsigqueueinfo	0	M6.6
 298	perf_event_open	0	M16.2
-299	recvmmsg	1	M7.25
+299	recvmmsg	1	M7.26
 300	fanotify_init	0	M7.21
 301	fanotify_mark	0	M7.21
-302	prlimit64	30	M6.13	a first form in M5.13
-303	name_to_handle_at	0	M7.28
-304	open_by_handle_at	0	M7.28
-305	clock_adjtime	0	M6.14
-306	syncfs	0	M7.24	means something from M10.1 on
-307	sendmmsg	0	M7.25
+302	prlimit64	30	M6.14	a first form in M5.13
+303	name_to_handle_at	0	M7.29
+304	open_by_handle_at	0	M7.29
+305	clock_adjtime	0	M6.15
+306	syncfs	0	M7.5	means something from M10.1 on
+307	sendmmsg	0	M7.26
 308	setns	0	M14.1
-309	getcpu	0	M6.15
-310	process_vm_readv	0	M6.18
-311	process_vm_writev	0	M6.18
-312	kcmp	0	M6.18
+309	getcpu	0	M6.16
+310	process_vm_readv	0	M6.19
+311	process_vm_writev	0	M6.19
+312	kcmp	0	M6.19
 313	finit_module	0	-	npkos has no modules (D11): ENOSYS, as on a Linux built without them
-314	sched_setattr	0	M6.15
-315	sched_getattr	0	M6.15
+314	sched_setattr	0	M6.16
+315	sched_getattr	0	M6.16
 316	renameat2	1	M7.6
-317	seccomp	3	M6.19
+317	seccomp	3	M6.21
 318	getrandom	31	M5.11
 319	memfd_create	3	M7.13
-320	kexec_file_load	0	M18.15	ENOSYS until then
+320	kexec_file_load	0	M18.16	ENOSYS until then
 321	bpf	0	M14.10	a part of it; the rest EINVAL
-322	execveat	0	M6.3
-323	userfaultfd	0	M16.9	ENOSYS until then
-324	membarrier	0	M6.10
+322	execveat	0	M6.5
+323	userfaultfd	0	M16.10	ENOSYS until then
+324	membarrier	0	M6.11
 325	mlock2	0	M5.17
-326	copy_file_range	1	M7.24
+326	copy_file_range	1	M7.25
 327	preadv2	0	M7.5
 328	pwritev2	0	M7.5
 329	pkey_mprotect	1	M5.17
 330	pkey_alloc	1	M5.17
 331	pkey_free	0	M5.17
 332	statx	9	M7.7
-333	io_pgetevents	0	M10.11
-334	rseq	30	M6.10	ENOSYS until then, which glibc accepts
-335	uretprobe	0	-	only for code that Linux itself puts into a program for uprobes, which npkos does not: ENOSYS
-336	uprobe	0	-	only for code that Linux itself puts into a program for uprobes, which npkos does not: ENOSYS
-424	pidfd_send_signal	0	M6.17
-425	io_uring_setup	3	M16.8	ENOSYS until then; programs fall back (D20)
-426	io_uring_enter	3	M16.8
-427	io_uring_register	0	M16.8
+333	io_pgetevents	0	M10.12
+334	rseq	30	M6.11	ENOSYS until then, which glibc accepts
+335	uretprobe	0	-	only for code that Linux itself puts into a program; npkos uses a breakpoint: ENOSYS
+336	uprobe	0	-	only for code that Linux itself puts into a program; npkos uses a breakpoint: ENOSYS
+424	pidfd_send_signal	0	M6.18
+425	io_uring_setup	3	M16.9	ENOSYS until then; programs fall back (D20)
+426	io_uring_enter	3	M16.9
+427	io_uring_register	0	M16.9
 428	open_tree	0	M7.23
 429	move_mount	0	M7.23
 430	fsopen	0	M7.23
 431	fsconfig	0	M7.23
 432	fsmount	0	M7.23
 433	fspick	0	M7.23
-434	pidfd_open	2	M6.17
+434	pidfd_open	2	M6.18
 435	clone3	15	M6.2	namespaces come with M14.1, CLONE_INTO_CGROUP with M14.5
 436	close_range	4	M7.4
 437	openat2	1	M7.4
-438	pidfd_getfd	0	M6.17
+438	pidfd_getfd	0	M6.18
 439	faccessat2	8	M7.8
 440	process_madvise	0	M5.17
 441	epoll_pwait2	1	M7.12
 442	mount_setattr	0	M7.23
-443	quotactl_fd	0	M10.15	ENOSYS, as on a Linux built without quotas
+443	quotactl_fd	0	M10.19	ENOSYS, as on a Linux built without quotas
 444	landlock_create_ruleset	2	M14.9
 445	landlock_add_rule	0	M14.9
 446	landlock_restrict_self	1	M14.9
-447	memfd_secret	0	M17.10	ENOSYS until then
-448	process_mrelease	0	M6.17
-449	futex_waitv	0	M6.9
-450	set_mempolicy_home_node	0	M16.7
-451	cachestat	0	M7.24
+447	memfd_secret	0	M17.11	ENOSYS until then
+448	process_mrelease	0	M6.18
+449	futex_waitv	0	M6.10
+450	set_mempolicy_home_node	0	M16.8
+451	cachestat	0	M7.25
 452	fchmodat2	0	M7.8
-453	map_shadow_stack	0	M17.7	EOPNOTSUPP until then
-454	futex_wake	0	M6.9
-455	futex_wait	0	M6.9
-456	futex_requeue	0	M6.9
+453	map_shadow_stack	0	M17.8	EOPNOTSUPP until then
+454	futex_wake	0	M6.10
+455	futex_wait	0	M6.10
+456	futex_requeue	0	M6.10
 457	statmount	0	M7.23
 458	listmount	0	M7.23
-459	lsm_get_self_attr	1	M17.11	ENOSYS until then
-460	lsm_set_self_attr	0	M17.11
-461	lsm_list_modules	0	M17.11
+459	lsm_get_self_attr	1	M17.12	ENOSYS until then
+460	lsm_set_self_attr	0	M17.12
+461	lsm_list_modules	0	M17.12
 462	mseal	0	M5.17
 463	setxattrat	0	M7.8
 464	getxattrat	0	M7.8
 465	listxattrat	0	M7.8
 466	removexattrat	0	M7.8
 467	open_tree_attr	0	M7.23
-468	file_getattr	0	M7.28
-469	file_setattr	0	M7.28
+468	file_getattr	0	M7.29
+469	file_setattr	0	M7.29
 470	listns	0	M14.1
-471	rseq_slice_yield	0	M6.10	later; Ubuntu's Linux 7.0 answers ENOSYS, too
+471	rseq_slice_yield	0	M6.11	later; Ubuntu's Linux 7.0 answers ENOSYS, too

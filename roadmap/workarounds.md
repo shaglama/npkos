@@ -1,6 +1,6 @@
 # Detours
 
-Places where npkos does something in a roundabout way because Nitpick or its tools can't do it directly yet. Each one says when it can go. Whoever updates the compiler in `.github/ci/pins.env` goes through this list ([M19.8](steps/19-self-hosting.md)).
+Places where npkos does something in a roundabout way because Nitpick or its tools can't do it directly yet. Each one says when it can go. Whoever updates the compiler in `.github/ci/pins.env` goes through this list ([M19.10](steps/19-self-hosting.md)).
 
 Add a line with each new detour, in the same pull request. The findings have the reasons and a small program for each.
 
@@ -20,8 +20,8 @@ These come with the cards that need them. Move a line up when its code is merged
 | :--- | :--- | :--- | :--- |
 | W04 | Owners are strings whose text is the thing they hold | [M2.9](steps/02-memory.md) | [N07](../research/findings.md#n07-a-type-cannot-say-what-happens-when-a-value-goes-away): a type can name a function for its end |
 | W05 | Each shared type has an accessor line with `#wild_ptr` | [M2.11](steps/02-memory.md) | [N08](../research/findings.md#n08-generic-code-cannot-point-to-a-type-that-holds-a-list): generic code may point to types with a `List` |
-| W06 | Types are flat, and trait objects sit alone behind a `Kept` | [M2.11](steps/02-memory.md) | [N09](../research/findings.md#n09-a-type-that-is-nested-too-deeply-is-refused-as-if-it-held-a-list): the compiler looks deeper |
-| W07 | A reserve for allocations that can't fail | [M2.12](steps/02-memory.md) | [N10](../research/findings.md#n10-memory-that-runs-out-is-always-the-end): lists and strings that can refuse |
+| W06 | Types are flat, and trait objects sit alone behind a `Kept`, in a `hidden` field with a function for each method | [M2.11](steps/02-memory.md) | [N09](../research/findings.md#n09-a-type-that-is-nested-too-deeply-is-refused-as-if-it-held-a-list): the compiler looks deeper |
+| W07 | The last frames are kept for allocations that can't fail, and a list that may fail asks for its block first | [M2.12](steps/02-memory.md) | [N10](../research/findings.md#n10-memory-that-runs-out-is-always-the-end): lists and strings that can refuse |
 | W08 | Results that can be negative go through a pointer | [M1.3](steps/01-machine.md) | [N11](../research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero): a form of `sys` that returns the plain value |
 | W09 | Each access to a device's register is an operation of the door | [M1.3](steps/01-machine.md) | [N06](../research/findings.md#n06-a-read-from-a-device-can-disappear): volatile loads and stores |
 | W10 | `raw data(@h)` instead of `h.data()` | [M2.10](steps/02-memory.md) | [N12](../research/findings.md#n12-a-generic-function-cannot-be-called-with-a-dot): generic functions with a dot |

@@ -27,27 +27,46 @@ Ref<OpenFile>:f = raw ref_new(OpenFile{
 
 ## A trait object
 
-Different kinds of files, devices and jobs share a trait. The object sits alone in a small shared type, never beside a lock or a list.
+Different kinds of files, devices and jobs share a trait. The object sits alone in a small shared type, never beside a lock or a list. Type, accessor and trait are in a module of their own, which has one function for each method.
 
 ```nitpick
-trait:NodeOps = {
+pub trait:NodeOps = {
     func:read = int64(Self->:self, int64:position, uint8[]:into);
     func:size = int64(Self->:self) never fails;
 };
-struct:Ops = { dyn NodeOps:node; };
+pub struct:Ops = { hidden dyn NodeOps:node; };
 impl:Ops:Shared = { };
 func:ops = Ops->(Ref<Ops>->:r) never fails { if (r.place == 0i64) { pass raw none(r); } pass #wild_ptr<Ops>(r.place) =>! Ops->; };
 
+pub func:node_new = Ref<Ops>(move dyn NodeOps:node) never fails { pass raw ref_new(Ops{ node: move(node) }); };
+
+pub func:node_read = int64(Ref<Ops>->:r, int64:position, uint8[]:into) {
+    Ops->:o = raw ops(r);
+    int64:n = relay o.node.read(position, into);
+    if (n < 0i64 || n > into.len) { !!! NodeLied; }
+    pass n;
+};
+```
+
+In another module:
+
+```nitpick
 struct:Zeros = { fixed int64:length; };
 impl:Zeros:NodeOps = {
     func:read = int64(Zeros->:self, int64:position, uint8[]:into) { … };
     func:size = int64(Zeros->:self) never fails { pass self.length; };
 };
 
-Ref<Ops>:zeros = raw ref_new(Ops{ node: Zeros{ length: 100i64 } => dyn NodeOps });
+Ref<Ops>:zeros = raw node_new(Zeros{ length: 100i64 } => dyn NodeOps);
+int64:n = relay node_read(@zeros, 0i64, into);
 ```
 
-A trait whose functions have no `self` can't be used this way (`NITPICK-TYPE-015`).
+- **Why `hidden` and not `fixed`.** Whoever could put another object into the field would do that while others use the old one. `fixed` would be the right word, but the compiler refuses to call a method with a pointer as `self` through such a field (`NITPICK-TYPE-071`). With `sealed`, only the module itself can call it (`TYPE-079`). With `hidden`, nobody outside reaches the field at all, and `check-repo.py` sees to it that the module never assigns it.
+- The functions around the methods are more than a detour. Here every caller gets the same promises, such as a length that is never larger than what was asked for, whichever file system answers.
+- Several threads call the same object at once. So the fields of `Zeros` are `fixed`, atomic, or behind a lock, like those of any shared type.
+- A trait whose functions have no `self` can't be used this way (`NITPICK-TYPE-015`).
+
+This form is newer than the tag, where the field is still open to everybody. It was built and run in the same way on 2026-12-31.
 
 ## Look up, let go, then work
 
@@ -70,11 +89,10 @@ func:read_next = int64(Lock<Table>->:table, int64:number, uint8[]:into) {
     Ref<OpenFile>:r = relay find(table, number);
     OpenFile->:f = raw open_file(@r);
     Ref<Ops>:o = raw ref_from(f.ops);
-    Ops->:node = raw ops(@o);
     Held<FileState>:h = raw lock_take(@f.state);
     FileState->:s = raw data(@h);
     discard(relay behind(s.position, into.len));
-    int64:n = relay node.node.read(s.position, into);
+    int64:n = relay node_read(@o, s.position, into);
     drop advance(s, n);
     pass n;
 };

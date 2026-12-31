@@ -8,11 +8,18 @@ Many things go on at once on one processor. Threads wait for each other, for a t
 
 ### M3.1 Threads
 
-**After** M2.7, M2.11
+**After** M1.7, M1.11, M2.7, M2.11
 
 **Files** `src/nucleus/threads.npk`, `src/floor/x86_64/entry.asm`, `src/kernel/job.npk`, `tests/kernel/threads_test.npk`
 
-**Do** A thread has a stack in an area: 32 KiB, 8 KiB below it for code without a stack check, and the guard page. `floor_switch(save, to, limit)` keeps rbx, rbp and r12 to r15 on the old stack, and changes the stack pointer, the limit word and the pointer to the list of held locks. The compiler's error trail belongs to the thread as well: `threads.npk` saves and restores its 36 bytes around the switch.
+**Do** A thread has a stack in an area: 32 KiB, 8 KiB below it for code without a stack check, and the guard page. `floor_switch(save, to, limit)` keeps rbx, rbp and r12 to r15 on the old stack and goes on with the new one. Everything that says who is running changes together, with interrupts off:
+
+- the running thread, the stack pointer and the limit word,
+- the pointer to the list of held locks,
+- the top of the thread's stack, for system calls at `%gs:0x08` and for interrupts from a program in the task state,
+- the compiler's error trail, 36 bytes, which belongs to the thread as well.
+
+The last step, on the new stack, clears a word in the old thread that says "my stack is in use". Only after that may the old thread start again, and its stack be freed. With one processor this order is always kept. With several it isn't, and [M4.6](04-all-processors.md) counts on the word.
 
 What a thread does is an object:
 
@@ -20,7 +27,7 @@ What a thread does is an object:
 pub trait:Job = { func:run = NIL(Self->:self); };
 ```
 
-`thread_start(name, move job)` puts it behind a `Kept`, and the first function of every thread calls `run`. An error that `run` returns is logged with its lines. Then the thread ends. The next thread frees its stack, because nobody can free the stack he stands on. `thread_join(@t)` waits for the end.
+`thread_start(name, move job)` puts it behind a `Kept`, and the first function of every thread calls `run`. An error that `run` returns is logged with its lines. Then the thread ends. The next thread frees its stack, because no thread can free the stack it stands on. `thread_join(@t)` waits for the end.
 
 States: ready, running, waiting, ended. All changes of a state go through one function in the nucleus, which refuses impossible ones.
 
@@ -32,11 +39,11 @@ States: ready, running, waiting, ended. All changes of a state go through one fu
 
 ### M3.2 Taking turns
 
-**After** M3.1, M1.7
+**After** M1.7, M3.1
 
 **Files** `src/nucleus/schedule.npk`, `src/kernel/turns.npk`
 
-**Do** One queue of ready threads, each runs for 4 ms at most. The timer's handler sets "a switch is due" at `%gs:0x28`. The switch happens where it is allowed: at the end of the interrupt if the interrupted thread has no reason not to be switched (the count at `%gs:0x20` is 0), else when the count goes back to 0.
+**Do** One queue of ready threads, each runs for 4 ms at most. The timer's handler sets "a switch is due" at `%gs:0x28`. The switch happens where it is allowed: at the end of the interrupt if the interrupted thread has no reason not to be switched (the count at `%gs:0x20` is 0), else when the count goes back to 0. The interrupt first goes back to the thread's own stack and only then switches. The interrupt stack belongs to the processor, and the next interrupt writes over whatever a thread left there.
 
 The idle thread runs when nobody else can: `sti; hlt` in one operation. It is never in the queue.
 
@@ -50,7 +57,7 @@ Who runs next is decided by safe code in `src/kernel/`, behind a small trait: `p
 
 ### M3.3 Waiting
 
-**After** M3.2, M2.10
+**After** M2.10, M3.2
 
 **Files** `src/kernel/wait.npk`, `tests/kernel/wait_test.npk`
 
@@ -85,7 +92,7 @@ A thread can wait on several lists at once. `poll` will need that.
 
 `Once<T>` is a value that is made by the first one who needs it, while others wait. After that, reading costs one atomic load.
 
-There is no lock for many readers. Tables that are read all the time are `Published<T>` ([M4.10](04-all-processors.md)), and M16 measures whether anything else needs one.
+There is no lock for many readers. Tables that are read all the time are `Published<T>` ([M4.9](04-all-processors.md)), and M16 measures whether anything else needs one.
 
 The guard lists are per thread, so they survive a switch.
 
@@ -97,13 +104,15 @@ The guard lists are per thread, so they survive a switch.
 
 ### M3.5 What time it is
 
-**After** M1.13, M1.7
+**After** M1.7, M1.13
 
 **Files** `src/nucleus/clock.npk`, `src/kernel/time.npk`, `src/formats/calendar.npk`
 
 **Read** Intel SDM volume 3B, "Time-Stamp Counter"; for KVM, the [description of its clock](https://docs.kernel.org/virt/kvm/x86/msr.html)
 
-**Do** Time is counted by the processor's cycle counter if it runs at a constant rate in all states (`constant_tsc` and `nonstop_tsc`). Its rate comes from `cpuid` leaf `0x15`, or from a hypervisor's leaf `0x40000010`, or by counting against timer 2 of the 8254 for 50 ms, three times, taking the middle one. Without a constant counter the HPET counts ([M4.1](04-all-processors.md) finds it).
+**Do** Time is counted by the processor's cycle counter. Its rate comes from `cpuid` leaf `0x15`, or from a hypervisor's leaf `0x40000010`, or by counting against timer 2 of the 8254 for 50 ms, three times, taking the middle one.
+
+The processor should promise that this rate never changes (leaf `0x80000007`, bit 8 of `edx`). QEMU's own emulation doesn't, neither with `-cpu max` nor with `qemu64`. Without the promise, use the counter if the three measurements agree to 0.1%. If they don't, measure again, up to ten times, and then take the middle one. In both cases the log says so. [M4.8](04-all-processors.md) compares the counter with the HPET later, and changes over if it has to.
 
 `Instant` is nanoseconds since boot: `(cycles - start) * factor >> shift`, computed with 128 bits so that nothing overflows. A clock never goes backwards, also when two processors compare: whoever reads a smaller value than the last one gets the last one.
 
@@ -117,7 +126,7 @@ The time of day is the time since boot plus an offset. At boot it comes from the
 
 ### M3.6 The processor's own interrupt controller and timer
 
-**After** M2.7, M3.5
+**After** M2.7, M3.2, M3.5
 
 **Files** `src/nucleus/apic.npk`, `src/kernel/time.npk`
 
@@ -137,17 +146,19 @@ The timer interrupts once at a given time. With `tsc_deadline_timer`: mode 2 in 
 
 ### M3.7 Timers
 
-**After** M3.6, M3.3, M2.15
+**After** M2.15, M3.3, M3.6
 
 **Files** `src/kernel/timers.npk`, `tests/kernel/timers_test.npk`
 
-**Do** Each processor has a `Tree` of timers by time, and sets its one interrupt for the first. `timer_start(@queue, instant, move job)` returns an owner. When that goes away, the timer is off, and its job is not running any more. `thread_sleep(until)` and the deadline of `wait_sleep` are built on it, but wake the thread directly, without a job.
+**Do** Each processor has a `Tree` of timers by time, and sets its one interrupt for the first. Timers for the same moment share one entry of the tree, in the order in which they were started. `thread_sleep(until)` and the deadline of `wait_sleep` are built on it, but wake the thread directly, without a job.
+
+`timer_start(@queue, instant, move job)` returns an owner. When that goes away, the job won't start any more. If it is running just then, it finishes, and it owns everything that it uses. Dropping the owner never waits, because it can happen in the job itself, in an interrupt, or under a lock that the job wants. `timer_stop(move t)` is for those who must know that the job is over. It waits, so it is refused in the job, in an interrupt and under a spin lock.
 
 A timer can allow some slack. Then timers close to each other go off in one interrupt.
 
 When nobody needs it there is no tick: the scheduler asks for an interrupt only if more than one thread is ready.
 
-**Done when** 10,000 timers at random times run in order and none is lost; one that is dropped never runs afterwards, also if it was just about to; an idle kernel gets fewer than 10 interrupts per second.
+**Done when** 10,000 timers at random times run in order and none is lost; one that was stopped with `timer_stop` never runs afterwards, also if it was just about to; one that is dropped inside its own job, and one that is dropped under a lock that the job wants, end without a deadlock; an idle kernel gets fewer than 10 interrupts per second.
 
 **Must catch** a new earliest timer that doesn't set the interrupt again.
 
@@ -166,6 +177,7 @@ When nobody needs it there is no tick: the scheduler asks for an interrupt only 
 - Weights: nice 0 is 1,024, and each step of nice is a factor of 1.25. This is documented behaviour that programs rely on. Compute the table; don't copy one.
 - A request is 3 ms unless a program asked for something else (`sched_setattr`).
 - Everything is integer arithmetic in 128 bits, with a base that moves along, so that it is right after years.
+- The ready threads are in a tree by virtual deadline; those with the same deadline are in the order of their numbers. Each node also keeps the earliest eligible time below it. So "the first deadline among the eligible" takes a few steps even with 10,000 threads.
 
 The algorithm is a pure structure without threads or clocks: "thread 7 became ready at time t", "who is next?". So the host test can simulate hours in a second.
 
@@ -177,17 +189,17 @@ The algorithm is a pure structure without threads or clocks: "thread 7 became re
 
 ### M3.9 Classes that go first
 
-**After** M3.8
+**After** M3.4, M3.8
 
 **Files** `src/kernel/{realtime,schedule}.npk`
 
-**Do** Linux's other classes, in this order before the fair one: deadline (runtime, deadline, period; admitted only if the sum fits, with 95% as the limit), then FIFO and round robin with priorities 99 to 1 and 100 ms per turn. After the fair one: batch, which wakes nobody up early, and idle, weight 3.
+**Do** Linux's other classes, in this order before the fair one: deadline (runtime, deadline, period; admitted only if the sum fits, with 95% as the limit), then FIFO and round robin with priorities 99 to 1 and 100 ms per turn. Batch and idle are no classes of their own. They belong to the fair one: a batch thread has its normal weight, but never interrupts another when it wakes up, and an idle one has the weight 3.
 
 Real-time threads together get at most 950 ms of each second, so that a runaway doesn't lock up the machine. Threads for interrupts are FIFO with priority 50.
 
 A lock can hold up a more important thread. `SleepLock` lends the waiter's priority to the holder, through a chain of up to 32 of them.
 
-**Done when** simulations and kernel tests show each rule: order, round robin, the 95%, admission refused, and the classic three-thread inversion solved.
+**Done when** simulations and kernel tests show each rule: order, round robin, the 95%, admission refused, a batch thread and an ordinary one that share the processor evenly, and the classic three-thread inversion solved.
 
 **Must catch** lending that isn't taken back.
 
@@ -203,6 +215,8 @@ A lock can hold up a more important thread. `SleepLock` lends the waiter's prior
 
 **Endings.** `Ending` is a token whose job runs when the object that has it dies ([the end of an object](../architecture.md#owners)). If a program's thread was the last owner, the job goes on that thread's own list, which is worked off before it returns to its program. So a closed pipe is really closed when `close` returns. Otherwise a queue takes it.
 
+Two things from M2 now get their thread, too: areas that wait to be unmapped ([M2.9](02-memory.md)), and objects whose last owner went away in an interrupt ([M2.11](02-memory.md)).
+
 **Done when** jobs run in the order they were given if the queue has one thread; a job that gives another one works; an object with an ending that dies in an interrupt handler, under a lock, and at the end of a thread has its job run exactly once each time.
 
 **Must catch** `queue_flush` that doesn't wait for a job that is running.
@@ -211,11 +225,11 @@ A lock can hold up a more important thread. `SleepLock` lends the waiter's prior
 
 ### M3.11 Interrupts as threads
 
-**After** M3.10, M3.9
+**After** M3.9, M3.10
 
 **Files** `src/kernel/interrupts.npk`
 
-**Do** `interrupt_serve(line, name, move handler)` makes a thread that waits for the line. The short part in the nucleus only tells the controller "seen", masks the line if it stays active until the device is served, and wakes the thread. The handler's `run` serves the device, then the line is unmasked. The owner that comes back ends all that when it goes away: first the line is masked, then the thread ends, then the vector is free.
+**Do** `interrupt_serve(line, name, move handler)` makes a thread that waits for the line. The short part in the nucleus only tells the controller "seen", masks the line if it stays active until the device is served, and wakes the thread. The handler's `run` serves the device, then the line is unmasked. The owner that comes back ends all that when it goes away. The line is masked at once. The rest has to wait for the handler, so a thread of the kernel does it: the interrupt's thread ends, then the vector is free. `interrupt_stop(move i)` does the same and returns when it is over. A driver calls it before it gives back what the handler uses.
 
 Lines can be shared: each handler says whether the interrupt was its device's. If nobody wants an interrupt 100,000 times in a row, the line is masked and the log says so.
 
@@ -227,17 +241,18 @@ Lines can be shared: each handler says whether the interrupt was its device's. I
 
 ### M3.12 Noticing that something hangs
 
-**After** M3.7, M1.14
+**After** M1.14, M3.7
 
 **Files** `src/kernel/watch.npk`
 
-**Do** Three guards, each with a sentence in the log and the frames of the thread it is about:
+**Do** Two guards, each with a sentence in the log and the frames of the thread it is about:
 
 - A processor that hasn't switched or been idle for 10 seconds although a switch was due. The timer's interrupt notices.
 - A thread that waits for more than 120 seconds in a wait that signals can't end.
-- A processor that doesn't even take interrupts: noticed by another one, or by the counter of cycles that sends an NMI, where there is one ([M16.2](16-performance.md)).
 
-`panic=N` restarts the machine after a panic: by the reset register that ACPI names, by the keyboard controller (`0xfe` to port `0x64`), or by a triple fault, in this order.
+A third one is for a processor that doesn't even take interrupts. Another processor has to notice that ([M4.4](04-all-processors.md)).
+
+`panic=N` restarts the machine after a panic: by the keyboard controller (`0xfe` to port `0x64`), or, if that does nothing, by a triple fault. [M4.1](04-all-processors.md) puts ACPI's reset register in front of both.
 
 The key combination on the console and `/proc/sysrq-trigger` come with M7. The functions behind them are written here: list of all threads with their state and frames, memory, timers.
 
@@ -249,7 +264,7 @@ The key combination on the console and `/proc/sysrq-trigger` come with M7. The f
 
 ### M3.13 All together, for a minute
 
-**After** M3.11, M3.12, M2.12
+**After** M2.12, M3.11, M3.12
 
 **Files** `tests/kernel/torture.npk`, `tests/boot/cases.toml`
 
