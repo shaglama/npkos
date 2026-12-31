@@ -49,6 +49,8 @@ Create and free areas on the boot CPU with the kernel root active. Retain the wh
 
 `device_reserve` leaves the range empty. Use `area_of_device` for mappings. Add device authorizations in [external.npk](src/nucleus/external.npk) and check every touched page against the full map. Only the area registry can check other aliases. Read firmware with [firmware_copy](src/nucleus/firmware.npk).
 
+[enter_stacks](src/nucleus/stacks.npk) returns only on failure. Its continuation cannot use pointers or pending cleanup from the old stack. Keep all six owners in kernel state. The panic unwinder must read bounds without taking the area guard.
+
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
 
 ## Tests
@@ -84,6 +86,7 @@ Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings
 - The pinned compiler accepts `noinline` but omits it from LLVM IR ([N15](research/findings.md#n15-noinline-is-missing-from-the-llvm-output)). When the call itself matters, check the optimized assembly.
 - A zero-filled array cannot create a value whose fields another module sealed. Use that module’s constructor for each element or start with an array of optionals like `Area?[200]:held = [];` ([N18](research/findings.md#n18-zeroed-arrays-respect-sealed-fields)).
 - Keep large tables in caller-owned storage. Pass slices to the code that counts and fills them. Reading a count beside an inline array can load the entire table in LLVM IR ([N16](research/findings.md#n16-reading-a-field-can-load-the-whole-structure-in-llvm-ir)).
+- Read individual scalar fields of `KernelState` through a field pointer. A whole-structure load can crash LLVM at `-O0` (N16). Passing the address of a function value to a generic can also fail type checking ([N19](research/findings.md#n19-a-pointer-to-a-function-value-in-a-generic-call)).
 - Registers of devices are read and written only by operations of the door. The compiler may drop or join ordinary loads ([N06](research/findings.md#n06-a-read-from-a-device-can-disappear)).
 - An operation of the door that returns a number below zero has failed. A result that can be negative goes through a pointer, except that `address_of` checks and removes the high bit of a kernel pointer and the caller restores it ([N11](research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero)).
 - Generic functions can't be called with a dot ([N12](research/findings.md#n12-a-generic-function-cannot-be-called-with-a-dot)), and can't be values ([N05](research/findings.md#n05-a-generic-function-used-as-a-value-has-no-code)).

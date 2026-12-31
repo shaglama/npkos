@@ -20,6 +20,7 @@
 # Optional QEMU settings
 # cpus     number of processors (default 1)
 # module   supply the 12,345-byte test file with -initrd
+# replay_guarded   also run the case after moving to guarded stacks
 # full_sweep   only run with --full-sweep on a host with room to back all 6 GiB
 # memory   QEMU size such as "128M" (the default)
 # machine  machine name (default "q35")
@@ -204,6 +205,7 @@ checks = [
 [[case]]
 name = "interrupt entry and return"
 kernel = "interrupts"
+replay_guarded = true
 command = ""
 status = 0
 checks = [
@@ -214,6 +216,7 @@ checks = [
 [[case]]
 name = "read outside the boot mapping"
 kernel = "faults"
+replay_guarded = true
 command = "read-nothing"
 status = 1
 serial = """
@@ -232,6 +235,7 @@ r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffff
 [[case]]
 name = "write outside the boot mapping"
 kernel = "faults"
+replay_guarded = true
 command = "write-nothing"
 status = 1
 serial = """
@@ -250,6 +254,7 @@ r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffff
 [[case]]
 name = "non-canonical address"
 kernel = "faults"
+replay_guarded = true
 command = "non-canonical"
 status = 1
 serial = """
@@ -268,6 +273,7 @@ r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffff
 [[case]]
 name = "unhandled invalid instruction"
 kernel = "faults"
+replay_guarded = true
 command = "undefined"
 status = 1
 serial = """
@@ -288,6 +294,7 @@ r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffff
 [[case]]
 name = "unhandled breakpoint"
 kernel = "faults"
+replay_guarded = true
 command = "breakpoint"
 status = 1
 serial = """
@@ -306,6 +313,7 @@ r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffff
 [[case]]
 name = "double fault on an unmapped stack"
 kernel = "faults"
+replay_guarded = true
 command = "bad-stack"
 status = 1
 serial = """
@@ -324,6 +332,7 @@ r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffff
 [[case]]
 name = "second exception during a report"
 kernel = "faults"
+replay_guarded = true
 command = "report-fault"
 status = 70
 serial = """
@@ -335,6 +344,7 @@ error 0x0000000000000000 (no error code)
 [[case]]
 name = "instruction fetch outside the boot mapping"
 kernel = "faults"
+replay_guarded = true
 command = "fetch-nothing"
 status = 1
 serial = """
@@ -352,6 +362,7 @@ r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffff
 [[case]]
 name = "selector beyond the GDT"
 kernel = "faults"
+replay_guarded = true
 command = "bad-selector"
 status = 1
 serial = """
@@ -370,6 +381,7 @@ r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffff
 [[case]]
 name = "three Nitpick callers"
 kernel = "faults"
+replay_guarded = true
 command = "trace"
 status = 1
 serial = """
@@ -393,6 +405,7 @@ r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffff
 [[case]]
 name = "self-referencing frame"
 kernel = "faults"
+replay_guarded = true
 command = "loop"
 status = 1
 serial = """
@@ -412,6 +425,7 @@ r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffff
 [[case]]
 name = "frame on another stack"
 kernel = "faults"
+replay_guarded = true
 command = "across"
 status = 1
 serial = """
@@ -431,6 +445,7 @@ r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffff
 [[case]]
 name = "device interrupt stack, nesting and return"
 kernel = "interrupt_stack"
+replay_guarded = true
 command = ""
 status = 0
 checks = ["boot processor state", "20 KiB handler and nested entry", "back on the boot stack"]
@@ -438,6 +453,7 @@ checks = ["boot processor state", "20 KiB handler and nested entry", "back on th
 [[case]]
 name = "40 KiB on the interrupt stack"
 kernel = "interrupt_stack"
+replay_guarded = true
 command = "exhaust"
 status = 1
 serial = """
@@ -447,6 +463,7 @@ panic: StackExhausted
 [[case]]
 name = "4000 timer interrupts during arithmetic and error handling"
 kernel = "ticks"
+replay_guarded = true
 command = ""
 status = 0
 checks = [
@@ -458,12 +475,65 @@ checks = [
 [[case]]
 name = "a single timer interrupt"
 kernel = "ticks"
+replay_guarded = true
 command = "single"
 status = 0
 checks = [
     "controllers masked at boot", "reject empty interval", "one in-service request",
     "controllers masked and idle",
 ]
+
+[[case]]
+name = "guarded stack switch"
+kernel = "stack_areas"
+command = "guarded"
+status = 0
+checks = ["both sets of bounds during switch", "six guarded stacks and live tops"]
+
+[[case]]
+name = "guarded stack rollback"
+kernel = "stack_areas"
+command = "rollback"
+status = 0
+checks = ["rollback after five stacks"]
+
+[[case]]
+name = "guarded normal stack overflow"
+kernel = "faults"
+command = "guarded guard-normal"
+status = 1
+serial = """
+panic: MachineFault
+exception 8: double fault
+error 0x0000000000000000 (always zero)
+past the end of a stack (normal)
+cr2 0xffffc60000000ff8 rip 0x{symbol: guard_store} rflags 0x{fault_flags}
+cs 0x0000000000000010 ss 0x0000000000000018
+rax 0xffffffffffffffff rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xffffc60000011000 rsp 0xffffc60000001000
+r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
+r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
+  in guard_store+0x0
+"""
+
+[[case]]
+name = "guarded interrupt stack overflow"
+kernel = "faults"
+command = "guarded guard-interrupt"
+status = 1
+serial = """
+panic: MachineFault
+exception 8: double fault
+error 0x0000000000000000 (always zero)
+past the end of a stack (interrupt)
+cr2 0xffffc40000000ff8 rip 0x{symbol: guard_store} rflags 0x{fault_flags}
+cs 0x0000000000000010 ss 0x0000000000000018
+rax 0xffffffffffffffff rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xffffc40000009000 rsp 0xffffc40000001000
+r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
+r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
+  in guard_store+0x0
+"""
 
 [[case]]
 name = "log wraps and a reader loses its record"

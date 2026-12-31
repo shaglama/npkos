@@ -1,8 +1,10 @@
 mod:interrupts;
 
+use "../support/guarded.npk".{exercise};
 use "./check.npk".{Checks, checks_start, check, checks_finish};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
 use "../../src/nucleus/layout.npk".{Frame};
 use "../../src/nucleus/percpu.npk".{in_interrupt};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
@@ -45,7 +47,7 @@ pub func:inspect = NIL(Frame->:f, int64:vector) never fails {
     pass NIL;
 };
 
-func:main = int32(cstring[]:_~argv) {
+func:exercise_body = int32() never fails {
     Checks:t = raw checks_start();
     drop check(@t, "256 interrupt gates", raw processor_test(0i64) == 1i64);
     Result<int64>:error_before = forward();
@@ -59,7 +61,11 @@ func:main = int32(cstring[]:_~argv) {
     drop check(@t, "interrupted error trail", trail);
     drop check(@t, "fault stacks and vector 255", raw processor_test(2i64) == 1i64);
     drop check(@t, "processor error code", raw processor_test(3i64) == 1i64);
-    exit raw checks_finish(@t);
+    pass raw checks_finish(@t);
+};
+
+func:main = int32(cstring[]:_~argv) {
+    exit raw exercise(exercise_body);
 };
 
 func:failsafe = int32(Error:e) {
@@ -67,7 +73,8 @@ func:failsafe = int32(Error:e) {
     pick (e) {
         (Outside, Inside, BadFrame, DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow,
          RequiresViolated, DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
-         HeapBadRequest, WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+         HeapBadRequest, WildLeak, DoorMismatch, PortUnavailable,
+         EarlyClosed, FrameBadGive) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;

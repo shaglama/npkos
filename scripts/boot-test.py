@@ -29,7 +29,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SECONDS = 30
 FAULT_SAMPLE = struct.Struct("<QQQ")  # RSP before the fault, saved RFLAGS, CR2
 REQUIRED = {"name", "kernel", "command", "status"}
-OPTIONAL = {"serial", "checks", "cpus", "memory", "machine", "options", "module", "full_sweep"}
+OPTIONAL = {"serial", "checks", "cpus", "memory", "machine", "options", "module", "full_sweep",
+            "replay_guarded"}
 
 # A guest that resets itself after a triple fault ends QEMU with status 0.
 # The exit device always gives an odd one.
@@ -49,6 +50,8 @@ def validate(case):
         invalid("give exactly one of serial and checks")
     if type(case.get("module", False)) is not bool:
         invalid("module must be a boolean")
+    if type(case.get("replay_guarded", False)) is not bool:
+        invalid("replay_guarded must be a boolean")
     if type(case.get("full_sweep", False)) is not bool:
         invalid("full_sweep must be a boolean")
     for key in ("name", "kernel", "command", "serial", "machine", "memory"):
@@ -273,6 +276,11 @@ def main():
         sys.exit("boot-test: expected [[case]] tables")
     for case in cases:
         validate(case)
+    cases += [
+        dict(case, command=("guarded " + case["command"]).rstrip(),
+             name="guarded stacks: " + case["name"])
+        for case in cases if case.get("replay_guarded")
+    ]
     jobs = [
         (f"O{level}", case)
         for level in args.levels or ("0", "2")

@@ -11,9 +11,9 @@ use "../../src/kernel/memory.npk".{memory_ready, report_memory};
 use "../../src/kernel/panic.npk".{panic};
 
 func:main = int32(cstring[]:_~argv) {
-    Uart:u = raw uart_console();
     Processor:cpu = raw boot_processor();
-    if (!(raw memory_ready(@cpu, @u))) { exit 2i32; }
+    if (!(raw memory_ready(@cpu))) { exit 2i32; }
+    Uart:u = raw uart_console();
     drop report_memory(@u, 8i64);
     if (raw word_is("sweep")) {
         Sweep:outcome = raw sweep_small_guest(raw word_is("module"));

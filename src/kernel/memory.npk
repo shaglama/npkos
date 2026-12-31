@@ -1,6 +1,6 @@
 mod:memory;
 
-use "../drivers/uart.npk".{Uart};
+use "../drivers/uart.npk".{Uart, uart_console};
 use "../formats/memory_map.npk".{Span, Kind, Region, Totals};
 use "../formats/reservations.npk".{Plan, Summary};
 use "../nucleus/cpu.npk".{Processor};
@@ -16,11 +16,12 @@ func:diagnosis = string(Plan:p) never fails {
     pass "invalid physical memory map";
 };
 
-pub func:memory_ready = bool(Processor->:cpu, Uart->:console) never fails {
+pub func:memory_ready = bool(Processor->:cpu) never fails {
     Plan:p = raw prepare_memory(cpu);
     if (p == Plan.Ready) { pass true; }
     discard(raw log_text(EMERGENCY, raw diagnosis(p)));
-    discard(raw log_drain(console, 0i64, 8i64));
+    Uart:console = raw uart_console();
+    discard(raw log_drain(@console, 0i64, 8i64));
     pass false;
 };
 

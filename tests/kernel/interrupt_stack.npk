@@ -1,9 +1,11 @@
 mod:interrupt_stack;
 
+use "../support/guarded.npk".{exercise};
 use "./check.npk".{Checks, checks_start, check, checks_finish};
 use "../../src/kernel/panic.npk".{panic};
-use "../../src/nucleus/boot.npk".{command_line};
+use "../../src/kernel/words.npk".{word_is};
 use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
 use "../../src/nucleus/percpu.npk".{cpu_number, in_interrupt, thread_here};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/testing.npk".{processor_test};
@@ -36,12 +38,11 @@ pub func:inspect = NIL(int64:vector) never fails {
     pass NIL;
 };
 
-func:main = int32(cstring[]:_~argv) {
+func:exercise_body = int32() never fails {
     Checks:t = raw checks_start();
-    string:test = raw command_line();
-    if (raw test.eq("exhaust")) {
+    if (raw word_is("exhaust")) {
         discard(raw processor_test(2i64));
-        exit 2i32;
+        pass 2i32;
     }
     bool:initial = raw processor_test(0i64) == 1i64 && raw cpu_number() == 0i64
         && raw thread_here() == 0u64 && !(raw in_interrupt());
@@ -49,7 +50,11 @@ func:main = int32(cstring[]:_~argv) {
     drop check(@t, "20 KiB handler and nested entry", raw processor_test(1i64) == 1i64);
     drop check(@t, "back on the boot stack", !(raw in_interrupt())
         && raw cpu_number() == 0i64 && raw thread_here() == 0u64);
-    exit raw checks_finish(@t);
+    pass raw checks_finish(@t);
+};
+
+func:main = int32(cstring[]:_~argv) {
+    exit raw exercise(exercise_body);
 };
 
 func:failsafe = int32(Error:e) {
@@ -61,7 +66,8 @@ func:failsafe = int32(Error:e) {
         },
         (BadStack, DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow,
          RequiresViolated, DecreasesViolated, MachineFault, Unreachable, HeapOom,
-         HeapBadRequest, WildLeak, DoorMismatch, PortUnavailable) { exit 2i32; },
+         HeapBadRequest, WildLeak, DoorMismatch, PortUnavailable,
+         EarlyClosed, FrameBadGive) { exit 2i32; },
         (*) { exit 2i32; }
     }
     exit 2i32;

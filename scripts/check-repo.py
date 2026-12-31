@@ -132,14 +132,29 @@ def check_imports(name, text):
         ):
             if match[1] or not name.startswith(NUCLEUS):
                 complain(name, line, f"{target.name} is private to the nucleus")
+        if target == ROOT / NUCLEUS / "area_owner.npk":
+            allocator = name == "src/nucleus/areas.npk"
+            reader = name in ("src/nucleus/door.npk", "src/nucleus/unwind.npk")
+            if not (allocator and (not match[1] or re.match(r"\s*\.\s*\{Area, Purpose\};", after))
+                    or reader and not match[1] and re.match(r"\s*\.\s*\{Area\};", after)):
+                complain(name, line, "only the area allocator may issue owners")
+        if target == ROOT / NUCLEUS / "stacks.npk":
+            if match[1] or name not in (
+                "src/npkos.npk", "tests/support/guarded.npk", "src/nucleus/stack_probe.npk",
+            ):
+                complain(name, line, "only boot code can abandon the initial stack")
         if target == ROOT / NUCLEUS / "external.npk":
             if match[1] or name not in (
                 "src/nucleus/areas.npk", "src/nucleus/edits.npk", "src/nucleus/external_probe.npk",
             ):
                 complain(name, line, "external mappings must go through the guarded area registry")
+        if target == ROOT / NUCLEUS / "stack_probe.npk":
+            if match[1] or name != "tests/kernel/stack_areas.npk":
+                complain(name, line, "only stack_areas may import the stack probes")
         if target == ROOT / NUCLEUS / "table_probe.npk":
             if match[1] or name not in (
-                "tests/kernel/table_test.npk", "src/nucleus/flush_probe.npk", "src/nucleus/area_probe.npk",
+                "tests/kernel/table_test.npk", "src/nucleus/flush_probe.npk",
+                "src/nucleus/area_probe.npk", "src/nucleus/stack_probe.npk",
             ):
                 complain(name, line, "only page table and area tests may use the shared probes")
         if target == ROOT / NUCLEUS / "pat_probe.npk":

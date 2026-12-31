@@ -1,10 +1,11 @@
 mod:faults;
 
+use "../support/guarded.npk".{exercise};
 use "../../src/drivers/uart.npk".{uart_console};
 use "../../src/kernel/panic.npk".{panic};
-use "../../src/nucleus/boot.npk".{command_line};
+use "../../src/kernel/words.npk".{word_is};
 use "../../src/nucleus/door.npk".{DoorMismatch};
-use "../../src/nucleus/frame_errors.npk".{EarlyClosed};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
 use "../../src/nucleus/journal.npk".{journal_last};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/testing.npk".{processor_test};
@@ -38,38 +39,43 @@ pub noinline func:outer = int64(int64:part) never fails {
     pass raw middle(part) + 1i64;
 };
 
-func:main = int32(cstring[]:_~argv) {
+func:exercise_body = int32() never fails {
     discard(raw uart_console());
-    string:test = raw command_line();
-    if (raw test.eq("read-nothing")) { discard(raw processor_test(0i64)); }
-    if (raw test.eq("write-nothing")) { discard(raw processor_test(1i64)); }
-    if (raw test.eq("non-canonical")) { discard(raw processor_test(2i64)); }
-    if (raw test.eq("undefined")) {
+    if (raw word_is("read-nothing")) { discard(raw processor_test(0i64)); }
+    if (raw word_is("write-nothing")) { discard(raw processor_test(1i64)); }
+    if (raw word_is("non-canonical")) { discard(raw processor_test(2i64)); }
+    if (raw word_is("undefined")) {
         Result<int64>:prior = caller();
         if (prior.is_error) { discard(raw processor_test(3i64)); }
     }
-    if (raw test.eq("breakpoint")) { discard(raw processor_test(4i64)); }
-    if (raw test.eq("bad-stack")) { discard(raw processor_test(5i64)); }
-    if (raw test.eq("report-fault")) { discard(raw processor_test(6i64)); }
-    if (raw test.eq("bad-selector")) { discard(raw processor_test(7i64)); }
-    if (raw test.eq("fetch-nothing")) { discard(raw processor_test(8i64)); }
-    if (raw test.eq("trace")) { discard(raw processor_test(9i64)); }
-    if (raw test.eq("loop")) { discard(raw processor_test(10i64)); }
-    if (raw test.eq("across")) { discard(raw processor_test(11i64)); }
+    if (raw word_is("breakpoint")) { discard(raw processor_test(4i64)); }
+    if (raw word_is("bad-stack")) { discard(raw processor_test(5i64)); }
+    if (raw word_is("report-fault")) { discard(raw processor_test(6i64)); }
+    if (raw word_is("bad-selector")) { discard(raw processor_test(7i64)); }
+    if (raw word_is("fetch-nothing")) { discard(raw processor_test(8i64)); }
+    if (raw word_is("trace")) { discard(raw processor_test(9i64)); }
+    if (raw word_is("loop")) { discard(raw processor_test(10i64)); }
+    if (raw word_is("across")) { discard(raw processor_test(11i64)); }
+    if (raw word_is("guard-normal")) { discard(raw processor_test(21i64)); }
+    if (raw word_is("guard-interrupt")) { discard(raw processor_test(22i64)); }
     Processor:cpu = raw boot_processor();
     if (raw prepare_memory(@cpu) != Plan.Ready || raw build_root(@cpu) == NIL
-        || !(raw activate(@cpu))) { exit 2i32; }
-    if (raw test.eq("null")) { discard(raw processor_test(15i64)); }
-    if (raw test.eq("code")) { discard(raw processor_test(16i64)); }
-    if (raw test.eq("constants")) { discard(raw processor_test(17i64)); }
-    if (raw test.eq("code-alias")) { discard(raw processor_test(18i64)); }
-    if (raw test.eq("constants-alias")) { discard(raw processor_test(19i64)); }
-    if (raw test.eq("data")) { discard(raw processor_test(20i64)); }
-    if (raw test.eq("window")) {
+        || !(raw activate(@cpu))) { pass 2i32; }
+    if (raw word_is("null")) { discard(raw processor_test(15i64)); }
+    if (raw word_is("code")) { discard(raw processor_test(16i64)); }
+    if (raw word_is("constants")) { discard(raw processor_test(17i64)); }
+    if (raw word_is("code-alias")) { discard(raw processor_test(18i64)); }
+    if (raw word_is("constants-alias")) { discard(raw processor_test(19i64)); }
+    if (raw word_is("data")) { discard(raw processor_test(20i64)); }
+    if (raw word_is("window")) {
         uint64:frame = (raw early_take()) ?? 0u64;
         if (frame == 4294967296u64) { discard(raw processor_test(frame =>! int64)); }
     }
-    exit 2i32;
+    pass 2i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    exit raw exercise(exercise_body);
 };
 
 func:failsafe = int32(Error:e) {
@@ -80,7 +86,7 @@ func:failsafe = int32(Error:e) {
         (MachineFault) { exit 1i32; },
         (Planned, DoorMismatch, PortUnavailable, DivByZero, DivOverflow, ShiftRange, OutOfBounds,
          IntOverflow, RequiresViolated, DecreasesViolated, StackExhausted, Unreachable, HeapOom,
-         HeapBadRequest, WildLeak, EarlyClosed) { exit 2i32; },
+         HeapBadRequest, WildLeak, EarlyClosed, FrameBadGive) { exit 2i32; },
         (*) { exit 2i32; }
     }
     exit 2i32;

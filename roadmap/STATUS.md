@@ -22,7 +22,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.28](steps/02-memory.md#m228-device-mappings-and-firmware-reads) maps the start of the Q35 Bochs framebuffer and copies firmware through temporary read-only areas. The guest checks cache aliases and follows the ACPI root pointer even with the table above `mem=`.
 
-Start [M2.7](steps/02-memory.md#m27-areas) by tracing the boot CPU's normal, interrupt and exception stacks through the entry code and unwinder. Move them to guarded areas while keeping the panic stack independent.
+[M2.7](steps/02-memory.md#m27-areas) moves the boot CPU to six guarded stacks. The panic stack stays independent. Replay the interrupt, timer, fault and trace tests with `scripts/boot-test.py 'guarded stack'`.
+
+Start [M2.22](steps/02-memory.md#m222-single-frame-slabs) with the frame record and the buddy lock order. Test the small-block allocator independently before connecting the compiler's heap operations in M2.8.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

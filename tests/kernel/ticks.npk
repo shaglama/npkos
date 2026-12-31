@@ -1,10 +1,12 @@
 mod:ticks;
 
+use "../support/guarded.npk".{exercise};
 use "./check.npk".{Checks, checks_start, check, check_equal, checks_finish};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/kernel/pit.npk".{pit_start, pit_ticks, pit_finish};
-use "../../src/nucleus/boot.npk".{command_line};
+use "../../src/kernel/words.npk".{word_is};
 use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
 use "../../src/nucleus/percpu.npk".{in_interrupt};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/testing.npk".{processor_test};
@@ -42,19 +44,18 @@ func:round_trip = bool(uint64:seed) never fails {
     pass sum == seed;
 };
 
-func:main = int32(cstring[]:_~argv) {
+func:exercise_body = int32() never fails {
     Checks:t = raw checks_start();
     drop check(@t, "controllers masked at boot", raw processor_test(0i64) == 1i64);
     drop check(@t, "reject empty interval", !(raw pit_start(0i64)) && !(raw pit_finish()));
-    string:test = raw command_line();
-    if (raw test.eq("single")) {
+    if (raw word_is("single")) {
         if (!(raw pit_start(1i64))) { !!! TickMismatch; }
         // A single delivery must both start and end the interval.
         while (raw pit_ticks() == 0i64) unbounded { }
         if (!(raw pit_finish())) { !!! TickMismatch; }
         drop check_equal(@t, "one in-service request", 1i64, raw processor_test(1i64));
         drop check(@t, "controllers masked and idle", raw processor_test(0i64) == 1i64);
-        exit raw checks_finish(@t);
+        pass raw checks_finish(@t);
     }
     Result<int64>:initial = forward();
     int32:first = chain_site(0i32);
@@ -81,7 +82,11 @@ func:main = int32(cstring[]:_~argv) {
     drop check(@t, "sum and error trails", worked && !(raw in_interrupt()));
     drop check(@t, "controllers masked and idle", raw processor_test(0i64) == 1i64);
     drop check(@t, "timer cannot be claimed twice", !(raw pit_start(1i64)) && !(raw pit_finish()));
-    exit raw checks_finish(@t);
+    pass raw checks_finish(@t);
+};
+
+func:main = int32(cstring[]:_~argv) {
+    exit raw exercise(exercise_body);
 };
 
 func:failsafe = int32(Error:e) {
@@ -89,7 +94,8 @@ func:failsafe = int32(Error:e) {
     pick (e) {
         (Inside, Outside, TickMismatch, DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow,
          RequiresViolated, DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
-         HeapBadRequest, WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+         HeapBadRequest, WildLeak, DoorMismatch, PortUnavailable,
+         EarlyClosed, FrameBadGive) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;

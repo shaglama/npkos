@@ -1,6 +1,7 @@
 mod:exceptions;
 
 use "./log.npk".{Emergency, emergency_console, emergency_text};
+use "../nucleus/unwind.npk".{stack_guard};
 use "./symbols.npk".{write_trace};
 use "./write.npk".{put_hex, put_number, put_text};
 use "../nucleus/layout.npk".{Frame, CPU_TRAIL_SITES_COUNT};
@@ -146,6 +147,14 @@ pub func:report = NIL(Frame->:f, int64:vector, uint64:cr2) never fails {
     drop emergency_text(@console, " (");
     drop explain(@console, vector, f.number);
     drop emergency_text(@console, ")\n");
+    if (vector == 14i64 || vector == 8i64) {
+        string:which = raw stack_guard(cr2);
+        if (which.len != 0i64) {
+            drop emergency_text(@console, "past the end of a stack (");
+            drop emergency_text(@console, which);
+            drop emergency_text(@console, ")\n");
+        }
+    }
     drop registers(@console, f, cr2);
     drop write_trace(@console, f);
     drop write_trail(@console);
