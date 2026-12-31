@@ -9,22 +9,26 @@ Without a level, both are tested. Words select the cases whose names contain one
 import argparse
 import os
 import re
+import struct
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from functools import cache
 from itertools import islice
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SECONDS = 30
+FAULT_SAMPLE = struct.Struct("<QQQ")  # RSP before the fault, saved RFLAGS, CR2
 REQUIRED = {"name", "kernel", "command", "status"}
 OPTIONAL = {"serial", "checks", "cpus", "memory", "machine", "options"}
 
-# TCG makes the processor the same on every host. A guest that resets itself, as after a
-# triple fault, ends QEMU with status 0; the exit device always gives an odd one.
+# A guest that resets itself after a triple fault ends QEMU with status 0.
+# The exit device always gives an odd one.
 QEMU = """qemu-system-x86_64 -nodefaults -no-user-config
     -display none -serial stdio -no-reboot -device isa-debug-exit,iobase=0x501,iosize=4""".split()
 
@@ -118,14 +122,19 @@ def expected(case, image):
     return text.replace("\n", "\r\n").encode()
 
 
-def matches(case, wanted, output):
-    # No regular expressions in the manifest. Every literal byte still has to match.
-    if "serial" not in case or b"{" not in wanted:
-        return output == wanted
-    pattern = re.escape(wanted).replace(rb"\{hex64\}", rb"[0-9a-f]{16}")
-    # TCG and KVM can differ in the resume flag pushed for a fault.
-    pattern = pattern.replace(rb"\{rf\}", rb"[01]")
-    return re.fullmatch(pattern, output) is not None
+def from_frame(wanted, sample):
+    """Read the fault probe's debug port independently of the serial report."""
+    if len(sample) != FAULT_SAMPLE.size:
+        raise ValueError("expected exactly one fault sample from the debug port")
+    rsp, flags, cr2 = FAULT_SAMPLE.unpack(sample)
+    # faults.asm sets only the fixed bit. A fault may also push RF (bit 16).
+    if flags not in (0x2, 0x10002):
+        raise ValueError(f"unexpected saved RFLAGS {flags:#x}")
+    if b"{gp_cr2}" in wanted and cr2 not in (0, 0x0100000000000000):
+        raise ValueError(f"unexpected CR2 after a non-canonical access: {cr2:#x}")
+    wanted = wanted.replace(b"{fault_rsp}", f"{rsp:016x}".encode())
+    wanted = wanted.replace(b"{fault_flags}", f"{flags:016x}".encode())
+    return wanted.replace(b"{gp_cr2}", f"{cr2:016x}".encode())
 
 
 def shown(serial):
@@ -140,11 +149,16 @@ def boot(level, case, kvm, cpu):
     if not image.is_file():
         return f"{image} is missing"
     wanted = expected(case, image)
+    args = command(case, image, kvm, cpu)
+    faults = case["kernel"] == "faults"
     try:
-        run = subprocess.run(
-            command(case, image, kvm, cpu), stdin=subprocess.DEVNULL, capture_output=True,
-            timeout=SECONDS, check=False,
-        )
+        with tempfile.NamedTemporaryFile(dir=image.parent) if faults else nullcontext() as port:
+            if port:
+                args.extend(["-debugcon", f"file:{port.name}"])
+            run = subprocess.run(
+                args, stdin=subprocess.DEVNULL, capture_output=True, timeout=SECONDS, check=False,
+            )
+            sample = port.read(FAULT_SAMPLE.size + 1) if port else None
     except subprocess.TimeoutExpired as late:
         output = late.stdout or b""
         last = shown(output).splitlines()[-1] if output else "nothing"
@@ -156,7 +170,12 @@ def boot(level, case, kvm, cpu):
         problems.append(f"QEMU failed with status {run.returncode}")
     elif run.returncode >> 1 != case["status"]:
         problems.append(f"status {run.returncode >> 1}, not {case['status']}")
-    if not matches(case, wanted, run.stdout):
+    if sample is not None:
+        try:
+            wanted = from_frame(wanted, sample)
+        except ValueError as problem:
+            problems.append(str(problem))
+    if run.stdout != wanted:
         problems.append(f"it wrote\n{shown(run.stdout)}instead of\n{shown(wanted)}")
     if problems and run.stderr:
         problems.append(f"QEMU says\n{run.stderr.decode(errors='backslashreplace')}")

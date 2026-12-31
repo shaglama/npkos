@@ -131,7 +131,7 @@ All gates are interrupt gates (`0x8e`). Vectors 2, 8, 18 and 1 (NMI, double faul
 
 **State** done (#17)
 
-**As built** The floor captures CR2 at entry and restores the interrupted error trail before switching to the panic stack. [exceptions.npk](../../src/kernel/exceptions.npk) prints the report before `failsafe` gets `MachineFault`. The processor's panic flag is 1 during the report and 2 after it. A second fault stops with status 70 in either case. [faults.asm](../../tests/kernel/faults.asm) supplies the fault sites, including the two tests from M1.4. A hardware breakpoint in the register dump tests the second fault. The harness resolves the expected RIP from the image's symbols. Only the ordinary stack pointer and the double fault's resume flag vary in the expected output.
+**As built** The floor captures CR2 at entry and restores the interrupted error trail before switching to the panic stack. [exceptions.npk](../../src/kernel/exceptions.npk) prints the report before `failsafe` gets `MachineFault`. The processor's panic flag is 1 during the report and 2 after it. A second fault stops with status 70 in either case. [faults.asm](../../tests/kernel/faults.asm) supplies the fault sites, including the two tests from M1.4. A hardware breakpoint in the register dump tests the second fault. The harness resolves the expected RIP from the image's symbols. QEMU 8.2.2 and 10.2.1 differ on the saved resume flag and CR2 after a non-canonical access. The test samples RSP before the fault, then the saved flags and CR2 through a separate debug port, so the harness can compare the entire report byte for byte.
 
 ### M1.6 The processor's own block and the stack for interrupts
 

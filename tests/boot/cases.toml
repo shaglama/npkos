@@ -7,8 +7,9 @@
 # serial   everything it writes to the first serial port, where each line must end with a
 #          carriage return, too. {at: X} stands for the number of the line that has the
 #          comment "at: X" in the root module. {at: src/path.npk#X} names another module.
-#          {hex64} is exactly 16 lowercase hex digits. {symbol: NAME} gives the address
-#          in this kernel image. {rf} matches just the resume flag (0 or 1).
+#          {symbol: NAME} gives the instruction address in this kernel image.
+#          In faults, the debug port supplies {fault_rsp} before the fault, then
+#          {fault_flags} and {gp_cr2} from the CPU frame and CR2 before the report.
 # checks   instead of serial, a list of names in order. Each must print "ok NAME".
 #          The last line must be "fine" and the status must be 0.
 #
@@ -211,10 +212,10 @@ serial = """
 panic: MachineFault
 exception 14: page fault
 error 0x0000000000000000 (not present, read, kernel)
-cr2 0x0000000060000000 rip 0x{symbol: fault_read} rflags 0x0000000000010002
+cr2 0x0000000060000000 rip 0x{symbol: fault_read} rflags 0x{fault_flags}
 cs 0x0000000000000010 ss 0x0000000000000018
 rax 0xffffffffffffffff rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
-rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{hex64}
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{fault_rsp}
 r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
 r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
 """
@@ -228,10 +229,10 @@ serial = """
 panic: MachineFault
 exception 14: page fault
 error 0x0000000000000002 (not present, write, kernel)
-cr2 0x0000000060000000 rip 0x{symbol: fault_write} rflags 0x0000000000010002
+cr2 0x0000000060000000 rip 0x{symbol: fault_write} rflags 0x{fault_flags}
 cs 0x0000000000000010 ss 0x0000000000000018
 rax 0xffffffffffffffff rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
-rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{hex64}
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{fault_rsp}
 r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
 r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
 """
@@ -245,10 +246,10 @@ serial = """
 panic: MachineFault
 exception 13: general protection
 error 0x0000000000000000 (no selector)
-cr2 0x0000000000000000 rip 0x{symbol: fault_address} rflags 0x0000000000010002
+cr2 0x{gp_cr2} rip 0x{symbol: fault_address} rflags 0x{fault_flags}
 cs 0x0000000000000010 ss 0x0000000000000018
 rax 0x0100000000000000 rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
-rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{hex64}
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{fault_rsp}
 r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
 r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
 """
@@ -262,10 +263,10 @@ serial = """
 panic: MachineFault
 exception 6: invalid opcode
 error 0x0000000000000000 (no error code)
-cr2 0x0000000000000000 rip 0x{symbol: undefined} rflags 0x0000000000010002
+cr2 0x0000000000000000 rip 0x{symbol: undefined} rflags 0x{fault_flags}
 cs 0x0000000000000010 ss 0x0000000000000018
 rax 0xffffffffffffffff rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
-rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{hex64}
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{fault_rsp}
 r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
 r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
   at faults.npk:{at: origin}
@@ -284,7 +285,7 @@ error 0x0000000000000000 (no error code)
 cr2 0x0000000000000000 rip 0x{symbol: after_breakpoint} rflags 0x0000000000000002
 cs 0x0000000000000010 ss 0x0000000000000018
 rax 0xffffffffffffffff rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
-rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{hex64}
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{fault_rsp}
 r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
 r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
 """
@@ -298,7 +299,7 @@ serial = """
 panic: MachineFault
 exception 8: double fault
 error 0x0000000000000000 (always zero)
-cr2 0x000000005ffffff8 rip 0x{symbol: fault_push} rflags 0x00000000000{rf}0002
+cr2 0x000000005ffffff8 rip 0x{symbol: fault_push} rflags 0x{fault_flags}
 cs 0x0000000000000010 ss 0x0000000000000018
 rax 0xffffffffffffffff rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
 rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x0000000060000000
@@ -326,10 +327,10 @@ serial = """
 panic: MachineFault
 exception 14: page fault
 error 0x0000000000000010 (not present, read, kernel, instruction fetch)
-cr2 0x0000000060000000 rip 0x0000000060000000 rflags 0x0000000000010002
+cr2 0x0000000060000000 rip 0x0000000060000000 rflags 0x{fault_flags}
 cs 0x0000000000000010 ss 0x0000000000000018
 rax 0x0000000060000000 rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
-rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{hex64}
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{fault_rsp}
 r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
 r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
 """
@@ -343,10 +344,10 @@ serial = """
 panic: MachineFault
 exception 13: general protection
 error 0x0000000000000050 (GDT entry 10)
-cr2 0x0000000000000000 rip 0x{symbol: fault_selector} rflags 0x0000000000010002
+cr2 0x0000000000000000 rip 0x{symbol: fault_selector} rflags 0x{fault_flags}
 cs 0x0000000000000010 ss 0x0000000000000018
 rax 0x0000000000000050 rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
-rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{hex64}
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0xfffffffffffffff9 rsp 0x{fault_rsp}
 r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
 r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
 """
