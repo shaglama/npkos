@@ -186,7 +186,7 @@ Enter the new normal stack at a continuation that never returns through the old 
 
 **Must catch** a missing lower guard on an interrupt stack. The test must notice the missing fault.
 
-**State** open
+**State** in work (m2.7/guarded-stacks)
 
 ### M2.8 The heap
 
