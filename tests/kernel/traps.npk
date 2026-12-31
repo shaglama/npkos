@@ -3,9 +3,9 @@ mod:traps;
 // Makes the mistake that the command line names. tests/boot/cases.toml says how the
 // machine must stop; "at:" marks the places that a panic must report.
 
-use "../../src/drivers/uart.npk".*;
-use "../../src/kernel/panic.npk".*;
-use "../../src/nucleus/boot.npk".*;
+use "../../src/drivers/uart.npk".{COM1, Uart, uart_open, uart_write};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/boot.npk".{command_line};
 use "../../src/nucleus/door.npk".{DoorMismatch};
 
 error:Planned;

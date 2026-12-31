@@ -1,9 +1,9 @@
 mod:npkos;
 
-use "./drivers/uart.npk".*;
-use "./nucleus/boot.npk".*;
+use "./drivers/uart.npk".{COM1, Uart, uart_open, uart_write};
+use "./nucleus/boot.npk".{command_line};
 use "./nucleus/door.npk".{DoorMismatch};
-use "./kernel/panic.npk".*;
+use "./kernel/panic.npk".{panic};
 
 func:main = int32(cstring[]:_~argv) {
     Uart:console = raw uart_open(COM1);
