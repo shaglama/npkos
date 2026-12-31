@@ -42,7 +42,7 @@ for root in "${roots[@]}"; do
         assemble_kernel nasm "$root" "$out.reference"
         # -O0, because LLD otherwise orders merged constants by their hashes.
         "$LLVM_BIN/ld.lld" -O0 -T "$floor/kernel.ld" -o "$out.reference.elf" \
-            "${objects[@]}" "$out.o"
+            "${objects[@]}" "$out.o" "$out.symbols.o"
         scripts/compare-images.py "$out.elf" "$out.reference.elf"
     done
 done

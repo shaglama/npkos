@@ -37,6 +37,8 @@ pub fixed int64:OP_CPU_NUMBER = 31i64;
 pub fixed int64:OP_INTERRUPT_DEPTH = 32i64;
 pub fixed int64:OP_CURRENT_THREAD = 33i64;
 fixed int64:OP_BOOT_LEAVES = 34i64;
+fixed int64:OP_SYMBOLS = 35i64;
+fixed int64:OP_STACK_RANGES = 36i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 
@@ -224,6 +226,29 @@ pub func:panic_stage = int64() never fails {
     Result<int64>:r = sys(OP_PANIC_STAGE);
     if (r.is_error) { !!! DoorMismatch; }
     pass r.value;
+};
+
+// Both tables stay in the kernel's read-only segment for the whole boot.
+pub func:symbol_bytes = fixed uint8[]() never fails {
+    int64:address = 0i64;
+    Result<int64>:r = sys(OP_SYMBOLS, @address);
+    if (r.is_error) { !!! DoorMismatch; }
+    wild uint8[]:table = #wild_slice<uint8>(#wild_ptr<uint8>(address), r.value);
+    pass table =>! uint8[];
+};
+
+pub func:stack_top = uint64(uint64:rsp) never fails {
+    int64:address = 0i64;
+    Result<int64>:r = sys(OP_STACK_RANGES, @address);
+    if (r.is_error) { !!! DoorMismatch; }
+    if (r.value % 16i64 != 0i64) { !!! DoorMismatch; }
+    wild uint64->:bounds = #wild_ptr<uint64>(address);
+    int64:pairs = r.value / 16i64;
+    for (int64:i in 0i64...pairs) {
+        uint64:top = bounds[i * 2i64 + 1i64];
+        if (rsp >= bounds[i * 2i64] && rsp < top) { pass top; }
+    }
+    pass 0u64;
 };
 
 // Only naturally aligned registers, mapped with the device's required memory type.

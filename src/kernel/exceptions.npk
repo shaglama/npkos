@@ -1,6 +1,7 @@
 mod:exceptions;
 
 use "./log.npk".{Emergency, emergency_console, emergency_text};
+use "./symbols.npk".{write_trace};
 use "./write.npk".{put_hex, put_number, put_text};
 use "../nucleus/layout.npk".{Frame, CPU_TRAIL_SITES_COUNT};
 
@@ -146,6 +147,7 @@ pub func:report = NIL(Frame->:f, int64:vector, uint64:cr2) never fails {
     drop explain(@console, vector, f.number);
     drop emergency_text(@console, ")\n");
     drop registers(@console, f, cr2);
+    drop write_trace(@console, f);
     drop write_trail(@console);
     pass NIL;
 };

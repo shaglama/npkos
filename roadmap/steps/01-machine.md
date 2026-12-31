@@ -257,7 +257,7 @@ It must work in an interrupt handler, before memory management exists, and in a 
 
 The [console](../../src/kernel/log.npk) drains a snapshot up to a fixed number. Times count delivered PIT ticks and stay zero before the first tick, pending M3.5. A panic prints up to eight recent messages, then tries to record each diagnostic line and sends it straight to the UART even when the writer is busy. A door mismatch bypasses the log entirely.
 
-[The test](../../tests/kernel/log_test.npk) uses a hardware watchpoint to replace a record during a read and to panic during a write. It also checks 10,000 messages each from main and the timer handler. [Host tests](../../tests/host/write_test.npk) cover formatting and truncation.
+[The test](../../tests/kernel/log_test.npk) uses a hardware watchpoint to replace a record during a read and to panic during a write. It also checks 10,000 messages each from main and the timer handler. The test pauses IRQ0 every 512 ticks until both streams have been verified through that batch. This keeps a burst of interrupts from overwriting unchecked messages when a virtual CPU falls behind. [Host tests](../../tests/host/write_test.npk) cover formatting and truncation.
 
 ### M1.12 The command line
 
@@ -321,7 +321,13 @@ Build with `--frame-pointer=all`, so that the report can walk the frames. Each s
 
 **Must catch** a frame pointer that points to itself: the walk has to end.
 
-**State** open
+**State** done (#23)
+
+**As built** [symbols.py](../../scripts/symbols.py) takes LLVM functions and assembly entry labels in the high kernel text. It stores the low 32 bits of each address and reuses the previous name's common prefix. Both links must agree on all text symbols and the end of code. The final read-only segment must contain the expected table, strictly below 5% of the first link's loaded file bytes, excluding zero-fill. NASM and LLD take the same table for the reference link.
+
+[The unwinder](../../src/nucleus/unwind.npk) saves the instruction and at most 15 callers. It reads only aligned, non-overlapping pairs on the original kernel stack. A saved return address names the last byte of the call. [The report](../../src/kernel/symbols.npk) keeps the register dump even if no symbol matches. Inlined functions and tail calls can leave no frame. M2.7 must update the bounds when it moves the stacks.
+
+[The fault probes](../../tests/kernel/faults.asm) exercise three Nitpick callers, a loop and a link into the interrupt stack. The boot test gets call offsets independently from disassembly. Allowing a repeated frame duplicates the first caller. Reading past the stack reveals a planted return address. Both changes fail the tests at both levels.
 
 ### M1.15 No function with a huge frame
 

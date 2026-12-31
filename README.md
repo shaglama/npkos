@@ -27,7 +27,7 @@ A division by zero, an overflow and an error that nobody handled end the same wa
 
 The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and 24 named features.
 
-The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers and source lines. The kernel then stops with `MachineFault`.
+The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers. The [stack trace](src/kernel/symbols.npk) gives function names and offsets for up to 16 kernel addresses, followed by any source lines from the interrupted error trail. The kernel then stops with `MachineFault`.
 
 A [test kernel](tests/kernel/interrupt_stack.npk) enters device vectors with software interrupts. A 20 KiB handler runs on the processor's own stack even when the interrupted code has only 16 KiB left. A 40 KiB handler stops with `StackExhausted`. The main kernel leaves devices masked.
 
@@ -68,6 +68,8 @@ The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messag
 | [tests/](tests) | Small kernels, the output expected from each boot, and tests that run on Linux |
 | [roadmap/](roadmap/README.md) | The plan: architecture, decisions, code patterns, and what to do next |
 | [research/](research) | Measurements and experiments, and [what npkos found out about Nitpick](research/findings.md) |
+
+The [build](scripts/build.sh) links each image twice. The first link gives the addresses for the [compressed name table](scripts/symbols.py). The second adds the table after the read-only constants and checks that every code address stayed put.
 
 The assembly is NASM's language, so NASM and LLD can build the same kernel. CI does that, too, and compares every byte that the boot loader puts into memory.
 

@@ -94,6 +94,23 @@ def symbols(image):
     )}
 
 
+@cache
+def call_sites(image):
+    """Offsets of the last byte of each direct call, independent of the kernel table."""
+    tool = Path(os.environ.get("LLVM_BIN", "/usr/lib/llvm-20/bin")) / "llvm-objdump"
+    listing = subprocess.check_output([tool, "-d", "--no-show-raw-insn", image], text=True)
+    calls = {}
+    for line in listing.splitlines():
+        label = re.match(r"([0-9a-f]+) <(.*)>:", line)
+        if label:
+            start, caller = int(label[1], 16), label[2]
+        call = re.match(r"([0-9a-f]+):\s+callq\s+0x[0-9a-f]+ <(.*)>", line)
+        if call:
+            offset = int(call[1], 16) + 4 - start  # E8 rel32
+            calls.setdefault((caller, call[2]), []).append(offset)
+    return calls
+
+
 def expected(case, image):
     root = source(case["kernel"])
     if "checks" in case:
@@ -117,7 +134,14 @@ def expected(case, image):
             sys.exit(f"boot-test: no text symbol {match[1]} in {image}")
         return address
 
+    def call(match):
+        offsets = call_sites(image).get(match.groups(), [])
+        if len(offsets) != 1:
+            sys.exit(f"boot-test: expected one call from {match[1]} to {match[2]} in {image}")
+        return f"{match[1]}+{offsets[0]:#x}"
+
     text = re.sub(r"\{at: (?:([\w./-]+\.npk)#)?(\w+)\}", number, case["serial"].removeprefix("\n"))
+    text = re.sub(r"\{call: ([\w.]+) to ([\w.]+)\}", call, text)
     text = re.sub(r"\{symbol: (\w+)\}", symbol, text)
     return text.replace("\n", "\r\n").encode()
 

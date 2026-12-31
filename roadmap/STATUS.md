@@ -2,9 +2,9 @@
 
 Whoever stops working brings this page up to date. It is for the one who comes next, and it is short: what is finished is in the cards and in the history.
 
-**2026-12-31.** [M1.1 through M1.8 and M1.11 through M1.13](steps/01-machine.md) are done. All 256 gates reach Nitpick. The kernel reports processor exceptions, even on a broken stack. Devices start masked. The timer test takes 4,000 hardware interrupts on the processor's own stack while the main loop checks arithmetic and error handling. The 256 KiB log keeps messages even when `quiet` or `loglevel=` hides them on the console. The command line parser separates options, arguments and environment for the first program. The kernel identifies the processor and reports missing required features before continuing.
+**2026-12-31.** [M1.1 through M1.8 and M1.11 through M1.14](steps/01-machine.md) are done. All 256 gates reach Nitpick. The kernel reports processor exceptions even on a broken stack and names the functions it can trace safely. Devices start masked. The timer test takes 4,000 hardware interrupts on the processor's own stack while the main loop checks arithmetic and error handling. The 256 KiB log keeps messages even when `quiet` or `loglevel=` hides them on the console. The command line parser separates options, arguments and environment for the first program. The kernel identifies the processor and reports missing required features before continuing.
 
-The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Take M1.14 next for names in fault reports. Run `scripts/roadmap.py next` for the full list.
+The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Review [the memory cards](steps/02-memory.md) against the boot code before starting M2.1, the map of memory. Run `scripts/roadmap.py next` for the full list.
 
 ## In work
 

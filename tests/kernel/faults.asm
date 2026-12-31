@@ -1,5 +1,6 @@
 ; The report must show the registers of the fault, including the high bits.
-; Select the instruction first so that only RIP and RSP depend on the build.
+; Select the instruction first. Only RIP, RSP and the trace's RBP vary by build.
+%include "layout.inc"
         section .rodata progbits alloc noexec nowrite align=8
 probes: dq      fault_read, fault_write, non_canonical, undefined, breakpoint, bad_stack
         dq      during_report, bad_selector, fetch_nothing
@@ -9,14 +10,52 @@ chosen: resq    1
 
         section .text progbits alloc exec nowrite align=16
         bits    64
-        extern  npk.exceptions.registers
+        extern  npk.exceptions.registers, npk.faults.outer
+; End the chain here so that the test has a known caller of the outer frame.
+trace_start:
+        xor     ebp, ebp
+        sub     rsp, 8
+        lea     rdi, [rsi + 3]
+        call    npk.faults.outer
+        ud2
+trace_leaf:
+        ud2
+
         global  test_sys6
 test_sys6:
+        cmp     esi, 9
+        jb      .ordinary
+        cmp     esi, 11
+        jbe     trace_start
+        ; Give the leaf a frame. The independent RSP sample checks RBP too.
+        push    rbp
+        mov     rbp, rsp
+        cmp     esi, 13
+        jb      .leaf
+        ja      .across
+        mov     [rbp], rbp                      ; a frame that points to itself
+        jmp     .leaf
+.across:
+        ; A plausible caller above us, but on a different stack. IF is clear.
+        mov     rax, [gs:CPU_INTERRUPT_TOP]
+        sub     rax, 16
+        mov     [rbp], rax
+        mov     qword [rax], 0
+        lea     rcx, [rel trace_leaf + 1]
+        mov     [rax + 8], rcx
+.leaf:  lea     rax, [rel trace_leaf]
+        jmp     .selected
+.ordinary:
         cmp     rsi, PROBE_COUNT
         jae     missed
         lea     rax, [rel probes]
         mov     rax, [rax + rsi * 8]
+.selected:
         mov     [rel chosen], rax
+        cmp     esi, 12
+        jae     .keep_frame
+        mov     rbp, -7
+.keep_frame:
         xor     eax, eax
         mov     cr2, rax
         mov     rax, rsp                        ; before the fault, independent of the frame
@@ -27,7 +66,6 @@ test_sys6:
         mov     rdx, -4
         mov     rsi, -5
         mov     rdi, -6
-        mov     rbp, -7
 %assign n 8
 %rep 8
         mov     r %+ n, -n

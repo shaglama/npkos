@@ -20,6 +20,11 @@ SECTIONS {
     .text : AT(ADDR(.text) - KBASE) { *(.text .text.*) } :text
     . = ALIGN(4096);
     .rodata : AT(ADDR(.rodata) - KBASE) { *(.rodata .rodata.*) } :rodata
+    .symbols : AT(ADDR(.symbols) - KBASE) {
+        kernel_symbols = .;
+        *(.symbols)
+        kernel_symbols_end = .;
+    } :rodata
     . = ALIGN(4096);
     .data : AT(ADDR(.data) - KBASE) { *(.data .data.*) } :data
     .bss : AT(ADDR(.bss) - KBASE) { *(.bss .bss.* COMMON) } :data

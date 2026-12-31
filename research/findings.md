@@ -186,5 +186,5 @@ The pinned compiler accepts `noinline` on a function. Its LLVM definition has no
   noinline func:separate = int64(int64:n) never fails { pass n; };
   ```
 
-- **What npkos does** is give LLVM the attribute by name through `forceattrs` in [build.sh](../scripts/build.sh). Only two test images need this. One checks both stack sizes and the other places a hardware breakpoint on the call to `registers`.
+- **What npkos does** is give LLVM the attribute by name through `forceattrs` in [build.sh](../scripts/build.sh). Only two test images need this. One checks both stack sizes. The other places a hardware breakpoint on the call to `registers` and checks the frame chain through three Nitpick callers.
 - **What would help** is for `npkc` to emit the attribute. The test should still check how much stack the optimized code actually uses.

@@ -1,0 +1,32 @@
+mod:unwind;
+
+use "./door.npk".{panic_stage, stack_top, symbol_bytes};
+use "./layout.npk".{Frame};
+
+pub func:symbol_table = fixed uint8[]() never fails {
+    pass raw symbol_bytes();
+};
+
+// The interrupted stack is idle while the reporter runs on the panic stack.
+// Only follow complete, aligned pairs between the saved RSP and the end of
+// that same stack. Never follow a pointer into an adjacent stack or a header.
+pub func:trace = uint64[16](Frame->:f) never fails {
+    uint64[16]:sites = [];
+    if (raw panic_stage() != 1i64 || (f.cs & 3u64) != 0u64) { pass sites; }
+    sites[0] = f.rip;
+    uint64:top = raw stack_top(f.rsp);
+    uint64:place = f.rbp;
+    if (top < 16u64 || place < f.rsp) { pass sites; }
+    for (int64:i in 1i64...sites.len) {
+        if (place > top - 16u64 || (place & 7u64) != 0u64) { break; }
+        wild uint64->:pair = #wild_ptr<uint64>(place =>! int64);
+        uint64:next = pair[0i64];
+        uint64:resume = pair[1i64];
+        if (resume == 0u64) { break; }
+        // The return address may already belong to the next function.
+        sites[i] = resume - 1u64;
+        if (next < place + 16u64) { break; }
+        place = next;
+    }
+    pass sites;
+};
