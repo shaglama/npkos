@@ -16,6 +16,7 @@ Add a line with each new detour, in the same pull request. The findings have the
 | W13 | Each part of the kernel gets a small test kernel | `tests/kernel/` | a separate link and boot for each | compiling large kernels is fast enough to run the tests together |
 | W14 | LLVM merges repeated constants before linking | `scripts/build.sh` | one pass over globals | [N14](../research/findings.md#n14-duplicate-constants-at--o0) is resolved by a common linker setting |
 | W15 | LLVM gets the missing `noinline` attributes for two test images | `scripts/build.sh` | seven function names to keep in sync | [N15](../research/findings.md#n15-noinline-is-missing-from-the-llvm-output) is resolved and the stack probes, breakpoint and three-caller trace still work at both levels |
+| W16 | The host test supplies slices of lists to a separate function that builds the map | `tests/host/memory_map_test.npk` | buffer setup in the test | [N16](../research/findings.md#n16-reading-a-field-can-load-the-whole-structure-in-llvm-ir) is resolved and large inline arrays compile efficiently at both levels |
 
 ## Planned
 

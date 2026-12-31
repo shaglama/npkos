@@ -1,0 +1,275 @@
+mod:memory_map;
+
+// Firmware and extra reservations share one budget. Leave room for
+// the loader's records and payloads when deciding how many entries to copy.
+pub fixed int64:MAX_INPUTS = 2048i64;
+pub fixed int64:MAX_RUNS = 512i64;
+fixed uint64:TOP = 0u64 -% 1u64;
+fixed uint64:PAGE = 4096u64;
+
+// Byte ranges always mean start plus length, with the end excluded.
+// A nonempty range can end exactly one byte past the largest address.
+pub struct:Entry = { uint64:start; uint64:length; uint32:kind; };
+pub struct:Span = { uint64:start; uint64:length; };
+pub enum:Kind = { Gap; Ram; Reserved; Reclaim; Nvs; Occupied; };
+
+pub struct:Region = {
+    uint64:start;
+    uint64:length;
+    Kind:kind;
+    bool:claimed;    // any RAM, ACPI or kernel claim, even under a conflicting reservation
+};
+
+pub struct:Totals = {
+    uint64:ram_bytes;          // type 1 after resolving competing firmware claims
+    uint64:occupied_bytes;
+    uint64:limited_bytes;
+    uint64:alignment_bytes;
+    uint64:free_bytes;
+    uint64:omitted_bytes;
+    int64:omitted_runs;
+};
+
+// Only the prefixes ending at count and run_count belong to the published map.
+pub struct:MemoryMap = {
+    sealed Region[]:regions;
+    sealed int64:count;
+    sealed Span[]:runs;
+    sealed int64:run_count;
+    sealed Totals:totals;
+};
+
+// At most two boundaries per input. After sorting, reuse the same slots
+// for the starts of the resolved intervals, including gaps.
+pub struct:Boundary = { uint64:at; Kind:kind; bool:enter; bool:claimed; };
+
+func:empty = Totals() never fails {
+    pass Totals{ ram_bytes: 0u64, occupied_bytes: 0u64, limited_bytes: 0u64,
+        alignment_bytes: 0u64, free_bytes: 0u64, omitted_bytes: 0u64, omitted_runs: 0i64 };
+};
+
+pub func:memory_map = MemoryMap(Region[]:regions, Span[]:runs) never fails {
+    pass MemoryMap{ regions: regions, count: 0i64,
+        runs: runs, run_count: 0i64, totals: raw empty() };
+};
+
+func:firmware = Kind(uint32:code) never fails {
+    if (code == 1u32) { pass Kind.Ram; }
+    if (code == 3u32) { pass Kind.Reclaim; }
+    if (code == 4u32) { pass Kind.Nvs; }
+    pass Kind.Reserved;
+};
+
+// A range reaching the top stays active through the final interval.
+// All other ranges leave at the first byte they do not cover.
+func:record = bool(Boundary[]:points, int64->:used, uint64:start, uint64:length,
+    Kind:kind) never fails {
+    if (length == 0u64) { pass true; }
+    uint64:distance = length - 1u64;
+    if (distance > TOP - start) { pass false; }
+    uint64:last = start + distance;
+    points[<-used] = Boundary{ at: start, kind: kind, enter: true, claimed: false };
+    <-used = (<-used) + 1i64;
+    if (last != TOP) {
+        points[<-used] = Boundary{ at: last + 1u64, kind: kind, enter: false, claimed: false };
+        <-used = (<-used) + 1i64;
+    }
+    pass true;
+};
+
+// A max heap gives an in-place sort with bounded work even for a loader
+// that supplies its records in reverse order or repeats the same range.
+func:sift = NIL(Boundary[]:points, int64:parent, int64:n) never fails {
+    Boundary:root = points[parent];
+    while (parent < n / 2i64) decreases n - parent {
+        int64:child = parent * 2i64 + 1i64;
+        if (child + 1i64 < n && points[child + 1i64].at > points[child].at) {
+            child += 1i64;
+        }
+        if (root.at >= points[child].at) { break; }
+        points[parent] = points[child];
+        parent = child;
+    }
+    points[parent] = root;
+    pass NIL;
+};
+
+func:sort = NIL(Boundary[]:points, int64:n) never fails {
+    int64:parent = n / 2i64;
+    while (parent > 0i64) decreases parent {
+        parent -= 1i64;
+        drop sift(points, parent, n);
+    }
+    while (n > 1i64) decreases n {
+        n -= 1i64;
+        Boundary:top = points[0];
+        points[0] = points[n];
+        points[n] = top;
+        drop sift(points, 0i64, n);
+    }
+    pass NIL;
+};
+
+struct:Claims = { int64:ram; int64:reserved; int64:reclaim; int64:nvs; int64:occupied; };
+
+func:apply = NIL(Claims->:c, Boundary:b) never fails {
+    int64:delta = 1i64;
+    if (!b.enter) { delta = -1i64; }
+    if (b.kind == Kind.Ram) { c.ram += delta; }
+    else if (b.kind == Kind.Reclaim) { c.reclaim += delta; }
+    else if (b.kind == Kind.Nvs) { c.nvs += delta; }
+    else if (b.kind == Kind.Occupied) { c.occupied += delta; }
+    else { c.reserved += delta; }
+    pass NIL;
+};
+
+func:classify = Kind(Claims:c) never fails {
+    if (c.reserved > 0i64 || (c.reclaim > 0i64 && c.nvs > 0i64)) { pass Kind.Reserved; }
+    if (c.reclaim > 0i64) { pass Kind.Reclaim; }
+    if (c.nvs > 0i64) { pass Kind.Nvs; }
+    if (c.occupied > 0i64) {
+        if (c.ram > 0i64) { pass Kind.Occupied; }
+        pass Kind.Reserved;
+    }
+    if (c.ram > 0i64) { pass Kind.Ram; }
+    pass Kind.Gap;
+};
+
+// Finish every change at one address before deciding what starts there.
+// The write cursor never passes the read cursor. Keeping gap boundaries
+// here stops two equal but separated regions from becoming neighbours.
+func:resolve = int64(Boundary[]:points, int64:n) never fails {
+    Claims:c = Claims{ ram: 0i64, reserved: 0i64, reclaim: 0i64, nvs: 0i64, occupied: 0i64 };
+    int64:i = 0i64;
+    int64:count = 0i64;
+    while (i < n) decreases n - i {
+        uint64:at = points[i].at;
+        while (i < n && points[i].at == at) decreases n - i {
+            drop apply(@c, points[i]);
+            i += 1i64;
+        }
+        Kind:kind = raw classify(c);
+        bool:claimed = c.ram > 0i64 || c.reclaim > 0i64 || c.nvs > 0i64 || c.occupied > 0i64;
+        if (count == 0i64 || points[count - 1i64].kind != kind
+            || points[count - 1i64].claimed != claimed) {
+            points[count] = Boundary{ at: at, kind: kind, enter: false, claimed: claimed };
+            count += 1i64;
+        }
+    }
+    pass count;
+};
+
+func:extent = uint64(fixed Boundary[]:points, int64:i) never fails {
+    if (i + 1i64 < points.len) { pass points[i + 1i64].at - points[i].at; }
+    // A single region spanning all 2^64 bytes is rejected before this call.
+    pass (TOP - points[i].at) + 1u64;
+};
+
+// Check both the individual lengths and their sum before writing any
+// output. Every other byte counter partitions this disjoint RAM total.
+func:measure = uint64?(fixed Boundary[]:points, int64:capacity) never fails {
+    if (points.len == 1i64 && points[0].at == 0u64) { pass NIL; }
+    uint64:ram = 0u64;
+    for (int64:i in 0i64...points.len) {
+        Kind:k = points[i].kind;
+        if (k != Kind.Gap) {
+            if (capacity == 0i64) { pass NIL; }
+            capacity -= 1i64;
+        }
+        if (k == Kind.Ram || k == Kind.Occupied) {
+            uint64:length = raw extent(points, i);
+            if (length > TOP - ram) { pass NIL; }
+            ram += length;
+        }
+    }
+    pass ram;
+};
+
+// Candidates arrive in address order. If the table is full, evict only
+// for a strictly longer run. The last shortest run loses the tie.
+func:keep_run = NIL(MemoryMap->:m, Span:candidate) never fails {
+    if (m.run_count == MAX_RUNS) {
+        int64:shortest = 0i64;
+        for (int64:i in 1i64...m.run_count) {
+            if (m.runs[i].length <= m.runs[shortest].length) { shortest = i; }
+        }
+        m.totals.omitted_runs += 1i64;
+        uint64:lost = m.runs[shortest].length;
+        if (candidate.length <= lost) {
+            m.totals.omitted_bytes += candidate.length;
+            pass NIL;
+        }
+        m.totals.omitted_bytes += lost;
+        m.totals.free_bytes -= lost;
+        m.run_count -= 1i64;
+        for (int64:i in shortest...m.run_count) { m.runs[i] = m.runs[i + 1i64]; }
+    }
+    m.runs[m.run_count] = candidate;
+    m.run_count += 1i64;
+    m.totals.free_bytes += candidate.length;
+    pass NIL;
+};
+
+func:frames = NIL(MemoryMap->:m, uint64:start, uint64:length, uint64?:ceiling) never fails {
+    uint64:room = length;
+    if (ceiling != NIL) {
+        uint64:stop = ceiling ?? 0u64;
+        if (stop <= start) { room = 0u64; }
+        else if (stop - start < room) { room = stop - start; }
+    }
+    m.totals.limited_bytes += length - room;
+    // Work with lengths. Even rounding the start up can overflow in the last page.
+    uint64:skip = (PAGE - (start % PAGE)) % PAGE;
+    uint64:size = 0u64;
+    if (room > skip) {
+        size = room - skip;
+        size -= size % PAGE;
+    }
+    m.totals.alignment_bytes += room - size;
+    if (size != 0u64) {
+        drop keep_run(m, Span{ start: start + skip, length: size });
+    }
+    pass NIL;
+};
+
+// The caller supplies the lower of the physical and policy ceilings,
+// exclusive. NIL permits the full address space. Only the scratch points
+// change on failure. Budget two points and two regions per input and 512 runs.
+pub func:normalize = bool(Boundary[]:points, MemoryMap->:m, fixed Entry[]:rows,
+    fixed Span[]:extra, uint64?:ceiling) never fails {
+    if (rows.len > MAX_INPUTS || extra.len > MAX_INPUTS - rows.len
+        || (rows.len + extra.len) * 2i64 > points.len || m.runs.len < MAX_RUNS) {
+        pass false;
+    }
+    int64:used = 0i64;
+    for (Entry:r in rows) {
+        if (!(raw record(points, @used, r.start, r.length, raw firmware(r.kind)))) {
+            pass false;
+        }
+    }
+    for (Span:s in extra) {
+        if (!(raw record(points, @used, s.start, s.length, Kind.Occupied))) { pass false; }
+    }
+    drop sort(points, used);
+    int64:n = raw resolve(points, used);
+    fixed Boundary[]:parts = points[0i64...n];
+    uint64?:ram = raw measure(parts, m.regions.len);
+    if (ram == NIL) { pass false; }
+
+    m.count = 0i64;
+    m.run_count = 0i64;
+    m.totals = raw empty();
+    m.totals.ram_bytes = ram ?? 0u64;
+    for (int64:i in 0i64...n) {
+        Boundary:b = parts[i];
+        if (b.kind != Kind.Gap) {
+            uint64:length = raw extent(parts, i);
+            m.regions[m.count] = Region{ start: b.at, length: length,
+                kind: b.kind, claimed: b.claimed };
+            m.count += 1i64;
+            if (b.kind == Kind.Occupied) { m.totals.occupied_bytes += length; }
+            if (b.kind == Kind.Ram) { drop frames(m, b.at, length, ceiling); }
+        }
+    }
+    pass true;
+};
