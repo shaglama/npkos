@@ -1,6 +1,6 @@
 mod:boot;
 
-use "./door.npk".*;
+use "./door.npk".{start_info_address};
 
 // The start info block of the PVH boot protocol. All addresses in it are physical.
 struct:StartInfo = {

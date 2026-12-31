@@ -48,6 +48,7 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 - Hexadecimal is `0FFhex`, and must begin with a digit. There is no `0x`. A literal is at most 2⁶³ − 1.
 - `==` does not compare strings: use `raw a.eq(b)`.
 - `=>` widens, `=>!` cuts off.
+- Import by name, `use "./door.npk".{port_in8};`. A wildcard makes the compiler slow ([N04](research/findings.md#n04-a-wildcard-import-costs-time-that-grows-with-the-square-of-the-names)), so a check refuses it.
 - A file starts with `mod:` and its own name. Many short words are keywords, among them `end`, `fail`, `fd`, `in`, `limit`, `move`, `on`, `pid`, `raw`, `result`, `stack`, `thread`, `use` and `where`.
 - The [cheat sheet](https://github.com/alternative-intelligence-cp/nitpick-docs/blob/main/02_CHEAT_SHEET.md) has an example of almost everything. If it and the compiler disagree, the compiler is right: note it in the findings.
 

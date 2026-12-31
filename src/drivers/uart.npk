@@ -1,6 +1,6 @@
 mod:uart;
 
-use "../nucleus/door.npk".*;
+use "../nucleus/door.npk".{port_in8, port_out8};
 
 // A 16550 serial port. It has eight one-byte registers from its base port on.
 fixed int64:DATA = 0i64;

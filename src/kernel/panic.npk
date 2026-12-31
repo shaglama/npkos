@@ -1,6 +1,6 @@
 mod:panic;
 
-use "../drivers/uart.npk".*;
+use "../drivers/uart.npk".{COM1, Uart, uart_open, uart_write, uart_write_number};
 use "../nucleus/door.npk".{DoorMismatch};
 
 // What went wrong, for a person: the error's name in the source.

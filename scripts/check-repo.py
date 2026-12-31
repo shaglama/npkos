@@ -4,6 +4,7 @@
 - Text files end with one newline and have no trailing blanks.
 - Links between Markdown files, and to headings in them, lead somewhere.
 - Only src/nucleus/ uses the parts of Nitpick that can break memory safety.
+- Nitpick modules import by name, not with a wildcard.
 - src/nucleus/door.npk and the floor agree on the numbers of the machine's operations.
 """
 
@@ -102,6 +103,12 @@ def check_boundary(name, text):
             complain(name, number, f"`{word}` belongs in {NUCLEUS}")
 
 
+def check_imports(name, text):
+    for number, line in enumerate(text.split("\n"), 1):
+        if re.match(r'\s*(?:pub\s+)?use\s+"[^"]*"\s*\.\s*\*', line):
+            complain(name, number, "import by name: a wildcard makes the compiler slow (N04)")
+
+
 def check_door(door, floor):
     named = {
         int(number): name.lower()
@@ -133,11 +140,13 @@ def main():
             check_text(name, text)
         if name.endswith(".md"):
             check_links(name, text, texts)
+        if name.endswith(".npk"):
+            check_imports(name, text)
         if name.startswith("src/") and name.endswith(".npk") and not name.startswith(NUCLEUS):
             check_boundary(name, text)
     check_door(texts[DOOR], texts[FLOOR])
     if problems:
-        sys.exit("\n".join(problems + [f"{len(problems)} problems"]))
+        sys.exit("\n".join(problems + [f"{len(problems)} problem{'s'[:len(problems) != 1]}"]))
     print(f"{len(texts)} files keep the rules of the repository")
 
 
