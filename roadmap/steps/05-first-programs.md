@@ -24,7 +24,11 @@ From that the script writes Nitpick: `pub fixed` constants, and structures whose
 
 **Must catch** two fields swapped; a constant with one digit changed.
 
-**State** open
+**State** done (#88)
+
+**As built** [The generator](../../scripts/abi.py) reads [four descriptions](../../abi). It checks the size and alignment of each structure and the type, size and offset of every member against the x86-64 Linux userspace headers. The constants include open flags, file modes, signal actions, terminal settings, the four `termios2` requests and clone flags and version sizes. [N34](../../research/findings.md#n34-linux-constants-in-the-prelude) explains the `LINUX_` prefix.
+
+[The host test](../../tests/host/abi_test.npk) checks the Nitpick sizes and the bytes emitted by each typed encoder, including dirty gaps. A [different record](../../tests/refuse/abi_impostor.npk) with the same fields fails to compile. Swapping the UID and GID, changing 64 to 65 for `O_CREAT` and changing the sign of `st_size` each failed a C assertion after regeneration. A missing macro was reported and accepted. [M5.3](#m53-copying-to-and-from-a-program) still owns the transfer to program memory.
 
 ### M5.2 Errors with their names
 

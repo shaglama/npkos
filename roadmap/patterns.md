@@ -359,6 +359,28 @@ Call [read_platform](../src/kernel/firmware.npk) with the directory prefix, scra
 
 For [locality](../src/formats/locality.npk), pass the exact MADT item prefix to [read_locality](../src/kernel/firmware.npk) with the directory, scratch space, physical width and an `Affinity[]`. The view borrows both output arrays. Keep them unchanged until the last lookup. Empty entries select domain zero. With entries but no usable matrix, `side` is zero and `distance` gives `NIL`. A returned 255 means unreachable. Check `cpu_domain` only for processors from that MADT and `memory_domain` only for known RAM.
 
+## A Linux structure
+
+Describe each structure above the generated constants in its [ABI file](../abi). Use `member:type`, an optional array count as in `c_cc:u8[19]`, and a third part for a Nitpick spelling such as `stack:u64:stack_address`. Mark reserved fields with `:gap`. The generator also names any padding needed for alignment. Handler and restorer addresses are plain numbers.
+
+```sh
+scripts/abi.py add linux/fcntl.h 'O_*'
+scripts/abi.py
+scripts/abi.py --check
+```
+
+For a new header give `add` the area, for example `--area files`. It updates just the matched macros and preserves values missing from this host. Keep the part below the constants marker for the script. Use the original spelling in TOML and `LINUX_O_CREAT` in Nitpick. Only `add` runs a compiled C program.
+
+```nitpick
+use "../linux/abi/files.npk".{Stat, stat_bytes};
+
+Stat[1]:records = [];
+records[0].st_size = length;
+uint8[144]:bytes = raw stat_bytes(records[0]);
+```
+
+The [encoder](../src/linux/abi/files.npk) makes a fresh array without reading either gap. Pass its bytes to the copy operation once [M5.3](steps/05-first-programs.md#m53-copying-to-and-from-a-program) supplies it. Keep arbitrary Nitpick records out of that interface.
+
 ## An error becomes a number
 
 ```nitpick

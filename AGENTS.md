@@ -21,6 +21,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | :--- | :--- |
 | `scripts/roadmap.py next` | the cards that can be started now; `show M1.1` prints one, `progress` counts |
 | `scripts/layout.py` | regenerate the assembly, IR and Nitpick layouts after editing `src/floor/x86_64/layout.toml` |
+| `scripts/abi.py` | regenerate the Linux ABI modules from `abi/*.toml` and verify with `scripts/abi.py --check` |
 | `scripts/test.sh` | all checks, as in CI |
 | `scripts/build.sh -O2 src/npkos.npk` | one kernel, as `build/O2/npkos.elf` |
 | `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |
@@ -144,6 +145,8 @@ Only the [APIC test](tests/kernel/apic_test.npk) starts the [local controller](s
 For [local deadlines](src/nucleus/apic_timer.npk) install the clock and APIC before `timer_start`. The handler acknowledges vector `0xf1` before checking the live target. Keep IF clear through clearing the expired arm and calling its callback. Zero disarms both hardware modes. Keep the xAPIC memory fence before writing the deadline MSR. Run `scripts/boot-test.py 'local APIC timer'` with and without `--kvm`. On idle KVM run `scripts/timer-latency.py` and repeat with `--classic`.
 
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
+
+For [Linux structures](roadmap/patterns.md#a-linux-structure) keep the C names in TOML. Use `scripts/abi.py add linux/fcntl.h 'O_*'` to import numeric macros. Their Nitpick names start with `LINUX_` ([N34](research/findings.md#n34-linux-constants-in-the-prelude)). Use the generated encoder for a structure and keep its gaps out of the output. Run `scripts/abi.py --check`, `scripts/host-test.sh` and `scripts/compile-test.py`.
 
 ## Tests
 

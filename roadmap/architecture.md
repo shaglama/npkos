@@ -296,7 +296,7 @@ The [calendar](../src/formats/calendar.npk) keeps signed seconds and a nonnegati
 3. The function gets the thread and up to six `Arg`s. It converts them, does its work with functions of `src/kernel/`, `src/files/` or `src/net/`, and returns a number or fails.
 4. On the way out: a signal is delivered, another thread runs if it is time, and the registers go back. Tracers and `seccomp` look in at the beginning and at the end.
 
-Structures are described in `abi/*.toml` and turned into Nitpick by a script. CI compiles the same descriptions as C against the system's own headers, and compares each size, offset and constant. Padding has a name and is written as zero, so no byte of the kernel leaks out.
+[ABI descriptions](../abi) give each structure its fields in C order. [The generator](../scripts/abi.py) checks the layouts and constants against the system's x86-64 Linux userspace headers. Each [generated Nitpick type](../src/linux/abi) has its own encoder. It writes only the value fields into a zeroed byte array in little-endian order. A gap in the record stays zero in the output even when its field holds another value. The program memory interface takes those bytes for the transfer.
 
 A call that npkos doesn't have answers `ENOSYS`, and is logged once for each program. [syscalls.tsv](syscalls.tsv) says for each one of the 385 when it comes, or why it won't.
 

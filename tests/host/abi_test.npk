@@ -1,0 +1,67 @@
+mod:abi_test;
+
+use "../../src/linux/abi/files.npk".{Stat, stat_bytes, LINUX_O_CREAT, LINUX_S_IFREG, LINUX_AT_FDCWD};
+use "../../src/linux/abi/signals.npk".{Sigaction, sigaction_bytes, LINUX_SA_RESETHAND};
+use "../../src/linux/abi/terminal.npk".{
+    Termios2, termios2_bytes, LINUX_NCCS, LINUX_TCGETS2, LINUX_BOTHER
+};
+use "../../src/linux/abi/process.npk".{CloneArgs, clone_args_bytes, LINUX_CLONE_INTO_CGROUP};
+
+func:main = int32(cstring[]:_~argv) {
+    if (#size_of<Stat> != 144i64 || #size_of<Sigaction> != 32i64
+        || #size_of<Termios2> != 44i64 || #size_of<CloneArgs> != 88i64) { exit 1i32; }
+
+    Stat[1]:s = [];
+    s[0].st_mode = LINUX_S_IFREG =>! uint32;
+    s[0].st_gid = ~0u32;
+    s[0].gap0 = ~0u32;
+    s[0].st_rdev = 102030405060708hexu64;
+    s[0].st_size = -2i64;
+    s[0].st_ctime_nsec = ~0u64;
+    for (int64:i in 0i64...3i64) { s[0].gap1[i] = -1i64; }
+    uint8[144]:a = raw stat_bytes(s[0]);
+    if (a[25] != 128u8 || a[35] != 255u8 || a[40] != 8u8 || a[47] != 1u8
+        || a[48] != 254u8 || a[55] != 255u8 || a[119] != 255u8
+        || LINUX_O_CREAT != 64u64 || LINUX_AT_FDCWD != -100i64) {
+        exit 2i32;
+    }
+    for (int64:i in 36i64...40i64) { if (a[i] != 0u8) { exit 3i32; } }
+    for (int64:i in 120i64...144i64) { if (a[i] != 0u8) { exit 4i32; } }
+
+    Sigaction[1]:h = [];
+    h[0].sa_handler = ~0u64;
+    h[0].sa_flags = LINUX_SA_RESETHAND;
+    h[0].sa_restorer = 19u64;
+    h[0].sa_mask = 1u64 << 63u64;
+    uint8[32]:b = raw sigaction_bytes(h[0]);
+    if (b[7] != 255u8 || b[11] != 128u8 || b[12] != 0u8 || b[16] != 19u8
+        || b[31] != 128u8) { exit 5i32; }
+
+    Termios2[1]:t = [];
+    t[0].c_cflag = LINUX_BOTHER =>! uint32;
+    t[0].c_line = 17u8;
+    for (int64:i in 0i64...19i64) { t[0].c_cc[i] = i =>! uint8; }
+    t[0].c_ispeed = 256u32;
+    t[0].c_ospeed = ~0u32;
+    uint8[44]:c = raw termios2_bytes(t[0]);
+    if (((LINUX_TCGETS2 >> 16u64) & 3FFFhexu64) != 44u64 || LINUX_NCCS != 19u64
+        || c[9] != 16u8 || c[16] != 17u8 || c[37] != 1u8 || c[43] != 255u8) { exit 6i32; }
+    for (int64:i in 0i64...19i64) { if (c[17i64 + i] != i =>! uint8) { exit 7i32; } }
+
+    CloneArgs[1]:p = [];
+    p[0].flags = LINUX_CLONE_INTO_CGROUP;
+    p[0].stack_address = 32u64;
+    p[0].cgroup = ~0u64;
+    uint8[88]:d = raw clone_args_bytes(p[0]);
+    if (d[4] != 2u8 || d[40] != 32u8 || d[48] != 0u8 || d[87] != 255u8) { exit 8i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+};
