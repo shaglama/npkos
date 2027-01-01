@@ -1,0 +1,99 @@
+mod:errno_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/boot.npk".{command_line};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/frame_errors.npk".{NoMemory, FrameBadGive};
+use "../../src/linux/errno.npk".{errno_of};
+use "../../src/kernel/errors.npk".{
+    EPERM, ENOENT, ESRCH, EINTR, EIO, ENXIO, E2BIG, ENOEXEC, EBADF, ECHILD,
+    EAGAIN, ENOMEM, EACCES, EFAULT, ENOTBLK, EBUSY, EEXIST, EXDEV, ENODEV, ENOTDIR,
+    EISDIR, EINVAL, ENFILE, EMFILE, ENOTTY, ETXTBSY, EFBIG, ENOSPC, ESPIPE, EROFS,
+    EMLINK, EPIPE, EDOM, ERANGE, EDEADLK, ENAMETOOLONG, ENOLCK, ENOSYS, ENOTEMPTY, ELOOP,
+    ENOMSG, EIDRM, ECHRNG, EL2NSYNC, EL3HLT, EL3RST, ELNRNG, EUNATCH, ENOCSI,
+    EL2HLT, EBADE, EBADR, EXFULL, ENOANO, EBADRQC, EBADSLT, EBFONT, ENOSTR,
+    ENODATA, ETIME, ENOSR, ENONET, ENOPKG, EREMOTE, ENOLINK, EADV, ESRMNT, ECOMM,
+    EPROTO, EMULTIHOP, EDOTDOT, EBADMSG, EOVERFLOW, ENOTUNIQ, EBADFD, EREMCHG,
+    ELIBACC, ELIBBAD, ELIBSCN, ELIBMAX, ELIBEXEC, EILSEQ, ERESTART, ESTRPIPE, EUSERS,
+    ENOTSOCK, EDESTADDRREQ, EMSGSIZE, EPROTOTYPE, ENOPROTOOPT, EPROTONOSUPPORT,
+    ESOCKTNOSUPPORT, EOPNOTSUPP, EPFNOSUPPORT, EAFNOSUPPORT, EADDRINUSE, EADDRNOTAVAIL,
+    ENETDOWN, ENETUNREACH, ENETRESET, ECONNABORTED, ECONNRESET, ENOBUFS, EISCONN,
+    ENOTCONN, ESHUTDOWN, ETOOMANYREFS, ETIMEDOUT, ECONNREFUSED, EHOSTDOWN, EHOSTUNREACH,
+    EALREADY, EINPROGRESS, ESTALE, EUCLEAN, ENOTNAM, ENAVAIL, EISNAM, EREMOTEIO, EDQUOT,
+    ENOMEDIUM, EMEDIUMTYPE, ECANCELED, ENOKEY, EKEYEXPIRED, EKEYREVOKED, EKEYREJECTED,
+    EOWNERDEAD, ENOTRECOVERABLE, ERFKILL, EHWPOISON,
+    EWOULDBLOCK, EDEADLOCK, ENOTSUP, EFSBADCRC, EFSCORRUPTED, Restart
+};
+
+// Keep this order independent of the generator, including both holes.
+func:numbers = bool() never fails {
+    Error[131]:names = [
+        EPERM, ENOENT, ESRCH, EINTR, EIO, ENXIO, E2BIG, ENOEXEC, EBADF, ECHILD,
+        EAGAIN, ENOMEM, EACCES, EFAULT, ENOTBLK, EBUSY, EEXIST, EXDEV, ENODEV, ENOTDIR,
+        EISDIR, EINVAL, ENFILE, EMFILE, ENOTTY, ETXTBSY, EFBIG, ENOSPC, ESPIPE, EROFS,
+        EMLINK, EPIPE, EDOM, ERANGE, EDEADLK, ENAMETOOLONG, ENOLCK, ENOSYS, ENOTEMPTY, ELOOP,
+        ENOMSG, EIDRM, ECHRNG, EL2NSYNC, EL3HLT, EL3RST, ELNRNG, EUNATCH, ENOCSI,
+        EL2HLT, EBADE, EBADR, EXFULL, ENOANO, EBADRQC, EBADSLT, EBFONT, ENOSTR,
+        ENODATA, ETIME, ENOSR, ENONET, ENOPKG, EREMOTE, ENOLINK, EADV, ESRMNT, ECOMM,
+        EPROTO, EMULTIHOP, EDOTDOT, EBADMSG, EOVERFLOW, ENOTUNIQ, EBADFD, EREMCHG,
+        ELIBACC, ELIBBAD, ELIBSCN, ELIBMAX, ELIBEXEC, EILSEQ, ERESTART, ESTRPIPE, EUSERS,
+        ENOTSOCK, EDESTADDRREQ, EMSGSIZE, EPROTOTYPE, ENOPROTOOPT, EPROTONOSUPPORT,
+        ESOCKTNOSUPPORT, EOPNOTSUPP, EPFNOSUPPORT, EAFNOSUPPORT, EADDRINUSE, EADDRNOTAVAIL,
+        ENETDOWN, ENETUNREACH, ENETRESET, ECONNABORTED, ECONNRESET, ENOBUFS, EISCONN,
+        ENOTCONN, ESHUTDOWN, ETOOMANYREFS, ETIMEDOUT, ECONNREFUSED, EHOSTDOWN, EHOSTUNREACH,
+        EALREADY, EINPROGRESS, ESTALE, EUCLEAN, ENOTNAM, ENAVAIL, EISNAM, EREMOTEIO, EDQUOT,
+        ENOMEDIUM, EMEDIUMTYPE, ECANCELED, ENOKEY, EKEYEXPIRED, EKEYREVOKED, EKEYREJECTED,
+        EOWNERDEAD, ENOTRECOVERABLE, ERFKILL, EHWPOISON
+    ];
+    int64:n = 1i64;
+    for (int64:i in 0i64...131i64) {
+        if (n == 41i64 || n == 58i64) { n = n + 1i64; }
+        if (raw errno_of(names[i]) != n) { pass false; }
+        n = n + 1i64;
+    }
+    pass n == 134i64;
+};
+
+func:denied = int64(bool:memory) {
+    if (memory) { fail NoMemory; }
+    fail EACCES;
+};
+
+func:answer = int64(bool:memory) never fails {
+    Result<int64>:r = denied(memory);
+    if (r.is_error) { pass -(raw errno_of(r.err)); }
+    pass r.value;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    string:test = raw command_line();
+    if (raw test.eq("restart")) { discard(raw errno_of(Restart)); }
+    if (raw test.eq("internal")) { discard(raw errno_of(FrameBadGive)); }
+
+    Checks:t = raw checks_start();
+    drop check(@t, "all 131 Linux error numbers", raw numbers());
+    drop check(@t, "aliases", raw errno_of(EWOULDBLOCK) == raw errno_of(EAGAIN)
+        && raw errno_of(EDEADLOCK) == raw errno_of(EDEADLK)
+        && raw errno_of(ENOTSUP) == raw errno_of(EOPNOTSUPP)
+        && raw errno_of(EFSBADCRC) == raw errno_of(EBADMSG)
+        && raw errno_of(EFSCORRUPTED) == raw errno_of(EUCLEAN));
+    drop check(@t, "negative answers", raw answer(false) == -13i64 && raw answer(true) == -12i64);
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, DoorMismatch, PortUnavailable, NoMemory, EACCES, Restart, FrameBadGive) {
+            exit 1i32;
+        },
+        // A dynamic raise can escape --reach (N35). Neither expected panic
+        // may pass the boot test by falling through to the wildcard.
+        (*) { exit 70i32; }
+    }
+    exit 1i32;
+};

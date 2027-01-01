@@ -383,6 +383,8 @@ The [encoder](../src/linux/abi/files.npk) makes a fresh array without reading ei
 
 ## An error becomes a number
 
+Import the names you can raise from [errors.npk](../src/kernel/errors.npk). Use [errno_of](../src/linux/errno.npk) only after handling internal errors such as `Restart`. It returns a positive `int64`. The [test kernel](../tests/kernel/errno_test.npk) uses this form for both `EACCES` and `NoMemory`.
+
 ```nitpick
 func:answer = int64(Lock<Table>->:table, int64:number, uint8[]:into) never fails {
     Result<int64>:r = read_next(table, number, into);
@@ -392,6 +394,8 @@ func:answer = int64(Lock<Table>->:table, int64:number, uint8[]:into) never fails
 ```
 
 Keep the `Result` in a local, and read `.err` and `.value` only in the branches of `if (r.is_error)`. Everywhere else the compiler refuses it (`NITPICK-TAINT-001`).
+
+Run `scripts/abi.py add errno.h 'E*'` to refresh [the numbers](../abi/errnos.toml), then `scripts/abi.py` and `scripts/abi.py --check`. Extend the kernel test separately when adding a name. Keep the translation of nucleus errors in the generator.
 
 ## An operation of the machine
 

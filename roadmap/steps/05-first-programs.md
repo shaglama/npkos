@@ -44,7 +44,11 @@ From that the script writes Nitpick: `pub fixed` constants, and structures whose
 
 **Must catch** two names with their numbers exchanged.
 
-**State** in work (m5.2/linux-errors)
+**State** done (#89)
+
+**As built** [The ABI generator](../../scripts/abi.py) reads [136 names](../../abi/errnos.toml) for 131 positive numbers. The [declarations](../../src/kernel/errors.npk) keep all names distinct. In addition to the three pairs above, `EFSBADCRC` shares `EBADMSG` and `EFSCORRUPTED` shares `EUCLEAN`. Older headers can lack these spellings. The checker reports missing names, rejects an unrecorded header name and checks both gaps in the range.
+
+[The mapper](../../src/linux/errno.npk) gives `NoMemory` the number of `ENOMEM`. Its last arm raises the original error. [The test kernel](../../tests/kernel/errno_test.npk) checks every number in order, the five alias pairs, two negative answers and the panics for `Restart` and `FrameBadGive`. Swapping `EPERM` and `ENOENT` in the description failed both C assertions. Exchanging the two generated arms failed the number test at both levels.
 
 ### M5.3 Copying to and from a program
 

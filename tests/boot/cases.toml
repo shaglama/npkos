@@ -2655,3 +2655,30 @@ kernel = "once_test"
 command = "guarded once retry"
 status = 0
 checks = ["wake nineteen readers after a failed maker"]
+
+[[case]]
+name = "Linux errno numbers and aliases"
+kernel = "errno_test"
+command = ""
+status = 0
+checks = ["all 131 Linux error numbers", "aliases", "negative answers"]
+
+[[case]]
+name = "Linux errno refuses an internal restart"
+kernel = "errno_test"
+command = "restart"
+status = 1
+serial = """
+panic: Restart
+  at ../../src/linux/errno.npk:{at: src/linux/errno.npk#unmapped}
+"""
+
+[[case]]
+name = "Linux errno refuses an allocator invariant failure"
+kernel = "errno_test"
+command = "internal"
+status = 1
+serial = """
+panic: FrameBadGive
+  at ../../src/linux/errno.npk:{at: src/linux/errno.npk#unmapped}
+"""

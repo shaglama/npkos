@@ -118,7 +118,7 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 Start [M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-local-timer) with the old timer claim and a pending reschedule across handoff. Keep the 100 µs bound for every request on idle KVM. Preserve the PIC path for serial input and reserve vector 0xfb for deferred switches. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
 
-[M5.1](steps/05-first-programs.md#m51-linuxs-structures-and-constants) checks the first four Linux layouts against x86-64 headers. Use [the generator](patterns.md#a-linux-structure) for new constants. [M5.2](steps/05-first-programs.md#m52-errors-with-their-names) can now map error names to their numbers.
+[M5.1](steps/05-first-programs.md#m51-linuxs-structures-and-constants) checks the first four Linux layouts against x86-64 headers. Use [the generator](patterns.md#a-linux-structure) for new constants. [M5.2](steps/05-first-programs.md#m52-errors-with-their-names) maps [Linux errors](patterns.md#an-error-becomes-a-number) and `NoMemory`. [M5.3](steps/05-first-programs.md#m53-copying-to-and-from-a-program) needs checked program ranges and a way to resume a faulting copy.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

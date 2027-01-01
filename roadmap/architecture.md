@@ -282,7 +282,8 @@ The [calendar](../src/formats/calendar.npk) keeps signed seconds and a nonnegati
 
 ## Errors and numbers
 
-- Errors that a program can see are named as in the manual pages: `ENOENT`, `EINVAL`. They are declared in one file, and code of any layer above the nucleus uses them directly. One function turns an error into its number.
+- [Kernel errors](../src/kernel/errors.npk) carry the names from `errno.h`. Each alias has its own identity. [errno_of](../src/linux/errno.npk) returns the positive Linux number and maps `NoMemory` to `ENOMEM`. The system call boundary negates the number once.
+- A caller handles `Restart` before translation. Linux's `ERESTART` has its own number. An unmapped error reaching `errno_of` stops the kernel with the original error.
 - A failed check of the compiler is a mistake in the kernel, and stops it. So **nothing that comes from outside may reach a check that stops**: no index, no addition, no shift, no conversion.
 - Numbers from programs, devices and disks have their own types. They can't be used in arithmetic by accident:
   - `Arg` is an argument of a system call. It turns into something useful by a function that can refuse: `arg_fd`, `arg_size`, `arg_address`, `arg_flags`.

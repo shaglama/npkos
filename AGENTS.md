@@ -148,6 +148,8 @@ Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings
 
 For [Linux structures](roadmap/patterns.md#a-linux-structure) keep the C names in TOML. Use `scripts/abi.py add linux/fcntl.h 'O_*'` to import numeric macros. Their Nitpick names start with `LINUX_` ([N34](research/findings.md#n34-linux-constants-in-the-prelude)). Use the generated encoder for a structure and keep its gaps out of the output. Run `scripts/abi.py --check`, `scripts/host-test.sh` and `scripts/compile-test.py`.
 
+For [Linux errors](roadmap/patterns.md#an-error-becomes-a-number) use `scripts/abi.py add errno.h 'E*'` and regenerate both declarations and mapping with `scripts/abi.py`. Handle `Restart` before `errno_of`. Only the system call boundary negates its answer. Check `scripts/abi.py --check` and `scripts/boot-test.py 'Linux errno'`.
+
 ## Tests
 
 - A kernel in `tests/kernel/` can use [check.npk](tests/kernel/check.npk). Start with `Checks:t = raw checks_start();` and end with `exit raw checks_finish(@t);`. Put the names in order in `checks` in [cases.toml](tests/boot/cases.toml). Use `serial` for exact output such as a panic. Use `{symbol: NAME}` for an instruction address. [faults.asm](tests/kernel/faults.asm) sends values that vary between builds or processors through a separate debug port for comparison.
@@ -160,7 +162,7 @@ For [Linux structures](roadmap/patterns.md#a-linux-structure) keep the C names i
 ## How Nitpick behaves here
 
 - **There is no system under the program.** Every `npk_*` function that the compiler calls must be in `floor.ll`. If one is missing, npkld names it.
-- **`failsafe` is the panic handler.** Every failed check goes there, on its own stack. A processor exception gets its report on that stack first, then `failsafe` receives `MachineFault`. It has to name each error that can reach it, or the compiler refuses (`NITPICK-REACH-002`) and lists the missing ones. An uncalled function in an imported module can add to that list. Keep shared error declarations separate from the code that raises them when the panic handler needs only their names ([N17](research/findings.md#n17-an-uncalled-function-can-add-an-error-to-failsafe)).
+- **`failsafe` is the panic handler.** Every failed check goes there, on its own stack. A processor exception gets its report on that stack first, then `failsafe` receives `MachineFault`. Name every error that can reach it. The compiler lists missing names with `NITPICK-REACH-002` but can miss a dynamic `!!! e` ([N35](research/findings.md#n35-raising-an-error-through-a-parameter)). An uncalled function in an imported module can add to that list. Keep shared error declarations separate from the code that raises them when the panic handler needs only their names ([N17](research/findings.md#n17-an-uncalled-function-can-add-an-error-to-failsafe)).
 - **There are no global variables.** A module's bindings are all `fixed`. State lives in `main` or behind a pointer that starts there.
 - **Every function checks its stack** against the limit word at `%gs:0x70`, before it uses any. Code in the floor does not, and has 8 KiB of reserve.
 - **Compiler heap calls need a ready allocator.** Import `HeapBadHold` from [runtime.npk](src/nucleus/runtime.npk) in a kernel using them, name it in `failsafe` and wait for `prepare_blocks`. Keep startup and panic independent of the heap. Backquotes, `+` on strings and nonempty `string_slice` still need M2.13.
@@ -194,7 +196,7 @@ For [Linux structures](roadmap/patterns.md#a-linux-structure) keep the C names i
 - An operation of the door that returns a number below zero has failed. A result that can be negative goes through a pointer, except that `address_of` checks and removes the high bit of a kernel pointer and the caller restores it ([N11](research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero)).
 - Use at most one `_` in an enum pattern and never read it as a value ([N33](research/findings.md#n33-underscores-in-an-enum-pattern)).
 - Generic functions can't be called with a dot ([N12](research/findings.md#n12-a-generic-function-cannot-be-called-with-a-dot)), and can't be values ([N05](research/findings.md#n05-a-generic-function-used-as-a-value-has-no-code)).
-- `npkc FILE --reach OUT` lists the errors that `failsafe` has to name.
+- `npkc FILE --reach OUT` lists the errors that the compiler requires in `failsafe`. Keep explicit arms for dynamic raises and test them separately from the wildcard.
 - The [cheat sheet](https://github.com/alternative-intelligence-cp/nitpick-docs/blob/main/02_CHEAT_SHEET.md) has an example of almost everything. If it and the compiler disagree, the compiler is right: note it in the findings.
 
 ## Style

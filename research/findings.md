@@ -745,3 +745,34 @@ module that imports nothing. `LINUX_O_CREAT` compiles. [The generator](../script
 uses that prefix for every macro so a later addition to the prelude cannot
 take over the original header name. A freestanding prelude without Linux
 bindings would allow the original spellings.
+
+## N35 Raising an error through a parameter
+
+With compiler `2ab8d2c4`, `--reach` can omit an error that reaches `failsafe`.
+Save this as `build/raised.npk` and append the `failsafe` from
+[frame_map_test.npk](../tests/host/frame_map_test.npk), changing only the
+wildcard arm to `(*) { exit 71i32; }`.
+
+```nitpick
+mod:raised;
+error:Unmapped;
+func:raise_it = NIL(Error:e) never fails { !!! e; };
+func:main = int32(cstring[]:_~argv) {
+    drop raise_it(Unmapped);
+    exit 0i32;
+};
+```
+
+On 2027-01-01 on an x86-64 Xeon Gold 6146,
+`.tools/npk/npkc build/raised.npk --reach build/list -o build/raised.ll`
+accepted this program and left `Unmapped` out of the list. Building the IR as
+in [host-test.sh](../scripts/host-test.sh) gave exit 71 at both levels.
+Replacing the parameter with `Error:_~e` and using `!!! Unmapped;` instead
+gave `NITPICK-REACH-002` and listed the missing identity.
+
+The [number mapper](../src/linux/errno.npk) raises an unmapped error unchanged.
+The [test kernel](../tests/kernel/errno_test.npk) names `Restart` and `FrameBadGive`
+explicitly. Removing both from the arm still compiled, but the two panic
+boots returned 70 through the wildcard instead of 1 at both levels.
+Keep these arms until the compiler includes possible values of a dynamic
+raise in its required set.

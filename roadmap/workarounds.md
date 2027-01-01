@@ -36,6 +36,7 @@ Add a line with each new detour, in the same pull request. The findings have the
 | W28 | Pass a fresh counted owner to each attempt | [Initialization probe](../src/nucleus/once_probe.npk) | An extra reference per call in the test | the maker can take the job's existing field on both calls ([N32](../research/findings.md#n32-repeating-a-call-through-a-function-parameter)) |
 | W29 | Bind an unused enum field by name | [Locality](../src/formats/locality.npk) | An extra name in a pattern | the compiler accepts two discards in one pattern ([N33](../research/findings.md#n33-underscores-in-an-enum-pattern)) |
 | W30 | Prefix header constants with `LINUX_` | [ABI generator](../scripts/abi.py) | Longer names | a freestanding prelude leaves [the header names](../research/findings.md#n34-linux-constants-in-the-prelude) free |
+| W31 | Name dynamically raised errors by hand and give the wildcard a distinct exit | [Errno test](../tests/kernel/errno_test.npk) | Two extra names outside the compiler's list | [N35](../research/findings.md#n35-raising-an-error-through-a-parameter) is resolved and `--reach` covers both panic cases |
 
 ## Planned
 
