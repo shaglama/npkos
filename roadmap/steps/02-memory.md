@@ -294,7 +294,7 @@ Use [M2.23](#m223-rules-for-owners-and-shared-types) for the real accessors. Kee
 
 **Must catch** the loop replaced by a recursion: the chain ends in `StackExhausted`.
 
-**State** open
+**State** in work (m2.11/shared-objects)
 
 ### M2.12 When memory runs out
 
