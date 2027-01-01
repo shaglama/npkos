@@ -346,7 +346,7 @@ At pin `2ab8d2c4`, extracting `npk_string_concat`, `npk_string_slice` and `npk_i
 
 **Must catch** removing a required name from `strings.txt`. The text test must fail to link even with a warm cache.
 
-**State** in work (m2.13/runtime-text)
+**State** done (#98)
 
 **As built** The [toolchain](../../scripts/toolchain.sh) extracts one function per [name](../../src/floor/strings.txt). The [pins](../../.github/ci/pins.env) cover the three bitcode files separately. The kernel link reads the list again on every build. Only the floor's byte copy, allocation and panic adapters and the disabled quarantine setting can satisfy the functions' imports. The [host tests](../../scripts/host-test.sh) still use the complete host runtime.
 
