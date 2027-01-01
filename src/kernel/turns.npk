@@ -3,52 +3,55 @@ mod:turns;
 use "../structures/thread_state.npk".{ThreadKey, thread_index, same_thread, Action};
 
 // Slot zero is the permanent idle context. All other slots have room
-// from admission until exit, including while blocked. The boot group
-// holds at most four workers, so the whole queue fits in its allocation.
-pub fixed int64:WORKERS = 4i64;
+// from admission until exit, including while blocked.
+pub fixed int64:WORKERS = 100i64;
 fixed uint64:BUDGET_NS = 4000000u64;
 
+// Two indices into one allocation. At ring offset j read the queued
+// key. At worker index i minus one read its ring offset plus one,
+// or zero if absent. Idle never has a place.
+pub struct:Place = { ThreadKey?:key; int64:position; };
 pub struct:Turns = {
-    hidden ThreadKey?[4]:line;
-    hidden int64[5]:positions; // one plus the physical offset, zero if absent
-    hidden int64:capacity;
+    hidden Place[]:line;
     hidden int64:first;
     hidden uint64:remaining;
     sealed int64:count;
     sealed ThreadKey?:active; // NIL while idle
 };
 
-pub func:turns_new = Turns(int64:capacity) never fails {
-    if (capacity < 0i64 || capacity > WORKERS) { !!! Unreachable; }
-    pass Turns{ line: [], positions: [], capacity: capacity, first: 0i64,
+pub func:turns_new = Turns(Place[]:line) never fails {
+    if (line.len > WORKERS) { !!! Unreachable; }
+    for (int64:i in 0i64...line.len) { line[i] = Place{ key: NIL, position: 0i64 }; }
+    pass Turns{ line: line, first: 0i64,
         remaining: 0u64, count: 0i64, active: NIL };
 };
 
 func:offset = int64(Turns->:q, int64:distance) never fails {
     int64:i = q.first + distance;
-    if (i >= q.capacity) { i -= q.capacity; }
+    if (i >= q.line.len) { i -= q.line.len; }
     pass i;
 };
 
 pub func:ready_at = ThreadKey?(Turns->:q, int64:i) never fails {
     if (i < 0i64 || i >= q.count) { pass NIL; }
-    pass q.line[raw offset(q, i)];
+    pass q.line[raw offset(q, i)].key;
 };
 
 pub func:queued = bool(Turns->:q, ThreadKey:key) never fails {
     int64:i = raw thread_index(key);
-    if (i <= 0i64 || i > q.capacity || q.positions[i] == 0i64) { pass false; }
-    pass raw same_thread(q.line[q.positions[i] - 1i64] ??! Unreachable, key);
+    if (i <= 0i64 || i > q.line.len) { pass false; }
+    int64:place = q.line[i - 1i64].position;
+    pass place != 0i64 && raw same_thread(q.line[place - 1i64].key ??! Unreachable, key);
 };
 
 // The caller validates the generation at publication or wake.
 pub func:became_ready = bool(Turns->:q, ThreadKey:key) never fails {
     int64:i = raw thread_index(key);
-    if (i <= 0i64 || i > q.capacity || q.positions[i] != 0i64 || q.count == q.capacity
+    if (i <= 0i64 || i > q.line.len || q.line[i - 1i64].position != 0i64 || q.count == q.line.len
         || (q.active != NIL && raw thread_index(q.active ??! Unreachable) == i)) { pass false; }
     int64:tail = raw offset(q, q.count);
-    q.line[tail] = key;
-    q.positions[i] = tail + 1i64;
+    q.line[tail].key = key;
+    q.line[i - 1i64].position = tail + 1i64;
     q.count += 1i64;
     pass true;
 };
@@ -64,7 +67,7 @@ pub func:tick = bool(Turns->:q, uint64:elapsed) never fails {
 
 // Peek under exclusion, leaving the queue intact for validation.
 pub func:pick_next = ThreadKey?(Turns->:q, Action:a) never fails {
-    if (q.count != 0i64) { pass q.line[q.first] ??! Unreachable; }
+    if (q.count != 0i64) { pass q.line[q.first].key ??! Unreachable; }
     if (a == Action.Yield) { pass q.active; }
     pass NIL;
 };
@@ -76,9 +79,9 @@ pub func:commit_turn = NIL(Turns->:q, Action:a) never fails {
         if (a != Action.Yield) { q.active = NIL; }
         pass NIL;
     }
-    ThreadKey:next = q.line[q.first] ??! Unreachable;
-    q.positions[raw thread_index(next)] = 0i64;
-    q.line[q.first] = NIL;
+    ThreadKey:next = q.line[q.first].key ??! Unreachable;
+    q.line[raw thread_index(next) - 1i64].position = 0i64;
+    q.line[q.first].key = NIL;
     q.first = raw offset(q, 1i64);
     q.count -= 1i64;
     q.active = next;

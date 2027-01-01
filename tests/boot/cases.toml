@@ -2096,6 +2096,22 @@ status = 0
 checks = ["rotate, park and wake three workers"]
 
 [[case]]
+name = "larger group with 20 workers on two and four lists"
+kernel = "turns_test"
+command = "guarded poison large"
+memory = "64M"
+status = 0
+checks = ["reserve, fill, broadcast, recycle and drain"]
+
+[[case]]
+name = "larger group with 100 workers on two and four lists"
+kernel = "turns_test"
+command = "guarded poison large hundred"
+memory = "64M"
+status = 0
+checks = ["reserve, fill, broadcast, recycle and drain"]
+
+[[case]]
 name = "ready queue refuses a stale selection after slot reuse"
 kernel = "turns_test"
 command = "guarded stale"

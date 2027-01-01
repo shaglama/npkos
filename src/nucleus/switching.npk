@@ -7,11 +7,12 @@ use "./door.npk".{
 };
 use "./layout.npk".{Switch, SWITCH_SIZE, FRAME_SIZE};
 use "../kernel/job.npk".{Job};
-use "../kernel/turns.npk".{Turns, WORKERS, turns_new, pick_next, commit_turn, tick};
+use "../kernel/turns.npk".{Turns, Place, WORKERS, turns_new, pick_next, commit_turn, tick};
 use "./schedule.npk".{ready, check_choice};
 use "./wait.npk".{
     WaitList, Registration, Registry, WakeId, Reason, wait_list, wait_id, same_list, enroll,
-    attach, arm_wait, unlink, notify, deliver, outcome, linked, check_sleep
+    attach, arm_wait, unlink, notify, deliver, outcome, linked, check_sleep,
+    registry_bytes, registry_init, registry_empty
 };
 use "./lock.npk".{Lock, Held, seed_gate, lock_take, data};
 use "../kernel/levels.npk".{WAIT_LIST, READY_QUEUE};
@@ -25,7 +26,7 @@ use "./percpu.npk".{thread_here, in_interrupt};
 use "./threads.npk".{
     Context, adopt_boot, new_context, retire_context, show_context, leave_context, can_leave
 };
-use "./heap.npk".{heap_take, heap_give};
+use "./heap.npk".{HEAP_MAX, heap_take, heap_give};
 use "../structures/thread_state.npk".{
     Threads, ThreadSlot, ThreadKey, thread_init, thread_view, thread_change, thread_index,
     Action, Change, Phase, same_thread
@@ -48,9 +49,7 @@ struct:Live = {
 };
 struct:Group = {
     Threads:table;
-    ThreadSlot?[5]:slots;
-    Live[5]:members;
-    int64:size;
+    Live[]:members;
     bool:scheduled;
     bool:changing;
     Turns:turns;
@@ -116,21 +115,38 @@ func:allocate_group = bool(int64:workers, bool:scheduled) never fails {
     KernelState->:s = raw kernel_state();
     if (raw thread_here() != 0u64 || s.stack_stage.load() != 3i64
         || #size_of<Switch> != SWITCH_SIZE) { pass false; }
-    uint64:v = raw heap_take(#size_of<Group> =>! uint64);
+    // The bound above applies before all size arithmetic. These types
+    // have at most word alignment. A single reservation gives every
+    // admitted key a stable record and four links until group retirement.
+    int64:count = workers + 1i64;
+    int64:members = #size_of<Group>;
+    int64:slots = members + count * #size_of<Live>;
+    int64:line = slots + count * #size_of<ThreadSlot?>;
+    int64:waiters = line + workers * #size_of<Place>;
+    int64:bytes = waiters + raw registry_bytes(count);
+    if ((members | slots | line | waiters) % 8i64 != 0i64 || bytes <= 0i64
+        || (bytes =>! uint64) > HEAP_MAX) { pass false; }
+    uint64:v = raw heap_take(bytes =>! uint64);
     if (v == 0u64) { pass false; }
-    discard(memset(#wild_ptr<int8>(v =>! int64), 0i64, #size_of<Group>));
-    Group->:g = #wild_ptr<Group>(v =>! int64) =>! Group->;
-    if (g.members.len != WORKERS + 1i64 || g.slots.len != g.members.len) { !!! Unreachable; }
-    g.size = workers + 1i64;
-    g.turns = raw turns_new(workers);
+    int64:base = v =>! int64;
+    discard(memset(#wild_ptr<int8>(base), 0i64, bytes));
+    Group->:g = #wild_ptr<Group>(base) =>! Group->;
+    wild ThreadSlot?[]:states = #wild_slice<ThreadSlot?>(#wild_ptr<ThreadSlot?>(base + slots), count);
+    drop thread_init(@g.table, states =>! ThreadSlot?[]);
+    Context?:boot = raw adopt_boot(@g.table);
+    if (boot == NIL) {
+        if (!(raw heap_give(v, true))) { !!! Unreachable; }
+        pass false;
+    }
+    wild Live[]:records = #wild_slice<Live>(#wild_ptr<Live>(base + members), count);
+    g.members = records =>! Live[];
+    wild Place[]:places = #wild_slice<Place>(#wild_ptr<Place>(base + line), workers);
+    g.turns = raw turns_new(places =>! Place[]);
     g.scheduled = scheduled;
     drop seed_gate(@g.waiters, WAIT_LIST);
     drop seed_gate(@g.queue, READY_QUEUE);
-    // The slice and table are disjoint fields of this same allocation.
-    int64:at = raw address_of(@g.slots[0]);
-    wild ThreadSlot?[]:slots = #wild_slice<ThreadSlot?>(#wild_ptr<ThreadSlot?>(at), g.size);
-    drop thread_init(@g.table, slots =>! ThreadSlot?[]);
-    drop bind(g, 0i64, raw adopt_boot(@g.table) ??! Unreachable);
+    drop registry_init(@g.waiters, base + waiters, count);
+    drop bind(g, 0i64, boot ??! Unreachable);
     drop identify(raw address_of(@g.members[0]) =>! uint64);
     pass true;
 };
@@ -213,7 +229,7 @@ func:prepare_switch = bool(int64:index, Action:a) never fails {
     Context:from = p.owner ??! Unreachable;
     KernelState->:s = raw kernel_state();
     Root->:kernel = @s.root;
-    if (g.changing || index < 0i64 || index >= g.size || !(raw can_leave(from, a))
+    if (g.changing || index < 0i64 || index >= g.members.len || !(raw can_leave(from, a))
         || (a == Action.Exit && (from.top == 0u64 || p.registered)) || p.claimed.load() != 1i64
         || (raw read_cr3() =>! uint64) != kernel.physical) { pass false; }
     Live->:q = @g.members[index];
@@ -284,10 +300,14 @@ pub func:reap_previous = bool() never fails {
 pub func:end_group = bool() never fails {
     Live->:p = raw current();
     Group->:g = raw group(p);
-    if (p.saved.number != 0u32 || p.registered || g.turns.count != 0i64
-        || g.turns.active != NIL) { pass false; }
-    for (int64:i in 1i64...g.size) {
-        if (g.members[i].owner != NIL && !(raw reap(g, i))) { pass false; }
+    if (g.changing || p.saved.number != 0u32 || p.claimed.load() != 1i64 || p.registered
+        || g.turns.count != 0i64 || g.turns.active != NIL
+        || !(raw can_leave(p.owner ??! Unreachable, Action.Yield))
+        || !(raw registry_empty(@g.waiters))) { pass false; }
+    for (int64:i in 1i64...g.members.len) {
+        Live->:q = @g.members[i];
+        if (q.registered || q.claimed.load() != 0i64
+            || (q.owner != NIL && !(raw reap(g, i)))) { pass false; }
     }
     uint64:v = p.home;
     if (g.scheduled) {
@@ -496,7 +516,7 @@ pub func:stale_choice = NIL(ThreadKey:key) never fails {
 
 // Follow dependency edges even for parked joiners.
 func:cycle = bool(Group->:g, ThreadKey:from, ThreadKey:key) never fails {
-    for (int64:i in 0i64...g.size) {
+    for (int64:i in 0i64...g.members.len) {
         if (raw same_thread(from, key)) { pass true; }
         if (raw thread_view(@g.table, key) == NIL) { pass false; }
         ThreadKey?:other = g.members[raw thread_index(key)].joining;

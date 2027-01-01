@@ -50,7 +50,7 @@ Keep `pick_next`, `became_ready` and `tick` in safe code. Pass in charged time a
 
 **State** done (#66)
 
-**As built** The [FIFO](../../src/kernel/turns.npk) has one place per worker and records each queued slot's position. The group reserves room for up to four workers plus boot before any job starts. Boot plays idle and stays off the queue. A lone worker that yields renews its 4 ms budget on the same stack. The model charges synthetic nanoseconds. [M3.18](#m318-preempting-on-interrupt-return) adds charges from the PIT.
+**As built** The [FIFO](../../src/kernel/turns.npk) has one place per worker and records each queued slot's position. The original group admitted four workers plus boot. [M3.36](#m336-larger-thread-groups) sizes it for up to 100 workers before any job starts. Boot plays idle and stays off the queue. A lone worker that yields renews its 4 ms budget on the same stack. The model charges synthetic nanoseconds. [M3.18](#m318-preempting-on-interrupt-return) adds charges from the PIT.
 
 With IF clear the [nucleus](../../src/nucleus/schedule.npk) checks the current key and the proposed key against the live table and the queue head. Only then can the [switcher](../../src/nucleus/switching.npk) find the destination record. It commits the queue after the state transition succeeds. The incoming thread acknowledges its predecessor and collects it if it exited.
 
@@ -670,9 +670,9 @@ The [probe](../../src/nucleus/job_probe.npk) warms the permanent area classes wi
 
 **After** M3.20
 
-**Files** `src/kernel/turns.npk`, `src/nucleus/{switching,wait}.npk`, `tests/host/turns.npk`, `tests/kernel/{turns_test,wait_test}.npk`
+**Files** `src/kernel/turns.npk`, `src/nucleus/{switching,turns_probe,wait}.npk`, `tests/host/turns.npk`, `tests/kernel/turns_test.npk`
 
-**Do** The [group](../../src/nucleus/switching.npk), [FIFO](../../src/kernel/turns.npk) and [wait registry](../../src/nucleus/wait.npk) currently admit four workers plus boot. M3.4 needs 20 live contenders and M3.28 exercises up to 100. Reserve stable storage for the requested capacity through 100 before publishing the group. Keep one queue place per worker, one additional thread slot for boot and four wait links per context. Check sizes and roll back failed reservations before installing scheduler callbacks.
+**Do** The [group](../../src/nucleus/switching.npk), [FIFO](../../src/kernel/turns.npk) and [wait registry](../../src/nucleus/wait.npk) originally admitted four workers plus boot. M3.4 needs 20 live contenders and M3.28 exercises up to 100. Reserve stable storage for the requested capacity through 100 before publishing the group. Keep one queue place per worker, one additional thread slot for boot and four wait links per context. Check sizes and roll back failed reservations before installing scheduler callbacks.
 
 Avoid copying whole tables onto a stack ([N16](../../research/findings.md#n16-reading-a-field-can-load-the-whole-structure-in-llvm-ir)). Keep selection and wake allocation-free. Bound interrupt work by the admitted capacity. Preserve FIFO order per list without scanning the entire registry again for every broadcast recipient. Release storage only after every stack claim, registration and callback has retired.
 
@@ -680,4 +680,10 @@ Avoid copying whole tables onto a stack ([N16](../../research/findings.md#n16-re
 
 **Must catch** a group that admits a worker beyond the storage reserved for its queue position or wait links. Exercise the highest admitted key through park, wake and collection.
 
-**State** in work (m3.36/larger-groups)
+**State** done (#71)
+
+**As built** The [switcher](../../src/nucleus/switching.npk) checks the worker count and layout, then reserves one heap block. It contains the group header, saved records, thread slots, one [queue place](../../src/kernel/turns.npk) per worker and four wait links per context. Boot has no queue place. Failure to adopt boot returns the block. Teardown checks the claims, worker owners and registrations with IF clear and disables scheduler callbacks before returning the block.
+
+The [registry](../../src/nucleus/wait.npk) links entries in insertion order. A broadcast makes one pass under the registry guard. A winning link stays in place until token cleanup. The [host model](../../tests/host/turns.npk) exercises sizes zero through four, 20 and 100 using a [single slice](../../research/findings.md#n30-writing-through-one-of-two-slices) for the FIFO and position index.
+
+The [boot tests](../../src/nucleus/turns_probe.npk) deny allocation, retry, fill the group and reject another job both before dispatch and while all workers are waiting. Worker one yields to put the links out of slot order. After the first broadcast only the highest slot is free. Its replacement joins a second broadcast with all four links in use, including boot's. The second run must match the first run's free frame count after draining. Shortening the queue by one caused `InvalidSelection`. Shortening the wait slice by one caused `OutOfBounds` in the last worker. Both faults failed at both sizes and optimization levels.

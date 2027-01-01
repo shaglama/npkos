@@ -614,3 +614,39 @@ to `s.saved` and `s.done` then get `NITPICK-BORROW-015`. The compiler
 traces the pointer back through `@r` to the list even after `list_pop` and
 `ref_from`. Passing the lock address to `publish` keeps the guard and
 both writes in a function that only needs the lock.
+
+## N30 Writing through one of two slices
+
+With compiler `2ab8d2c4`, save this as `build/two.npk`, append the `failsafe`
+from [the host queue test](../tests/host/turns.npk) and run
+`.tools/npk/npkc build/two.npk --extra-picky=no-wildx -o build/two.ll`.
+
+```nitpick
+mod:two;
+
+struct:Pair = { uint8[]:bytes; int64[]:positions; };
+func:pair = Pair(uint8[]:a, int64[]:b) never fails {
+    pass Pair{ bytes: a, positions: b };
+};
+func:put = NIL(Pair->:p) never fails {
+    p.positions[0] = 1i64;
+    pass NIL;
+};
+func:main = int32(cstring[]:_~argv) {
+    uint8[1]:a = [];
+    int64[1]:b = [];
+    Pair:p = raw pair(a[0i64...1i64], b[0i64...1i64]);
+    drop put(@p);
+    exit 0i32;
+};
+```
+
+The call to `put` gets `NITPICK-BORROW-015`. The diagnostic says that
+the view of `b` held by `p` conflicts with a write through that view.
+Remove the `bytes` field, the local `a` and its argument, parameter and
+initializer. The same write then compiles.
+
+[The FIFO](../src/kernel/turns.npk) uses one slice with both fields in
+each entry. The ring offset indexes the key and the worker number indexes
+the position. Revisit separate slices when the checker accepts writes
+through the sole view of each independent array.
