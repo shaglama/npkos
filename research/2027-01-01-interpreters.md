@@ -161,3 +161,23 @@ It supplies prefixes, file types, permissions and lookup errors without
 running the files. In a separate build I returned the first 256 bytes
 of a line as a complete request when the name continued. Both tests
 exited with status 31 on a 256-byte prefix, expecting `ENOEXEC`.
+
+## One hour of generated programs
+
+On 2027-01-01 I ran the [seeded driver](../tests/fuzz/programs.py) on
+the same Xeon guest. I kept a separate copy of the four executables
+in `build/interpreters` while the full suite rebuilt the host tests.
+The copies matched the rebuilt files byte for byte.
+
+```sh
+mkdir -p build/interpreters
+cp build/host/{elf,script}_test.O{0,2} build/interpreters/
+tests/fuzz/programs.py --seed 522 --seconds 3600 --directory build/interpreters
+```
+
+In 3,600.19 seconds each optimization level checked 386,432 ELF
+inputs and 386,432 scripts, plus their prefixes. Every batch passed.
+The ELF cases vary table offsets, row order, flags, property indices,
+path sizes, terminators and short reads. The scripts vary leading blanks,
+arbitrary bytes, argument length, line endings and lookup results. A
+failed batch would leave the exact standard input for replay in `build/`.

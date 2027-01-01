@@ -451,7 +451,7 @@ The [probe](../../src/nucleus/copy_probe.npk) supplies a missing page or restore
 
 **After** M5.10
 
-**Files** `src/formats/script.npk`, `src/kernel/interpreter.npk`, `tests/host/script_test.npk`, `scripts/make-elf.py`, `tests/fuzz/`
+**Files** `src/formats/script.npk`, `src/kernel/interpreter.npk`, `tests/host/script_test.npk`, `scripts/{make-elf,make-scripts}.py`, `tests/fuzz/programs.py`
 
 **Read** [Interpreter names and files on Linux 7.0](../../research/2027-01-01-interpreters.md) and `execve(2)`.
 
@@ -463,4 +463,8 @@ For `#!` skip spaces and tabs before the interpreter. Require its name to end wi
 
 **Must catch** taking the first 256 bytes of a longer interpreter name as a different complete name.
 
-**State** in work (m5.22/interpreters)
+**State** done (#95)
+
+**As built** The [reader](../../src/kernel/interpreter.npk) returns a borrowed request. The caller relays the lookup and supplies the next file ([N38](../../research/findings.md#n38-a-provider-that-receives-a-borrowed-name)). Five redirects can lead to an ELF program. A sixth script gives `ELOOP`. Byte 256 can end the name but cannot enter either string. When the first 255 bytes fill the window, trailing blanks are trimmed even at EOF.
+
+The [host checks](../../research/2027-01-01-interpreters.md) covered 610 scripts and 1,670 ELF paths in `/usr/bin`. An hour with seed 522 passed at both levels. Accepting a truncated name failed the [generated cases](../../scripts/make-scripts.py) at both levels. Loading the images and building the argument vector remain with the startup and exec cards.
