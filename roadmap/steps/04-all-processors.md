@@ -237,7 +237,11 @@ Measure how a job that is divided among 1 to 16 processors gets faster, and writ
 
 **Must catch** an entry of length zero that would leave the cursor in place and a truncated x2APIC ID.
 
-**State** open
+**State** done (#85)
+
+**As built** The [decoder](../../src/formats/madt.npk) publishes a count only after every record fits and all identities agree. It clears tentative items on failure. Disabled slots keep their place and cannot claim an ID. The [reader](../../src/kernel/firmware.npk) selects the first readable MADT. The I/O controller's input count and permission to map it belong to [M4.2](#m42-interrupt-lines-and-vectors).
+
+Both builds caught zero progress, a truncated x2APIC ID and a partial result on failure. See the [Q35 listing and Lenovo records](../../research/2027-01-01-madt.md). The test kernel lists four CPUs on two sockets. Only the boot CPU runs code.
 
 ### M4.12 Fixed firmware registers
 

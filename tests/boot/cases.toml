@@ -1857,6 +1857,32 @@ status = 0
 checks = ["ACPI directory and interrupt table", "Q35 root system table", "kernel root and free lists"]
 
 [[case]]
+name = "ACPI MADT on four processors and two sockets"
+kernel = "areas_test"
+command = "madt"
+memory = "256M"
+cpus = 4
+sockets = 2
+status = 0
+serial = """
+local APIC 0xfee00000 dual 8259
+CPU 0 APIC 0 enabled
+CPU 1 APIC 1 enabled
+CPU 2 APIC 2 enabled
+CPU 3 APIC 3 enabled
+I/O APIC 0 at 0xfec00000 base 0
+IRQ 0 GSI 2 flags 0
+IRQ 5 GSI 5 flags 13
+IRQ 9 GSI 9 flags 13
+IRQ 10 GSI 10 flags 13
+IRQ 11 GSI 11 flags 13
+NMI all LINT 1 flags 0
+ok MADT listing
+ok kernel root and free lists
+fine
+"""
+
+[[case]]
 name = "ACPI directory absent"
 kernel = "areas_test"
 command = "absent"
