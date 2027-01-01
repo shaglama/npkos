@@ -571,7 +571,7 @@ Keep typed accessors inside the nucleus. Put the type and its accessor together 
 
 **Must catch** a forbidden assignment split across lines with an intervening comment.
 
-**State** open
+**State** in work (m2.23/shared-rules)
 
 ### M2.24 The reserve and fallible allocations
 
