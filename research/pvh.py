@@ -2,7 +2,7 @@
 """Read the PVH handoff from a stopped Q35 guest, independently of the kernel.
 
     scripts/build.sh -O2 src/npkos.npk
-    research/pvh.py [--cpu max|qemu64|host]
+    research/pvh.py [--cpu max|qemu64|host] [--acpi]
 """
 
 import argparse
@@ -46,13 +46,21 @@ def request(guest, command, **arguments):
     raise SystemExit(f"QEMU stopped during {command}")
 
 
-def inspect(guest, folder, slot, module):
+def inspect(guest, folder, slot, module, expect_root):
     def read(address, size):
         output = folder / "physical"
         request(guest, "pmemsave", val=address, size=size, filename=str(output))
         return output.read_bytes()
 
     start = int.from_bytes(read(slot, 8), "little")
+    if not start:
+        # floor_start clears its slot after copying the record. Look
+        # below the option ROMs for a unique QEMU version-one record.
+        low = read(0, 0x9fc00)
+        header = struct.pack("<II", 0x336ec578, 1)
+        if low.count(header) != 1:
+            raise SystemExit("expected one PVH v1 record in conventional memory")
+        start = low.index(header)
     magic, version, _, count, modules, command, rsdp, table, rows, _ = struct.unpack(
         "<IIIIQQQQII", read(start, 56)
     )
@@ -61,6 +69,22 @@ def inspect(guest, folder, slot, module):
     if count != int(module):
         raise SystemExit(f"unexpected module count {count}")
     print(f"  start {start:#x} v{version}, command {command:#x}, RSDP {rsdp:#x}, map {table:#x}")
+    if expect_root is not None and bool(rsdp) != expect_root:
+        raise SystemExit(f"unexpected RSDP address {rsdp:#x}")
+    if expect_root:
+        pointer = read(rsdp, 20)
+        if pointer[:8] != b"RSD PTR " or pointer[15] or sum(pointer) % 256:
+            raise SystemExit("expected Q35's revision-zero RSDP")
+        root, = struct.unpack_from("<I", pointer, 16)
+        header = read(root, 36)
+        size, = struct.unpack_from("<I", header, 4)
+        if header[:4] != b"RSDT" or not 36 < size <= 4096 or (size - 36) % 4:
+            raise SystemExit("unexpected Q35 directory")
+        directory = read(root, size)
+        if directory[:36] != header or sum(directory) % 256:
+            raise SystemExit("inconsistent directory")
+        print(f"  RSDP {pointer.hex()}")
+        print(f"  RSDT {directory.hex()}")
     ram = 0
     for address, size, kind, _ in struct.iter_unpack("<QQII", read(table, rows * 24)):
         print(f"  {address:#014x} .. {address + size:#014x}  type {kind}")
@@ -74,11 +98,12 @@ def inspect(guest, folder, slot, module):
         print(f"  descriptor {modules:#x}, module {address:#x}, {size} bytes match")
 
 
-def boot(folder, slot, memory, module, cpu):
+def boot(folder, slot, memory, module, cpu, machine="q35", smp="1", expect_root=None):
     serial = folder / "serial"
     args = [
         "qemu-system-x86_64", "-nodefaults", "-no-user-config", "-no-reboot", "-display", "none",
-        "-machine", "q35", "-accel", "kvm" if cpu == "host" else "tcg", "-cpu", cpu,
+        "-machine", machine, "-smp", smp,
+        "-accel", "kvm" if cpu == "host" else "tcg", "-cpu", cpu,
         "-m", memory, "-kernel", IMAGE, "-append", "pvh-test", "-serial", f"file:{serial}",
         "-qmp", "stdio",
     ]
@@ -97,7 +122,7 @@ def boot(folder, slot, memory, module, cpu):
                     raise SystemExit("the guest did not print its command line")
                 time.sleep(0.01)
             request(guest, "stop")
-            inspect(guest, folder, slot, module)
+            inspect(guest, folder, slot, module, expect_root)
             request(guest, "quit")
             if guest.wait() != 0:
                 raise SystemExit("QEMU failed to exit normally")
@@ -111,8 +136,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpu", choices=("max", "qemu64", "host"), default="max",
                         help="host uses KVM, the others use TCG")
+    parser.add_argument("--acpi", action="store_true",
+                        help="capture the directory fixtures and the map with ACPI off")
     args = parser.parse_args()
     slot = start_slot()
+    if args.acpi:
+        for memory, machine, smp in (("128M", "q35", "1"), ("256M", "q35", "4,sockets=2"),
+                                     ("128M", "q35,acpi=off", "1")):
+            print(memory, machine, smp)
+            with tempfile.TemporaryDirectory(dir=IMAGE.parent) as folder:
+                boot(Path(folder), slot, memory, machine == "q35,acpi=off", args.cpu,
+                     machine, smp, expect_root=machine == "q35")
+        return
     for memory in ("128M", "3G", "6G"):
         for module in (False, True):
             print(memory, "with module" if module else "without module")

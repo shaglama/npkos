@@ -345,6 +345,12 @@ Here `bytes.len - size` can't overflow, and `at + i` is below `bytes.len`. Write
 
 When the caller owns the input, a parser can return a `fixed uint8[]` view of part of it. [The command line parser](../src/formats/words.npk) returns two such views in a `Word`. Bind the source before taking a view so its lifetime covers the result. `string_slice` copies nonempty text and needs a heap.
 
+## Reading an ACPI table
+
+After `prepare_blocks` on the boot CPU with the kernel root active, pass `(raw boot_info()).rsdp` and caller storage to [read_directory](../src/kernel/firmware.npk). Zero as the address selects the BIOS search. Zero as the returned length means there is no usable copy. Only pass the exact successful prefix to `find_table`, together with a four-byte signature and a separate destination. That call returns the byte count of the first matching table it can copy, or zero. On failure either destination may contain partial data.
+
+The [guest test](../tests/kernel/areas_test.npk) uses small arrays for known Q35 tables. For larger requests use fallible storage. Check the whole header again after copying. The [host tests](../tests/host/acpi_test.npk) exercise the same decoder on truncated inputs.
+
 ## An error becomes a number
 
 ```nitpick

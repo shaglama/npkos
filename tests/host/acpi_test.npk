@@ -1,0 +1,179 @@
+mod:acpi_test;
+
+use "../data/acpi/q35.npk".{single, two_sockets};
+use "../../src/formats/acpi.npk".{
+    Root, Status, pointer_need, root_pointer, table_length, table_status, entries, child
+};
+
+func:put = NIL(uint8[]:b, int64:at, int64:n, uint64:v) never fails {
+    for (int64:i in 0i64...n) {
+        b[at + i] = v =>! uint8;
+        v = v >> 8u64;
+    }
+    pass NIL;
+};
+
+func:fix_sum = NIL(uint8[]:b, int64:at) never fails {
+    b[at] = 0u8;
+    uint8:s = 0u8;
+    for (uint8:value in b) { s = s -% value; }
+    b[at] = s;
+    pass NIL;
+};
+
+func:prefixes = bool(fixed uint8[]:p, fixed uint8[]:t, bool:wide) never fails {
+    for (int64:i in 0i64...p.len) {
+        if (raw root_pointer(p[0i64...i]) != NIL) { pass false; }
+    }
+    for (int64:i in 0i64...t.len) {
+        fixed uint8[]:cut = t[0i64...i];
+        if (raw table_status(cut) != Status.Invalid || raw entries(cut, wide) >= 0i64
+            || raw child(cut, 0i64) != NIL) { pass false; }
+    }
+    pass true;
+};
+
+func:legacy = bool(fixed uint8[]:b, uint64:address, uint64:apic, uint64:last) never fails {
+    fixed uint8[]:p = b[0i64...20i64];
+    fixed uint8[]:t = b[20i64...76i64];
+    if (raw pointer_need(p[0i64...0i64]) != 20i64 || raw pointer_need(p) != 20i64
+        || !(raw prefixes(p, t, false))) { pass false; }
+    Root:r = raw root_pointer(p) ??! Unreachable;
+    pass !r.wide && r.address == address && raw table_length(t[0i64...36i64]) == t.len
+        && raw table_status(t) == Status.Valid && raw entries(t, false) == 5i64
+        && raw entries(t, true) < 0i64 && (raw child(t, 1i64) ?? 0u64) == apic
+        && (raw child(t, 4i64) ?? 0u64) == last && raw child(t, -1i64) == NIL
+        && raw child(t, 5i64) == NIL && raw child(t, 7FFFFFFFFFFFFFFFhexi64) == NIL;
+};
+
+func:modern = bool(uint8[]:p, uint8[]:t) never fails {
+    // A valid backwards-compatible extension includes four bytes beyond ACPI 6.5.
+    p[15] = 2u8;
+    drop fix_sum(p[0i64...20i64], 8i64);
+    drop put(p, 20i64, 4i64, 40u64);
+    drop put(p, 24i64, 8i64, 100123456hexu64);
+    p[39] = 88u8;
+    drop fix_sum(p, 32i64);
+    if (raw pointer_need(p[0i64...20i64]) != 24i64
+        || raw pointer_need(p[0i64...24i64]) != 40i64) { pass false; }
+    Root:r = raw root_pointer(p) ??! Unreachable;
+    if (!r.wide || r.address != 100123456hexu64) { pass false; }
+    t[0] = 88u8;
+    drop put(t, 4i64, 4i64, 52u64);
+    drop put(t, 36i64, 8i64, 10000001Fhexu64);
+    drop put(t, 44i64, 8i64, ~0u64);
+    drop fix_sum(t, 9i64);
+    if (!(raw prefixes(p, t, true)) || raw entries(t, false) >= 0i64
+        || raw entries(t, true) != 2i64 || raw table_status(t) != Status.Valid
+        || (raw child(t, 0i64) ?? 0u64) != 10000001Fhexu64
+        || (raw child(t, 1i64) ?? 0u64) != ~0u64 || raw child(t, 2i64) != NIL) {
+        pass false;
+    }
+    p[39] = 87u8;
+    if (raw root_pointer(p) != NIL) { pass false; }
+    p[9] += 1u8;
+    if (raw root_pointer(p) != NIL) { pass false; } // valid full sum, bad legacy sum
+    p[9] -= 1u8;
+    drop put(p, 24i64, 8i64, 0u64);
+    drop fix_sum(p, 32i64);
+    Root:fallback = raw root_pointer(p) ??! Unreachable;
+    if (fallback.wide || fallback.address != 7FE229Dhexu64) { pass false; }
+    p[20] = 36u8;
+    drop fix_sum(p[0i64...36i64], 32i64);
+    if (raw root_pointer(p[0i64...36i64]) == NIL || raw root_pointer(p) != NIL) { pass false; }
+    t[4] = 48u8;
+    if (raw entries(t[0i64...48i64], true) >= 0i64) { pass false; }
+    p[20] = 35u8;
+    if (raw pointer_need(p) != 0i64) { pass false; }
+    drop put(p, 20i64, 4i64, 0FFFFFFFFhexu64);
+    pass raw root_pointer(p) == NIL;
+};
+
+func:malformed = bool(uint8[]:p, uint8[]:t) never fails {
+    p[7] = 0u8;
+    drop fix_sum(p, 8i64);
+    if (raw root_pointer(p) != NIL) { pass false; }
+    p[7] = 32u8;
+    p[15] = 1u8;
+    drop fix_sum(p, 8i64);
+    if (raw root_pointer(p) != NIL) { pass false; }
+    p[15] = 0u8;
+    drop put(p, 16i64, 4i64, 0u64);
+    drop fix_sum(p, 8i64);
+    if (raw root_pointer(p) != NIL) { pass false; }
+    t[9] = t[9] +% 1u8;
+    if (raw table_status(t) != Status.BadSum || raw entries(t, false) != 5i64) { pass false; }
+    drop put(t, 36i64, 4i64, 0u64);
+    if (raw child(t, 0i64) != NIL) { pass false; }
+    t[4] = 55u8;
+    if (raw entries(t[0i64...55i64], false) >= 0i64) { pass false; }
+    t[4] = 0u8;
+    if (raw table_status(t) != Status.Invalid || raw entries(t, false) >= 0i64
+        || raw table_length(t) != 0i64) { pass false; }
+    t[4] = 35u8;
+    if (raw table_length(t) != 0i64) { pass false; }
+    drop put(t, 4i64, 4i64, 0FFFFFFFFhexu64);
+    pass raw table_status(t) == Status.Invalid;
+};
+
+// Sweep every revision byte and both directory strides. Vary declared
+// size independently of available bytes, even for aligned truncations.
+func:sizes = bool() never fails {
+    uint8[76]:a = raw single();
+    uint8[80]:p = [];
+    for (int64:i in 0i64...20i64) { p[i] = a[i]; }
+    for (int64:rev in 0i64...256i64) {
+        p[15] = rev =>! uint8;
+        drop fix_sum(p[0i64...20i64], 8i64);
+        bool:legacy = raw root_pointer(p[0i64...20i64]) != NIL;
+        if (legacy != (rev == 0i64)) { pass false; }
+        for (int64:n in 24i64...81i64) {
+            p[20] = n =>! uint8;
+            if (n > 32i64) { drop fix_sum(p[0i64...n], 32i64); }
+            bool:ok = raw root_pointer(p[0i64...n]) != NIL;
+            if (ok != (rev >= 2i64 && n >= 36i64)) { pass false; }
+        }
+    }
+    for (int64:width in 1i64...3i64) {
+        if (width == 2i64) { a[20] = 88u8; }
+        int64:stride = 4i64 * width;
+        for (int64:n in 0i64...57i64) {
+            for (int64:claim in 0i64...256i64) {
+                a[24] = claim =>! uint8;
+                int64:want = -1i64;
+                if (n == claim && n >= 36i64 && (n - 36i64) % stride == 0i64) {
+                    want = (n - 36i64) / stride;
+                }
+                if (raw entries(a[20i64...(20i64 + n)], width == 2i64) != want) { pass false; }
+            }
+        }
+    }
+    pass true;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    uint8[76]:a = raw single();
+    uint8[76]:b = raw two_sockets();
+    if (!(raw legacy(a[0i64...76i64], 7FE229Dhexu64, 7FE2189hexu64, 7FE2275hexu64))
+        || !(raw legacy(b[0i64...76i64], 0FFE23B4hexu64, 0FFE2288hexu64, 0FFE238Chexu64))) {
+        exit 1i32;
+    }
+    uint8[40]:p = [];
+    for (int64:i in 0i64...20i64) { p[i] = a[i]; }
+    if (!(raw modern(p[0i64...40i64], a[20i64...72i64]))) { exit 2i32; }
+    uint8[20]:q = [];
+    for (int64:i in 0i64...20i64) { q[i] = b[i]; }
+    if (!(raw malformed(q[0i64...20i64], b[20i64...76i64]))) { exit 3i32; }
+    if (!(raw sizes())) { exit 4i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

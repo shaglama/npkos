@@ -103,6 +103,8 @@ If the processor supports a [page attribute table](src/nucleus/pat.npk), the ker
 
 The [area tests](src/nucleus/external_probe.npk) map QEMU's display memory twice and check that both addresses show the same byte. A conflicting cache setting is refused even if the two ranges share only part of a page. The tests also find and checksum the ACPI root table using [temporary read-only mappings](src/nucleus/firmware.npk).
 
+The [ACPI reader](src/kernel/firmware.npk) follows the loader's root pointer or scans the BIOS when none was supplied. [Guest tests](research/2027-01-01-acpi.md) find the same interrupt controller table both ways, including on a four-processor guest with two sockets. The kernel still runs on the boot processor alone.
+
 The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers. The [stack trace](src/kernel/symbols.npk) gives function names and offsets for up to 16 kernel addresses, followed by any source lines from the interrupted error trail. The kernel then stops with `MachineFault`.
 
 Once the frame allocator is running, the boot processor [switches to six guarded stacks](src/nucleus/stacks.npk). A separate panic stack remains available. The [fault tests](tests/kernel/faults.asm) push past the ends of the normal and device interrupt stacks and check the reported stack name and registers.

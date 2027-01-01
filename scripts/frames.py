@@ -20,7 +20,7 @@ BLOCK_KERNELS = (
 )
 
 
-def verify_frames(path, ram, size, kernel):
+def verify_frames(path, ram, size, kernel, *, acpi):
     blocks = kernel in BLOCK_KERNELS
     image = Image(path)
     model = BlockModel() if blocks else None
@@ -28,7 +28,9 @@ def verify_frames(path, ram, size, kernel):
     first = (image.end + PAGE - 1) & -PAGE
     module = low - 0x2c000
     after = (module + len(MODULE) + PAGE - 1) & -PAGE
-    usable = [(first, module), (after, low - 0x20000)]
+    # With ACPI disabled Q35 reports usable RAM up to the top of low
+    # memory. The initrd stays at the same address in either case.
+    usable = [(first, module), (after, low - 0x20000 if acpi else low)]
     chunks = {0}
     if size == "6G":
         # The two-zone stress guest uses mem=4 GiB + 32 MiB.

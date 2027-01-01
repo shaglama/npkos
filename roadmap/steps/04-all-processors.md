@@ -8,9 +8,9 @@ npkos uses every processor of the machine. This comes before programs do, becaus
 
 ### M4.1 The firmware's tables
 
-**After** M1.11, M2.7
+**After** M1.11, M2.7, M2.28
 
-**Files** `src/formats/acpi.npk`, `src/kernel/firmware.npk`, `tests/host/acpi.npk`, `tests/data/acpi/`
+**Files** `src/formats/acpi.npk`, `src/kernel/firmware.npk`, `tests/host/acpi_test.npk`, `tests/data/acpi/`
 
 **Read** the [ACPI specification](https://uefi.org/specs/ACPI/6.5/), chapter 5
 
@@ -18,29 +18,27 @@ npkos uses every processor of the machine. This comes before programs do, becaus
 
 The root pointer has 20 bytes: a signature, a checksum over them, the revision at +15 and the address of the RSDT at +16. Revision 0, which QEMU gives, ends there. Only from revision 2 on there is more: a length at +20, the address of the XSDT at +24, and a second checksum over all of it. Prefer the XSDT if there is one.
 
-Each table has a header of 36 bytes with its length and a checksum. A table with a wrong checksum is used, but logged: firmware is like that.
+Check the 36-byte description header and declared length. Log a checksum warning for an otherwise complete table and keep it available.
 
-Parse into plain values:
+Keep the input sizes bounded by caller storage. Reject a bad root pointer checksum. Require the correct directory signature, whole entries of the right width and a complete table before following its addresses. Only the nucleus can decide which physical spans are firmware.
 
-- `APIC`: processors (types 0 and 9), I/O controllers (1), overrides of old interrupt lines (2), NMI lines (4 and 10), another address of the local controller (5),
-- `FACP`: the reset register and its value, which a restart after a panic now tries first, the ports for power, the timer and the optional `CENTURY` index at offset 108,
-- `HPET`, `MCFG` (where the PCI configuration is), `SPCR` (which serial port is the console), `SRAT` and `SLIT` (which memory is near which processor).
-
-For [M3.23](03-threads-and-time.md#m323-civil-time-and-the-battery-clock) keep the two-digit year window if `CENTURY` is absent, zero, outside the supported CMOS bank or overlaps a time or control register.
+Directory discovery and the table decoders have separate failure cases and tests. [M4.11](#m411-processors-and-interrupt-wiring) keeps the four-processor listing and the zero-length entry fault. M4.12 through M4.14 cover the other tables. Keep the original fixture requirement across the split. Store tables from several QEMU configurations and real machines, and test every truncation of every file.
 
 `DMAR` and `IVRS` come with [M13.1](13-linux-drivers.md). The code in ACPI's own language, AML, comes with [M18.2](18-real-machines.md).
 
-Tests use tables from QEMU with several options and from real machines, stored as files, and each file cut off after every byte.
+**Done when** host tests check every truncated prefix of the root pointer and directory fixtures, including both pointer widths. Boot Q35 using the saved pointer and the BIOS search, and find the same interrupt controller table through both.
 
-**Done when** host tests pass on all files, and a boot with `-smp 4,sockets=2` lists the four processors, the I/O controller and the overrides.
+**Must catch** requesting 36 bytes of a revision-zero root pointer. Also try a partial directory entry and a table with a zero length.
 
-**Must catch** an entry of length 0: a parser that adds it to its position never ends; a parser that reads 36 bytes of a root pointer of revision 0.
+**State** done (#84)
 
-**State** in work (m4.1/acpi-root)
+**As built** The [reader](../../src/kernel/firmware.npk) copies the 20-byte prefix, the length if present and the full extended record only when it fits. The [decoder](../../src/formats/acpi.npk) rejects malformed extents and partial directory entries. It retains all address bits even though Q35 currently admits only low firmware. A checksum warning preserves a complete description table. A bad root pointer checksum prevents following it.
+
+The [host tests](../../tests/host/acpi_test.npk) caught a 36-byte first read, a partial final entry and acceptance of a zero length. All three faults were removed. The [guest tests](../../tests/kernel/areas_test.npk) compare the PVH and BIOS paths through the interrupt table and check an absent directory. See the [captures and frame inventory](../../research/2027-01-01-acpi.md). Normal boot still runs on one processor.
 
 ### M4.2 Interrupt lines and vectors
 
-**After** M3.33, M4.1
+**After** M3.33, M4.11
 
 **Files** `src/nucleus/{ioapic,vectors}.npk`, `src/kernel/interrupts.npk`
 
@@ -172,7 +170,7 @@ When memory is short, the stocks are given back, by a message to all.
 
 ### M4.8 One clock for all
 
-**After** M3.39, M4.1, M4.3
+**After** M3.39, M4.3, M4.13
 
 **Files** `src/kernel/time.npk`, `src/nucleus/clock.npk`
 
@@ -211,7 +209,7 @@ The HPET's first register has the length of a tick in femtoseconds in its upper 
 
 ### M4.10 All together on all processors
 
-**After** M3.13, M4.7, M4.8, M4.9
+**After** M3.13, M4.7, M4.8, M4.9, M4.12, M4.14
 
 **Files** `tests/kernel/torture.npk`, `research/`
 
@@ -222,5 +220,63 @@ Measure how a job that is divided among 1 to 16 processors gets faster, and writ
 **Done when** 50 seeds pass at both levels, by hand, and the 5-second form is in CI with 4 processors and `thread=multi`.
 
 **Must catch** the planted faults of this milestone; note how many runs each takes.
+
+**State** open
+
+### M4.11 Processors and interrupt wiring
+
+**After** M4.1
+
+**Files** `src/formats/madt.npk`, `src/kernel/firmware.npk`, `tests/host/madt_test.npk`, `tests/data/acpi/`
+
+**Read** [ACPI chapter 5](https://uefi.org/specs/ACPI/6.5/05_ACPI_Software_Programming_Model.html), Multiple APIC Description Table.
+
+**Do** Decode the `APIC` table into plain values for processors (types 0 and 9), I/O controllers (1), interrupt source overrides (2), NMI sources and lines (3, 4 and 10) and the local controller address override (5). Keep disabled processors distinct. Validate each entry before advancing, skip unknown types by their declared length and reject conflicting identities. Keep partial results private on failure.
+
+**Done when** host tests pass on root and interrupt controller tables from QEMU with several options and real machines, including every truncation of every file. A boot with `-smp 4,sockets=2` lists all four processors, the I/O controller and the overrides. Compare the listing with the captured table.
+
+**Must catch** an entry of length zero that would leave the cursor in place and a truncated x2APIC ID.
+
+**State** open
+
+### M4.12 Fixed firmware registers
+
+**After** M4.1, M3.23, M3.34
+
+**Files** `src/formats/fadt.npk`, `src/kernel/firmware.npk`, `src/nucleus/rtc.npk`, `tests/data/acpi/`
+
+**Do** Decode `FACP` into reset register and value, power ports, timer and optional `CENTURY` index at offset 108. Check the revision, length, flags, address space, width and device authorization before use. Keep the two-digit year window if the index is absent, zero, outside the supported CMOS bank or overlaps a time or control register. Include the century in both RTC samples. Try an authorized reset first on the panic path, retaining M3.34's fallbacks.
+
+**Done when** test every prefix of QEMU and real firmware fixtures, a century rollover and reset with and without a usable register. Show the complete panic report before reset.
+
+**Must catch** a short table exposing an absent register and a century index that acknowledges an RTC interrupt.
+
+**State** open
+
+### M4.13 Platform timer, configuration space and console
+
+**After** M4.1
+
+**Files** `src/formats/platform.npk`, `src/kernel/firmware.npk`, `tests/data/acpi/`
+
+**Do** Parse `HPET`, `MCFG` and `SPCR` into timer, PCI configuration ranges and console descriptions. Validate register spaces, bus intervals, alignment and complete physical extents. Keep device authorization separate from parsing.
+
+**Done when** host tests compare plain values on QEMU and real firmware fixtures and check every truncated file. Cover absent devices, multiple segments and a nonzero first bus.
+
+**Must catch** overflowing the end of a configuration range or accepting a partial allocation record.
+
+**State** open
+
+### M4.14 Processor and memory locality
+
+**After** M4.11
+
+**Files** `src/formats/locality.npk`, `src/kernel/firmware.npk`, `tests/data/acpi/`
+
+**Do** Parse `SRAT` and `SLIT` into processor and memory affinities and locality distances. Match enabled processor identifiers to M4.11. Check nonempty physical ranges and prove the full distance matrix fits before indexing.
+
+**Done when** exercise every prefix of QEMU and real firmware fixtures. Compare the decoded domains and distances with a guest started with several NUMA nodes. Keep a usable single-domain fallback.
+
+**Must catch** accepting a wrapped matrix size or joining a disabled processor to an active domain.
 
 **State** open

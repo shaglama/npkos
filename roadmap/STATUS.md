@@ -104,6 +104,8 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.23](steps/03-threads-and-time.md#m323-civil-time-and-the-battery-clock) reads the battery clock at boot. [Wall time](patterns.md#reading-wall-time) is optional and uses a separate UTC offset. The [tests](../research/2027-01-01-civil-time.md) cover a midnight rollover and a backward step across the Unix epoch.
 
+[M4.1](steps/04-all-processors.md#m41-the-firmwares-tables) finds ACPI tables through PVH or the BIOS search in the area tests. [The captures](../research/2027-01-01-acpi.md) cover one and two sockets and ACPI off. [M4.11](steps/04-all-processors.md#m411-processors-and-interrupt-wiring) decodes the interrupt controller table next.
+
 [M3.6](steps/03-threads-and-time.md#m36-the-processors-own-interrupt-controller-and-timer) starts the local APIC in its test kernel. [Both register interfaces](../research/2027-01-01-local-apic.md) delivered self interrupts with a nested spurious vector. Setup masks all local sources.
 
 [M3.24](steps/03-threads-and-time.md#m324-one-interrupt-at-a-deadline) adds local one-shot timers in the APIC test. The [strict timing check](../research/2027-01-01-local-timer.md) found late deliveries under nested KVM. The scheduler still uses IRQ0.

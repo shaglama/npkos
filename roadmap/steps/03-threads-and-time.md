@@ -482,7 +482,7 @@ A [follow-up](../../research/2027-01-01-calibration.md#scheduling-gaps-during-me
 
 **Read** MC146818A data sheet, time and calendar registers and registers A and B.
 
-**Do** Convert Gregorian dates from 1601 through 9999 to signed seconds from the Unix epoch and back. Keep subseconds separate. Validate every component and handle negative timestamps with floor division. Use an explicit century policy until M4.1 supplies firmware information.
+**Do** Convert Gregorian dates from 1601 through 9999 to signed seconds from the Unix epoch and back. Keep subseconds separate. Validate every component and handle negative timestamps with floor division. Use an explicit century policy until M4.12 supplies firmware information.
 
 Serialize ports `0x70` and `0x71` in the nucleus. Preserve the NMI mask policy. Wait for a stable reading with update-in-progress clear, two matching complete samples and a retry limit. Decode the status bits for BCD or binary, 12 or 24 hours and noon or midnight. Reject invalid digits and a missing clock without blocking monotonic time. Store wall time as an offset from an associated monotonic sample.
 
@@ -492,7 +492,7 @@ Serialize ports `0x70` and `0x71` in the nucleus. Preserve the NMI mask policy. 
 
 **State** done (#83)
 
-**As built** The [sampler](../../src/formats/rtc_sample.npk) requires two matching snapshots under one [port claim](../../src/nucleus/rtc.npk). The boot processor reads the RTC as UTC in 1970 through 2069 until [M4.1](04-all-processors.md#m41-the-firmwares-tables) supplies century information. A failed read leaves wall time unavailable. The [calendar](../../src/formats/calendar.npk) applies the offset in signed seconds and normalized nanoseconds. Only the clock test can change it after installation.
+**As built** The [sampler](../../src/formats/rtc_sample.npk) requires two matching snapshots under one [port claim](../../src/nucleus/rtc.npk). The boot processor reads the RTC as UTC in 1970 through 2069 until [M4.12](04-all-processors.md#m412-fixed-firmware-registers) supplies century information. A failed read leaves wall time unavailable. The [calendar](../../src/formats/calendar.npk) applies the offset in signed seconds and normalized nanoseconds. Only the clock test can change it after installation.
 
 The [host oracle](../../scripts/calendar-oracle.py) checked 100,312 dates per level. The [register model](../../tests/host/rtc_test.npk) caught both a 12 AM conversion to noon and a torn snapshot during rollover. Both faults were removed. The [guest](../../tests/kernel/clock_test.npk) moved wall time back across 1970 without changing a monotonic deadline. See the [commands and results](../../research/2027-01-01-civil-time.md).
 
@@ -668,7 +668,7 @@ Dropping the registration prevents new claims immediately. Mask while changing m
 
 **Do** Provide bounded snapshots of thread states, frames, memory and timers for the future console and `/proc/sysrq-trigger` handlers. Keep reporting usable on the panic stack without heap allocation or blocking. Test panic with the normal console and scheduler locks occupied.
 
-Parse `panic=N` with overflow checks. Preserve the existing stop behaviour when absent or zero. For a positive delay use bounded polling independent of timer interrupts. After the report try a bounded keyboard-controller reset, then the floor's triple-fault fallback. M4.1 supplies the ACPI reset register for use before those attempts. Only the panic path may request a reset.
+Parse `panic=N` with overflow checks. Preserve the existing stop behaviour when absent or zero. For a positive delay use bounded polling independent of timer interrupts. After the report try a bounded keyboard-controller reset, then the floor's triple-fault fallback. M4.12 supplies the ACPI reset register for use before those attempts. Only the panic path may request a reset.
 
 **Done when** a dedicated QEMU test sees the complete expected panic marker before a requested reset. Cover a missing controller and a stuck one. An unexpected reset still fails every ordinary boot. Compare snapshots in running, waiting, retired and memory-pressure cases.
 

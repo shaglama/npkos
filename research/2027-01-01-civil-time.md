@@ -26,7 +26,7 @@ with maskable interrupts disabled. It only writes the index. The calendar and
 battery-backed RAM stay untouched.
 
 npkos interprets the clock as UTC. It uses 1970 through 2069 until
-[M4.1](../roadmap/steps/04-all-processors.md#m41-the-firmwares-tables) can
+[M4.12](../roadmap/steps/04-all-processors.md#m412-fixed-firmware-registers) can
 identify the optional century byte from the
 [ACPI FADT](https://uefi.org/specs/ACPI/6.5/05_ACPI_Software_Programming_Model.html#fixed-acpi-description-table-fadt).
 It makes no assumption about a century register at a particular CMOS address.

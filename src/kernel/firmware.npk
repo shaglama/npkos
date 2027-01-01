@@ -1,0 +1,92 @@
+mod:firmware;
+
+use "../formats/acpi.npk".{
+    Root, Status, signature, pointer_need, root_pointer, table_length, table_status, entries, child
+};
+use "../nucleus/firmware.npk".{firmware_copy};
+use "./log.npk".{WARNING, log_put};
+use "./write.npk".{Buffer, new_buffer, put_text, put_hex};
+
+// Read the legacy prefix, then only for extended pointers the length
+// and finally the complete record. Recheck the final copy independently.
+pub func:read_pointer = Root?(uint64:p, uint8[]:into) never fails {
+    if (p == 0u64) { pass NIL; }
+    int64:n = 0i64;
+    for (int64:i in 0i64...3i64) {
+        int64:need = raw pointer_need(into[0i64...n]);
+        if (need == n) { break; }
+        if (need < n || need > into.len || !(raw firmware_copy(p, into[0i64...need]))) {
+            pass NIL;
+        }
+        n = need;
+    }
+    pass raw root_pointer(into[0i64...n]);
+};
+
+// Search only the BIOS interval authorized by the Q35 memory map.
+// A false signature or a candidate straddling pages must not hide a
+// later pointer. Keep the search page separate from the candidate.
+func:search = Root?(uint8[]:into) never fails {
+    uint8[4096]:page = [];
+    for (uint64:i in 0u64...32u64) {
+        uint64:base = 0E0000hexu64 + i * 4096u64;
+        if (!(raw firmware_copy(base, page[0i64...4096i64]))) { continue; }
+        for (int64:j in 0i64...256i64) {
+            int64:at = 16i64 * j;
+            if (raw signature(page[at...(at + 8i64)], "RSD PTR ")) {
+                Root?:r = raw read_pointer(base + (at =>! uint64), into);
+                if (r != NIL) { pass r; }
+            }
+        }
+    }
+    pass NIL;
+};
+
+// A bad checksum is a firmware warning. A bad extent or a different
+// signature on the second read always rejects the copy.
+func:copy_table = int64(uint64:p, string:name, uint8[]:into) never fails {
+    if (into.len < 36i64 || !(raw firmware_copy(p, into[0i64...36i64]))
+        || !(raw signature(into[0i64...36i64], name))) { pass 0i64; }
+    int64:n = raw table_length(into[0i64...36i64]);
+    if (n == 0i64 || n > into.len || !(raw firmware_copy(p, into[0i64...n]))) { pass 0i64; }
+    fixed uint8[]:b = into[0i64...n];
+    Status:s = raw table_status(b);
+    if (s == Status.Invalid || !(raw signature(b, name))) { pass 0i64; }
+    if (s == Status.BadSum) {
+        Buffer:line = raw new_buffer();
+        drop put_text(@line, "ACPI checksum mismatch at 0x");
+        drop put_hex(@line, p, 1i64);
+        discard(raw log_put(WARNING, @line));
+    }
+    pass n;
+};
+
+// Pass boot_info().rsdp. A supplied but unusable address is an error.
+// Only the returned prefix is usable. Zero means no table.
+pub func:read_directory = int64(uint64:p, uint8[]:into) never fails {
+    Root?:found = NIL;
+    if (p == 0u64) { found = raw search(into); }
+    else { found = raw read_pointer(p, into); }
+    if (found == NIL) { pass 0i64; }
+    Root:r = found ??! Unreachable;
+    int64:n = 0i64;
+    if (r.wide) { n = raw copy_table(r.address, "XSDT", into); }
+    else { n = raw copy_table(r.address, "RSDT", into); }
+    if (n == 0i64 || raw entries(into[0i64...n], r.wide) <= 0i64) { pass 0i64; }
+    pass n;
+};
+
+// Skip absent or unreadable children. Each entry names at most one
+// candidate. Never follow another directory recursively.
+pub func:find_table = int64(fixed uint8[]:root, string:name, uint8[]:into) never fails {
+    if (string_bytes(name).len != 4i64) { pass 0i64; }
+    int64:n = raw entries(root, raw signature(root, "XSDT"));
+    if (n <= 0i64) { pass 0i64; }
+    for (int64:i in 0i64...n) {
+        uint64?:p = raw child(root, i);
+        if (p == NIL) { continue; }
+        int64:size = raw copy_table(p ??! Unreachable, name, into);
+        if (size != 0i64) { pass size; }
+    }
+    pass 0i64;
+};

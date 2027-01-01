@@ -21,6 +21,7 @@
 #
 # Optional QEMU settings
 # cpus     number of processors (default 1)
+# sockets  number of sockets, must divide cpus evenly
 # module   supply the 12,345-byte test file with -initrd
 # replay_guarded   also run the case after moving to guarded stacks
 # full_sweep   only run with --full-sweep on a host with room to back all 6 GiB
@@ -1835,6 +1836,36 @@ status = 0
 checks = [
     "ordinary mappings", "global mappings", "full batch and reuse", "leaving a live root",
     "live large leaf", "50000 live edits", "kernel root and free lists",
+]
+
+[[case]]
+name = "ACPI directory from PVH and the BIOS search"
+kernel = "areas_test"
+command = "acpi"
+module = true
+status = 0
+checks = ["ACPI directory and interrupt table", "Q35 root system table", "kernel root and free lists"]
+
+[[case]]
+name = "ACPI directory on two sockets above the RAM cap"
+kernel = "areas_test"
+command = "acpi mem=64M"
+memory = "256M"
+cpus = 4
+sockets = 2
+status = 0
+checks = ["ACPI directory and interrupt table", "Q35 root system table", "kernel root and free lists"]
+
+[[case]]
+name = "ACPI directory absent"
+kernel = "areas_test"
+command = "absent"
+machine = "q35,acpi=off"
+module = true
+status = 0
+checks = [
+    "temporary firmware pages", "no ACPI directory", "search released every mapping",
+    "kernel root and free lists",
 ]
 
 [[case]]
