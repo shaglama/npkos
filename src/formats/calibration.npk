@@ -16,7 +16,12 @@ pub func:crystal = Frequency?(uint32:maximum, uint32:eax, uint32:ebx, uint32:ecx
 };
 
 pub struct:Observation = { bool:high; uint64:tick; };
-pub struct:Edge = { uint64?:elapsed; int64:polls; };
+pub struct:Edge = { uint64?:elapsed; int64:polls; uint64:excess; };
+
+func:extra = uint64(uint64:cost, uint64:floor_cost) never fails {
+    if (cost <= floor_cost) { pass 0u64; }
+    pass cost - floor_cost;
+};
 
 // Mode 0 holds OUT high after terminal count. A high level alone could
 // also be an unconnected port. Insist on seeing low first. The iteration
@@ -24,29 +29,39 @@ pub struct:Edge = { uint64?:elapsed; int64:polls; };
 pub func:poll_edge = Edge(uint64:before, uint64:loaded,
                            func Observation(int64) never fails:observe) never fails {
     if (loaded < before || loaded - before >= MAX_CYCLES) {
-        pass Edge{ elapsed: NIL, polls: 0i64 };
+        pass Edge{ elapsed: NIL, polls: 0i64, excess: 0u64 };
     }
     // Bracket each port access with stamps. Estimate the write and each
     // read at their midpoints, then the edge halfway between low and high.
     uint64:start = before + (loaded - before) / 2u64;
     uint64:previous = loaded;
     uint64:low = loaded;
+    uint64:low_start = loaded;
+    uint64:shortest = MAX_CYCLES;
     int64:count = 0i64;
     while (count < POLLS) decreases POLLS - count {
         count += 1i64;
         Observation:o = raw observe(count);
         if (o.tick < previous || o.tick - before >= MAX_CYCLES) { break; }
-        uint64:at = previous + (o.tick - previous) / 2u64;
+        uint64:width = o.tick - previous;
+        if (width < shortest) { shortest = width; }
+        uint64:at = previous + width / 2u64;
         if (o.high) {
             if (count == 1i64 || o.tick == previous || at == low) { break; }
             uint64:edge = low + (at - low) / 2u64;
             if (edge <= start) { break; }
-            pass Edge{ elapsed: edge - start, polls: count };
+            // Serializing each read can itself be expensive under KVM.
+            // Compare one write and two reads to the shortest poll in
+            // this interval. Every width is bounded by MAX_CYCLES.
+            uint64:delay = raw extra(loaded - before, shortest)
+                + raw extra(o.tick - low_start, 2u64 * shortest);
+            pass Edge{ elapsed: edge - start, polls: count, excess: delay };
         }
+        low_start = previous;
         low = at;
         previous = o.tick;
     }
-    pass Edge{ elapsed: NIL, polls: count };
+    pass Edge{ elapsed: NIL, polls: count, excess: 0u64 };
 };
 
 // Compare to one part in a thousand of the reference. Both cross products
@@ -109,6 +124,31 @@ pub func:unavailable = Survey(Survey:s, bool:busy) never fails {
         s.source = Source.Missing;
         if (busy) { s.source = Source.Busy; }
     }
+    pass s;
+};
+
+// Reject pauses before forming triples. The excess is a jitter estimate,
+// not a bound on the absolute error. All three intervals must still
+// agree and we never take more than thirty physical measurements.
+pub func:survey_pit = Survey(Survey:s, uint8:controls,
+                             func Edge(uint8, int64) never fails:read_edge) never fails {
+    uint64[3]:samples = [];
+    int64:used = 0i64;
+    for (int64:i in 0i64...30i64) {
+        if (s.source != Source.Measuring) { pass s; }
+        Edge:e = raw read_edge(controls, i);
+        if (e.elapsed == NIL) { pass raw unavailable(s, false); }
+        uint64:n = e.elapsed ??! Unreachable;
+        if (e.excess <= n / 1000u64) {
+            samples[used] = n;
+            used += 1i64;
+            if (used == 3i64) {
+                s = raw batch(s, samples[0i64], samples[1i64], samples[2i64]);
+                used = 0i64;
+            }
+        }
+    }
+    if (s.source == Source.Measuring) { s.source = Source.Unstable; }
     pass s;
 };
 

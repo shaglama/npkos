@@ -470,7 +470,9 @@ The device registration lifetime and the publication protocol need their own fau
 
 **As built** The [processor table](../../src/nucleus/cpu.npk) records the TSC feature and optional crystal ratio. [Calibration](../../src/nucleus/clock.npk) checks for forward progress. It takes a complete invariant crystal rate directly. Otherwise the [survey](../../src/formats/calibration.npk) requires three consistent intervals and checks any crystal claim against their median. [The log](../../src/kernel/time.npk) records the source, rational Hz, stability and batch count or the refusal.
 
-The [host test](../../tests/host/calibration_test.npk) timed out at both levels with the iteration bound removed. Restoring it made both pass. The [boot test](../../tests/kernel/clock_test.npk) exercises counter 2, missing hardware, masking and the shared control port. See the [measurements and commands](../../research/2027-01-01-calibration.md). Normal boot still uses the tick log.
+The [host test](../../tests/host/calibration_test.npk) timed out at both levels with the iteration bound removed. Restoring it made both pass. The [boot test](../../tests/kernel/clock_test.npk) exercises counter 2, missing hardware, masking and the shared control port. See the [measurements and commands](../../research/2027-01-01-calibration.md). Normal boot uses the clock installed by [M3.39](#m339-monotonic-time-on-the-boot-processor).
+
+A [follow-up](../../research/2027-01-01-calibration.md#scheduling-gaps-during-measurement) filters delayed edge observations before grouping accepted intervals in threes. Every rejected interval still counts toward the original 30 attempts. Two accepted samples alone give no rate. The agreement and hardware timeout checks are unchanged.
 
 ### M3.23 Civil time and the battery clock
 
