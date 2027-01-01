@@ -26,6 +26,10 @@ observe_flush:
         ret
 
 flush_sys6:
+        cmp     esi, 9
+        je      .store
+        cmp     esi, 10
+        je      .compare
         cmp     esi, 7
         je      .watch
         cmp     esi, 8
@@ -35,7 +39,7 @@ flush_sys6:
         cmp     esi, 4
         je      .read
         cmp     esi, 5
-        je      .write
+        je      .protected
         cmp     esi, 6
         jne     .heads
         mov     byte [rel mismatch], 0
@@ -69,8 +73,39 @@ flush_sys6:
         jmp     .ok
 .read:  mov     rax, [rdx]
         jmp     .bad
-.write: mov     [rdx], rcx
+; The fixture deliberately maps both supervisor and user pages. Keep
+; the original single qword accesses and the A/D and TLB observations.
+; Set AC even on the expected protection fault so SMAP cannot hide a
+; stale writable translation. Restore the original flags on both paths.
+.store:
+        pushfq
+        pushfq
+        or      dword [rsp], 1 << 18
+        popfq
+        mov     [rdx], rcx
+        popfq
+        jmp     .ok
+.compare:
+        pushfq
+        pushfq
+        or      dword [rsp], 1 << 18
+        popfq
+        mov     rax, [rdx]
+        popfq
+        cmp     rax, rcx
+        je      .ok
         jmp     .bad
+.protected:
+        pushfq
+        pushfq
+        or      dword [rsp], 1 << 18
+        popfq
+.write: mov     [rdx], rcx
+        popfq
+        jmp     .bad
+.denied:
+        popfq
+        jmp     .ok
 .heads:
 %include "tests/kernel/free_heads.inc"
 calls:  resq    1
@@ -88,15 +123,18 @@ flush_trap:
         mov     rcx, cr2
         cmp     rcx, [rdi + FRAME_RDX]
         jne     .out
+        lea     rsi, [rel flush_sys6.ok]
         lea     rdx, [rel flush_sys6.read]
         cmp     qword [rdi + FRAME_NUMBER], 0
         je      .site
         cmp     qword [rdi + FRAME_NUMBER], 3
         jne     .out
+        test    dword [rdi + FRAME_FLAGS], 1 << 18
+        jz      .out
+        lea     rsi, [rel flush_sys6.denied]
         lea     rdx, [rel flush_sys6.write]
 .site:  cmp     rdx, [rdi + FRAME_RIP]
         jne     .out
-        lea     rdx, [rel flush_sys6.ok]
-        mov     [rdi + FRAME_RIP], rdx
+        mov     [rdi + FRAME_RIP], rsi
         mov     eax, 1
 .out:   ret

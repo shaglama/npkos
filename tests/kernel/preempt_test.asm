@@ -152,6 +152,12 @@ probe:  cmp     esi, 6
         je      .set
         cmp     esi, 13
         je      .measure
+        cmp     esi, 18
+        je      .set
+        cmp     esi, 19
+        je      copy_worker
+        cmp     esi, 20
+        je      copy_peer
         cmp     esi, 17
         je      .cleanup
         ja      broken
@@ -210,6 +216,8 @@ test_flush:
 .done:  ret
 
 test_trap:
+        cmp     dword [rel mode], 18
+        je      copy_irq
         cmp     dword [rel mode], 6
         je      .defer
         cmp     dword [rel mode], 11
@@ -363,6 +371,8 @@ deeper: cmp     qword [gs:CPU_INTERRUPT_DEPTH], 2
         inc     qword [rel nested]
         mov     eax, 1
         ret
+
+%include "tests/kernel/copy_turn.inc"
 
 wrong_trail:
         cli

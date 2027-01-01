@@ -44,6 +44,7 @@ declare void @floor_seed(ptr, ptr)
 declare void @floor_switch(ptr, ptr)
 declare extern_weak dso_local void @test_switch(ptr, ptr)
 declare void @floor_install_pat(i64)
+declare void @floor_prepare_smap()
 declare i64 @floor_copy_in(i64, i64, i64)
 declare i64 @floor_copy_out(i64, i64, i64)
 declare i64 @floor_copy_fault(ptr, i64)
@@ -491,6 +492,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 56, label %memory_fence
     i64 57, label %copy_in_now
     i64 58, label %copy_out_now
+    i64 59, label %prepare_smap
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -538,6 +540,9 @@ write_msr:
 bootstrap_root:
   %initial = call i64 @boot_root()
   ret i64 %initial
+prepare_smap:
+  call void @floor_prepare_smap()
+  ret i64 0
 install_root:
   %program = call ptr addrspace(256) @cpu_program_root()
   store volatile i64 0, ptr addrspace(256) %program

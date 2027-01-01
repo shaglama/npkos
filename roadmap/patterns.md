@@ -410,6 +410,14 @@ func:read_bytes = int64(uint64:at, uint8[]:into) {
 
 [The reverse direction](../tests/accept/program_copy.npk) takes a `fixed uint8[]`. Both calls refuse a nonempty transfer in interrupt context, under a spin lock or outside a program root by returning the whole count. Neither waits. Only the [copy probe](../src/nucleus/copy_probe.npk) can create a program root today. It uses the boot CPU with interrupts masked. The editor finishes each invalidation before another copy can begin.
 
+## The access flag
+
+The [boot table switch](../src/nucleus/tables.npk) selects the [SMAP instructions](../src/floor/x86_64/copy.asm) once, with IF clear before the final root takes effect. Keep each replacement aligned and exactly eight bytes long. The initial instructions must work on a processor without SMAP. Check both the actual bytes and the control bit in [the test kernel](../tests/kernel/copy_test.asm).
+
+- Keep AC set only for the access. Put both the normal exit and the short-copy return through the same clear.
+- Clear live AC on every trap before calling any handler. Leave the interrupted flags on the thread stack for IRET. The [timer test](../tests/kernel/copy_turn.inc) checks the handler, the peer and the first instruction on return. Its buffers are in the kernel because the current scheduler requires the kernel root.
+- A test that expects write protection on a user page must permit the instruction to reach that page. See [the live table probe](../tests/kernel/flush.inc). With AC clear, SMAP alone can cause the expected fault even if the translation is still writable.
+
 ## An operation of the machine
 
 See `read_msr` in [door.npk](../src/nucleus/door.npk) and [floor.ll](../src/floor/x86_64/floor.ll). The operation number, the switch label and the Nitpick wrapper belong together. `scripts/check-repo.py` compares the numbers and names. The value travels through a pointer because it can be negative ([N11](../research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero)).

@@ -23,6 +23,7 @@ fixed uint64:LARGE = 2097152u64;
 
 func:controls = bool(Processor->:cpu) never fails {
     int64:expected = 80hexi64;
+    if (raw has(cpu, Feature.Smap)) { expected = expected | 200000hexi64; }
     if (raw has(cpu, Feature.Smep)) { expected = expected | 100000hexi64; }
     if (raw has(cpu, Feature.Umip)) { expected = expected | 800hexi64; }
     pass raw processor_test(3i64) == expected;

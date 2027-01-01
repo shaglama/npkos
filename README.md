@@ -135,7 +135,7 @@ The serial driver uses a [range of eight ports](src/nucleus/ports.npk) granted o
 
 The first [Linux ABI definitions](src/linux/abi) cover `stat`, `sigaction`, `termios2` and `clone_args` on x86-64. [Host tests](tests/host/abi_test.npk) check the bytes produced for each structure. A [test kernel](tests/kernel/errno_test.npk) checks the translation of 136 Linux error names to 131 numbers.
 
-A [copy test](tests/kernel/copy_test.npk) maps program pages and transfers bytes across page boundaries. If an access fails, the kernel reports how many bytes remain. Only this test creates a program address space. Running Linux programs is still ahead.
+A [copy test](tests/kernel/copy_test.npk) maps program pages and transfers bytes across page boundaries. If an access fails, the kernel reports how many bytes remain. On processors with Supervisor Mode Access Prevention (SMAP), direct kernel reads and writes to those pages fault. The [copy instructions](src/floor/x86_64/copy.asm) allow access just for the transfer. Only this test creates a program address space. Running Linux programs is still ahead.
 
 ## Try it
 

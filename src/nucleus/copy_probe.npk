@@ -9,10 +9,25 @@ use "./edits.npk".{
 };
 use "./table_probe.npk".{available};
 use "./testing.npk".{test_range};
+use "./door.npk".{CpuId, cpuid, read_cr4};
+use "./cpu.npk".{Processor, Feature, has};
 use "./spin.npk".{spin_take, spin_give};
 use "./program_memory.npk".{Outside, outside, copy_in_now, copy_out_now};
 
 fixed uint64:STOP = 7FFFFFFFF000hexu64;
+
+// The masked boot has exactly one clearcpuid argument, smap.
+pub func:selected = bool(Processor->:cpu, bool:masked) never fails {
+    CpuId:base = raw cpuid(0u32, 0u32);
+    bool:expected = false;
+    if (base.eax >= 7u32 && !masked) {
+        CpuId:leaf = raw cpuid(7u32, 0u32);
+        expected = (leaf.ebx & (1u32 << 20u32)) != 0u32;
+    }
+    pass raw has(cpu, Feature.Smap) == expected
+        && ((raw read_cr4() & 200000hexi64) != 0i64) == expected
+        && raw test_range(2i64, 0u64, 0u64);
+};
 
 func:rejected = bool(uint64:at, uint64:n) never fails {
     Result<Outside>:r = outside(at, n);
@@ -91,7 +106,9 @@ func:cross = bool(Tree->:t, int64:which) never fails {
     if (which == 4i64 && !(raw table_remove(t, PAGE)).ok) { pass false; }
     for (int64:i in 0i64...16i64) { source[i] = (i + 1i64) =>! uint8; }
     int64:out_left = raw copy_out_now(@o, source[0i64...16i64]);
+    if (!(raw test_range(4i64, 0u64, 0u64))) { pass false; }
     int64:read_left = raw copy_in_now(@o, into[0i64...16i64]);
+    if (!(raw test_range(4i64, 0u64, 0u64))) { pass false; }
     int64:write_left = 0i64;
     int64:missing = 0i64;
     if (which != 2i64) { write_left = 11i64; }
@@ -112,9 +129,11 @@ func:all_prefixes = bool() never fails {
     for (int64:n in 0i64...33i64) {
         Outside:o = outside(PAGE - (n =>! uint64), 32u64) ?! Unreachable;
         for (int64:i in 0i64...34i64) { bytes[i] = (n + i) =>! uint8; }
-        if (raw copy_out_now(@o, bytes[1i64...33i64]) != 32i64 - n) { pass false; }
+        if (raw copy_out_now(@o, bytes[1i64...33i64]) != 32i64 - n
+            || !(raw test_range(4i64, 0u64, 0u64))) { pass false; }
         for (int64:i in 0i64...34i64) { bytes[i] = 255u8; }
-        if (raw copy_in_now(@o, bytes[1i64...33i64]) != 32i64 - n) { pass false; }
+        if (raw copy_in_now(@o, bytes[1i64...33i64]) != 32i64 - n
+            || !(raw test_range(4i64, 0u64, 0u64))) { pass false; }
         for (int64:i in 0i64...34i64) {
             uint8:expected = 255u8;
             if (i > 0i64 && i <= n) { expected = (n + i) =>! uint8; }
@@ -135,7 +154,8 @@ pub func:exercise = bool(int64:which) never fails {
         else if (which == 5i64) { ok = raw all_prefixes(); }
         else if (which == 6i64) {
             ok = raw test_range(0i64, 0u64, 0u64) && raw test_range(1i64, 0u64, 0u64);
-        } else { ok = raw cross(@t, which); }
+        } else if (which == 7i64) { ok = raw test_range(3i64, 0u64, 0u64); }
+        else { ok = raw cross(@t, which); }
     }
     drop stop_private(@t);
     drop table_drop(@t);
