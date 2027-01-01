@@ -1,0 +1,11 @@
+// NITPICK-BORROW-016
+mod:overwrite_page;
+
+use "../../src/nucleus/page.npk".{Zone, Page, page_new};
+
+func:attempt = NIL() never fails {
+    Page:p = (raw page_new(0i64, Zone.Any)) ??! Unreachable;
+    Page->:alias = @p;
+    <-alias = (raw page_new(0i64, Zone.Any)) ??! Unreachable; // refused
+    pass NIL;
+};

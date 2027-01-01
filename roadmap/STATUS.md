@@ -46,7 +46,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.35](steps/02-memory.md#m235-interrupt-contention-and-the-cost-of-a-spin-guard) checks a pending timer against the same lock as the interrupted code. Run `scripts/boot-test.py 'pending timer'` or [measure the two guard paths](../research/2026-12-31-spin-guards.md) under KVM.
 
-Start [M2.14](steps/02-memory.md#m214-pages-with-an-owner) with the private slice lifetime tests and the one-way move to a shared page. [N23](../research/findings.md#n23-tying-a-raw-slice-to-its-owner) records a compile-only experiment for the borrow.
+[M2.14](steps/02-memory.md#m214-pages-with-an-owner) gives a zeroed frame block one owner. Run `scripts/boot-test.py 'owned pages'` and `scripts/compile-test.py` for cleanup and slice lifetimes. The shared owner permits only checked copies.
+
+Start [M2.23](steps/02-memory.md#m223-rules-for-owners-and-shared-types) with the existing [guard assignment rules](../scripts/check-repo.py) and the [accessor pattern](patterns.md#a-shared-object).
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

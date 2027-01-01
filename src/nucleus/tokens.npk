@@ -3,7 +3,10 @@ mod:tokens;
 use "./hold.npk".{Hold, hold_new, hold_slot};
 use "./lock_list.npk".{current_locks};
 use "./unlock.npk".{give_guard};
-use "./tables.npk".{AREAS};
+use "./tables.npk".{WINDOW, PAGE, AREAS};
+use "./frames.npk".{frame_of};
+use "./buddy.npk".{Record, record, frames_give, ALLOCATED};
+use "../formats/frame_map.npk".{RECORDS, TOP};
 use "./heap.npk".{heap_give};
 use "./slabs.npk".{SlabKind, slab_take, slab_size, slab_give};
 use "./areas.npk".{Ticket, area_for_hold, release_held};
@@ -43,6 +46,34 @@ pub func:held_address = uint64(Hold->:h) never fails {
 
 pub func:hold_lock = Hold(uint64:slot) never fails { pass raw hold_new(slot); };
 
+// The head record doubles as the token, even when the last frame
+// available went into this page. Its order and tails stay intact.
+fixed uint8:PAGE_OWNER = 15u8;
+
+pub func:hold_page = Hold(uint32:first) never fails {
+    Record->:r = raw record(first => uint64);
+    if (r.kind.compare_exchange(ALLOCATED, PAGE_OWNER) != ALLOCATED) { !!! Unreachable; }
+    pass raw hold_new(RECORDS + (first => uint64) * (#size_of<Record> =>! uint64));
+};
+
+func:return_page = bool(uint64:slot, bool:poison) never fails {
+    uint64:stride = #size_of<Record> =>! uint64;
+    uint64:offset = slot - RECORDS;
+    if (offset % stride != 0u64 || offset / stride >= TOP / PAGE) { pass false; }
+    uint64:v = WINDOW + offset / stride * PAGE;
+    // Check sparse backing before dereferencing the record.
+    uint32:first = (raw frame_of(v)) ?? 0u32;
+    if (first == 0u32) { pass false; }
+    Record->:r = raw record(first => uint64);
+    if (r.kind.compare_exchange(PAGE_OWNER, ALLOCATED) != PAGE_OWNER) { pass false; }
+    int64:order = r.order => int64;
+    if (poison) {
+        discard(memset(#wild_ptr<int8>(v =>! int64), 0DDhexi64, 4096i64 << order));
+    }
+    drop frames_give(first, order);
+    pass true;
+};
+
 pub func:let_go = bool(uint64:v, bool:poison) never fails {
     uint64:base = raw current_locks();
     if (base != 0u64 && (v & ~511u64) == base) { pass raw give_guard(base, v); }
@@ -56,6 +87,7 @@ pub func:let_go = bool(uint64:v, bool:poison) never fails {
 // current owner can return a token. Leave it live, with the slab lock
 // free, until the registry has accepted it and finished invalidation.
 noinline func:return_token = bool(uint64:v, bool:poison) never fails {
+    if (v >= RECORDS) { pass raw return_page(v, poison); }
     if (v >= AREAS) { pass raw release_held(v, NIL, 0u64, poison); }
     if (raw slab_size(SlabKind.Tokens, v) != WIDTH) { pass false; }
     Token->:t = raw token(v);

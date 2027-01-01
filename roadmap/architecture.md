@@ -99,7 +99,7 @@ These are the boot kinds and the kinds planned for later owners.
 | `table` | a page table |
 | `frame table` | permanent storage for the records |
 | `allocated` | one block held by the nucleus |
-| `page` | one owner in the kernel, a `Page` |
+| `page` | one kernel owner of an aligned block, either a `Page` or a `SharedPage` |
 | `blocks`, `cells`, `tokens`, `locks` | the heap: a slab of equal blocks. The kind says what it means to give one back |
 | `large` | the heap: one block of more than 4 KiB, whose frames lie in a row |
 | `private page` | an owned leaf in a private root or kernel area, then its pending batch until invalidation finishes |
@@ -126,9 +126,13 @@ The [compiler interface](../src/nucleus/runtime.npk) uses the same heap for manu
 
 ## Owners
 
-A [hold](../src/nucleus/hold.npk) wraps one hidden Nitpick string. Its data pointer is the address of a token or a guard entry. Its length stores the same address with the top bit cleared. A capacity of one tells the compiler to call `npk_dalloc` when the owner goes away. Only the compiler's moves and cleanup and the nucleus's length read can use this representation. [The research note](../research/2026-12-31-a-kernel-in-nitpick.md#owners-that-give-something-back) explains why.
+A [hold](../src/nucleus/hold.npk) wraps one hidden Nitpick string. Its data pointer is the address of a token, a guard entry or a page's head record. Its length stores the same address with the top bit cleared. A capacity of one tells the compiler to call `npk_dalloc` when the owner goes away. Only the compiler's moves and cleanup and the nucleus's length read can use this representation. [The research note](../research/2026-12-31-a-kernel-in-nitpick.md#owners-that-give-something-back) explains why.
 
-[The dispatcher](../src/nucleus/tokens.npk) sends addresses in the active lock list to [guard cleanup](../src/nucleus/unlock.npk). Guarded heap addresses go to the area registry. Elsewhere the dispatcher tries an ordinary heap return, then checks for an occupied 48-byte token slot before inspecting its contents. The area token contains a kind, a reserved link and a ticket with the address, page count, length and serial. The registry keeps the whole area owner and the exact slot that can return it. The slab lock is free during unmapping. Only after invalidation may the token slot be reused.
+[The dispatcher](../src/nucleus/tokens.npk) sends addresses in the active lock list to [guard cleanup](../src/nucleus/unlock.npk). Guarded heap addresses go to the area registry. For RAM window addresses the dispatcher tries an ordinary heap return, then checks for an occupied 48-byte token slot before inspecting its contents. The area token contains a kind, a reserved link and a ticket with the address, page count, length and serial. The registry keeps the whole area owner and the exact slot that can return it. The slab lock is free during unmapping. Only after invalidation may the token slot be reused.
+
+An [owned page](../src/nucleus/page.npk) uses its first frame record as the token. Allocation marks the head with kind 15 and zeroes the entire block. No other allocation is needed. Cleanup verifies the record's alignment, range and sparse backing, then atomically changes the kind back to `allocated`. It can poison the block before returning it to the buddy lists. There is no extra mapping to invalidate.
+
+A private slice borrows the page. Moving its owner into a `SharedPage` allows only checked copies through the door. The kernel samples each byte once. A multi-byte copy can contain bytes from different instants. Sharing leaves a single owner responsible for keeping the frames alive until all external access has ended. No program or device gets a mapping from this operation.
 
 The [area registry](../src/nucleus/areas.npk) queues all compiler returns of area tokens and guarded heap allocations. A queued descriptor stays on its live chain and refuses another return. It also supplies a separate queue link, so no allocation is needed. The ordinary heap count includes pending guarded heap blocks until the drain.
 
@@ -136,7 +140,7 @@ The [area registry](../src/nucleus/areas.npk) queues all compiler returns of are
 
 Each full gather of eight pages shares a global flush. On [restoring the kernel root](../src/nucleus/edits.npk), the final gather must flush global mappings even for one page because the previous root may have private global translations. If cleanup still has to wait, the switch performs its own global flush. Detached frames can return after their own flush. The registry waits for the final flush before retiring descriptors or releasing token slots.
 
-Only the test kernel creates area holds today. The nucleus provides locks and both kinds of spin guard. `Kept`, `Ref` and `Page` are planned. The queue and spin depth currently belong to the boot CPU. Non-maskable handlers cannot release owners.
+Only the test kernel creates area holds today. The nucleus provides locks and both kinds of spin guard. `Kept` and `Ref` are planned. The queue and spin depth currently belong to the boot CPU. Non-maskable handlers cannot release owners.
 
 | Type | Is | Goes into |
 | :--- | :--- | :--- |
@@ -145,7 +149,8 @@ Only the test kernel creates area holds today. The nucleus provides locks and bo
 | `HeldPair<T>` | the right to use both protected values until the guard ends | locals |
 | `Kept<T>` | one of the owners of a shared `T` | fields and lists |
 | `Ref<T>` | the same; only through this one is the `T` reached | locals and parameters |
-| `Page` | one frame, or 2ⁿ, that only this value owns | anywhere |
+| `Page` | exclusive access to 2ⁿ frames, with a borrowed slice | anywhere |
+| `SharedPage` | the same ownership after switching to copy access | anywhere |
 
 **The end of an object.** The last owner may go away while a lock is held or in an interrupt, where not everything is allowed. So a dying object goes on a list of the thread, and is taken apart as soon as no spin lock is held. What dies in an interrupt is handed to a thread of the kernel. Giving back takes only the innermost locks, and never waits. If something has to be *done* at the end, such as sending a last packet, the object has an `Ending`: a job that then runs in a thread that can wait, and for a program's thread before it goes back to its program.
 

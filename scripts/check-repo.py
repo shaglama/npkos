@@ -231,7 +231,7 @@ def check_imports(name, text):
             reader = name in ("src/nucleus/hold_probe.npk", "src/nucleus/lock.npk")
             if match[1] or not (name == "src/nucleus/tokens.npk"
                                 or reader and re.match(r"\s*\.\s*\{Hold, hold_slot\};", after)
-                                or name == "src/nucleus/lock_probe.npk"
+                                or name in ("src/nucleus/lock_probe.npk", "src/nucleus/page.npk")
                                 and re.match(r"\s*\.\s*\{Hold\};", after)):
                 complain(name, line, "only tokens may create holds")
         if target == ROOT / NUCLEUS / "tokens.npk":
@@ -240,11 +240,16 @@ def check_imports(name, text):
                 "src/nucleus/heap_probe.npk": "let_go",
                 "src/nucleus/hold_probe.npk": "hold_area, held_address, let_go",
                 "src/nucleus/lock.npk": "hold_lock",
+                "src/nucleus/page.npk": "hold_page",
+                "src/nucleus/page_probe.npk": "let_go",
                 "src/nucleus/lock_probe.npk": "hold_area, held_address, let_go",
             }
             if match[1] or name not in allowed or not re.match(
                     r"\s*\.\s*\{" + allowed[name] + r"\};", after):
-                complain(name, line, "only guards, the runtime and memory probes may use tokens")
+                complain(name, line, "only guards, pages, the runtime and memory probes may use tokens")
+        if target == ROOT / NUCLEUS / "page_probe.npk":
+            if match[1] or name != "tests/kernel/page_test.npk":
+                complain(name, line, "only page_test may import the page probes")
         if target == ROOT / NUCLEUS / "unlock.npk":
             if match[1] or name != "src/nucleus/tokens.npk":
                 complain(name, line, "only tokens may return guards")
@@ -294,7 +299,7 @@ def check_imports(name, text):
                 "src/nucleus/area_probe.npk", "src/nucleus/stack_probe.npk",
                 "src/nucleus/slab_probe.npk", "src/nucleus/heap_probe.npk",
                 "src/nucleus/hold_probe.npk", "src/nucleus/list_probe.npk",
-                "src/nucleus/lock_probe.npk",
+                "src/nucleus/lock_probe.npk", "src/nucleus/page_probe.npk",
             ):
                 complain(name, line, "only memory tests may use the shared probes")
         if target == ROOT / NUCLEUS / "pat_probe.npk":

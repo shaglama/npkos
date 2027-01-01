@@ -376,3 +376,13 @@ func:escape = uint8[](int64:address) never fails {
 ```
 
 `.tools/npk/npkc build/m235/lifetime.npk --extra-picky=no-wildx -o build/m235/lifetime.ll` accepts the return from `escape`. Replace `!!! Unreachable;` with `pass p.anchor[0i64...0i64];` and it gives `NITPICK-BORROW-001` on that return. The branch makes the borrow visible even if a constructor rules out zero. It can go when the language can express that lifetime directly. The nucleus still has to establish the address, length and exclusive ownership.
+
+[The page implementation](../src/nucleus/page.npk) now uses this branch. On 2026-12-31 on an Intel Xeon Gold 6146, `scripts/compile-test.py` refused [returning a private slice](../tests/refuse/return_page.npk) or [a subslice](../tests/refuse/page_subview.npk) with `NITPICK-BORROW-001`. Sharing, replacing the owner or replacing a box containing it while the slice was live gave `NITPICK-BORROW-015`. Replacing the empty-slice return with `!!! Unreachable;` in a disposable copy made all five compile.
+
+The [indirect assignment](../tests/refuse/overwrite_page.npk) check is separate. Changing the page's hidden `atomic<int8>` marker to `int8` made it compile. The atomic member rules out whole stores through an alias ([N21](#n21-assigning-a-new-guard-while-its-data-is-borrowed)). To check either change against the original cases, run the following from the copy.
+
+```sh
+for name in return_page page_subview share_borrowed replace_page replace_boxed_page overwrite_page; do
+    .tools/npk/npkc "tests/refuse/$name.npk" --extra-picky=no-wildx -o "build/$name.ll"
+done
+```

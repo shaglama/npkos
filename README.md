@@ -39,6 +39,8 @@ After switching, the kernel builds a [frame table](src/nucleus/frames.npk) with 
 
 A [buddy allocator](src/nucleus/buddy.npk) splits and rejoins aligned blocks from 4 KiB to 4 MiB. It keeps the first 4 GiB available for devices with a limited address range by preferring higher memory for other requests. [The host model](scripts/buddy.py) checks 100,000 operations per test guest and the final free lists.
 
+An [owned page](src/nucleus/page.npk) starts as a zeroed block. Kernel code can borrow its bytes until it gives up the page. Moving the page into a `SharedPage` ends that access for good. The kernel can then copy bytes in or out, checking the whole range before touching any of them. A [test](tests/kernel/page_test.npk) keeps the last free frame through that move and checks that it becomes available again when the owner goes away.
+
 The [slab allocator](src/nucleus/slabs.npk) divides a frame into equal blocks of 32 to 4,096 bytes. Two words in the frame record track which blocks are free. A [test kernel](tests/kernel/slabs_test.npk) checks all 14 sizes and four kinds of allocation.
 
 The [kernel heap](src/nucleus/heap.npk) uses slabs for small blocks and accepts requests up to 4 MiB. When a run of consecutive frames is unavailable it maps separate frames into a guarded area. The [compiler interface](src/nucleus/runtime.npk) supports allocation, zeroed allocation, resizing and release, including automatic cleanup of trait objects.

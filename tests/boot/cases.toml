@@ -1134,6 +1134,30 @@ serial = """
 """
 
 [[case]]
+name = "owned pages in low memory"
+kernel = "page_test"
+command = "poison low"
+memory = "128M"
+module = true
+status = 0
+checks = [
+    "the last frame stays owned through sharing", "zeroed blocks at all orders with both policies",
+    "bounded copies across frames", "cleanup on success and failure", "root and free lists",
+]
+
+[[case]]
+name = "owned pages in high memory"
+kernel = "page_test"
+command = "poison high"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "the last frame stays owned through sharing", "zeroed blocks at all orders with both policies",
+    "bounded copies across frames", "cleanup on success and failure", "root and free lists",
+]
+
+[[case]]
 name = "spin guards with a pending timer interrupt"
 kernel = "lock_test"
 command = "timer"

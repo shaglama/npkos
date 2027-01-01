@@ -351,7 +351,13 @@ At pin `2ab8d2c4`, extracting `npk_string_concat`, `npk_string_slice` and `npk_i
 
 **Must catch** a frame given out twice while its page is still owned.
 
-**State** open
+**State** done (#50)
+
+**As built** [A page](../../src/nucleus/page.npk) takes a block of order zero through ten. `Zone.Low` stays below 4 GiB. `Zone.Any` prefers high memory. A failed request returns `NIL`. The [hold](../../src/nucleus/tokens.npk) points to the head record, so the very last frame can be allocated. Only an exact, backed head with kind 15 can return the run. The owner count, order and tails stay intact until the buddy allocator takes it back.
+
+The [lifetime branch](../../research/findings.md#n23-tying-a-raw-slice-to-its-owner) keeps the private slice inside its owner's lifetime. `page_share` consumes that owner. The shared type allows only copies, which require an offset inside the block even for an empty slice. [The optimized code check](../../scripts/check-pages.py) follows a single byte from load to store with a volatile access on the shared side. External mappings still need their own lifetimes and synchronization.
+
+[The boot tests](../../tests/kernel/page_test.npk) check all orders with both zone policies, access across a frame boundary, the last free frame, changed shared bytes, cleanup on success and failure, and the final host inventory. In disposable builds, returning the shared frame a second time from an exhausted allocator, leaving the last byte dirty, and writing one byte before refusing an overlong copy each failed the corresponding check in both guest sizes at both optimization levels under KVM and emulation.
 
 ### M2.15 Containers
 

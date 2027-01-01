@@ -398,7 +398,8 @@ pub func:original_top = uint64(uint64:rsp) never fails {
     pass 0u64;
 };
 
-// Only naturally aligned registers, mapped with the device's required memory type.
+// Shared RAM uses byte accesses. Device registers also need natural alignment
+// and a mapping with the required memory type.
 pub func:load8 = uint8(int64:address) never fails {
     Result<int64>:r = sys(OP_LOAD8, address);
     if (r.is_error) { !!! DoorMismatch; }

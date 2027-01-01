@@ -1,0 +1,17 @@
+mod:owned;
+
+use "../../src/nucleus/page.npk".{
+    Zone, Page, SharedPage, page_new, page_bytes, page_share, page_read, page_write
+};
+
+func:fill = bool() never fails {
+    Page:p = (raw page_new(0i64, Zone.Low)) ??! Unreachable;
+    {
+        uint8[]:bytes = raw page_bytes(@p);
+        bytes[0] = 9u8;
+    }
+    SharedPage:q = raw page_share(move(p));
+    uint8[1]:value = [];
+    pass raw page_read(@q, 0i64, value[0i64...1i64]) && value[0] == 9u8
+        && raw page_write(@q, 1i64, value[0i64...1i64]);
+};
