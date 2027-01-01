@@ -9,7 +9,8 @@ use "./slabs.npk".{SlabKind, slab_give};
 use "./percpu.npk".{cpu_number, in_interrupt};
 use "./tables.npk".{AREAS, PAGE, WINDOW};
 use "./pat.npk".{Cache};
-use "./external.npk".{External, device, firmware};
+use "./external.npk".{External, device, firmware, apic_page};
+use "./cpu.npk".{Processor};
 use "./edits.npk".{
     Rights, Tree, area_tree, table_fresh, table_external, table_remove, gather_finish, gather_global
 };
@@ -111,7 +112,8 @@ func:unmap = NIL(Tree->:t, uint64:v, uint64:pages) never fails {
 // Compare frame numbers, even when the requested byte ranges are
 // disjoint. The table guard covers the scan through publication, and
 // removal through the final invalidation. RAM is excluded at admission.
-func:compatible = bool(KernelState->:s, External:x) never fails {
+// The local controller owns its register page exclusively.
+func:compatible = bool(KernelState->:s, External:x, Purpose:what) never fails {
     uint64:first = x.physical / PAGE;
     for (int64:i in 0i64...16i64) {
         AreaClass->:c = @s.areas[i];
@@ -123,8 +125,9 @@ func:compatible = bool(KernelState->:s, External:x) never fails {
                 if (at == 0u64) { break; }
                 Entry->:e = raw entry(at);
                 uint64:other = e.physical / PAGE;
-                if (e.physical != 0u64 && x.cache != e.cache && first < other + e.item.pages
-                    && other < first + x.pages) { pass false; }
+                if (e.physical != 0u64 && first < other + e.item.pages && other < first + x.pages
+                    && (x.cache != e.cache || what == Purpose.Controller
+                        || e.item.what == Purpose.Controller)) { pass false; }
                 at = e.link;
             }
         }
@@ -210,7 +213,7 @@ func:reserve = Area?(uint64:pages, Purpose:what, External?:source, uint64:holder
         pass NIL;
     }
     Area?:item = NIL;
-    if (source == NIL || raw compatible(s, source ??! Unreachable)) {
+    if (source == NIL || raw compatible(s, source ??! Unreachable, what)) {
         item = raw create(@s.areas[index], index, pages, what, @s.area_serial, source, holder);
     }
     drop walk_done(s);
@@ -219,7 +222,7 @@ func:reserve = Area?(uint64:pages, Purpose:what, External?:source, uint64:holder
 
 pub func:area_new = Area?(uint64:pages, Purpose:what) never fails {
     if (what == Purpose.Device || what == Purpose.Firmware || what == Purpose.Large
-        || what == Purpose.Held) { pass NIL; }
+        || what == Purpose.Held || what == Purpose.Controller) { pass NIL; }
     pass raw reserve(pages, what, NIL, 0u64);
 };
 
@@ -231,6 +234,12 @@ pub func:area_of_device = Area?(uint64:physical, uint64:size, Cache:caching) nev
     External?:x = raw device(physical, size, caching);
     if (x == NIL) { pass NIL; }
     pass raw reserve((x ??! Unreachable).pages, Purpose.Device, x, 0u64);
+};
+
+pub func:area_for_apic = Area?(Processor->:cpu) never fails {
+    External?:x = raw apic_page(cpu);
+    if (x == NIL) { pass NIL; }
+    pass raw reserve(1u64, Purpose.Controller, x, 0u64);
 };
 
 pub func:area_for_firmware = Area?(uint64:physical, uint64:size) never fails {

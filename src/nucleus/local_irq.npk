@@ -1,0 +1,49 @@
+mod:local_irq;
+
+// The interrupt path imports no allocator. Setup is the only other user
+// of these registers. SDM 3A, tables 13-1 and 13-6.
+use "./door.npk".{LocalApic, KernelState, kernel_state, load32, store32, read_msr, write_msr};
+use "./percpu.npk".{cpu_number, in_interrupt};
+use "../formats/apic_registers.npk".{SPURIOUS, SELF_VECTOR, ERROR_VECTOR, Response, respond};
+
+pub fixed int64:ISR_HIGH = 170hexi64;
+pub fixed int64:ESR = 280hexi64;
+
+// Every caller supplies a constant register or an implemented LVT slot.
+// An absent page means MSR access only after x2APIC mode was confirmed.
+pub func:reg_get = uint32(LocalApic->:a, int64:offset) never fails {
+    if (offset < 0i64 || offset >= 4096i64 || offset % 16i64 != 0i64) { !!! Unreachable; }
+    if (a.page == NIL) { pass raw read_msr(800hexi64 + offset / 16i64) =>! uint32; }
+    uint64:v = (a.page ??! Unreachable).address;
+    pass raw load32((v + (offset =>! uint64)) =>! int64);
+};
+
+pub func:reg_put = NIL(LocalApic->:a, int64:offset, uint32:value) never fails {
+    if (offset < 0i64 || offset >= 4096i64 || offset % 16i64 != 0i64) { !!! Unreachable; }
+    if (a.page == NIL) { drop write_msr(800hexi64 + offset / 16i64, value => int64); }
+    else {
+        uint64:v = (a.page ??! Unreachable).address;
+        drop store32((v + (offset =>! uint64)) =>! int64, value);
+    }
+    pass NIL;
+};
+
+pub func:local_handle = bool(int64:vector) never fails {
+    if (vector != SELF_VECTOR && vector != ERROR_VECTOR && vector != SPURIOUS) { pass false; }
+    KernelState->:s = raw kernel_state();
+    LocalApic->:a = @s.apic;
+    if (a.stage.load() != 2i64 || raw cpu_number() != 0i64 || !(raw in_interrupt())) {
+        pass false;
+    }
+    Response:r = raw respond(vector, raw reg_get(a, ISR_HIGH));
+    if (!r.handled) { pass false; }
+    if (r.capture) {
+        // Latch pending errors and rearm before acknowledging this request.
+        drop reg_put(a, ESR, 0u32);
+        a.last_error.store(raw reg_get(a, ESR) => uint64);
+        discard(a.errors.fetch_add(1u64));
+    } else if (vector == SPURIOUS) { discard(a.spurious.fetch_add(1u64)); }
+    else { discard(a.delivered.fetch_add(1u64)); }
+    if (r.eoi) { drop reg_put(a, 0B0hexi64, 0u32); }
+    pass true;
+};

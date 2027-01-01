@@ -127,6 +127,8 @@ For [KVM calibration](src/nucleus/kvm.npk) use `counter_rate(@cpu)` after `prepa
 
 For [monotonic time](src/nucleus/timekeeper.npk) install the successful survey once on the boot CPU before counter 0 starts. Check `Health.Ready` before using a reading for elapsed time or deadlines. On failure only the log may reuse the last published time. Never reset the unsigned maximum. Run `scripts/host-test.sh`, `scripts/boot-test.py 'monotonic time' 'npkos starts' 'log during'` and `scripts/clock-second.py --kvm` on an otherwise idle host.
 
+Only the [APIC test](tests/kernel/apic_test.npk) starts the [local controller](src/nucleus/apic.npk). Use the boot CPU with IF clear, the kernel root active and IRQ0 idle. Keep the xAPIC area owner for the whole boot. Only use x2APIC MSRs after checking the live mode. A spurious `0xff` must leave the ISR intact. Run `scripts/boot-test.py 'local APIC'` with and without `--kvm` and `scripts/host-test.sh`.
+
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
 
 ## Tests

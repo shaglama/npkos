@@ -1,0 +1,84 @@
+mod:apic;
+
+use "./door.npk".{
+    KernelState, LocalApic, Root, kernel_state, read_cr3, interrupts_save, interrupts_restore,
+    read_msr, write_msr, panic_stage
+};
+use "./cpu.npk".{Processor, Feature, has};
+use "./percpu.npk".{cpu_number, in_interrupt};
+use "./areas.npk".{area_for_apic};
+use "./local_irq.npk".{reg_get, reg_put, ESR};
+use "../formats/apic_registers.npk".{
+    Mode, APIC_BASE, select_mode, last_slot, apic_id, lvt_offset, masked
+};
+
+fixed int64:SVR = 0F0hexi64;
+
+pub struct:Controller = { Mode:mode; uint32:id; int64:entries; };
+
+func:configure = Controller?(LocalApic->:a, Mode:mode) never fails {
+    // Disable in software while setting up the fixed vectors. The IDT
+    // already has all 256 stubs. No timer count or PIC port is programmed.
+    drop reg_put(a, SVR, 0FFhexu32);
+    int64:last = raw last_slot(raw reg_get(a, 30hexi64));
+    if (last < 0i64) { pass NIL; }
+    uint32:id = raw apic_id(raw reg_get(a, 20hexi64), mode);
+    for (int64:i in 0i64...last + 1i64) {
+        drop reg_put(a, raw lvt_offset(i), raw masked(i));
+    }
+    drop reg_put(a, 80hexi64, 0u32);       // TPR
+    drop reg_put(a, ESR, 0u32);
+    discard(raw reg_get(a, ESR));
+    // A firmware interrupt in service or pending needs its own handler.
+    for (int64:i in 0i64...8i64) {
+        if (raw reg_get(a, 100hexi64 + i * 16i64) != 0u32
+            || raw reg_get(a, 200hexi64 + i * 16i64) != 0u32) { pass NIL; }
+    }
+    a.stage.store(2i64);
+    drop reg_put(a, SVR, 1FFhexu32);
+    bool:ok = (raw reg_get(a, SVR) & 1FFhexu32) == 1FFhexu32
+        && raw reg_get(a, 80hexi64) == 0u32 && raw apic_id(raw reg_get(a, 20hexi64), mode) == id;
+    for (int64:i in 0i64...last + 1i64) {
+        uint32:entry = raw reg_get(a, raw lvt_offset(i));
+        if ((entry & 100FFhexu32) != raw masked(i)) { ok = false; }
+    }
+    if (!ok) {
+        drop reg_put(a, SVR, 0FFhexu32);
+        a.stage.store(1i64);
+        pass NIL;
+    }
+    pass Controller{ mode: mode, id: id, entries: last + 1i64 };
+};
+
+// IF stays clear through publication. After touching hardware a failure
+// keeps the mapping and prevents reuse of the partly initialized state.
+pub func:start_apic = Controller?(Processor->:cpu, bool:extended) never fails {
+    if (!(raw has(cpu, Feature.Apic)) || raw cpu_number() != 0i64
+        || raw in_interrupt() || raw panic_stage() != 0i64) { pass NIL; }
+    if (raw interrupts_save()) {
+        drop interrupts_restore(true);
+        pass NIL;
+    }
+    KernelState->:s = raw kernel_state();
+    LocalApic->:a = @s.apic;
+    Root->:root = @s.root;
+    if (s.table_stage.load() != 3i64 || s.buddy_stage.load() != 2i64
+        || s.timer_goal.load() != 0i64
+        || (raw read_cr3() =>! uint64) != root.physical || a.stage.load() != 0i64) { pass NIL; }
+    uint64:base = raw read_msr(APIC_BASE) =>! uint64;
+    uint64?:target = raw select_mode(base, cpu.physical_bits, raw has(cpu, Feature.X2apic), extended);
+    if (target == NIL) { pass NIL; }
+    uint64:next = target ??! Unreachable;
+    Mode:mode = Mode.Xapic;
+    if (a.stage.compare_exchange(0i64, 1i64) != 0i64) { pass NIL; }
+    if (!extended) {
+        a.page = raw area_for_apic(cpu);
+        if (a.page == NIL) {
+            a.stage.store(0i64);
+            pass NIL;
+        }
+    } else { mode = Mode.X2apic; }
+    if (next != base) { drop write_msr(APIC_BASE, next =>! int64); }
+    if ((raw read_msr(APIC_BASE) =>! uint64) != next) { pass NIL; }
+    pass raw configure(a, mode);
+};

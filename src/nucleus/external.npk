@@ -2,7 +2,9 @@ mod:external;
 
 // Q35 supplies 32-bit physical addresses for these ranges. The mem=
 // ceiling applies only to the RAM window and the frame allocator.
-use "./door.npk".{interrupts_save, interrupts_restore, port_in32, port_out32};
+use "./door.npk".{interrupts_save, interrupts_restore, port_in32, port_out32, read_msr};
+use "./cpu.npk".{Processor, Feature, has};
+use "../formats/apic_registers.npk".{APIC_BASE, Mode, live_mode};
 use "./boot.npk".{boot_entries, boot_info, boot_modules};
 use "./physical.npk".{memory_regions};
 use "./tables.npk".{PAGE};
@@ -78,6 +80,17 @@ pub func:device = External?(uint64:p, uint64:n, Cache:cache) never fails {
     uint64:count = raw device_pages(raw memory_regions(), p, n);
     if (count == 0u64) { pass NIL; }
     pass External{ physical: p, length: n, pages: count, cache: cache, writable: true };
+};
+
+// The active MSR supplies the entire authorization. No caller can
+// choose a physical page, extend the mapping or request another cache type.
+pub func:apic_page = External?(Processor->:cpu) never fails {
+    if (!(raw has(cpu, Feature.Apic))) { pass NIL; }
+    uint64:base = raw read_msr(APIC_BASE) =>! uint64;
+    if (raw live_mode(base, cpu.physical_bits) != Mode.Xapic) { pass NIL; }
+    uint64:p = base & (~0FFFhexu64);
+    if (raw device_pages(raw memory_regions(), p, PAGE) != 1u64) { pass NIL; }
+    pass External{ physical: p, length: PAGE, pages: 1u64, cache: Cache.Uncached, writable: true };
 };
 
 func:touches = bool(uint64:first, uint64:stop, Span:s) never fails {

@@ -144,7 +144,11 @@ Reserve local vectors above the M4.2 device range, avoiding M4.4's messages. Ins
 
 **Must catch** issuing EOI on a spurious interrupt with another vector in service.
 
-**State** open
+**State** done (#78)
+
+**As built** The [test kernel](../../tests/kernel/apic_test.npk) starts the boot processor's [local controller](../../src/nucleus/apic.npk) with every LVT entry masked. It reads back the mode, ID, priority and masks before sending two self interrupts on vector `0xfa`. Each one takes a nested `0xff` before the real handler reads the ISR. Acknowledging the spurious vector loses the proof of service and fails the boot.
+
+The [register model](../../tests/host/apic_test.npk) also covers errors on `0xfe`, unsupported modes and nonzero IDs. [Q35 runs](../../research/2027-01-01-local-apic.md) exercised xAPIC and x2APIC. The PIC still supplies the scheduler tick until [M3.24](#m324-one-interrupt-at-a-deadline).
 
 ### M3.7 Timers
 

@@ -1,0 +1,8 @@
+mod:apic;
+
+use "../../src/nucleus/cpu.npk".{Processor, Feature, has};
+
+// A client can ask about either feature without accessing any register.
+func:can_extend = bool(Processor->:cpu) never fails {
+    pass raw has(cpu, Feature.Apic) && raw has(cpu, Feature.X2apic);
+};

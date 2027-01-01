@@ -1,0 +1,4 @@
+// only the APIC may reserve its register page
+// check imports
+// file src/nucleus/frames.npk
+use "./areas.npk".{area_for_apic}; // refused

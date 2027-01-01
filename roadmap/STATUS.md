@@ -100,7 +100,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.39](steps/03-threads-and-time.md#m339-monotonic-time-on-the-boot-processor) installs the clock in normal boot. Check `Health.Ready` before using a [reading](patterns.md#reading-monotonic-time). The [serial markers](../research/2027-01-01-monotonic.md) compare one guest second with host time.
 
-Start [M3.6](steps/03-threads-and-time.md#m36-the-processors-own-interrupt-controller-and-timer) with the register model and the mode at entry. Preserve the PIC path and reserve vector 0xfb for deferred switches. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
+[M3.6](steps/03-threads-and-time.md#m36-the-processors-own-interrupt-controller-and-timer) starts the local APIC in its test kernel. [Both register interfaces](../research/2027-01-01-local-apic.md) delivered self interrupts with a nested spurious vector. All local sources remain masked.
+
+Start [M3.24](steps/03-threads-and-time.md#m324-one-interrupt-at-a-deadline) with countdown calibration and the ordering of the deadline MSR write. Preserve the PIC path for serial input and reserve vector 0xfb for deferred switches. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

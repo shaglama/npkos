@@ -1,0 +1,82 @@
+mod:apic_probe;
+
+use "./door.npk".{
+    KernelState, LocalApic, kernel_state, interrupts_save, interrupts_restore, write_msr,
+    panic_stage, relax, cpuid
+};
+use "./percpu.npk".{cpu_number, in_interrupt};
+use "./cpu.npk".{Processor};
+use "./areas.npk".{Area, area_for_apic, area_free};
+use "./apic.npk".{Controller, start_apic};
+use "./local_irq.npk".{reg_get, reg_put, ISR_HIGH};
+use "../formats/apic_registers.npk".{Mode, SELF_VECTOR};
+
+fixed int64:ICR = 300hexi64;
+
+pub func:conflict = bool(Processor->:cpu) never fails {
+    Area?:held = raw area_for_apic(cpu);
+    if (held == NIL) { pass false; }
+    bool:refused = raw start_apic(cpu, false) == NIL;
+    pass raw area_free(held ??! Unreachable) && refused;
+};
+
+pub func:refuses = bool(Processor->:cpu, bool:extended) never fails {
+    pass raw start_apic(cpu, extended) == NIL;
+};
+
+pub func:ready = bool(Processor->:cpu, bool:extended) never fails {
+    Controller?:found = raw start_apic(cpu, extended);
+    if (found == NIL) { pass false; }
+    Controller:c = found ??! Unreachable;
+    KernelState->:s = raw kernel_state();
+    LocalApic->:a = @s.apic;
+    // This test boots a single Q35 processor with initial APIC ID zero.
+    pass c.id == 0u32 && c.entries >= 4i64 && c.entries <= 7i64
+        && ((extended && c.mode == Mode.X2apic && a.page == NIL)
+            || (!extended && c.mode == Mode.Xapic && a.page != NIL))
+        && raw refuses(cpu, extended);
+};
+
+func:idle = bool(LocalApic->:a) never fails {
+    for (int64:i in 0i64...100000i64) {
+        if ((raw reg_get(a, ICR) & 1000hexu32) == 0u32) { pass true; }
+        drop relax();
+    }
+    pass false;
+};
+
+// One outstanding self request on the boot CPU. Avoid coalescing by
+// waiting for delivery and checking the ISR again after the return.
+pub func:self_request = bool() never fails {
+    if (raw cpu_number() != 0i64 || raw in_interrupt() || raw panic_stage() != 0i64) {
+        pass false;
+    }
+    if (raw interrupts_save()) {
+        drop interrupts_restore(true);
+        pass false;
+    }
+    KernelState->:s = raw kernel_state();
+    LocalApic->:a = @s.apic;
+    if (a.stage.load() != 2i64 || raw reg_get(a, ISR_HIGH) != 0u32) { pass false; }
+    uint64:before = a.delivered.load();
+    uint64:spurious = a.spurious.load();
+    if (a.page == NIL) {
+        // SDM 3A 13.12.3. Order earlier stores before SELF IPI.
+        discard(raw cpuid(0u32, 0u32));
+        drop write_msr(83Fhexi64, SELF_VECTOR);
+    } else {
+        if (!(raw idle(a))) { pass false; }
+        // Fixed, physical, edge, assert, destination shorthand self.
+        drop reg_put(a, ICR, 44000hexu32 | (SELF_VECTOR =>! uint32));
+        if (!(raw idle(a))) { pass false; }
+    }
+    drop interrupts_restore(true);
+    for (int64:i in 0i64...1000000i64) {
+        if (a.delivered.load() != before) { break; }
+        drop relax();
+    }
+    bool:enabled = raw interrupts_save();
+    pass enabled && a.delivered.load() == before +% 1u64
+        && a.spurious.load() == spurious +% 1u64 && a.errors.load() == 0u64
+        && raw reg_get(a, ISR_HIGH) == 0u32;
+};

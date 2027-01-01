@@ -1,0 +1,86 @@
+mod:apic_test;
+
+use "../../src/formats/apic_registers.npk".{
+    Mode, live_mode, select_mode, last_slot, apic_id, lvt_offset, masked, Response, respond
+};
+
+func:modes = bool() never fails {
+    uint64:b = 0FEE00900hexu64;
+    uint64:x = b | 400hexu64;
+    pass raw live_mode(b, 36i64) == Mode.Xapic && raw live_mode(x, 36i64) == Mode.X2apic
+        && raw live_mode(b - 800hexu64, 36i64) == Mode.Off
+        && raw live_mode(x - 800hexu64, 36i64) == Mode.Off
+        && raw live_mode(b | 2u64, 36i64) == Mode.Off
+        && raw live_mode(b | (1u64 << 36u64), 36i64) == Mode.Off
+        && raw live_mode(b, 64i64) == Mode.Off
+        && raw select_mode(b, 36i64, false, true) == NIL
+        && raw select_mode(x, 36i64, false, false) == NIL
+        && raw select_mode(x, 36i64, true, false) == NIL
+        && raw select_mode(0u64, 36i64, true, true) == NIL
+        && (raw select_mode(b, 36i64, false, false) ?? 0u64) == b
+        && (raw select_mode(b, 36i64, true, true) ?? 0u64) == x
+        && (raw select_mode(x, 36i64, true, true) ?? 0u64) == x;
+};
+
+func:masks = bool() never fails {
+    if (raw apic_id(0AB000000hexu32, Mode.Xapic) != 0ABhexu32
+        || raw apic_id(0AB000056hexu32, Mode.X2apic) != 0AB000056hexu32
+        || raw last_slot(30010hexu32) != 3i64 || raw last_slot(1060015hexu32) != 6i64
+        || raw last_slot(20014hexu32) >= 0i64 || raw last_slot(70014hexu32) >= 0i64
+        || raw last_slot(4000Fhexu32) >= 0i64 || raw last_slot(40016hexu32) >= 0i64) {
+        pass false;
+    }
+    int64[7]:offsets = [370hexi64, 320hexi64, 350hexi64, 360hexi64,
+                        340hexi64, 330hexi64, 2F0hexi64];
+    for (int64:i in 0i64...7i64) {
+        if (raw lvt_offset(i) != offsets[i]) { pass false; }
+        uint32:value = raw masked(i);
+        if ((value & (~0FFhexu32)) != 10000hexu32
+            || (value & 0FFhexu32) < 0F0hexu32 || (value & 0FFhexu32) == 0FFhexu32) {
+            pass false;
+        }
+    }
+    pass raw masked(0i64) == 100FEhexu32;
+};
+
+// ISR bits 26 and 30 in bank seven correspond to vectors FAh and FEh.
+// EOI clears the highest priority request even in a spurious handler.
+func:delivery = bool() never fails {
+    uint32:service = 4000000hexu32;
+    Response:s = raw respond(0FFhexi64, service);
+    if (s.eoi) { service = 0u32; }
+    if (!s.handled || s.capture || service != 4000000hexu32) { pass false; }
+    Response:a = raw respond(0FAhexi64, service);
+    if (!a.handled || !a.eoi || a.capture) { pass false; }
+    // Error above a lower ISR bit. Latch ESR before EOI and keep
+    // the lower request in service. A repeated error has no ISR bit.
+    uint32:pending = 80hexu32;
+    uint32:latched = 0u32;
+    uint32:bank = 40000002hexu32;
+    Response:e = raw respond(0FEhexi64, bank);
+    if (e.capture) { latched = pending; pending = 0u32; }
+    if (e.eoi) { bank = bank & (~40000000hexu32); }
+    pass e.handled && latched == 80hexu32 && pending == 0u32 && bank == 2u32
+        && !(raw respond(0FEhexi64, bank)).handled
+        && !(raw respond(0FAhexi64, 0u32)).handled
+        && !(raw respond(0FEhexi64, service)).eoi
+        && !(raw respond(0FAhexi64, 44000000hexu32)).eoi
+        && !(raw respond(0FBhexi64, ~0u32)).handled;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw modes())) { exit 1i32; }
+    if (!(raw masks())) { exit 2i32; }
+    if (!(raw delivery())) { exit 3i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};
