@@ -51,10 +51,14 @@ func:main = int32(cstring[]:_~argv) {
 func:failsafe = int32(Error:e) {
     drop panic(e);
     pick (e) {
-        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
-         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
-         WildLeak, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable, EFAULT,
-         HeapBadHold, NoMemory, LimitViolated, EINVAL, ENAMETOOLONG) { exit 1i32; },
+        // failsafe.py exit 1
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, LimitViolated, MachineFault, OutOfBounds, ShiftRange,
+         StackExhausted, Unreachable, WildLeak, door.DoorMismatch, errors.EFAULT,
+         errors.EINVAL, errors.ENAMETOOLONG, frame_errors.EarlyClosed,
+         frame_errors.FrameBadGive, frame_errors.HeapBadHold, frame_errors.NoMemory,
+         ports.PortUnavailable) { exit 1i32; },
+        // until here
         (*) { exit 1i32; }
     }
     exit 1i32;

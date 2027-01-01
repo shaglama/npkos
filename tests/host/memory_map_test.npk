@@ -345,9 +345,11 @@ func:run_cases = int32(Boundary[]:points, Region[]:regions, Span[]:runs) never f
 func:failsafe = int32(Error:e) {
     pick (e) {
         (OutOfBounds) { exit 91i32; },
-        (DivByZero, DivOverflow, ShiftRange, IntOverflow, RequiresViolated,
-         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
-         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        // failsafe.py exit 70
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, LimitViolated, MachineFault, StackExhausted, Unreachable,
+         WildLeak) { exit 70i32; },
+        // until here
         (*) { exit 70i32; }
     }
     exit 70i32;

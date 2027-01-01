@@ -227,9 +227,12 @@ func:main = int32(cstring[]:_~argv) {
 
 func:failsafe = int32(Error:e) {
     pick (e) {
-        (DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, DecreasesViolated,
-         Full, MissingValue, ShiftRange, LimitViolated, StackExhausted, MachineFault,
-         Unreachable, HeapOom, HeapBadRequest, WildLeak) { exit 70i32; },
+        // failsafe.py exit 70
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, LimitViolated, MachineFault, OutOfBounds, ShiftRange,
+         StackExhausted, Unreachable, WildLeak, container_errors.Full,
+         container_errors.MissingValue) { exit 70i32; },
+        // until here
         (*) { exit 70i32; }
     }
     exit 70i32;

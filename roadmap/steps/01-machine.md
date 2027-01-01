@@ -217,7 +217,7 @@ Keep manually acknowledged errors from dynamic raises outside the generated regi
 
 **As built** The [generator](../../scripts/failsafe.py) asks the pinned compiler about a temporary copy with the generated arm removed. It sorts the identities and subtracts the explicit arms. It checks a changed result with the compiler before writing any root. Keep the runtime import for the allocator even when the error appears under `frame_errors`.
 
-Stage 3 checks the four roots after tool verification. The [generator test](../../scripts/test-failsafe.py) introduces two errors called `Bad` through indirect imports. A version that dropped module names failed with `NITPICK-RESOLVE-002`. The [errno boots](../../tests/kernel/errno_test.npk) still check both dynamic raises through a distinct wildcard exit. See [the pattern](../patterns.md#a-kernel-for-a-test) for the marks and manual arms.
+Stage 3 runs the [generator test](../../scripts/test-failsafe.py), which introduces two errors called `Bad` through indirect imports. A version that dropped module names failed with `NITPICK-RESOLVE-002`. The [errno boots](../../tests/kernel/errno_test.npk) still check both dynamic raises through a distinct wildcard exit. See [the pattern](../patterns.md#a-kernel-for-a-test) for the marks and manual arms.
 
 ### M1.10 Planted faults
 
@@ -357,4 +357,10 @@ A function that has a good reason gets a line in `tests/stack-sizes.toml` with t
 
 **Must catch** a new test kernel with a complete hand-written list and no generator marks. Removing the marks from a host program must fail too.
 
-**State** open
+**State** done (#97)
+
+**As built** All 45 kernels and 32 host programs have [marked arms](../patterns.md#a-kernel-for-a-test). Six host programs still distinguish `OutOfBounds` with exit 91. The errno kernel keeps its two dynamic raises above the marks. Regenerating all 77 lists a second time left every file unchanged.
+
+[Kernel](../../scripts/build.sh) and [host](../../scripts/host-test.sh) builds ask [the generator](../../scripts/failsafe.py) to compile the real root once with `--reach`. It compares the arm before publishing the IR. This covers new roots as they enter either build, including concurrent builds of the same kernel. Only regeneration needs a temporary source copy.
+
+Removing the marks from a new test kernel with a complete list and from a host program stopped both builds. An extra `RequiresViolated` passed the compiler but failed the host build. [The generator test](../../scripts/test-failsafe.py) also checks that neither failure publishes IR or changes the source.

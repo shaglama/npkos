@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the marked error arm of a Nitpick root from npkc --reach."""
+"""Generate a Nitpick root's error arm or verify it during compilation."""
 
 import argparse
 import os
@@ -65,19 +65,32 @@ def render(names, status):
     return lines + f" {{ exit {status}i32; }},\n"
 
 
-def compile_root(path, directory, *, incomplete):
+def compile_root(path, directory, *, incomplete, building=False):
     report = directory / "report"
     report.unlink(missing_ok=True)
     result = subprocess.run([COMPILER, path, "--extra-picky=no-wildx", "--reach", report,
                              "-o", directory / "program.ll"], cwd=ROOT, text=True,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            timeout=None if building else 60)
     if result.returncode:
         # With the arm removed, the only acceptable failure is that some
         # identities are missing. npkc still writes their complete list.
         if (not incomplete or result.returncode != 1 or not result.stdout
                 or any(not line.startswith("NITPICK-REACH-002 ") for line in result.stdout.splitlines())):
             raise ValueError(result.stdout.strip() or f"npkc exited {result.returncode}")
+    if building and result.stdout:
+        print(result.stdout, end="")
     return identities(report.read_text())
+
+
+def build(path, text, directory, output):
+    # Compile the real source once. Publish only IR checked against the
+    # report from that same invocation, even in parallel -O0/-O2 builds.
+    start, stop, status, manual = region(text)
+    names = compile_root(path.relative_to(ROOT), directory, incomplete=False, building=True)
+    if text[start:stop] != render(names - manual, status):
+        raise ValueError(f"failsafe out of date, run scripts/failsafe.py {path.relative_to(ROOT)}")
+    (directory / "program.ll").replace(output)
 
 
 def generate(path, text, directory):
@@ -104,9 +117,14 @@ def generate(path, text, directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="report stale arms without writing")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="report stale arms without writing")
+    mode.add_argument("--build", type=Path, metavar="IR", help="compile one root and check its arm")
     parser.add_argument("roots", type=Path, nargs="+")
     args = parser.parse_args()
+    if args.build and (len(args.roots) != 1 or args.build.suffix != ".ll"
+                       or not args.build.resolve().is_relative_to(ROOT / "build")):
+        parser.error("--build requires one root and a .ll destination under build/")
     (ROOT / "build").mkdir(exist_ok=True)
     changes = {}
     for root in args.roots:
@@ -115,6 +133,9 @@ def main():
             path.relative_to(ROOT)
             text = path.read_bytes().decode("utf-8")
             with tempfile.TemporaryDirectory(dir=ROOT / "build") as temp:
+                if args.build:
+                    build(path, text, Path(temp), args.build)
+                    return
                 generated = generate(path, text, Path(temp))
             if generated != text:
                 changes[root] = generated

@@ -503,6 +503,8 @@ func:failsafe = int32(Error:e) {
 
 Run `scripts/failsafe.py FILE` to fill the gap and `scripts/failsafe.py --check FILE` to check it. Each mark is indented eight spaces. The number on the first line gives the generated arm's exit status. The wildcard follows the second mark immediately.
 
+Every kernel and host program needs both marks. The ordinary build calls `scripts/failsafe.py --build OUTPUT.ll FILE`. One compiler invocation writes the reachability report and IR into a private directory. Only a matching arm lets the IR reach `OUTPUT.ll`. If the compiler stops at an obsolete error name, regenerate the arm. The generator can repair it using a copy of the program without the old arm.
+
 The pinned compiler lists the required names in `npkc FILE --reach OUT`. The [generator](../scripts/failsafe.py) uses qualified names even for indirectly imported errors. Keep imports with other duties, including the [runtime](../src/nucleus/runtime.npk) for compiler heap calls.
 
 Put any special arm before the first mark. Write its labels on one line with eight spaces of indentation. Separate names with a comma and space. Use bare names for builtins such as [StackExhausted](../tests/kernel/interrupt_stack.npk) and the declaring module for the others. The [errno test](../tests/kernel/errno_test.npk) handles two [dynamic raises](../research/findings.md#n35-raising-an-error-through-a-parameter) this way. The generator subtracts these labels from the report.

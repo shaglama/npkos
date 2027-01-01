@@ -181,3 +181,20 @@ The ELF cases vary table offsets, row order, flags, property indices,
 path sizes, terminators and short reads. The scripts vary leading blanks,
 arbitrary bytes, argument length, line endings and lookup results. A
 failed batch would leave the exact standard input for replay in `build/`.
+
+## Generated error lists
+
+On 2027-01-01 I repeated the run on the same Xeon guest after
+[M1.16](../roadmap/steps/01-machine.md#m116-the-remaining-error-lists)
+changed both readers' panic handlers. The optimized executables matched
+the earlier ones byte for byte. The unoptimized ones changed. All four
+files used for this run matched the rebuilt host tests.
+
+```sh
+mkdir -p build/m116
+cp build/host/{elf,script}_test.O{0,2} build/m116/
+tests/fuzz/programs.py --seed 116 --seconds 3600 --directory build/m116
+```
+
+In 3,600.02 seconds each optimization level passed 401,312 ELF inputs
+and 401,312 scripts, plus their prefixes.
