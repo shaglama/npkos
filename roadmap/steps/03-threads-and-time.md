@@ -144,7 +144,7 @@ Reserve local vectors above the M4.2 device range, avoiding M4.4's messages. Ins
 
 **Must catch** issuing EOI on a spurious interrupt with another vector in service.
 
-**State** open
+**State** in work (m3.6/local-apic)
 
 ### M3.7 Timers
 
