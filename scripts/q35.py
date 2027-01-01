@@ -12,7 +12,7 @@ GIB = 1 << 30
 @cache
 def memory_report(image, size, kvm, module, capped, detail):
     kernel = Image(image)
-    installed = {"128M": 128 * MIB, "3G": 3 * GIB, "6G": 6 * GIB}[size]
+    installed = {"64M": 64 * MIB, "128M": 128 * MIB, "3G": 3 * GIB, "6G": 6 * GIB}[size]
     low = min(installed, 2 * GIB)
     stop = low - 0x20000
     ceiling = 64 * MIB if capped else 16 * 1024 * GIB

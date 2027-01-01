@@ -2,11 +2,13 @@ mod:heap;
 
 // Raw storage for the compiler interface. Only the current owner can
 // resize or release a block. The address alone cannot convey ownership.
-use "./slabs.npk".{SlabKind, slab_take, slab_size, slab_give};
+use "./slabs.npk".{SlabKind, slab_take, small_block, slab_size, slab_give};
 use "./buddy.npk".{Record, record, Zone, frames_take, frames_give, ALLOCATED};
 use "./frames.npk".{frame_of};
 use "./areas.npk".{large_area, large_access};
-use "./door.npk".{KernelState, SlabClass, kernel_state};
+use "./door.npk".{KernelState, SlabClass, HeapSlot, kernel_state};
+use "./lock_list.npk".{current_locks};
+use "./percpu.npk".{in_interrupt};
 use "./tables.npk".{PAGE, WINDOW, AREAS};
 use "./spin.npk".{spin_take, spin_give};
 
@@ -40,6 +42,24 @@ pub func:heap_take = uint64(uint64:bytes) never fails {
         discard(s.large_live.fetch_add(1i64));
     }
     pass v;
+};
+
+// Only the compiler uses this path. The caller arms a reservation
+// immediately before the target call. An interrupt must not disarm it.
+// A mismatched request leaves the block owned, but ends the attempt.
+pub func:compiler_take = uint64(uint64:bytes) never fails {
+    KernelState->:s = raw kernel_state();
+    HeapSlot->:k = @s.kept;
+    if (k.armed && !(raw in_interrupt()) && k.owner == raw current_locks()) {
+        k.armed = false;
+        if (k.bytes == bytes) {
+            uint64:v = k.block;
+            k.block = 0u64;
+            pass v;
+        }
+    }
+    if (bytes <= PAGE) { pass raw small_block(SlabKind.Blocks, bytes); }
+    pass raw heap_take(bytes);
 };
 
 // Inspect the kind under the same lock as other block returns. Once
@@ -94,10 +114,20 @@ pub func:heap_give = bool(uint64:v, bool:poison) never fails {
 
 pub func:heap_resize = uint64(uint64:prior, uint64:bytes, bool:poison) never fails {
     if (prior == 0u64) { pass raw heap_take(bytes); }
+    pass raw replace(prior, bytes, poison, false);
+};
+
+pub func:compiler_resize = uint64(uint64:prior, uint64:bytes, bool:poison) never fails {
+    pass raw replace(prior, bytes, poison, true);
+};
+
+func:replace = uint64(uint64:prior, uint64:bytes, bool:poison, bool:compiler) never fails {
     if (bytes == 0u64 || bytes > HEAP_MAX) { pass 0u64; }
     uint64:copy = raw heap_extent(prior);
     if (copy == 0u64) { pass 0u64; }
-    uint64:v = raw heap_take(bytes);
+    uint64:v = 0u64;
+    if (compiler) { v = raw compiler_take(bytes); }
+    else { v = raw heap_take(bytes); }
     if (v == 0u64) { pass 0u64; }
     if (copy > bytes) { copy = bytes; }
     discard(mcpy(#wild_ptr<int8>(v =>! int64), #wild_ptr<int8>(prior =>! int64), copy =>! int64));

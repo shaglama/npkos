@@ -1,5 +1,6 @@
 mod:tokens;
 
+use "./door.npk".{KernelState, HeapSlot, kernel_state, address_of};
 use "./hold.npk".{Hold, hold_new, hold_slot};
 use "./cells.npk".{return_cell};
 use "./lock_list.npk".{current_locks};
@@ -48,6 +49,24 @@ pub func:held_address = uint64(Hold->:h) never fails {
 pub func:hold_lock = Hold(uint64:slot) never fails { pass raw hold_new(slot); };
 pub func:hold_cell = Hold(uint64:slot) never fails { pass raw hold_new(slot); };
 
+// A reservation token names the boot slot, never its heap block.
+pub func:hold_block = Hold() never fails {
+    KernelState->:s = raw kernel_state();
+    pass raw hold_new(raw address_of(@s.kept) =>! uint64);
+};
+
+func:cancel = bool(uint64:v, bool:poison) never fails {
+    KernelState->:s = raw kernel_state();
+    HeapSlot->:k = @s.kept;
+    if (v != (raw address_of(k) =>! uint64) || k.owner == 0u64
+        || k.owner != raw current_locks()) { pass false; }
+    uint64:block = k.block;
+    <-k = HeapSlot{ owner: 0u64, block: 0u64, bytes: 0u64, armed: false };
+    if (block == 0u64) { pass true; }
+    if (block >= AREAS) { pass raw release_held(block, NIL, 0u64, poison); }
+    pass raw heap_give(block, poison);
+};
+
 // The head record doubles as the token, even when the last frame
 // available went into this page. Its order and tails stay intact.
 fixed uint8:PAGE_OWNER = 15u8;
@@ -89,6 +108,10 @@ pub func:let_go = bool(uint64:v, bool:poison) never fails {
 // current owner can return a token. Leave it live, with the slab lock
 // free, until the registry has accepted it and finished invalidation.
 noinline func:return_token = bool(uint64:v, bool:poison) never fails {
+    // Kernel state is in the image, above even the last possible record.
+    if (v >= RECORDS + (TOP / PAGE) * (#size_of<Record> =>! uint64)) {
+        pass raw cancel(v, poison);
+    }
     if (v >= RECORDS) { pass raw return_page(v, poison); }
     if (v >= AREAS) { pass raw release_held(v, NIL, 0u64, poison); }
     if (raw slab_size(SlabKind.Cells, v) == 32u64) { pass raw return_cell(v); }

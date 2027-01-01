@@ -5,7 +5,7 @@ mod:slabs;
 // Hold slab_lock across list and bitmap changes. Only a refill or
 // return to the buddy lists takes another lock, always frame_lock last.
 use "./door.npk".{KernelState, SlabClass, kernel_state, RAM_BASE};
-use "./buddy.npk".{Record, record, Zone, frames_take, frames_give, ALLOCATED};
+use "./buddy.npk".{Record, record, Zone, frames_take, slab_frame, frames_give, ALLOCATED};
 use "./frames.npk".{frame_of};
 use "./spin.npk".{spin_take, spin_give};
 
@@ -80,8 +80,10 @@ func:unlink = NIL(SlabClass->:c, Record->:r) never fails {
 
 // The buddy owner count stays at one for the lifetime of a slab.
 // Its order byte holds the size class and its flags count live blocks.
-func:refill = bool(SlabClass->:c, SlabKind:kind, int64:index) never fails {
-    uint32:n = raw frames_take(0i64, Zone.Any);
+func:refill = bool(SlabClass->:c, SlabKind:kind, int64:index, bool:critical) never fails {
+    uint32:n = 0u32;
+    if (critical) { n = raw slab_frame(); }
+    else { n = raw frames_take(0i64, Zone.Any); }
     if (n == 0u32) { pass false; }
     Record->:r = raw record(n => uint64);
     uint64:count = PAGE / WIDTHS[index];
@@ -96,8 +98,8 @@ func:refill = bool(SlabClass->:c, SlabKind:kind, int64:index) never fails {
     pass true;
 };
 
-func:take = uint64(SlabClass->:c, SlabKind:kind, int64:index) never fails {
-    if (c.head == 0u32 && !(raw refill(c, kind, index))) { pass 0u64; }
+func:take = uint64(SlabClass->:c, SlabKind:kind, int64:index, bool:critical) never fails {
+    if (c.head == 0u32 && !(raw refill(c, kind, index, critical))) { pass 0u64; }
     uint32:n = c.head;
     Record->:r = raw record(n => uint64);
     uint64:i = 0u64;
@@ -113,11 +115,20 @@ func:take = uint64(SlabClass->:c, SlabKind:kind, int64:index) never fails {
 // A zero-size request still receives a distinct block. Zero as an
 // address means no frame was available or the request was too large.
 pub func:slab_take = uint64(SlabKind:kind, uint64:bytes) never fails {
+    pass raw allocate(kind, bytes, false);
+};
+
+pub func:small_block = uint64(SlabKind:kind, uint64:bytes) never fails {
+    if (kind != SlabKind.Blocks && kind != SlabKind.Cells) { !!! Unreachable; }
+    pass raw allocate(kind, bytes, true);
+};
+
+func:allocate = uint64(SlabKind:kind, uint64:bytes, bool:critical) never fails {
     for (int64:index in 0i64...WIDTHS.len) {
         if (bytes > WIDTHS[index]) { continue; }
         KernelState->:s = raw kernel_state();
         bool:enabled = raw spin_take(@s.slab_lock);
-        uint64:v = raw take(@s.slabs[raw slot(kind, index)], kind, index);
+        uint64:v = raw take(@s.slabs[raw slot(kind, index)], kind, index, critical);
         drop spin_give(@s.slab_lock, enabled);
         // A later resize can recover the capacity alone. Ensure that
         // copying up to it cannot expose a previous owner's bytes.

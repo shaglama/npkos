@@ -33,6 +33,13 @@ UNSAFE = re.compile(
 )
 
 
+# Only these callers can request a refill from the reserved frames.
+RESERVE_IMPORTS = {
+    "buddy.npk": (r"\bslab_frame\b", ("src/nucleus/slabs.npk",)),
+    "slabs.npk": (r"\bsmall_block\b", ("src/nucleus/heap.npk", "src/nucleus/cells.npk")),
+    "heap.npk": (r"\bcompiler_(take|resize)\b", ("src/nucleus/runtime.npk",)),
+}
+
 problems = []
 
 
@@ -258,16 +265,23 @@ def check_imports(name, module):
                 complain(name, line, "only DoorMismatch may leave the nucleus through door.npk")
         if target.parent == ROOT / NUCLEUS and target.name in (
             "buddy.npk", "slabs.npk", "heap.npk", "spin.npk", "deferred.npk", "lock_list.npk",
-            "edits.npk", "areas.npk", "pat.npk", "preempt.npk",
+            "edits.npk", "areas.npk", "pat.npk", "preempt.npk", "reserve.npk",
         ):
             if public or not name.startswith(NUCLEUS):
                 complain(name, line, f"{target.name} is private to the nucleus")
+        if target.parent == ROOT / NUCLEUS and target.name in RESERVE_IMPORTS:
+            pattern, clients = RESERVE_IMPORTS[target.name]
+            if name not in clients and re.search(pattern, after.partition(";")[0]):
+                complain(name, line, "only small compiler blocks and cells may use the reserve")
+        if target == ROOT / NUCLEUS / "reserve_probe.npk":
+            if public or name != "tests/kernel/reserve_test.npk":
+                complain(name, line, "only reserve_test may import the reserve probes")
         if target == ROOT / NUCLEUS / "areas.npk" and name != "src/nucleus/tokens.npk":
             if re.search(r"\b(Ticket|area_for_hold|release_held)\b", after.partition(";")[0]):
                 complain(name, line, "only tokens may bind or return an area ticket")
         if target == ROOT / NUCLEUS / "hold.npk":
             reader = name in ("src/nucleus/hold_probe.npk", "src/nucleus/lock.npk",
-                              "src/nucleus/ref.npk")
+                              "src/nucleus/ref.npk", "src/nucleus/reserve.npk")
             if public or not (name == "src/nucleus/tokens.npk"
                                 or reader and re.match(r"\s*\.\s*\{Hold, hold_slot\};", after)
                                 or name in ("src/nucleus/lock_probe.npk", "src/nucleus/page.npk")
@@ -281,6 +295,7 @@ def check_imports(name, module):
                 "src/nucleus/lock.npk": "hold_lock",
                 "src/nucleus/page.npk": "hold_page",
                 "src/nucleus/ref.npk": "hold_cell",
+                "src/nucleus/reserve.npk": "hold_block",
                 "src/nucleus/page_probe.npk": "let_go",
                 "src/nucleus/lock_probe.npk": "hold_area, held_address, let_go",
             }
@@ -308,7 +323,8 @@ def check_imports(name, module):
         if target == ROOT / NUCLEUS / "lock_context.npk":
             boot = name == "src/npkos.npk" and re.match(r"\s*\.\s*\{prepare_locks\};", after)
             probes = ("src/nucleus/list_probe.npk", "src/nucleus/hold_probe.npk",
-                      "src/nucleus/lock_probe.npk", "src/nucleus/shared/ref_probe.npk")
+                      "src/nucleus/lock_probe.npk", "src/nucleus/shared/ref_probe.npk",
+                      "src/nucleus/reserve_probe.npk")
             if public or not (boot or name in probes):
                 complain(name, line, "only boot code may install lock lists")
         if target == ROOT / NUCLEUS / "list_probe.npk":
@@ -340,7 +356,7 @@ def check_imports(name, module):
                 "src/nucleus/slab_probe.npk", "src/nucleus/heap_probe.npk",
                 "src/nucleus/hold_probe.npk", "src/nucleus/list_probe.npk",
                 "src/nucleus/lock_probe.npk", "src/nucleus/page_probe.npk",
-                "src/nucleus/shared/ref_probe.npk",
+                "src/nucleus/shared/ref_probe.npk", "src/nucleus/reserve_probe.npk",
             ):
                 complain(name, line, "only memory tests may use the shared probes")
         if target == ROOT / NUCLEUS / "pat_probe.npk":

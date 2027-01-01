@@ -4,7 +4,7 @@ mod:cells;
 // subtract one, after verifying the slab kind and slot boundary.
 use "./door.npk".{KernelState, Deferred, kernel_state, interrupts_save, interrupts_restore};
 use "./lock_list.npk".{LockList, current_locks, interrupt_locks, list_at};
-use "./slabs.npk".{SlabKind, slab_take, slab_give};
+use "./slabs.npk".{SlabKind, small_block, slab_give};
 use "./deferred.npk".{finish_pending};
 
 pub trait:Shared = { };
@@ -17,7 +17,7 @@ func:cell = Cell->(uint64:v) never fails {
 
 pub func:cell_new = uint64(move dyn Shared:value) never fails {
     if (#size_of<Cell> != 32i64 || raw current_locks() == 0u64) { !!! Unreachable; }
-    uint64:v = raw slab_take(SlabKind.Cells, 32u64);
+    uint64:v = raw small_block(SlabKind.Cells, 32u64);
     if (v == 0u64) { !!! HeapOom; }
     // The first assignment can drop the previous optional value.
     // Clear its tag before letting the compiler see the slot.

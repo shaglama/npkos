@@ -2,7 +2,7 @@ mod:buddy;
 
 // Private to the nucleus. Indices are physical frame numbers. No
 // caller outside the nucleus can return a block by number.
-use "./door.npk".{KernelState, kernel_state};
+use "./door.npk".{KernelState, FrameBudget, kernel_state};
 use "./spin.npk".{spin_take, spin_give};
 use "./frame_errors.npk".{FrameBadGive};
 use "../formats/frame_map.npk".{RECORDS, chunk_present};
@@ -85,7 +85,8 @@ func:unlink = NIL(uint32[]:heads, uint64:first, int64:order) never fails {
 // Only the boot processor seeds the lists. The original runs still
 // contain the early grants. Break at every such frame and every gap.
 // An aligned block of at most 1024 frames cannot cross the zone boundary.
-pub func:seed = NIL(uint32[]:heads, fixed Span[]:runs) never fails {
+pub func:seed = uint64(uint32[]:heads, fixed Span[]:runs) never fails {
+    uint64:total = 0u64;
     for (Span:s in runs) {
         uint64:at = s.start / 4096u64;
         uint64:stop = at + s.length / 4096u64;
@@ -110,12 +111,47 @@ pub func:seed = NIL(uint32[]:heads, fixed Span[]:runs) never fails {
                     Record->:tail = raw record(i);
                     tail.kind.store(TAIL);
                 }
+                total += after - at;
                 drop push(heads, at, order);
                 at = after;
             }
         }
     }
-    pass NIL;
+    pass total;
+};
+
+// One frame per MiB of RAM, rounded up before clamping to 2..64 MiB.
+// Divide first so even the largest firmware total cannot wrap.
+pub func:minimum_frames = uint64(uint64:bytes) never fails {
+    uint64:pages = bytes / 1048576u64;
+    if (bytes % 1048576u64 != 0u64) { pages += 1u64; }
+    if (pages < 512u64) { pass 512u64; }
+    if (pages > 16384u64) { pass 16384u64; }
+    pass pages;
+};
+
+pub func:protect = bool(uint64:bytes) never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.buddy_stage.load() != 2i64) { pass false; }
+    uint64:minimum = raw minimum_frames(bytes);
+    FrameBudget->:b = @s.budget;
+    bool:enabled = raw spin_take(@s.frame_lock);
+    if (!b.active) {
+        b.minimum = minimum;
+        b.active = true;
+    }
+    bool:ok = b.minimum == minimum;
+    drop spin_give(@s.frame_lock, enabled);
+    pass ok;
+};
+
+pub func:free_count = uint64() never fails {
+    KernelState->:s = raw kernel_state();
+    FrameBudget->:b = @s.budget;
+    bool:enabled = raw spin_take(@s.frame_lock);
+    uint64:n = b.free;
+    drop spin_give(@s.frame_lock, enabled);
+    pass n;
 };
 
 // A naturally aligned block fits in one 65536-frame chunk, even at
@@ -157,17 +193,33 @@ func:take_from = uint32?(uint32[]:heads, int64:base, int64:wanted) never fails {
     pass 0u32;
 };
 
-pub func:frames_take = uint32(int64:order, Zone:zone) never fails {
+func:take = uint32(int64:order, Zone:zone, bool:critical) never fails {
     if (order < 0i64 || order > MAX_ORDER) { pass 0u32; }
     KernelState->:s = raw kernel_state();
     if (s.buddy_stage.load() != 2i64) { pass 0u32; }
     bool:enabled = raw spin_take(@s.frame_lock);
+    FrameBudget->:b = @s.budget;
+    uint64:pages = raw width(order);
+    if (pages > b.free || (!critical && b.free - pages < b.minimum)) {
+        drop spin_give(@s.frame_lock, enabled);
+        pass 0u32;
+    }
     uint32[]:heads = s.free_heads[0i64...22i64];
     uint32?:first = 0u32;
     if (zone == Zone.Any) { first = raw take_from(heads, 11i64, order); }
     if ((first ?? 1u32) == 0u32) { first = raw take_from(heads, 0i64, order); }
+    if ((first ?? 0u32) != 0u32) { b.free -= pages; }
     drop spin_give(@s.frame_lock, enabled);
     pass first ??! Unreachable;
+};
+
+pub func:frames_take = uint32(int64:order, Zone:zone) never fails {
+    pass raw take(order, zone, false);
+};
+
+// Only infallible slab refills may spend the reserve today.
+pub func:slab_frame = uint32() never fails {
+    pass raw take(0i64, Zone.Any, true);
 };
 
 // Flipping the order bit stays inside the same mapped chunk and zone.
@@ -207,6 +259,10 @@ pub func:frames_give = NIL(uint32:first, int64:order) never fails {
         && raw chunk_present(s.chunks[0i64...1024i64], (first => uint64) / 65536u64)) {
         bool:enabled = raw spin_take(@s.frame_lock);
         valid = raw join(s.free_heads[0i64...22i64], first => uint64, order);
+        if (valid) {
+            FrameBudget->:b = @s.budget;
+            b.free += raw width(order);
+        }
         drop spin_give(@s.frame_lock, enabled);
     }
     if (!valid) { !!! FrameBadGive; }               // at: bad_give

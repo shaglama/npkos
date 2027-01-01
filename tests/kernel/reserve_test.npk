@@ -1,0 +1,49 @@
+mod:reserve_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/nucleus/runtime.npk".{HeapBadHold};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive, NoMemory};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/nucleus/physical.npk".{prepare_memory};
+use "../../src/nucleus/tables.npk".{build_root, activate};
+use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks, prepare_reserve};
+use "../../src/nucleus/reserve_probe.npk".{
+    start, pressure, bounds, overhead, cancellation, interrupted, replacement, recovered
+};
+use "../../src/formats/reservations.npk".{Plan};
+
+func:main = int32(cstring[]:_~argv) {
+    Processor:cpu = raw boot_processor();
+    if (raw prepare_reserve() || raw prepare_memory(@cpu) != Plan.Ready
+        || raw build_root(@cpu) == NIL || !(raw activate(@cpu)) || !(raw prepare_frames())
+        || !(raw prepare_blocks()) || !(raw prepare_reserve()) || !(raw start())) { exit 2i32; }
+    Checks:t = raw checks_start();
+    bool:high = raw word_is("high");
+    if (!high) {
+        drop check(@t, "10000 shared objects after refusal", raw pressure());
+        drop check(@t, "guarded area overhead and rollback", raw overhead());
+    }
+    drop check(@t, "frame accounting and reserve limits", raw bounds(high));
+    drop check(@t, "cancellation and nested attempts", raw cancellation());
+    drop check(@t, "an interrupt cannot take a reserved block", raw interrupted());
+    drop check(@t, "resize preserves the source until replacement", raw replacement());
+    drop check(@t, "root and free lists", raw recovered());
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         HeapBadHold, NoMemory, WildLeak, EarlyClosed, FrameBadGive,
+         DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

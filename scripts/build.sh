@@ -23,6 +23,7 @@ attributes=(-force-attribute=noredzone -force-attribute=npk.tokens.return_token:
 case "$2" in
     */lock_test.npk) entries+=,npk.lock_probe.inside,npk.lock_probe.tick,npk_dalloc ;;
     */ref_test.npk) entries+=,npk.ref_probe.inspect ;;
+    */reserve_test.npk) entries+=,npk.reserve_probe.inspect ;;
     */lock_lists.npk) entries+=,npk.list_probe.inspect ;;
     */hold_test.npk) entries+=,npk.hold_probe.interrupted ;;
     */heap_test.npk) entries+=,npk_dalloc ;;

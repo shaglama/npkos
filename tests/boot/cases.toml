@@ -1960,3 +1960,30 @@ serial = """
 panic: IntOverflow
   at ../../src/nucleus/cells.npk:{at: src/nucleus/cells.npk#overflow}
 """
+
+[[case]]
+name = "memory reserve under pressure on 64 MiB"
+kernel = "reserve_test"
+command = "poison low"
+memory = "64M"
+module = true
+status = 0
+checks = [
+    "10000 shared objects after refusal", "guarded area overhead and rollback",
+    "frame accounting and reserve limits", "cancellation and nested attempts",
+    "an interrupt cannot take a reserved block", "resize preserves the source until replacement",
+    "root and free lists",
+]
+
+[[case]]
+name = "memory reserve above 4 GiB"
+kernel = "reserve_test"
+command = "poison high"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "frame accounting and reserve limits", "cancellation and nested attempts",
+    "an interrupt cannot take a reserved block", "resize preserves the source until replacement",
+    "root and free lists",
+]

@@ -1,7 +1,8 @@
 mod:lock_context;
 
 use "./door.npk".{
-    DoorMismatch, KernelState, kernel_state, interrupts_save, interrupts_restore, OP_INSTALL_LOCKS
+    DoorMismatch, KernelState, HeapSlot, kernel_state, interrupts_save, interrupts_restore,
+    OP_INSTALL_LOCKS
 };
 use "./lock_list.npk".{
     LockList, LockEntry, current_locks, interrupt_locks, list_at, locks_clear
@@ -62,6 +63,9 @@ func:idle = bool(uint64:v) never fails {
 // detaching either. The slab allocator can never observe a stale list.
 pub func:retire_locks = bool() never fails {
     if (!(raw boot_context())) { pass false; }
+    KernelState->:s = raw kernel_state();
+    HeapSlot->:k = @s.kept;
+    if (k.owner != 0u64) { pass false; }
     uint64:boot = raw current_locks();
     uint64:device = raw interrupt_locks();
     if (boot == device || !(raw idle(boot)) || !(raw idle(device))) { pass false; }
