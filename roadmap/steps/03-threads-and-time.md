@@ -322,7 +322,7 @@ Call `run` only in the new thread. On a returned error save its code and lines b
 
 **Must catch** publishing a job before the last fallible allocation lets a rejected start execute.
 
-**State** open
+**State** in work (m3.17/owned-jobs)
 
 ### M3.18 Preempting on interrupt return
 
