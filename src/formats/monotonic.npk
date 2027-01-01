@@ -1,0 +1,44 @@
+mod:monotonic;
+
+use "./clock.npk".{Clock, Instant, Sample, Reading, clock_read};
+
+pub struct:Timeline = { hidden atomic<uint64>:latest; };
+pub enum:Health = { Offline; Ready; Stalled; Saturated; };
+pub struct:Moment = { Health:status; Instant:time; };
+pub fixed int64:TRIES = 64i64;
+
+pub func:timeline = Timeline() never fails { pass Timeline{ latest: 0u64 }; };
+
+// An interrupt can publish a newer sample between the load and the store.
+// Try the value seen before sampling. Even with an arbitrary first guess,
+// every failure after the first strictly increases seen. Never mask bit 63.
+pub func:publish = Instant(Timeline->:t, uint64:seen, Instant:candidate) never fails {
+    if (seen >= candidate.ns) { seen = t.latest.load(); }
+    while (seen < candidate.ns) unbounded {
+        uint64:prior = t.latest.compare_exchange(seen, candidate.ns);
+        if (prior == seen) { pass candidate; }
+        seen = prior;
+    }
+    pass Instant{ ns: seen };
+};
+
+// Measure progress from entry. A stalled counter must not look healthy
+// just because its last successful reading is still available for the log.
+pub func:observe = Moment(Timeline->:t, Clock:c,
+                          func uint64(int64) never fails:sample) never fails {
+    uint64:before = t.latest.load();
+    Health:problem = Health.Stalled;
+    for (int64:i in 0i64...TRIES) {
+        Reading:r = raw clock_read(c, raw sample(i));
+        if (r.status == Sample.Saturated) {
+            problem = Health.Saturated;
+            break;
+        }
+        if (r.status == Sample.Ready && r.time.ns > before) {
+            pass Moment{ status: Health.Ready, time: raw publish(t, before, r.time) };
+        }
+    }
+    uint64:latest = t.latest.load();
+    if (latest > before) { problem = Health.Ready; }
+    pass Moment{ status: problem, time: Instant{ ns: latest } };
+};

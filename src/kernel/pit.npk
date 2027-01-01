@@ -19,7 +19,7 @@ pub func:pit_finish = bool() never fails {
     pass raw pic_finish_timer();
 };
 
-// Until M3.39 the log clock advances only when a PIT interrupt is delivered.
+// Messages written before clock installation keep the delivered interrupt count.
 // Split before multiplying to keep both the product and the sum in range.
 pub func:pit_micros = int64(int64:ticks) never fails {
     if (ticks <= 0i64) { pass 0i64; }

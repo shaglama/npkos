@@ -6,11 +6,14 @@ use "../../src/nucleus/door.npk".{DoorMismatch};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/testing.npk".{timer_controls};
 use "../../src/nucleus/pic.npk".{pic_ticks};
-use "../../src/nucleus/journal.npk".{journal_last};
-use "../../src/drivers/uart.npk".{Uart, uart_console};
+use "../../src/nucleus/journal.npk".{journal_last, Message, empty_message, journal_read};
+use "../../src/nucleus/timekeeper.npk".{install_clock, monotonic, deadline_tick};
+use "../../src/formats/monotonic.npk".{Health, Moment};
+use "../../src/formats/clock.npk".{Instant, after_ns};
+use "../../src/drivers/uart.npk".{Uart, uart_console, uart_byte};
 use "../../src/kernel/processor.npk".{boot_processor};
 use "../../src/kernel/words.npk".{word_is};
-use "../../src/kernel/log.npk".{log_drain};
+use "../../src/kernel/log.npk".{log_drain, log_text, INFO};
 use "../../src/kernel/pit.npk".{pit_start, pit_finish};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/kernel/time.npk".{native_rate, counter_rate};
@@ -36,6 +39,82 @@ func:independent = bool(Processor->:cpu) never fails {
     pass again.source == Source.Busy && again.rate == NIL;
 };
 
+// The earlier counter 0 independence test runs without clock installation.
+pub func:inside = NIL() never fails {
+    Moment:m = raw monotonic();
+    if (m.status == Health.Offline) { pass NIL; }
+    if (m.status != Health.Ready || raw log_text(INFO, "timer") == 0i64) { !!! Unreachable; }
+    pass NIL;
+};
+
+func:million = bool() never fails {
+    uint64:previous = 0u64;
+    uint64:low = 0u64;
+    for (int64:i in 0i64...1000000i64) {
+        if (i == 1000i64) {
+            low = previous;
+            if (!(raw pit_start(32i64))) { pass false; }
+        }
+        Moment:m = raw monotonic();
+        if (m.status != Health.Ready || m.time.ns < previous) { pass false; }
+        previous = m.time.ns;
+    }
+    if (!(raw pit_finish()) || raw journal_last() != 33i64) { pass false; }
+    Message:entry = raw empty_message();
+    if (!(raw journal_read(1i64, @entry)) || entry.micros != NIL || entry.ticks != 0i64) {
+        pass false;
+    }
+    int64:last = (low / 1000u64) =>! int64;
+    for (int64:n in 2i64...34i64) {
+        if (!(raw journal_read(n, @entry)) || (entry.micros ?? -1i64) < last) { pass false; }
+        last = entry.micros ??! Unreachable;
+    }
+    pass last > (low / 1000u64) =>! int64 && last <= (previous / 1000u64) =>! int64;
+};
+
+// A single serial byte at each end keeps the host measurement independent
+// of number formatting. Bound the loop even if progress becomes too slow.
+func:second = int32(Uart->:u) never fails {
+    drop uart_byte(u, 65u8);
+    Moment:start = raw monotonic();
+    if (start.status != Health.Ready) { pass 2i32; }
+    Instant:target = (raw after_ns(start.time, 1000000000u64)) ??! Unreachable;
+    for (int64:i in 0i64...200000000i64) {
+        Moment:m = raw monotonic();
+        if (m.status != Health.Ready) { pass 2i32; }
+        if (m.time.ns >= target.ns) {
+            drop uart_byte(u, 66u8);
+            pass 0i32;
+        }
+    }
+    pass 2i32;
+};
+
+func:running = int32(Processor->:cpu, Survey:s, Uart:u) never fails {
+    Instant:near = Instant{ ns: 1000000000u64 };
+    if ((raw monotonic()).status != Health.Offline || raw deadline_tick(near) != NIL) {
+        pass 2i32;
+    }
+    bool:installed = raw install_clock(cpu, s);
+    if (raw word_is("second")) {
+        if (!installed || (raw word_is("pit") && s.source != Source.Pit)
+            || (raw word_is("kvm") && s.source != Source.Kvm)) { pass 2i32; }
+        pass raw second(@u);
+    }
+    Checks:t = raw checks_on(u);
+    if (raw word_is("absent")) {
+        drop check(@t, "clock unavailable", !installed && s.rate == NIL
+            && (raw monotonic()).status == Health.Offline && raw deadline_tick(near) == NIL);
+    } else {
+        drop check(@t, "one clock", installed && !(raw install_clock(cpu, s)));
+        uint64?:a = raw deadline_tick(near);
+        uint64?:b = raw deadline_tick(Instant{ ns: 2000000000u64 });
+        drop check(@t, "finite deadlines", a != NIL && (b ?? 0u64) > (a ?? 0u64));
+        drop check(@t, "million reads with IRQ0", installed && raw million());
+    }
+    pass raw checks_finish(@t);
+};
+
 func:guest_test = int32(Processor->:cpu, Uart:u) never fails {
     if (raw prepare_memory(cpu) != Plan.Ready || raw build_root(cpu) == NIL
         || !(raw activate(cpu)) || !(raw prepare_frames()) || !(raw prepare_blocks())) {
@@ -44,6 +123,7 @@ func:guest_test = int32(Processor->:cpu, Uart:u) never fails {
     uint64:before = raw free_count();
     Survey:s = raw counter_rate(cpu);
     if (raw free_count() != before) { pass 2i32; }
+    if (raw word_is("running")) { pass raw running(cpu, s, u); }
     bool:advertised = raw has(cpu, Feature.KvmClock);
     if (raw word_is("report")) {
         discard(raw log_drain(@u, 0i64, 8i64));

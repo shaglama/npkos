@@ -1,5 +1,7 @@
 mod:door;
 
+use "../formats/clock.npk".{Clock};
+use "../formats/monotonic.npk".{Timeline};
 use "./area_owner.npk".{Area};
 use "../formats/memory_map.npk".{Entry, Span, Boundary, Region};
 use "../formats/early_frames.npk".{Grant};
@@ -272,7 +274,7 @@ pub func:address_of<T> = int64(T->:place) never fails {
 // including the payload, need atomic accesses while the reader checks its number.
 pub struct:LogSlot = {
     atomic<int64>:number;
-    atomic<int64>:ticks;
+    atomic<int64>:stamp;
     atomic<int64>:level;
     atomic<int64>:used;
     atomic<uint8>[224]:bytes;
@@ -393,6 +395,9 @@ pub struct:KernelState = {
     atomic<int64>:stack_mask;
     ThreadRange[2]:thread_ranges;
     Scheduler:scheduler;
+    atomic<int64>:clock_stage;                 // 0 early, 1 installing, 2 immutable basis
+    Clock:basis;
+    Timeline:elapsed;
 };
 
 pub func:kernel_state = KernelState->() never fails {

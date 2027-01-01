@@ -12,6 +12,8 @@
 #          {call: F to G} gives F and the offset of the last byte of its call to G.
 #          {memory} checks the Q35 ranges and totals, {totals} the summary alone,
 #          {memory64} the same ranges and totals with a 64 MiB address ceiling.
+#          {clock} checks the calibration and fills the following timestamp fields
+#          with validated monotonic times. All other bytes must still match.
 #          In faults, the debug port supplies {fault_rsp} before the fault, then
 #          {fault_flags} and {gp_cr2} from the CPU frame and CR2 before the report.
 # checks   instead of serial, a list of names in order. Each must print "ok NAME".
@@ -33,6 +35,7 @@ kernel = "npkos"
 command = "hello from the boot loader"
 status = 0
 serial = """
+{clock}
 [    0.000000] npkos: Nitpick on the bare machine
 [    0.000000] command line: "hello from the boot loader"
 {memory}
@@ -44,6 +47,7 @@ kernel = "npkos"
 command = ""
 status = 0
 serial = """
+{clock}
 [    0.000000] npkos: Nitpick on the bare machine
 [    0.000000] command line: ""
 {memory}
@@ -552,6 +556,7 @@ kernel = "npkos"
 command = "123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890"
 status = 0
 serial = """
+{clock}
 [    0.000000] npkos: Nitpick on the bare machine
 [    0.000000] command line: "12345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456...
 {memory}
@@ -625,6 +630,7 @@ kernel = "npkos"
 command = "quiet loglevel=7 -- quiet"
 status = 0
 serial = """
+{clock}
 [    0.000000] npkos: Nitpick on the bare machine
 [    0.000000] command line: "quiet loglevel=7 -- quiet"
 {totals}
@@ -2408,4 +2414,51 @@ machine = "q35,pit=off"
 status = 0
 serial = """
 [    0.000000] TSC no reference edge batches 0 KVM absent or masked
+"""
+
+[[case]]
+name = "monotonic time with timer interrupts"
+kernel = "clock_test"
+command = "guest running"
+status = 0
+checks = ["one clock", "finite deadlines", "million reads with IRQ0"]
+
+[[case]]
+name = "monotonic time without a reference"
+kernel = "clock_test"
+command = "guest running absent clearcpuid=kvmclock"
+machine = "q35,pit=off"
+status = 0
+checks = ["clock unavailable"]
+
+[[case]]
+name = "monotonic time without TSC"
+kernel = "clock_test"
+command = "guest running absent clearcpuid=tsc"
+status = 0
+checks = ["clock unavailable"]
+
+[[case]]
+name = "npkos starts without a clock reference"
+kernel = "npkos"
+machine = "q35,pit=off"
+command = "clearcpuid=kvmclock"
+status = 0
+serial = """
+[    0.000000] TSC no reference edge batches 0 KVM absent or masked
+[    0.000000] npkos: Nitpick on the bare machine
+[    0.000000] command line: "clearcpuid=kvmclock"
+{memory}
+"""
+
+[[case]]
+name = "npkos starts without TSC"
+kernel = "npkos"
+command = "clearcpuid=tsc"
+status = 0
+serial = """
+[    0.000000] TSC unavailable batches 0
+[    0.000000] npkos: Nitpick on the bare machine
+[    0.000000] command line: "clearcpuid=tsc"
+{memory}
 """

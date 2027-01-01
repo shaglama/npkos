@@ -273,6 +273,18 @@ The result is an absolute counter value. A deadline already reached can give a t
 
 Give `clock_rebase(c, tick, origin, rate)` the old and new counter values for the same moment. The returned clock keeps the fractional nanosecond exactly at the same divisor. Changing to a different numerator `p` loses less than `1/p` ns each time. A backwards or saturated reading refuses the change.
 
+## Reading monotonic time
+
+On the boot CPU call [`monotonic()`](../src/nucleus/timekeeper.npk). A function returning `Instant?` can set a deadline with
+
+```nitpick
+Moment:m = raw monotonic();
+if (m.status != Health.Ready) { pass NIL; }
+pass raw after_ns(m.time, delay);
+```
+
+Keep the resulting instant. `deadline_tick(target)` checks the source again and gives an optional absolute tick. Handle a failed conversion or a target already due. `Offline`, `Stalled` and `Saturated` cannot establish elapsed time. Bound every wait independently of the source. The [boot test](../tests/kernel/clock_test.npk) also reads the clock from IRQ0.
+
 ## Numbers from outside
 
 `+` stops the kernel when a sum doesn't fit. In `tbb64` it becomes the marker `ERR` instead, and stays that through all further steps. Compiled, this is an addition and a few comparisons.

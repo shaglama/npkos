@@ -34,6 +34,7 @@ case "$2" in
     */threads_test.npk) entries+=,npk.switch_probe.interrupted ;;
     */thread_stacks.npk) entries+=,npk.thread_stack_probe.inspect ;;
     */stack_areas.npk) entries+=,npk.stack_probe.bounds ;;
+    */clock_test.npk) entries+=,npk.clock_test.inside ;;
     */ticks.npk) entries+=,npk.ticks.inside ;;
     */log_test.npk)
         entries+=,kernel_state,npk.log_test.replace,npk.log_test.crash,npk.log_test.tick ;;

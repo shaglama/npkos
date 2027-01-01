@@ -758,4 +758,8 @@ The [model](../../src/nucleus/kvm_probe.npk) failed at both levels when unequal 
 
 **Must catch** a delayed reader publishing an older value over a newer one, and a stopped counter masked indefinitely by the maximum.
 
-**State** in work (m3.39/monotonic-time)
+**State** done (#77)
+
+**As built** [Normal boot](../../src/npkos.npk) installs the calibrated [clock](../../src/nucleus/timekeeper.npk) before entering the guarded stacks. [Publication](../../src/formats/monotonic.npk) raises an unsigned atomic maximum. It reports a stall after 64 attempts without progress and recovers when a fresh sample advances. [Journal records](../../src/nucleus/journal.npk) carry early interrupt counts or monotonic microseconds. A missing reference leaves the early format and a diagnostic.
+
+The [host test](../../tests/host/monotonic_test.npk) failed with an unconditional store and separately with equal times accepted as progress. Both faults were removed. The [kernel](../../tests/kernel/clock_test.npk) checks one million reads across 32 IRQ0 deliveries. All eight [guest seconds](../../research/2027-01-01-monotonic.md) were within 0.1% of the host interval.

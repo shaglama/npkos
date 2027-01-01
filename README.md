@@ -77,7 +77,7 @@ A [thread group](src/nucleus/switching.npk) can reserve space for up to 100 work
 
 When a timer expires while a worker holds two guards, the other worker gets its turn as soon as the last guard releases its lock. With no ready worker, boot can sleep until an interrupt wakes one. The [measurement and trace](research/2027-01-01-preemption.md) cover three busy workers sharing one processor and two timer wakeups from `HLT`. These paths run in the test kernel.
 
-Given a counter rate, the [clock arithmetic](src/formats/clock.npk) converts ticks to nanoseconds since boot and finds the first tick that reaches a deadline. A [test kernel](tests/kernel/scale_test.npk) changes the origin 3,000 times without losing a fraction of a tick. A [second test kernel](tests/kernel/clock_test.npk) checks the processor's reported rate, reads the [KVM clock](research/2027-01-01-kvm-clock.md) when advertised and can measure the rate with [counter 2 of the 8254](research/2027-01-01-calibration.md). Normal boot still timestamps the log with delivered interrupts.
+Given a counter rate, the [clock arithmetic](src/formats/clock.npk) converts ticks to nanoseconds since boot and finds the first tick that reaches a deadline. A [test kernel](tests/kernel/scale_test.npk) changes the origin 3,000 times without losing a fraction of a tick. The boot processor checks the reported rate, reads the [KVM clock](research/2027-01-01-kvm-clock.md) when advertised and can measure the rate with [counter 2 of the 8254](research/2027-01-01-calibration.md). The [monotonic clock](src/nucleus/timekeeper.npk) starts at installation. A [test kernel](tests/kernel/clock_test.npk) makes a million reads under timer interrupts. The [measurements](research/2027-01-01-monotonic.md) compare a guest second with the host clock.
 
 A worker waiting for a peer to finish can sleep until the result is ready. It [registers](roadmap/patterns.md#a-registered-wait) before checking the result, so a wake just before sleep still counts. A [test kernel](tests/kernel/wait_test.npk) forces an interrupt while the outgoing stack is still in use. It also sends one million consecutive numbers through a channel that holds just one.
 
@@ -115,7 +115,7 @@ The [timer test](tests/kernel/ticks.npk) enables the first hardware interrupt. I
 
 In the [lock test](src/nucleus/lock_probe.npk), the main loop and timer handler share a counter. The loop waits until the interrupt controller has a request pending, releases one guard and checks that the request still has to wait. The handler takes the counter lock after the last guard ends. A [separate KVM measurement](research/2026-12-31-spin-guards.md) covers both kinds of uncontended spin guard.
 
-The [kernel log](src/kernel/log.npk) holds the last 1,024 messages. A [test](tests/kernel/log_test.npk) checks every byte of 20,000 messages from the main loop and the timer interrupt handler. The clock counts delivered timer interrupts, so it reads zero during early boot.
+The [kernel log](src/kernel/log.npk) holds the last 1,024 messages. A [test](tests/kernel/log_test.npk) checks every byte of 20,000 messages from the main loop and the timer interrupt handler. Each message keeps its time of publication. Before the clock is ready, the log counts delivered timer interrupts. If calibration fails, the kernel reports why and keeps the early log.
 
 The serial driver uses a [range of eight ports](src/nucleus/ports.npk) granted once by the kernel. The panic handler can take over the console even if the driver failed during setup.
 
@@ -129,16 +129,17 @@ cd npkos
 scripts/run.sh hello
 ```
 
-The first run builds the Nitpick compiler, the assembler and the linker in `.tools/`, which takes a few minutes. The first two lines from the kernel are
+The first run builds the Nitpick compiler, the assembler and the linker in `.tools/`, which takes a few minutes. The rate and times vary. On the [Q35 test machine](research/2027-01-01-monotonic.md) the first three lines were
 
 ```text
-[    0.000000] npkos: Nitpick on the bare machine
-[    0.000000] command line: "hello"
+[    0.000000] TSC 8254 190458125840368/59659 Hz sampled batches 1 KVM absent or masked
+[    0.003516] npkos: Nitpick on the bare machine
+[    0.003868] command line: "hello"
 ```
 
 The physical map follows, with a start and a length in hexadecimal for each range. The final line accounts for all RAM. Try `scripts/run.sh mem=64M` to see how much falls above the address limit. Each positive `mem=` before `--` can lower that limit. The kernel stops if the image or a module would extend past it.
 
-The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messages and `loglevel=N` to print levels below N, from 0 for silence to 8 for all messages. The last valid console setting before `--` wins. Try `scripts/run.sh quiet loglevel=7` to see the two startup messages and the RAM totals without the individual ranges. A panic still prints its report.
+The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messages and `loglevel=N` to print levels below N, from 0 for silence to 8 for all messages. The last valid console setting before `--` wins. Try `scripts/run.sh quiet loglevel=7` to see the calibration, startup messages and RAM totals without the individual ranges. A panic still prints its report.
 
 `scripts/test.sh` runs all checks. CI runs the same script on every pull request. The [compiler tests](scripts/compile-test.py) check which uses of the [kernel guards](src/nucleus/lock.npk) compile and which must fail at a particular source line.
 

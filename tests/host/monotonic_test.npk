@@ -1,0 +1,73 @@
+mod:monotonic_test;
+
+use "../../src/formats/scale.npk".{Scale, clock_scale};
+use "../../src/formats/clock.npk".{Clock, Instant, clock_start, clock_rebase, clock_deadline};
+use "../../src/formats/monotonic.npk".{Timeline, timeline, publish, observe, Moment, Health, TRIES};
+
+func:stopped = uint64(int64:_~i) never fails { pass 104u64; };
+func:backwards = uint64(int64:_~i) never fails { pass 99u64; };
+func:late = uint64(int64:_~i) never fails { pass 101u64; };
+func:resume = uint64(int64:i) never fails {
+    if (i == TRIES - 1i64) { pass 105u64; }
+    pass 98u64;
+};
+func:huge = uint64(int64:_~i) never fails { pass ~0u64; };
+
+func:delayed = bool() never fails {
+    Timeline:t = raw timeline();
+    // An interrupt overtakes a reader, across the signed boundary.
+    Instant:earlier = Instant{ ns: (1u64 << 63u64) - 1u64 };
+    Instant:newer = Instant{ ns: earlier.ns + 1u64 };
+    if ((raw publish(@t, 0u64, newer)).ns != newer.ns
+        || (raw publish(@t, 0u64, earlier)).ns != newer.ns
+        || (raw publish(@t, 0u64, Instant{ ns: 0u64 })).ns != newer.ns) { pass false; }
+    pass (raw publish(@t, 1u64, Instant{ ns: ~0u64 })).ns == ~0u64
+        && (raw publish(@t, earlier.ns, newer)).ns == ~0u64;
+};
+
+func:progress = bool() never fails {
+    Timeline:t = raw timeline();
+    Scale:k = (raw clock_scale(1000000000u64, 1u64)) ??! Unreachable;
+    Clock:c = raw clock_start(k, 100u64);
+    Moment:first = raw observe(@t, c, stopped);
+    if (first.status != Health.Ready || first.time.ns != 4u64) { pass false; }
+    Moment:s = raw observe(@t, c, stopped);
+    Moment:b = raw observe(@t, c, backwards);
+    Moment:l = raw observe(@t, c, late);
+    if (s.status != Health.Stalled || b.status != Health.Stalled || l.status != Health.Stalled
+        || s.time.ns != 4u64 || b.time.ns != 4u64 || l.time.ns != 4u64) { pass false; }
+    Scale:slow = (raw clock_scale(1u64, 1u64)) ??! Unreachable;
+    Moment:h = raw observe(@t, raw clock_start(slow, 0u64), huge);
+    Moment:r = raw observe(@t, c, resume);
+    pass h.status == Health.Saturated && h.time.ns == 4u64
+        && r.status == Health.Ready && r.time.ns == 5u64;
+};
+
+func:phase = bool() never fails {
+    Scale:k = (raw clock_scale(3000000000u64, 1u64)) ??! Unreachable;
+    Clock:a = raw clock_start(k, 100u64);
+    Clock:b = (raw clock_rebase(a, 104u64, 103u64, k)) ??! Unreachable;
+    Timeline:t = raw timeline();
+    Moment:first = raw observe(@t, a, stopped);
+    Moment:after = raw observe(@t, b, resume);
+    pass first.time.ns == 1u64 && after.time.ns == 2u64 && after.status == Health.Ready
+        && (raw clock_deadline(b, after.time) ?? 0u64) == 105u64
+        && raw clock_deadline(b, Instant{ ns: ~0u64 }) == NIL;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw delayed())) { exit 1i32; }
+    if (!(raw progress())) { exit 2i32; }
+    if (!(raw phase())) { exit 3i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};
