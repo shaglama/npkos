@@ -1,0 +1,11 @@
+// NITPICK-MOVE-001
+mod:page_moved;
+
+use "../../src/nucleus/page.npk".{Zone, Page, page_new, page_bytes, page_share};
+
+func:attempt = NIL() never fails {
+    Page:p = (raw page_new(0i64, Zone.Any)) ??! Unreachable;
+    discard(raw page_share(move(p)));
+    discard(raw page_bytes(@p)); // refused
+    pass NIL;
+};

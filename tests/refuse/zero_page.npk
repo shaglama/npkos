@@ -1,0 +1,9 @@
+// NITPICK-TYPE-118
+mod:zero_page;
+
+use "../../src/nucleus/page.npk".{Page, page_bytes};
+
+func:attempt = uint8() never fails {
+    Page[1]:pages = []; // refused
+    pass (raw page_bytes(@pages[0]))[0];
+};

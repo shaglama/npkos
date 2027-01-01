@@ -1,0 +1,11 @@
+// NITPICK-TYPE-046
+mod:copy_page;
+
+use "../../src/nucleus/page.npk".{Zone, Page, page_new};
+
+func:attempt = NIL() never fails {
+    Page:p = (raw page_new(0i64, Zone.Any)) ??! Unreachable;
+    Page:other = p; // refused
+    discard(move(other));
+    pass NIL;
+};

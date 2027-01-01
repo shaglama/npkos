@@ -1,0 +1,63 @@
+mod:page;
+
+pub use "./zone.npk".{Zone};
+use "./buddy.npk".{frames_take};
+use "./tables.npk".{WINDOW, PAGE};
+use "./door.npk".{load8, store8};
+use "./hold.npk".{Hold};
+use "./tokens.npk".{hold_page};
+use "./runtime.npk".{HeapBadHold};
+
+pub struct:Page = {
+    hidden Hold:hold;
+    hidden int64:address;
+    hidden int64:length;
+    hidden uint8[1]:anchor;
+    hidden atomic<int8>:marker;    // Forbid whole stores through a pointer (N21).
+};
+
+pub struct:SharedPage = { hidden Page:owner; };
+
+pub func:page_new = Page?(int64:order, Zone:zone) never fails {
+    uint32:first = raw frames_take(order, zone);
+    if (first == 0u32) { pass NIL; }
+    Hold:owner = raw hold_page(first);
+    // The buddy allocator has checked the order and the entire run.
+    int64:address = (WINDOW + (first => uint64) * PAGE) =>! int64;
+    int64:length = 4096i64 << order;
+    discard(memset(#wild_ptr<int8>(address), 0i64, length));
+    pass Page{ hold: move(owner), address: address, length: length,
+        anchor: [], marker: 0i8 };
+};
+
+pub func:page_bytes = uint8[](Page->:p) never fails {
+    // Only the second return runs. The first ties the borrow to p (N23).
+    if (p.address == 0i64) { pass p.anchor[0i64...0i64]; }
+    wild uint8[]:bytes = #wild_slice<uint8>(#wild_ptr<uint8>(p.address), p.length);
+    pass bytes =>! uint8[];
+};
+
+pub func:page_share = SharedPage(move Page:p) never fails {
+    pass SharedPage{ owner: move(p) };
+};
+
+// An empty copy still has to start on a byte of this page.
+func:fits = bool(int64:length, int64:offset, int64:count) never fails {
+    pass offset >= 0i64 && offset < length && count <= length - offset;
+};
+
+// Sample each shared byte once into the caller's own storage.
+// Another writer can change the page between any two samples.
+pub func:page_read = bool(SharedPage->:p, int64:offset, uint8[]:into) never fails {
+    if (!(raw fits(p.owner.length, offset, into.len))) { pass false; }
+    int64:at = p.owner.address + offset;
+    for (int64:i in 0i64...into.len) { into[i] = raw load8(at + i); }
+    pass true;
+};
+
+pub func:page_write = bool(SharedPage->:p, int64:offset, fixed uint8[]:source) never fails {
+    if (!(raw fits(p.owner.length, offset, source.len))) { pass false; }
+    int64:at = p.owner.address + offset;
+    for (int64:i in 0i64...source.len) { drop store8(at + i, source[i]); }
+    pass true;
+};

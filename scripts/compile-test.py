@@ -19,6 +19,12 @@ def compile_case(path, output, refuse):
         if not code or len(marked) != 1:
             sys.exit(f"{path}: put the diagnostic first and mark one line with // refused")
         expected = f"{code[1]} {path.name}:{marked[0]}:"
+        diagnostic = re.escape(expected) + r"\d+: [^\n]+"
+        # A hidden member also names its declaration. Require this
+        # exact note when the test calls for it, and no other output.
+        if len(lines) > 1 and lines[1].startswith("// note "):
+            note = f"note {code[1]} {lines[1][8:]}:"
+            diagnostic += r"\n" + re.escape(note) + r"\d+:\d+: [^\n]+"
 
     run = subprocess.run(
         [".tools/npk/npkc", str(path.relative_to(ROOT)), "--extra-picky=no-wildx", "-o", output],
@@ -27,7 +33,7 @@ def compile_case(path, output, refuse):
     if refuse:
         # A different error in an import, a crash or an unrelated second
         # diagnostic cannot serve as evidence that the borrow was rejected.
-        if run.returncode != 1 or not re.fullmatch(re.escape(expected) + r"\d+: .+\n?", run.stdout):
+        if run.returncode != 1 or not re.fullmatch(diagnostic + r"\n?", run.stdout):
             sys.exit(f"{path}: expected only {expected} got exit {run.returncode}\n{run.stdout}")
     elif run.returncode or not output.is_file() or not output.stat().st_size:
         sys.exit(f"{path}: expected successful compilation, got exit {run.returncode}\n{run.stdout}")

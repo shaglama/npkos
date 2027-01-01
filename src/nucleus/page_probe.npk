@@ -1,0 +1,138 @@
+mod:page_probe;
+
+use "./page.npk".{Zone, Page, SharedPage, page_new, page_bytes, page_share, page_read, page_write};
+use "./buddy.npk".{Record, record, frames_take, frames_give};
+use "./door.npk".{address_of, load8, store8};
+use "./tables.npk".{WINDOW, PAGE};
+use "./tokens.npk".{let_go};
+use "./table_probe.npk".{available, inventory};
+use "../formats/frame_map.npk".{RECORDS, TOP};
+
+pub error:Planned;
+
+// One frame remains. Neither allocator may issue it a second time,
+// even after the private owner has moved into a shared one.
+func:last = bool(uint32:spare) never fails {
+    Page:p = (raw page_new(0i64, Zone.Any)) ??! Unreachable;
+    int64:at = (WINDOW + (spare => uint64) * PAGE) =>! int64;
+    {
+        uint8[]:bytes = raw page_bytes(@p);
+        if (raw address_of(@bytes[0]) != at) { pass false; }
+        bytes[0] = 41u8;
+    }
+    if (raw frames_take(0i64, Zone.Any) != 0u32 || raw page_new(0i64, Zone.Any) != NIL) {
+        pass false;
+    }
+    SharedPage:q = raw page_share(move(p));
+    if (raw frames_take(0i64, Zone.Any) != 0u32 || raw page_new(0i64, Zone.Any) != NIL
+        || raw available() != 0u64) { pass false; }
+    // Stand in for an external writer. A new read sees the update,
+    // while the copy already returned to the kernel must stay intact.
+    uint8[2]:sample = [];
+    if (!(raw page_read(@q, 0i64, sample[0i64...1i64]))) { pass false; }
+    drop store8(at, 57u8);
+    if (!(raw page_read(@q, 0i64, sample[1i64...2i64]))
+        || sample[0] != 41u8 || sample[1] != 57u8) { pass false; }
+    pass raw page_write(@q, 0i64, sample[0i64...1i64]) && raw load8(at) == 41u8;
+};
+
+pub func:shortage = bool() never fails {
+    uint64:before = raw available();
+    uint32:spare = raw frames_take(0i64, Zone.Any);
+    if (spare == 0u32) { pass false; }
+    // Use the records as links so draining a 6 GiB guest touches no payload.
+    uint32:held = 0u32;
+    uint64:left = before - 1u64;
+    for (int64:i in 0i64...11i64) {
+        int64:order = 10i64 - i;
+        while (left != 0u64) decreases left {
+            uint32:n = raw frames_take(order, Zone.Any);
+            if (n == 0u32) { break; }
+            Record->:r = raw record(n => uint64);
+            r.first = held => uint64;
+            held = n;
+            left -= 1u64 << (order =>! uint64);
+        }
+    }
+    if (left != 0u64 || raw available() != 0u64) { pass false; }
+    drop frames_give(spare, 0i64);
+    bool:ok = raw last(spare);
+    if (raw available() != 1u64
+        || raw frames_take(0i64, Zone.Any) != spare || raw available() != 0u64) { pass false; }
+    drop frames_give(spare, 0i64);
+    while (held != 0u32) decreases before - left {
+        Record->:r = raw record(held => uint64);
+        uint32:next = r.first =>! uint32;
+        r.first = 0u64;
+        int64:order = r.order => int64;
+        left += 1u64 << (order =>! uint64);
+        drop frames_give(held, order);
+        held = next;
+    }
+    pass ok && raw available() == before;
+};
+
+func:block = bool(int64:order, Zone:zone, bool:high) never fails {
+    uint64:before = raw available();
+    int64:length = 4096i64 << order;
+    uint32:first = raw frames_take(order, zone);
+    if (first == 0u32 || (first >= 1048576u32) != high
+        || (first => uint64) % (1u64 << (order =>! uint64)) != 0u64) { pass false; }
+    int64:at = (WINDOW + (first => uint64) * PAGE) =>! int64;
+    uint64:slot = raw address_of(raw record(first => uint64)) =>! uint64;
+    discard(memset(#wild_ptr<int8>(at), 165i64, length));
+    drop frames_give(first, order);
+    {
+        Page:p = (raw page_new(order, zone)) ??! Unreachable;
+        uint8[]:bytes = raw page_bytes(@p);
+        if (bytes.len != length || raw address_of(@bytes[0]) != at
+            || raw available() != before - (1u64 << (order =>! uint64))
+            || raw let_go(at =>! uint64, false) || raw let_go(slot + 1u64, false)
+            || (order > 0i64 && raw let_go(slot + 32u64, false))) { pass false; }
+        for (uint8:b in bytes) {
+            if (b != 0u8) { pass false; }
+        }
+        bytes[0] = 7u8;
+        bytes[length - 1i64] = 8u8;
+        if (raw load8(at) != 7u8 || raw load8(at + length - 1i64) != 8u8) { pass false; }
+    }
+    pass raw available() == before && !(raw let_go(slot, false))
+        && raw load8(at) == 0DDhexu8 && raw load8(at + length - 1i64) == 0DDhexu8;
+};
+
+pub func:orders = bool(bool:high) never fails {
+    uint64:before = raw available();
+    if (raw page_new(-1i64, Zone.Low) != NIL || raw page_new(11i64, Zone.Any) != NIL
+        || raw page_new(9223372036854775807i64, Zone.Any) != NIL
+        || raw let_go(RECORDS + TOP / PAGE * 32u64, false) || raw let_go(~0u64, false)
+        || raw let_go(RECORDS + 786432u64 * 32u64, false)) { pass false; } // Q35 PCI hole
+    for (int64:i in 0i64...11i64) {
+        if (!(raw block(i, Zone.Low, false)) || !(raw block(i, Zone.Any, high))) { pass false; }
+    }
+    pass raw available() == before;
+};
+
+func:both = int64(uint64:before, bool:stop) {
+    Page:p = (raw page_new(2i64, Zone.Any)) ??! Unreachable;
+    Page:q = (raw page_new(1i64, Zone.Any)) ??! Unreachable;
+    SharedPage:s = raw page_share(move(q));
+    uint8[]:bytes = raw page_bytes(@p);
+    bytes[0] = 57u8;
+    if (!(raw page_write(@s, 0i64, bytes[0i64...1i64]))
+        || raw available() + 6u64 != before) { !!! Unreachable; }
+    if (stop) { fail Planned; }
+    pass 1i64;
+};
+
+pub func:cleanup = bool() never fails {
+    uint64:before = raw available();
+    for (int64:i in 0i64...100i64) {
+        int64:value = both(before, false) ?| 0i64;
+        if (value != 1i64 || raw available() != before) { pass false; }
+        value = both(before, true) ?| 0i64;
+        if (value != 0i64 || raw available() != before) { pass false; }
+    }
+    pass true;
+};
+
+pub func:recovered = bool() never fails { pass raw inventory(); };

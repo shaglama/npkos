@@ -1,0 +1,87 @@
+mod:page_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/nucleus/runtime.npk".{HeapBadHold};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/nucleus/physical.npk".{prepare_memory};
+use "../../src/nucleus/tables.npk".{build_root, activate};
+use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
+use "../../src/nucleus/page.npk".{
+    Zone, Page, SharedPage, page_new, page_bytes, page_share, page_read, page_write
+};
+use "../../src/nucleus/page_probe.npk".{orders, shortage, cleanup, recovered, Planned};
+use "../../src/formats/reservations.npk".{Plan};
+
+func:copies = bool() never fails {
+    Page:p = (raw page_new(1i64, Zone.Any)) ??! Unreachable;
+    {
+        uint8[]:bytes = raw page_bytes(@p);
+        bytes[0] = 17u8;
+        bytes[8191] = 39u8;
+    }
+    SharedPage:q = raw page_share(move(p));
+    uint8[4]:values = [1u8, 2u8, 3u8, 4u8];
+    uint8[6]:sample = [9u8, 8u8, 7u8, 6u8, 5u8, 4u8];
+    uint8[]:into = sample[1i64...5i64];
+    fixed uint8[]:source = values[0i64...4i64];
+    // A failing copy must leave even the in-range prefix alone.
+    int64[7]:invalid = [-9223372036854775807i64 - 1i64, -1i64, 8189i64, 8191i64,
+        8192i64, 8193i64, 9223372036854775807i64];
+    for (int64:i in invalid) {
+        if (raw page_read(@q, i, into) || raw page_write(@q, i, source)) { pass false; }
+    }
+    for (int64:i in 0i64...sample.len) {
+        if (sample[i] != ((9i64 - i) =>! uint8)) { pass false; }
+    }
+    if (raw page_read(@q, 8192i64, into[0i64...0i64])
+        || raw page_write(@q, 8192i64, source[0i64...0i64])
+        || !(raw page_read(@q, 8191i64, into[0i64...0i64]))
+        || !(raw page_write(@q, 8191i64, source[0i64...0i64]))) { pass false; }
+    if (!(raw page_read(@q, 0i64, into)) || into[0] != 17u8
+        || !(raw page_read(@q, 8188i64, into)) || into[3] != 39u8
+        || into[0] != 0u8 || into[1] != 0u8 || into[2] != 0u8) { pass false; }
+    int64[3]:valid = [0i64, 4095i64, 8188i64];
+    for (int64:i in valid) {
+        if (!(raw page_write(@q, i, source)) || !(raw page_read(@q, i, into))) { pass false; }
+        for (int64:j in 0i64...into.len) {
+            if (into[j] != source[j]) { pass false; }
+            into[j] = 0u8;
+        }
+    }
+    pass sample[0] == 9u8 && sample[5] == 4u8;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Processor:cpu = raw boot_processor();
+    if (raw prepare_memory(@cpu) != Plan.Ready || raw build_root(@cpu) == NIL
+        || !(raw activate(@cpu)) || !(raw prepare_frames()) || !(raw prepare_blocks())) {
+        exit 2i32;
+    }
+    Checks:t = raw checks_start();
+    bool:ok = raw shortage();
+    drop check(@t, "the last frame stays owned through sharing", ok);
+    if (!ok) { exit raw checks_finish(@t); }
+    drop check(@t, "zeroed blocks at all orders with both policies", raw orders(raw word_is("high")));
+    drop check(@t, "bounded copies across frames", raw copies());
+    drop check(@t, "cleanup on success and failure", raw cleanup());
+    drop check(@t, "root and free lists", raw recovered());
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         Planned, HeapBadHold, WildLeak, EarlyClosed, FrameBadGive,
+         DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

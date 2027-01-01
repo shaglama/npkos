@@ -1,0 +1,13 @@
+// NITPICK-BORROW-015
+mod:replace_boxed_page;
+
+use "../../src/nucleus/page.npk".{Zone, Page, page_new, page_bytes};
+
+struct:Box = { Page:owner; };
+
+func:attempt = uint8() never fails {
+    Box:b = Box{ owner: (raw page_new(0i64, Zone.Any)) ??! Unreachable };
+    uint8[]:bytes = raw page_bytes(@b.owner);
+    b = Box{ owner: (raw page_new(0i64, Zone.Low)) ??! Unreachable }; // refused
+    pass bytes[0];
+};

@@ -8,7 +8,7 @@ use "./frame_errors.npk".{FrameBadGive};
 use "../formats/frame_map.npk".{RECORDS, chunk_present};
 use "../formats/memory_map.npk".{Span};
 
-pub enum:Zone = { Low; Any; };
+pub use "./zone.npk".{Zone};
 fixed int64:MAX_ORDER = 10i64;
 fixed uint64:HIGH = 1048576u64;                  // first frame at 4 GiB
 pub fixed uint8:ALLOCATED = 5u8;

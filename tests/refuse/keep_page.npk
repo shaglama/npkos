@@ -1,0 +1,14 @@
+// NITPICK-BORROW-002
+mod:keep_page;
+
+use "../../src/nucleus/page.npk".{Zone, Page, page_new, page_bytes};
+
+func:attempt = uint8() never fails {
+    uint8[1]:sample = [];
+    uint8[]:bytes = sample[0i64...1i64];
+    {
+        Page:p = (raw page_new(0i64, Zone.Any)) ??! Unreachable;
+        bytes = raw page_bytes(@p); // refused
+    }
+    pass bytes[0];
+};

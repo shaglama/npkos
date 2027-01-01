@@ -1,0 +1,12 @@
+// NITPICK-TYPE-046
+mod:copy_shared;
+
+use "../../src/nucleus/page.npk".{Zone, Page, page_new, SharedPage, page_share};
+
+func:attempt = NIL() never fails {
+    Page:p = (raw page_new(0i64, Zone.Any)) ??! Unreachable;
+    SharedPage:q = raw page_share(move(p));
+    SharedPage:other = q; // refused
+    discard(move(other));
+    pass NIL;
+};
