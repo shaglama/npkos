@@ -7,7 +7,7 @@ use "./buddy.npk".{Record, record, Zone, frames_take, frames_give, ALLOCATED};
 use "./frames.npk".{frame_of};
 use "./areas.npk".{large_area, large_access};
 use "./door.npk".{KernelState, SlabClass, HeapSlot, Root, kernel_state, read_cr3};
-use "./lock_list.npk".{current_locks};
+use "./lock_list.npk".{current_locks, active_slot, slot_at};
 use "./percpu.npk".{in_interrupt};
 use "./tables.npk".{PAGE, WINDOW, AREAS};
 use "./spin.npk".{spin_take, spin_give};
@@ -48,14 +48,16 @@ pub func:heap_take = uint64(uint64:bytes) never fails {
 // immediately before the target call. An interrupt must not disarm it.
 // A mismatched request leaves the block owned, but ends the attempt.
 pub func:compiler_take = uint64(uint64:bytes) never fails {
-    KernelState->:s = raw kernel_state();
-    HeapSlot->:k = @s.kept;
-    if (k.armed && !(raw in_interrupt()) && k.owner == raw current_locks()) {
-        k.armed = false;
-        if (k.bytes == bytes) {
-            uint64:v = k.block;
-            k.block = 0u64;
-            pass v;
+    uint64:slot = raw active_slot();
+    if (slot != 0u64 && !(raw in_interrupt())) {
+        HeapSlot->:k = raw slot_at(slot);
+        if (k.armed && k.owner != 0u64 && k.owner == raw current_locks()) {
+            k.armed = false;
+            if (k.bytes == bytes) {
+                uint64:v = k.block;
+                k.block = 0u64;
+                pass v;
+            }
         }
     }
     if (bytes <= PAGE) { pass raw small_block(SlabKind.Blocks, bytes); }

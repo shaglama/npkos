@@ -254,7 +254,11 @@ Refuse retirement with occupied entries, a dying chain, a live reservation or an
 
 **Must catch** the second context overwrites the first context's armed block.
 
-**State** in work (m3.14/thread-contexts)
+**State** done (#61)
+
+**As built** [Contexts](../../src/nucleus/threads.npk) use M3.1 keys. The boot slot stays in kernel state. Each additional context takes a lock list and a 32-byte token slot. Failed construction returns the list and aborts the key. The [processor layout](../../src/floor/x86_64/layout.toml) keeps the active heap slot at `%gs:0x88`. [Token cleanup](../../src/nucleus/tokens.npk) requires both the exact slot and a live owner in the active list.
+
+Only [reserve_test](../../tests/kernel/reserve_test.npk) selects contexts on the boot stack. It alternates two armed 96-byte requests across interrupts and checks their actual addresses. The low-memory case exhausts each allocation in turn. Retirement accepts an unpublished or ended context after checking the stack claim, list and slot. M3.15 must include the stack area in rollback and reclamation. M3.16 must install the slot pointer with the list in the real switch.
 
 ### M3.15 Stacks and panic bounds
 

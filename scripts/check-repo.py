@@ -302,6 +302,7 @@ def check_imports(name, module):
                 "src/nucleus/reserve.npk": "hold_block",
                 "src/nucleus/storage.npk": "hold_bytes",
                 "src/nucleus/page_probe.npk": "let_go",
+                "src/nucleus/reserve_probe.npk": "let_go",
                 "src/nucleus/lock_probe.npk": "hold_area, held_address, let_go",
             }
             if public or name not in allowed or not re.match(
@@ -330,8 +331,17 @@ def check_imports(name, module):
             probes = ("src/nucleus/list_probe.npk", "src/nucleus/hold_probe.npk",
                       "src/nucleus/lock_probe.npk", "src/nucleus/shared/ref_probe.npk",
                       "src/nucleus/reserve_probe.npk")
-            if public or not (boot or name in probes):
-                complain(name, line, "only boot code may install lock lists")
+            probe = name in probes and re.match(
+                r"\s*\.\s*\{prepare_locks, retire_locks\};", after
+            )
+            contexts = name == "src/nucleus/threads.npk" and re.match(
+                r"\s*\.\s*\{boot_context, boot_slot, new_list, give_list, install, idle\};", after
+            )
+            if public or not (boot or probe or contexts):
+                complain(name, line, "only boot and thread code may install lock lists")
+        if target == ROOT / NUCLEUS / "threads.npk":
+            if public or name != "src/nucleus/reserve_probe.npk":
+                complain(name, line, "only reserve_probe may select contexts on the boot stack")
         if target == ROOT / NUCLEUS / "list_probe.npk":
             if public or name != "tests/kernel/lock_lists.npk":
                 complain(name, line, "only lock_lists may import the lock list probes")
