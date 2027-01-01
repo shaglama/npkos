@@ -406,7 +406,7 @@ Supply `Interrupted` for stop requests and a hook for pending signals. M6 wires 
 
 **Must catch** leaving the losing registration linked across a new wait.
 
-**State** open
+**State** in work (m3.20/multiple-waits)
 
 ### M3.21 Initialize once
 
