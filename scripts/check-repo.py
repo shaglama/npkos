@@ -332,7 +332,7 @@ def check_imports(name, module):
                       "src/nucleus/lock_probe.npk", "src/nucleus/shared/ref_probe.npk",
                       "src/nucleus/reserve_probe.npk", "src/nucleus/thread_stack_probe.npk",
                       "src/nucleus/switch_probe.npk", "src/nucleus/job_probe.npk",
-                      "src/nucleus/turns_probe.npk")
+                      "src/nucleus/turns_probe.npk", "src/nucleus/preempt_probe.npk")
             probe = name in probes and re.match(
                 r"\s*\.\s*\{prepare_locks, retire_locks\};", after
             )
@@ -358,6 +358,9 @@ def check_imports(name, module):
         if target == ROOT / NUCLEUS / "schedule.npk":
             if public or name != "src/nucleus/switching.npk":
                 complain(name, line, "only the switcher may commit a ready thread")
+        if target == ROOT / NUCLEUS / "preempt_probe.npk":
+            if public or name != "tests/kernel/preempt_test.npk":
+                complain(name, line, "only preempt_test may import the timer switch probe")
         if target == ROOT / NUCLEUS / "turns_probe.npk":
             if public or name != "tests/kernel/turns_test.npk":
                 complain(name, line, "only turns_test may import the ready queue probe")
@@ -373,13 +376,17 @@ def check_imports(name, module):
                 r"\s*\.\s*\{\s*begin_group, thread_start, run_next, yield_turn, charge, "
                 r"park, wake, stale_choice, end_group\s*\};", after
             )
-            if public or not (pair or jobs or turns):
-                complain(name, line, "only the switch, job and ready queue probes may dispatch threads")
+            timer = name == "src/nucleus/preempt_probe.npk" and re.match(
+                r"\s*\.\s*\{begin_group, thread_start, run_next, yield_turn, end_group\};", after
+            )
+            if public or not (pair or jobs or turns or timer):
+                complain(name, line, "only the thread probes may dispatch threads")
         if target == ROOT / NUCLEUS / "jobs.npk":
             probe = name == "src/nucleus/job_probe.npk" and re.match(
                 r"\s*\.\s*\{Outcome, Join, box_job, finished\};", after
             )
-            turns = name == "src/nucleus/turns_probe.npk" and re.match(
+            turns = name in ("src/nucleus/turns_probe.npk", "src/nucleus/preempt_probe.npk")
+            turns = turns and re.match(
                 r"\s*\.\s*\{Join, box_job, finished\};", after
             )
             example = name in ("tests/accept/join_owner.npk", "tests/refuse/join_moved.npk")

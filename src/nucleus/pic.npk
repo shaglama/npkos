@@ -1,10 +1,12 @@
 mod:pic;
 
 use "./door.npk".{
-    KernelState, kernel_state, port_in8, port_out8, interrupts_save, interrupts_restore, panic_stage
+    KernelState, Scheduler, kernel_state, port_in8, port_out8, interrupts_save, interrupts_restore,
+    panic_stage, reschedule
 };
 use "./percpu.npk".{cpu_number, in_interrupt};
 
+pub fixed int64:INPUT_HZ = 1193182i64;
 fixed int64:PRIMARY = 20hexi64;
 fixed int64:SECONDARY = 0A0hexi64;
 fixed int64:FIRST_VECTOR = 32i64;
@@ -42,6 +44,8 @@ pub func:pic_start_timer = bool(uint16:divisor, int64:count) never fails {
     }
     KernelState->:s = raw kernel_state();
     if (s.timer_goal.compare_exchange(0i64, count) != 0i64) { pass false; }
+    Scheduler->:q = @s.scheduler;
+    q.period_ns = ((divisor => uint64) * 1000000000u64) / (INPUT_HZ =>! uint64);
     // Intel 8254, control word and counter programming. Write low byte first.
     drop port_out8(43hexi64, 34hexu8);
     drop port_out8(40hexi64, divisor =>! uint8);
@@ -91,5 +95,10 @@ pub func:pic_handle = bool(int64:vector) never fails {
         drop port_out8(PRIMARY + 1i64, MASK_ALL);
     }
     drop port_out8(PRIMARY, 20hexu8);
+    Scheduler->:q = @s.scheduler;
+    if (q.installed.load() != 0i64) {
+        func bool(uint64) never fails:pulse = q.pulse;
+        if (raw pulse(q.period_ns)) { drop reschedule(true); }
+    }
     pass true;
 };

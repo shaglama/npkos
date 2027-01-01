@@ -1,6 +1,8 @@
 mod:trap;
 
-use "./door.npk".{OP_TEST_TRAP, panic_stage, kernel_state};
+use "./door.npk".{
+    OP_TEST_TRAP, panic_stage, KernelState, Scheduler, kernel_state, requested
+};
 use "./deferred.npk".{finish_pending};
 use "./layout.npk".{Frame};
 use "./lock_list.npk".{locks_clear};
@@ -21,10 +23,23 @@ pub func:fault_reported = bool() never fails {
     pass raw panic_stage() == 2i64;
 };
 
-// The outer handler has finished. The floor still lends us the
-// interrupt stack and keeps IF clear until IRET restores the caller.
-func:interrupt_return = NIL(uint64:departing) never fails {
+// Both paths use the processor's interrupt stack with IF clear. A
+// resumed timer continuation needs only to acknowledge its predecessor.
+func:interrupt_return = uint64(uint64:departing, uint64:minimum, uint64:frame) never fails {
+    KernelState->:s = raw kernel_state();
+    Scheduler->:q = @s.scheduler;
+    if (frame == 0u64) {
+        if (q.installed.load() == 0i64) { !!! Unreachable; }
+        func NIL() never fails:arrived = q.arrived;
+        drop arrived();
+        pass 0u64;
+    }
     if (departing != 0u64 && !(raw locks_clear(departing))) { !!! Unreachable; } // at: held
-    discard(raw finish_pending(raw kernel_state(), false));
-    pass NIL;
+    discard(raw finish_pending(s, false));
+    // A fresh interrupt from this hook also returns at depth zero.
+    // Its saved frame belongs to the shared stack and cannot be suspended.
+    // Read the request after cleanup in case that entry posted it.
+    if (minimum == 0u64 || q.installed.load() == 0i64 || !(raw requested())) { pass 0u64; }
+    func uint64(uint64, uint64) never fails:prepare = q.prepare;
+    pass raw prepare(minimum, frame);
 };

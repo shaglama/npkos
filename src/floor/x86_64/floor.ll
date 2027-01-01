@@ -12,7 +12,7 @@ declare i32 @main({ ptr, i64 })
 declare i32 @npk_failsafe(i32)
 declare { i32 } @"npk.pic.initialize"()
 declare { i8, i32 } @"npk.startup.boot_ready"()
-declare { i32 } @npk.trap.interrupt_return(i64)
+declare { i64, i32 } @npk.trap.interrupt_return(i64, i64, i64)
 declare { i8, i32 } @"npk.trap.trap_handle"(ptr, i64)
 declare { i32 } @"npk.exceptions.report"(ptr, i64, i64)
 declare void @floor_panic_stack(i32, ptr, i64, i64) noreturn
@@ -20,6 +20,7 @@ declare void @floor_panic_stack(i32, ptr, i64, i64) noreturn
 declare ptr addrspace(256) @cpu_number()
 declare ptr addrspace(256) @cpu_interrupt_depth()
 declare ptr addrspace(256) @cpu_preempt_count()
+declare ptr addrspace(256) @cpu_reschedule()
 declare ptr addrspace(256) @cpu_current_thread()
 declare ptr addrspace(256) @cpu_held_locks()
 declare ptr addrspace(256) @cpu_interrupt_locks()
@@ -32,6 +33,7 @@ declare i32 @cpu_trail_sites_count()
 
 ; Only test kernels supply these. Bind locally to avoid an orphan .got in the image.
 declare extern_weak dso_local i64 @test_trap(ptr, i64)
+declare extern_weak dso_local void @test_return()
 declare extern_weak dso_local void @test_handoff(i32)
 declare extern_weak dso_local void @test_flush(i64)
 declare extern_weak dso_local void @test_msr(i64, i64)
@@ -64,7 +66,7 @@ declare i64 @boot_root()
                       i64, [16 x { [7 x i64], [256 x i32], [64 x i64] }], i64,
                       i64, [6 x [48 x i8]], i64, [56 x { i32, i32, i64 }], i64, { i64, i64, ptr, i64, i8, i8, i8, ptr },
                       i64, i64, i64, { i64, i64, i8 }, { i64, i64, i64, i8 },
-                      i64, [2 x { i64, i64, i64, [32 x i8] }] }
+                      i64, [2 x { i64, i64, i64, [32 x i8] }], { i64, i64, ptr, ptr, ptr } }
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
@@ -117,9 +119,29 @@ halt:
 
 ; ---- traps ------------------------------------------------------------------------
 
-define void @floor_after_interrupt(i64 %departing) {
-  call { i32 } @npk.trap.interrupt_return(i64 %departing)
-  ret void
+; floor_trap has already restored the interrupted trail. Both cleanup and
+; acknowledgement can run destructors, including ones that handle errors.
+define i64 @floor_after_interrupt(i64 %departing, i64 %minimum, i64 %frame) {
+  %count = call ptr addrspace(256) @cpu_trail_count()
+  %sites = call ptr addrspace(256) @cpu_trail_sites()
+  %depth = load i32, ptr addrspace(256) %count
+  %saved = load [8 x i32], ptr addrspace(256) %sites
+  store i32 0, ptr addrspace(256) %count
+  store [8 x i32] zeroinitializer, ptr addrspace(256) %sites
+  %outer = icmp ne i64 %minimum, 0
+  %probe = icmp ne ptr @test_return, null
+  %test = and i1 %outer, %probe
+  br i1 %test, label %inspect, label %finish
+inspect:
+  call void @test_return()
+  br label %finish
+finish:
+  %result = call { i64, i32 } @npk.trap.interrupt_return(
+      i64 %departing, i64 %minimum, i64 %frame)
+  store [8 x i32] %saved, ptr addrspace(256) %sites
+  store i32 %depth, ptr addrspace(256) %count
+  %next = extractvalue { i64, i32 } %result, 0
+  ret i64 %next
 }
 
 ; An interrupt can arrive between any two updates of the error trail, including
@@ -425,6 +447,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 51, label %seed_stack
     i64 52, label %switch_stack
     i64 53, label %set_thread
+    i64 54, label %reschedule
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -475,6 +498,16 @@ bootstrap_root:
 install_root:
   call void asm sideeffect "mov $0, %cr3", "r,~{memory}"(i64 %a)
   call void asm sideeffect "mov $0, %cr4", "r,~{memory}"(i64 %b)
+  ret i64 0
+reschedule:
+  %request = call ptr addrspace(256) @cpu_reschedule()
+  %read_request = icmp eq i64 %a, 2
+  br i1 %read_request, label %read_due, label %write_due
+read_due:
+  %due = load volatile i64, ptr addrspace(256) %request
+  ret i64 %due
+write_due:
+  store volatile i64 %a, ptr addrspace(256) %request
   ret i64 0
 set_thread:
   %identity = call ptr addrspace(256) @cpu_current_thread()

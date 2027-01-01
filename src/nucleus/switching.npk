@@ -1,10 +1,11 @@
 mod:switching;
 
 use "./door.npk".{
-    KernelState, Root, kernel_state, read_cr3, address_of, interrupts_save, interrupts_restore,
+    KernelState, Root, Scheduler, kernel_state, read_cr3, address_of, interrupts_save,
+    interrupts_restore, reschedule,
     DoorMismatch, OP_SET_THREAD, OP_SEED_STACK, OP_SWITCH_STACK
 };
-use "./layout.npk".{Switch, SWITCH_SIZE};
+use "./layout.npk".{Switch, SWITCH_SIZE, FRAME_SIZE};
 use "../kernel/job.npk".{Job};
 use "../kernel/turns.npk".{Turns, WORKERS, turns_new, pick_next, commit_turn, tick};
 use "./schedule.npk".{ready, check_choice};
@@ -29,6 +30,7 @@ use "../structures/thread_state.npk".{
 struct:Live = {
     Switch:saved;
     uint64:home;
+    uint64:interrupted; // exact RSP of an interrupt continuation, zero otherwise
     Context?:owner;
     Assignment:job;
     ThreadKey?:joining;
@@ -40,6 +42,7 @@ struct:Group = {
     Live[5]:members;
     int64:size;
     bool:scheduled;
+    bool:changing;
     Turns:turns;
     int64:previous;
 };
@@ -68,6 +71,7 @@ func:bind = NIL(Group->:g, int64:i, Context:c) never fails {
     p.home = raw address_of(g) =>! uint64;
     p.owner = c;
     p.joining = NIL;
+    p.interrupted = 0u64;
     p.saved.number = i =>! uint32;
     p.saved.locks = c.locks;
     p.saved.slot = c.slot;
@@ -91,7 +95,7 @@ func:seed = NIL(Live->:p, func NIL() never fails:entry) never fails {
     pass NIL;
 };
 
-pub func:begin_group = bool(int64:workers) never fails {
+func:allocate_group = bool(int64:workers, bool:scheduled) never fails {
     if (workers < 1i64 || workers > WORKERS) { pass false; }
     KernelState->:s = raw kernel_state();
     if (raw thread_here() != 0u64 || s.stack_stage.load() != 3i64
@@ -103,7 +107,7 @@ pub func:begin_group = bool(int64:workers) never fails {
     if (g.members.len != WORKERS + 1i64 || g.slots.len != g.members.len) { !!! Unreachable; }
     g.size = workers + 1i64;
     g.turns = raw turns_new(workers);
-    g.scheduled = true;
+    g.scheduled = scheduled;
     // The slice and table are disjoint fields of this same allocation.
     int64:at = raw address_of(@g.slots[0]);
     wild ThreadSlot?[]:slots = #wild_slice<ThreadSlot?>(#wild_ptr<ThreadSlot?>(at), g.size);
@@ -113,12 +117,22 @@ pub func:begin_group = bool(int64:workers) never fails {
     pass true;
 };
 
+pub func:begin_group = bool(int64:workers) never fails {
+    if (!(raw allocate_group(workers, true))) { pass false; }
+    KernelState->:s = raw kernel_state();
+    Scheduler->:q = @s.scheduler;
+    q.pulse = timer_pulse;
+    q.prepare = interrupt_switch;
+    q.arrived = arrive;
+    q.installed.store(1i64);
+    pass true;
+};
+
 // The switch probe publishes neither of its fixed continuations until
 // both stacks and both initial return frames exist.
 pub func:begin_pair = bool(func NIL() never fails:first, func NIL() never fails:second) never fails {
-    if (!(raw begin_group(2i64))) { pass false; }
+    if (!(raw allocate_group(2i64, false))) { pass false; }
     Group->:g = raw group(raw current());
-    g.scheduled = false;
     for (int64:i in 1i64...3i64) {
         string:name = "first";
         if (i == 2i64) { name = "second"; }
@@ -148,7 +162,10 @@ pub func:begin_pair = bool(func NIL() never fails:first, func NIL() never fails:
 // Finish on the incoming stack with IF still clear. Fetch the actual
 // predecessor anew, since a suspended call can resume via a third thread.
 pub func:arrive = NIL() never fails {
-    Group->:g = raw group(raw current());
+    Live->:here = raw current();
+    Group->:g = raw group(here);
+    if (!g.changing) { !!! Unreachable; }
+    here.interrupted = 0u64;
     Live->:p = @g.members[g.previous];
     Context:c = p.owner ??! Unreachable;
     if (!(raw leave_context(@g.table, c))) { !!! Unreachable; }
@@ -157,16 +174,27 @@ pub func:arrive = NIL() never fails {
         ThreadSlot:s = raw thread_view(@g.table, c.key) ??! Unreachable;
         if (s.phase == Phase.Ended) { drop collect(g, c.key); }
     }
+    g.changing = false;
     pass NIL;
 };
 
-func:dispatch = bool(int64:index, Action:a) never fails {
+// A voluntary continuation must fit above the checked limit. A timer
+// can hit exactly at it. Only that specific saved frame may extend into
+// the floor reserve (hardware frame, alignment, six registers and RIP).
+func:saved_stack = bool(Live->:p) never fails {
+    Switch->:m = @p.saved;
+    if ((m.rsp & 15u64) != 8u64 || m.top < 56u64 || m.rsp > m.top - 56u64) { pass false; }
+    if (p.interrupted == 0u64) { pass m.rsp >= m.minimum; }
+    pass m.rsp == p.interrupted && m.rsp >= m.minimum - (FRAME_SIZE =>! uint64) - 64u64;
+};
+
+func:prepare_switch = bool(int64:index, Action:a) never fails {
     Live->:p = raw current();
     Group->:g = raw group(p);
     Context:from = p.owner ??! Unreachable;
     KernelState->:s = raw kernel_state();
     Root->:kernel = @s.root;
-    if (index < 0i64 || index >= g.size || !(raw can_leave(from, a))
+    if (g.changing || index < 0i64 || index >= g.size || !(raw can_leave(from, a))
         || (a == Action.Exit && from.top == 0u64) || p.claimed.load() != 1i64
         || (raw read_cr3() =>! uint64) != kernel.physical) { pass false; }
     Live->:q = @g.members[index];
@@ -177,14 +205,24 @@ func:dispatch = bool(int64:index, Action:a) never fails {
         || (candidate ??! Unreachable).busy || raw thread_index(to.key) != index) { pass false; }
     Switch->:m = @q.saved;
     if (m.number != (index =>! uint32) || m.locks != to.locks || m.slot != to.slot
-        || (to.top != 0u64 && m.top != to.top) || (m.rsp & 15u64) != 8u64
-        || m.top < 56u64 || m.rsp < m.minimum || m.rsp > m.top - 56u64) { pass false; }
+        || (to.top != 0u64 && m.top != to.top) || !(raw saved_stack(q))) { pass false; }
     if (raw thread_change(@g.table, from.key, a, to.key, 0i64) != Change.Applied) { pass false; }
-    if (g.scheduled) { drop commit_turn(@g.turns, a); }
+    g.changing = true;
+    if (g.scheduled) {
+        drop commit_turn(@g.turns, a);
+        drop reschedule(false);
+    }
     q.claimed.store(1i64);
     g.previous = raw thread_index(from.key);
     if (!(raw show_context(@g.table, to))) { !!! Unreachable; }
-    Result<int64>:r = sys(OP_SWITCH_STACK, @p.saved, m);
+    pass true;
+};
+
+func:dispatch = bool(int64:index, Action:a) never fails {
+    if (!(raw prepare_switch(index, a))) { pass false; }
+    Live->:p = raw current();
+    Group->:g = raw group(p);
+    Result<int64>:r = sys(OP_SWITCH_STACK, @p.saved, @g.members[index].saved);
     if (r.is_error) { !!! DoorMismatch; }
     pass true;
 };
@@ -223,6 +261,12 @@ pub func:end_group = bool() never fails {
         if (g.members[i].owner != NIL && !(raw reap(g, i))) { pass false; }
     }
     uint64:v = p.home;
+    if (g.scheduled) {
+        KernelState->:s = raw kernel_state();
+        Scheduler->:q = @s.scheduler;
+        q.installed.store(0i64);
+        drop reschedule(false);
+    }
     drop identify(0u64);
     pass raw heap_give(v, true);
 };
@@ -292,7 +336,7 @@ func:collect = NIL(Group->:g, ThreadKey:key) never fails {
 
 // The policy returns only a key. Keep IF clear from the peek through
 // the state transition, queue update and stack handover.
-func:apply = bool(Action:a, ThreadKey?:answer) never fails {
+func:selection = int64(Action:a, ThreadKey?:answer) never fails {
     Live->:p = raw current();
     Group->:g = raw group(p);
     Context:from = p.owner ??! Unreachable;
@@ -300,14 +344,47 @@ func:apply = bool(Action:a, ThreadKey?:answer) never fails {
     ThreadKey:next = raw check_choice(@g.table, @g.turns, idle.key, from.key, a, answer);
     if (raw same_thread(from.key, next)) {
         drop commit_turn(@g.turns, a);
-        pass false;
+        drop reschedule(false);
+        pass -1i64;
     }
     int64:i = raw thread_index(next);
     Context:to = g.members[i].owner ??! InvalidSelection;
-    if (!(raw same_thread(next, to.key)) || !(raw transfer(i, a, resume))) {
-        !!! InvalidSelection;
-    }
+    if (!(raw same_thread(next, to.key))) { !!! InvalidSelection; }
+    pass i;
+};
+
+func:apply = bool(Action:a, ThreadKey?:answer) never fails {
+    int64:i = raw selection(a, answer);
+    if (i < 0i64) { pass false; }
+    if (!(raw transfer(i, a, resume))) { !!! InvalidSelection; }
     pass true;
+};
+
+// The PIC has already acknowledged this delivery. A nested interrupt
+// can charge time and request a turn but cannot commit a switch.
+func:timer_pulse = bool(uint64:elapsed) never fails {
+    Group->:g = raw group(raw current());
+    pass raw tick(@g.turns, elapsed);
+};
+
+// IF is clear, the interrupt list has been checked and the thread list
+// is active. Leave the request pending on every unsafe return.
+func:interrupt_switch = uint64(uint64:minimum, uint64:frame) never fails {
+    Live->:p = raw current();
+    Group->:g = raw group(p);
+    KernelState->:s = raw kernel_state();
+    Root->:kernel = @s.root;
+    Context:from = p.owner ??! Unreachable;
+    uint64:bytes = FRAME_SIZE =>! uint64;
+    if (g.changing || p.saved.number == 0u32 || p.saved.minimum != minimum
+        || s.stack_mask.load() == 3i64 || (raw read_cr3() =>! uint64) != kernel.physical
+        || !(raw can_leave(from, Action.Yield)) || frame < minimum - bytes
+        || frame > p.saved.top - bytes || (frame & 15u64) != 8u64) { pass 0u64; }
+    int64:i = raw selection(Action.Yield, raw pick_next(@g.turns, Action.Yield));
+    if (i < 0i64) { pass 0u64; }
+    if (!(raw prepare_switch(i, Action.Yield))) { !!! InvalidSelection; }
+    p.interrupted = (frame & ~15u64) - 56u64;
+    pass raw address_of(@g.members[i].saved) =>! uint64;
 };
 
 func:change = bool(Action:a) never fails {

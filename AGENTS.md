@@ -104,6 +104,8 @@ A [join handle](roadmap/patterns.md#a-join-handle) keeps the result alive across
 
 The [ready queue](roadmap/patterns.md#a-ready-queue) reserves one entry per worker at group creation. Keep boot off the queue. With IF clear check the proposed key against the table and queue before selecting a saved record. Commit only after a successful transition. A singleton yield renews the budget in place. Run `scripts/host-test.sh` and `scripts/boot-test.py 'ready queue' 'thread joins'`.
 
+For [timer switches](roadmap/patterns.md#an-interrupted-thread), keep IF clear and the request pending until a safe turn. Finish the return hook on the device stack before calling `floor_switch` on the thread stack. On timer resumption, borrow the empty device stack for `arrive`. Preserve the entire trail around both calls into Nitpick. Run `scripts/boot-test.py 'timer preemption' 'voluntary switch' 'held lock lists' 'area holds'`.
+
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
 
 ## Tests

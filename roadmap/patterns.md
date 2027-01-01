@@ -169,6 +169,14 @@ For a [live switch](../src/nucleus/switching.npk), keep the table, its slice and
 - `yield_turn()` returns whether a switch took place. When a worker runs alone, a yield renews the budget and returns false. `charge(ns)` is for synthetic time. Expiry stays pending until a turn starts.
 - `run_next()` lets boot run the queue until it empties. Workers can still be parked. `end_group()` refuses to free their storage.
 
+## An interrupted thread
+
+The [PIC](../src/nucleus/pic.npk) charges the current turn after EOI. With IF clear, read `requested()` after the [return hook](../src/nucleus/trap.npk) has checked the departing list and finished pending work. A nested interrupt or a fresh one on the device stack can post a request. Only the outer return to a worker can act on it. Leave it set if the context cannot switch.
+
+- The [switcher](../src/nucleus/switching.npk) checks the thread's original limit and frame address. Preserve `g.changing` until `arrive` finishes. The device stack must be empty when the assembly saves the outgoing continuation.
+- The [floor](../src/floor/x86_64/entry.asm) aligns the frame address down to 16 and saves 56 bytes below that. Only a matching timer continuation can resume below the checked limit. Never call Nitpick there.
+- On resumption, `R12` still names the interrupted frame and `R13` the old limit. Use a fresh device stack with the thread's list for `arrive`. Leave IF clear through restoration of the frame. Both the return hook and `arrive` need private copies of the error trail, including sites beyond the count.
+
 ## A join handle
 
 [Start a job](../src/nucleus/switching.npk) only from boot for now. The call consumes the box even on failure. The [job probe](../src/nucleus/job_probe.npk) tests each reservation and the dropped handle.

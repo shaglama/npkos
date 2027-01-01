@@ -71,7 +71,7 @@ The same kernel can give each worker a [job](src/kernel/job.npk). It checks that
 
 A worker can join a peer and take its result once. Dropping the [join handle](roadmap/patterns.md#a-join-handle) lets the worker finish independently. A test keeps the first error across 10,000 starts and reads it after both the stack and the thread slot have been reused. The [host](scripts/frames.py) checks the guest's memory after shutdown.
 
-A [ready queue](src/kernel/turns.npk) lets workers take turns on the boot processor. A [test kernel](tests/kernel/turns_test.npk) rotates three workers, parks them and wakes them in reverse order. The test supplies time in nanoseconds to check the 4 ms boundary. Timer interrupts don't switch threads yet.
+A [ready queue](src/kernel/turns.npk) lets workers take turns on the boot processor. A [test kernel](tests/kernel/turns_test.npk) rotates three workers, parks them and wakes them in reverse order. The test supplies time in nanoseconds to check the 4 ms boundary. A [timer test](tests/kernel/preempt_test.npk) switches between four busy workers 4,000 times on hardware interrupts. Each worker runs at the checked stack limit and verifies its sum, registers and error trail when it resumes.
 
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 

@@ -1,10 +1,9 @@
 mod:pit;
 
-use "../nucleus/pic.npk".{pic_start_timer, pic_ticks, pic_finish_timer};
+use "../nucleus/pic.npk".{INPUT_HZ, pic_start_timer, pic_ticks, pic_finish_timer};
 
 // A short run of periodic interrupts for the boot processor. The divisor
 // rounds the rate to about 4 kHz. A tick counts one delivered interrupt.
-fixed int64:INPUT_HZ = 1193182i64;
 fixed int64:RATE_HZ = 4000i64;
 
 pub func:pit_start = bool(int64:count) never fails {
