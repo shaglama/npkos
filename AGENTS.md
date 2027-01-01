@@ -103,6 +103,8 @@ For [ACPI tables](roadmap/patterns.md#reading-an-acpi-table) keep the directory 
 
 For the [MADT](src/formats/madt.npk) use only the successful item prefix. Preserve both processor IDs at full width. Do not match disabled slots. Keep GSI bases separate from ISA source numbers. Run `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI MADT' 'ACPI directory' 'guarded areas'` with and without `--kvm` for the boots.
 
+For [platform tables](src/formats/platform.npk) pass the processor's physical width to `read_platform`. Only use the first `windows` ranges. Each address includes the first bus offset. Keep device authorization separate. Run `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI platform' 'ACPI directory' 'guarded areas'` with and without `--kvm` for the boots.
+
 [enter_stacks](src/nucleus/stacks.npk) returns only on failure. Its continuation cannot use pointers or pending cleanup from the old stack. Keep all six owners in kernel state. The panic unwinder must read bounds without taking the area guard.
 
 [Thread stacks](src/nucleus/stacks.npk) keep the area owner and name above the usable top. A name takes 1–32 printable ASCII bytes. With IF clear call `show_context` after dispatch and before moving RSP. Call `leave_context` on the incoming stack before reusing the outgoing one. The [panic reader](src/nucleus/unwind.npk) may inspect only published copies and must never wait for the interrupted writer. Run `scripts/boot-test.py 'thread stacks' 'guarded stack'`.
