@@ -12,7 +12,7 @@ for root in "${roots[@]}"; do
     name=${root#tests/host/}
     out="build/host/${name%.npk}"
     mkdir -p "$(dirname "$out")"
-    .tools/npk/npkc "$root" --extra-picky=no-wildx -o "$out.ll"
+    scripts/failsafe.py --build "$out.ll" "$root"
     expected=$(sed -n 's|^// \(heap: .*\)$|\1|p' "$root")
     for level in O0 O2; do
         test_program="$out.$level"

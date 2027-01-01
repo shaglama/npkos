@@ -63,9 +63,12 @@ func:failsafe = int32(Error:e) {
     if (raw test.eq("twice")) { !!! e; }
     drop panic(e);
     pick (e) {
-        (Planned, DoorMismatch, PortUnavailable, DivByZero, DivOverflow, ShiftRange, OutOfBounds,
-         IntOverflow, RequiresViolated, DecreasesViolated, StackExhausted, MachineFault, Unreachable,
-         HeapOom, HeapBadRequest, WildLeak) { exit 1i32; },
+        // failsafe.py exit 1
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak, door.DoorMismatch, ports.PortUnavailable,
+         traps.Planned) { exit 1i32; },
+        // until here
         (*) { exit 1i32; }
     }
     exit 1i32;

@@ -63,6 +63,20 @@ pub func:both = NIL() never fails {
     if wanted.count("StackExhausted") != 1:
         raise SystemExit("duplicated an explicitly handled error")
 
+    # Exercise the same compile and check as the kernel and host builds.
+    output = directory / "sample.ll"
+    run("--build", output, sample)
+    if not output.stat().st_size:
+        raise SystemExit("no verified IR")
+    output.unlink()
+    unmarked = wanted.replace("        // failsafe.py exit 2\n", "").replace("        // until here\n", "")
+    for change, message in [(unmarked, "marks"),
+                            (wanted.replace("first.Bad", "first.Bad, DivByZero"), "out of date")]:
+        sample.write_text(change)
+        run("--build", output, sample, error=message)
+        if output.exists() or sample.read_text() != change:
+            raise SystemExit("bad build published IR or edited the source")
+
     for change in (wanted.replace("first.Bad,", ""), wanted.replace("first.Bad", "extra.Bad, first.Bad"),
                    wanted.replace("first.Bad", "first.Bad, DivByZero")):
         if change == wanted:

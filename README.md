@@ -167,6 +167,8 @@ The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messag
 
 `scripts/test.sh` runs all checks. CI runs the same script on every pull request. The [compiler tests](scripts/compile-test.py) check which uses of the [kernel guards](src/nucleus/lock.npk) compile and which must fail at a particular source line.
 
+Each kernel and host build checks the [error list in `failsafe`](roadmap/patterns.md#a-kernel-for-a-test) against the compiler's report for that program. Run `scripts/failsafe.py FILE` to refresh the list after a change.
+
 The [ABI check](scripts/abi.py) needs a C compiler (`cc` or set `CC`) and Linux userspace headers. On Ubuntu the packages are `gcc` and `linux-libc-dev`.
 
 The ELF test needs GNU `readelf` from `binutils`. After `scripts/host-test.sh`, run these commands in Bash to check the programs and scripts in `/usr/bin` on an x86-64 host. Both tests read the files without executing them.
