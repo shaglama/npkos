@@ -1,9 +1,9 @@
 mod:lock_probe;
 
-use "./door.npk".{interrupts_restore, interrupts_save};
-use "./lock_list.npk".{LockList, current_locks, locks_clear, list_at};
+use "./door.npk".{address_of, interrupts_restore, interrupts_save};
+use "./lock_list.npk".{LockEntry, LockList, current_locks, locks_clear, list_at};
 use "./lock_context.npk".{prepare_locks, retire_locks};
-use "./lock.npk".{Lock, Held, lock_new, lock_take, data};
+use "./lock.npk".{Lock, Held, HeldPair, lock_new, lock_take, lock_two, data, left_data, right_data};
 use "./slabs.npk".{slab_drain};
 use "./areas.npk".{area_drain};
 use "./testing.npk".{test_range};
@@ -103,6 +103,12 @@ func:fill = bool(int64:count) never fails {
     ];
     Held<int64>?[16]:guards = [];
     for (int64:i in 0i64...count) { guards[i] = raw lock_take(@locks[i]); }
+    if (count == 13i64 || count == 14i64) {
+        Lock<int64>:a = raw lock_new(2000i64, 0i64);
+        Lock<int64>:b = raw lock_new(2000i64, 1i64);
+        HeldPair<int64>:pair = raw lock_two(@a, @b);
+        pass raw state(false, 15u64, 2000i64);
+    }
     guards[1] = NIL;
     guards[15] = raw lock_take(@locks[15]);
     guards[14] = NIL;
@@ -118,7 +124,75 @@ func:fill = bool(int64:count) never fails {
 };
 
 pub func:capacity = bool() never fails {
-    pass raw fill(15i64) && raw state(false, 0u64, 0i64);
+    pass raw fill(15i64) && raw state(false, 0u64, 0i64)
+        && raw fill(13i64) && raw state(false, 0u64, 0i64);
+};
+
+// Each successful take publishes its word in the first free slot.
+// With an empty list the first two entries record acquisition order.
+func:ordered = bool(uint64:low, uint64:high) never fails {
+    LockList->:l = raw list_at(raw current_locks());
+    uint64->:used = @l.used;
+    LockEntry->:first = @l.entries[0];
+    LockEntry->:second = @l.entries[1];
+    pass <-used == 3u64 && low < high && first.word == low + 8u64
+        && second.word == high + 8u64 && raw test_range(8i64, low, high);
+};
+
+func:exchange = NIL(Lock<int64>->:a, Lock<int64>->:b, bool:enabled, int64:level) {
+    HeldPair<int64>:h = raw lock_two(b, a);
+    if (!(raw state(enabled && level < 5000i64, 2u64, level))
+        || !(raw ordered(raw address_of(a) =>! uint64, raw address_of(b) =>! uint64))) {
+        pass NIL;
+    }
+    int64->:left = raw left_data(@h);
+    int64->:right = raw right_data(@h);
+    if (<-left != 21i64 || <-right != 8i64) { pass NIL; }
+    <-left = 13i64;
+    <-right = 34i64;
+    fail Planned;
+};
+
+func:paired = bool(int64:level, bool:enabled) never fails {
+    Lock<int64>[2]:items = [raw lock_new(level, 8i64), raw lock_new(level, 21i64)];
+    uint64:low = raw address_of(@items[0]) =>! uint64;
+    uint64:high = raw address_of(@items[1]) =>! uint64;
+    drop interrupts_restore(enabled);
+    Result<NIL>:r = exchange(@items[0], @items[1], enabled, level);
+    if (r.is_error) {
+        if (r.err != Planned) { pass false; }
+    } else { pass false; }
+    if (!(raw state(enabled, 0u64, 0i64)) || !(raw test_range(9i64, low, high))) { pass false; }
+    {
+        HeldPair<int64>:h = raw lock_two(@items[0], @items[1]);
+        if (!(raw ordered(low, high)) || <-(raw left_data(@h)) != 34i64
+            || <-(raw right_data(@h)) != 13i64) { pass false; }
+    }
+    pass raw interrupts_save() == enabled && raw state(false, 0u64, 0i64)
+        && raw test_range(9i64, low, high);
+};
+
+// A higher guard can move out of the pair's scope. It still needs IF
+// masked and must inherit the flag saved by the first half of the pair.
+func:outlast = bool() never fails {
+    Lock<int64>:a = raw lock_new(5000i64, 0i64);
+    Lock<int64>:b = raw lock_new(5000i64, 1i64);
+    Lock<int64>:c = raw lock_new(5010i64, 2i64);
+    Held<int64>?[1]:later = [];
+    drop interrupts_restore(true);
+    {
+        HeldPair<int64>:pair = raw lock_two(@a, @b);
+        later[0] = raw lock_take(@c);
+        if (!(raw state(false, 3u64, 5010i64))) { pass false; }
+    }
+    if (!(raw state(false, 1u64, 5010i64))) { pass false; }
+    later[0] = NIL;
+    pass raw interrupts_save() && raw state(false, 0u64, 0i64);
+};
+
+pub func:pairs = bool() never fails {
+    pass raw paired(4999i64, false) && raw paired(4999i64, true)
+        && raw paired(5000i64, false) && raw paired(5000i64, true) && raw outlast();
 };
 
 pub func:slots = bool() never fails {
@@ -139,6 +213,13 @@ pub func:inside = NIL(int64:vector) never fails {
     if (vector == 241i64) { level = 4999i64; }
     Lock<int64>:l = raw lock_new(level, 0i64);
     Held<int64>:h = raw lock_take(@l);
+    if (!(raw state(false, 2u64, level))) { !!! Unreachable; }
+    {
+        Lock<int64>:a = raw lock_new(5010i64, 0i64);
+        Lock<int64>:b = raw lock_new(5010i64, 1i64);
+        HeldPair<int64>:pair = raw lock_two(@a, @b);
+        if (!(raw state(false, 4u64, 5010i64))) { !!! Unreachable; }
+    }
     if (!(raw state(false, 2u64, level))) { !!! Unreachable; }
     pass NIL;
 };
@@ -172,10 +253,21 @@ pub func:deferred = bool() never fails {
 
 pub func:misuse = NIL(string:test) never fails {
     if (raw test.eq("full")) { discard(raw fill(16i64)); pass NIL; }
+    if (raw test.eq("pair-full")) { discard(raw fill(14i64)); pass NIL; }
     if (raw test.eq("low")) { discard(raw test_range(5i64, 0u64, 0u64)); pass NIL; }
     if (raw test.eq("nmi")) { discard(raw test_range(6i64, 0u64, 0u64)); pass NIL; }
     Lock<int64>:a = raw lock_new(1200i64, 0i64);
     Lock<int64>:b = raw lock_new(1100i64, 0i64);
+    Lock<int64>:c = raw lock_new(1200i64, 0i64);
+    Lock<int64>:d = raw lock_new(1200i64, 0i64);
+    if (raw test.eq("pair-alias")) {
+        HeldPair<int64>:p = raw lock_two(@a, @a);
+    } else if (raw test.eq("pair-level")) {
+        HeldPair<int64>:p = raw lock_two(@a, @b);
+    } else if (raw test.eq("after-pair")) {
+        HeldPair<int64>:p = raw lock_two(@a, @c);
+        Held<int64>:later = raw lock_take(@d);
+    }
     Held<int64>:first = raw lock_take(@a);
     if (raw test.eq("foreign")) {
         discard(raw test_range(7i64, raw current_locks() + 32u64, 0u64));
@@ -183,6 +275,8 @@ pub func:misuse = NIL(string:test) never fails {
         Held<int64>:again = raw lock_take(@a);
     } else if (raw test.eq("order")) {
         Held<int64>:lower = raw lock_take(@b);
+    } else if (raw test.eq("pair-order")) {
+        HeldPair<int64>:p = raw lock_two(@c, @d);
     }
     pass NIL;
 };

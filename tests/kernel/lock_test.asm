@@ -16,8 +16,22 @@ test_sys6:
         cmp     esi, 6
         je      .dedicated
         cmp     esi, 7
-        jne     .heads
+        jne     .pair
         int     242
+        ret
+; Inspect Lock<int64>'s atomic word independently of the list and
+; guard accessors. Part 8 expects both held, part 9 both released.
+.pair:  mov     eax, 1
+        cmp     esi, 8
+        je      .words
+        cmp     esi, 9
+        jne     .heads
+        xor     eax, eax
+.words: cmp     [rdx + 8], rax
+        jne     .wrong
+        cmp     [rcx + 8], rax
+        jne     .wrong
+        mov     eax, 1
         ret
 .high:  int     240
         mov     eax, 1

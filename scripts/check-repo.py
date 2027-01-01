@@ -131,7 +131,7 @@ def owner_type(words, colon):
         elif words[i] == "<":
             depth -= 1
             if depth == 0:
-                if i and words[i - 1] in ("Held", "Lock"):
+                if i and words[i - 1] in ("Held", "HeldPair", "Lock"):
                     return words[i - 1]
                 break
     return None
@@ -140,7 +140,7 @@ def owner_type(words, colon):
 def owner_errors(text):
     # N21. A whole store through a pointer is already refused for
     # structures containing atomics. A direct assignment is allowed.
-    if not re.search(r"\b(?:Held|Lock)\b", text):
+    if not re.search(r"\b(?:Held|HeldPair|Lock)\b", text):
         return
     tokens = [m for m in OWNER_TOKEN.finditer(text) if not m.lastgroup]
     words = [m[0] for m in tokens]

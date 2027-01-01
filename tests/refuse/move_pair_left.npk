@@ -1,0 +1,14 @@
+// NITPICK-BORROW-013
+mod:move_pair_left;
+
+use "../../src/nucleus/lock.npk".{Lock, HeldPair, lock_two, lock_new, right_data};
+
+func:finish = NIL(move Lock<int64>:_~item) never fails { pass NIL; };
+
+func:escape = int64() never fails {
+    Lock<int64>:a = raw lock_new(1000i64, 0i64);
+    Lock<int64>:b = raw lock_new(1000i64, 1i64);
+    HeldPair<int64>:h = raw lock_two(@a, @b);
+    drop finish(move(a)); // refused
+    pass <-(raw right_data(@h));
+};

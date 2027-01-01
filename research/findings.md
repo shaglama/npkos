@@ -326,6 +326,28 @@ for name in replace_guard replace_lock; do
 done
 ```
 
-Both compiled on 2026-12-31 on an Intel Xeon Gold 6146. Making the guard `fixed` blocks `@h` itself (`NITPICK-TYPE-071`). [The repository check](../scripts/check-repo.py) requires a local `Held` or `Lock` to be initialized at its declaration and rejects later assignments, including assignments to parameters. This is a rule about named bindings. It cannot infer the contents of arbitrary structures or generic type arguments.
+Both compiled on 2026-12-31 on an Intel Xeon Gold 6146. Making the guard `fixed` blocks `@h` itself (`NITPICK-TYPE-071`). [The repository check](../scripts/check-repo.py) requires a local `Held`, `HeldPair` or `Lock` to be initialized at its declaration and rejects later assignments, including assignments to parameters. This is a rule about named bindings. It cannot infer the contents of arbitrary structures or generic type arguments.
 
 An [indirect store](../tests/refuse/overwrite_guard.npk) through a pointer to the guard also compiled with the prototype's two fields. A hidden `atomic<int8>` makes the compiler reject the whole store with `NITPICK-BORROW-016`. The lock word already provides that protection for `Lock`. Changing the marker to plain `int8` made the indirect store compile again. A compiler check for replacement of a borrowed owner, including through aliases, would let us drop these workarounds.
+
+The same issue affects [paired guards](../src/nucleus/lock.npk). The [direct assignment](../tests/rules/replace_pair.case) compiles. The [indirect assignment](../tests/refuse/overwrite_pair.npk) gives `NITPICK-BORROW-016` with the atomic member and compiled in a disposable build with that member changed to `int8`.
+
+## N22 A copied number can make a returned borrow fail
+
+Save this as `build/m234/field.npk` after `mkdir -p build/m234`. The only pointer in the return value points into the caller's `Item`. The local supplies a number.
+
+```nitpick
+mod:field;
+struct:Item = { int64:value; };
+struct:Slot = { uint64:number; };
+struct:View = { uint64:number; int64->:p; };
+
+func:view = View(Item->:a) never fails {
+    Slot:s = Slot{ number: 7u64 };
+    pass View{ number: s.number, p: @a.value };
+};
+```
+
+On 2026-12-31 on an Intel Xeon Gold 6146, `.tools/npk/npkc build/m234/field.npk --extra-picky=no-wildx -o build/m234/field.ll` gave `NITPICK-BORROW-001` on the return. Writing `uint64:n = s.number;` before it and returning `View{ number: n, p: @a.value }` compiled.
+
+[Paired guards](../src/nucleus/lock.npk) copy both slot addresses into scalar locals for this reason. The workaround can go when the compiler accepts the direct reads and still refuses to return a pair with a local lock on the [left](../tests/refuse/escape_left.npk) or [right](../tests/refuse/escape_right.npk).

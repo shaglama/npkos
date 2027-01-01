@@ -1,0 +1,9 @@
+// NITPICK-BORROW-001
+mod:escape_right;
+
+use "../../src/nucleus/lock.npk".{Lock, HeldPair, lock_new, lock_two};
+
+func:escape = HeldPair<int64>(Lock<int64>->:other) never fails {
+    Lock<int64>:item = raw lock_new(1000i64, 1i64);
+    pass raw lock_two(other, @item); // refused
+};

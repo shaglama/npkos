@@ -42,7 +42,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.33](steps/02-memory.md#m233-spin-lock-guards) gives the nucleus single spin guards with automatic cleanup and checked levels. Run `scripts/boot-test.py 'spin guard'` for release order, interrupt state, error exits and misuse.
 
-Start [M2.34](steps/02-memory.md#m234-two-locks-at-the-same-level) with lifetime tests for both arguments to `lock_two`. Keep the slab and frame locks innermost.
+[M2.34](steps/02-memory.md#m234-two-locks-at-the-same-level) adds `lock_two` for two distinct locks at one level. The same guard boots exercise both argument orders, capacity, cleanup and invalid pairs. The compiler tests cover both borrows.
+
+Start [M2.35](steps/02-memory.md#m235-interrupt-contention-and-the-cost-of-a-spin-guard) with timer contention and a KVM measurement. Keep the slab and frame locks innermost.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

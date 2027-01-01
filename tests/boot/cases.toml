@@ -1142,7 +1142,8 @@ module = true
 status = 0
 checks = [
     "500 failed calls release both guards", "24 orders with IF clear", "24 orders with IF set",
-    "fifteen guards and slot reuse", "only live entries release guards",
+    "fifteen guards and slot reuse", "paired locks in both orders",
+    "only live entries release guards",
     "interrupt and interrupted guards",
     "drain after the last guard", "root and free lists",
 ]
@@ -1156,10 +1157,66 @@ module = true
 status = 0
 checks = [
     "500 failed calls release both guards", "24 orders with IF clear", "24 orders with IF set",
-    "fifteen guards and slot reuse", "only live entries release guards",
+    "fifteen guards and slot reuse", "paired locks in both orders",
+    "only live entries release guards",
     "interrupt and interrupted guards",
     "drain after the last guard", "root and free lists",
 ]
+
+[[case]]
+name = "spin guards reject the same lock in a pair"
+kernel = "lock_test"
+command = "pair-alias"
+status = 1
+serial = """
+panic: InvalidLockPair
+  repeated lock at level 1200
+  at ../../src/nucleus/lock.npk:{at: src/nucleus/lock.npk#pair}
+"""
+
+[[case]]
+name = "spin guards reject unequal levels in a pair"
+kernel = "lock_test"
+command = "pair-level"
+status = 1
+serial = """
+panic: InvalidLockPair
+  different levels 1200 and 1100
+  at ../../src/nucleus/lock.npk:{at: src/nucleus/lock.npk#pair}
+"""
+
+[[case]]
+name = "spin guards reject a pair at a held level"
+kernel = "lock_test"
+command = "pair-order"
+status = 1
+serial = """
+panic: LockOrder
+  held 1200 requested 1200
+  at ../../src/nucleus/lock.npk:{at: src/nucleus/lock.npk#order}
+"""
+
+[[case]]
+name = "spin guards reject a single at a paired level"
+kernel = "lock_test"
+command = "after-pair"
+status = 1
+serial = """
+panic: LockOrder
+  held 1200 requested 1200
+  at ../../src/nucleus/lock.npk:{at: src/nucleus/lock.npk#order}
+"""
+
+[[case]]
+name = "spin guards reject a pair with one slot left"
+kernel = "lock_test"
+command = "pair-full"
+status = 1
+serial = """
+panic: LockOrder
+  held 1140 requested 2000
+  at ../../src/nucleus/lock.npk:{at: src/nucleus/lock.npk#order}
+"""
 
 [[case]]
 name = "spin guards reject descending levels"

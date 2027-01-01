@@ -1,0 +1,11 @@
+// assign local HeldPair h only at its declaration
+mod:replace_pair;
+
+use "../../src/nucleus/lock.npk".{Lock, HeldPair, lock_two, right_data};
+
+func:replace = int64(Lock<int64>->:a, Lock<int64>->:b) never fails {
+    HeldPair<int64>:h = raw lock_two(a, b);
+    int64->:p = raw right_data(@h);
+    h = raw lock_two(b, a); // refused
+    pass <-p;
+};
