@@ -80,3 +80,84 @@ with tempfile.TemporaryDirectory(dir="build") as folder:
             raise AssertionError("expected execve to fail")
 PY
 ```
+
+## Filling the window
+
+The short lines above leave room for a terminator. At 255 bytes the
+argument loses trailing spaces and tabs even at EOF. The argument also
+stops before byte 256. I checked the [test oracle](../scripts/make-scripts.py)
+against the argument printed by `/bin/echo` in 448 cases on the same
+machine. The leading X keeps the argument clear of echo's options.
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+from random import Random
+import os, runpy, subprocess, tempfile
+
+oracle = runpy.run_path("scripts/make-scripts.py")["oracle"]
+rng = Random(522)
+with tempfile.TemporaryDirectory(dir="build") as folder:
+    p = (Path(folder) / "script").resolve()
+    for n in range(240, 268):
+        for ending in (b"", b"\n", b"\0", b"\0\n"):
+            for suffix in (b"  ", b"\tX", b"X\t", b"\t "):
+                line = b"#!/bin/echo X"
+                line += bytes(rng.choices(b"x \t", k=n - len(line) - 2))
+                line += suffix + ending
+                p.write_bytes(line)
+                p.chmod(0o700)
+                out = subprocess.check_output([p], cwd=folder, timeout=2)
+                assert out == oracle(line)[2] + b" " + os.fsencode(p) + b"\n", line
+PY
+```
+
+A line consisting of `#!` and spaces gave `EACCES` at 254 bytes and
+`ENOEXEC` at 255 through 257. Five scripts could lead to one ELF
+program. The sixth redirect gave `ELOOP`.
+
+```sh
+python3 - <<'PY'
+import errno, os, subprocess, tempfile
+from pathlib import Path
+
+with tempfile.TemporaryDirectory(dir="build") as folder:
+    name = b"/bin/echo"
+    for n in range(1, 7):
+        p = (Path(folder) / str(n)).resolve()
+        p.write_bytes(b"#!" + name + b"\n")
+        p.chmod(0o700)
+        try:
+            subprocess.check_output([p], cwd=folder, timeout=2)
+        except OSError as e:
+            assert n == 6 and e.errno == errno.ELOOP
+        else:
+            assert n <= 5
+        name = os.fsencode(p)
+    for n in range(254, 258):
+        p.write_bytes(b"#!".ljust(n))
+        try:
+            subprocess.check_output([p], cwd=folder, timeout=2)
+        except OSError as e:
+            assert e.errno == (errno.EACCES if n == 254 else errno.ENOEXEC)
+        else:
+            raise AssertionError(n)
+PY
+```
+
+## Checking the readers
+
+```sh
+scripts/host-test.sh
+scripts/make-elf.py --system build/host/elf_test.O{0,2}
+scripts/make-scripts.py --system build/host/script_test.O{0,2}
+```
+
+At both optimization levels, 1,670 ELF paths agreed with GNU readelf
+and 610 scripts agreed with the byte pattern above. The tests count
+aliases and try every prefix through byte 1,000 or EOF. The [file
+provider](../tests/host/script_test.npk) checks each requested name.
+It supplies prefixes, file types, permissions and lookup errors without
+running the files. In a separate build I returned the first 256 bytes
+of a line as a complete request when the name continued. Both tests
+exited with status 31 on a 256-byte prefix, expecting `ENOEXEC`.

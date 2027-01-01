@@ -150,10 +150,13 @@ def programs(files):
             yield from_readelf(path, part)
 
 
+def records(cases):
+    return b"".join(struct.pack("<3Q", len(b), code, len(want)) + b + want
+                    for _, b, code, want in cases)
+
+
 def check(program, cases):
-    payload = b"".join(struct.pack("<3Q", len(b), code, len(want)) + b + want
-                       for _, b, code, want in cases)
-    status = subprocess.run([program], input=payload, timeout=30).returncode
+    status = subprocess.run([program], input=records(cases), timeout=30).returncode
     if status == 0:
         return
     if len(cases) == 1:

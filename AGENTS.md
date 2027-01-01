@@ -160,6 +160,8 @@ For [SMAP](roadmap/patterns.md#the-access-flag) keep every flag site in the [pat
 
 For [ELF images](roadmap/patterns.md#reading-an-elf-image) keep the program header table and interpreter bytes alive for their borrowed views. Check the interpreter before acting on `map_fault`. Run `scripts/compile-test.py`, `scripts/host-test.sh` and `scripts/make-elf.py --system build/host/elf_test.O{0,2}`.
 
+For [interpreters](roadmap/patterns.md#following-an-interpreter) keep the script prefix alive until both byte strings have been saved. Relay lookup errors at the caller ([N38](research/findings.md#n38-a-provider-that-receives-a-borrowed-name)). Continue with the returned depth for a script and require ELF for a loader. Run the ELF checks above and `scripts/make-scripts.py --system build/host/script_test.O{0,2}`. Run `tests/fuzz/programs.py` for an hour of generated inputs.
+
 ## Tests
 
 - A kernel in `tests/kernel/` can use [check.npk](tests/kernel/check.npk). Start with `Checks:t = raw checks_start();` and end with `exit raw checks_finish(@t);`. Put the names in order in `checks` in [cases.toml](tests/boot/cases.toml). Use `serial` for exact output such as a panic. Use `{symbol: NAME}` for an instruction address. [faults.asm](tests/kernel/faults.asm) sends values that vary between builds or processors through a separate debug port for comparison.

@@ -141,7 +141,7 @@ A [copy test](tests/kernel/copy_test.npk) maps program pages and transfers bytes
 
 While holding a spin lock the kernel can read an aligned 32-bit word in program memory or replace it if it matches an expected value. The [test](src/nucleus/copy_probe.npk) checks that a match on a read-only page reports a fault. Futex system calls and running Linux programs are still ahead.
 
-The [ELF reader](src/formats/elf.npk) decodes x86-64 program headers and interpreter names on the host. It distinguishes an invalid executable from a segment that would fail during mapping. The [host test](tests/host/elf_test.npk) compares the reader with GNU `readelf`. The kernel does not load these files yet.
+The [ELF reader](src/formats/elf.npk) decodes x86-64 program headers and distinguishes an invalid executable from a segment that would fail during mapping. The [script reader](src/formats/script.npk) keeps the interpreter name and one optional argument from the first line. [Host tests](research/2027-01-01-interpreters.md) supply the named files and check which errors the caller gets. The kernel does not load these files yet.
 
 ## Try it
 
@@ -169,7 +169,12 @@ The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messag
 
 The [ABI check](scripts/abi.py) needs a C compiler (`cc` or set `CC`) and Linux userspace headers. On Ubuntu the packages are `gcc` and `linux-libc-dev`.
 
-The ELF test needs GNU `readelf` from `binutils`. After `scripts/host-test.sh`, run `scripts/make-elf.py --system build/host/elf_test.O{0,2}` in Bash to compare the ELF programs in `/usr/bin` on an x86-64 host.
+The ELF test needs GNU `readelf` from `binutils`. After `scripts/host-test.sh`, run these commands in Bash to check the programs and scripts in `/usr/bin` on an x86-64 host. Both tests read the files without executing them.
+
+```sh
+scripts/make-elf.py --system build/host/elf_test.O{0,2}
+scripts/make-scripts.py --system build/host/script_test.O{0,2}
+```
 
 The [ACPI-off test](research/2027-01-01-acpi.md) needs SeaBIOS 1.17.0. Its [setup script](scripts/acpi-bios.sh) copies a matching system ROM or uses curl, `dpkg-deb` and tar to extract it from a verified Ubuntu package. It caches the ROM in `.tools/bin/`. Other boots use QEMU's default firmware.
 

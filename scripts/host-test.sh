@@ -26,6 +26,8 @@ for root in "${roots[@]}"; do
             scripts/calendar-oracle.py "$test_program"
         elif [[ $root == tests/host/elf_test.npk ]]; then
             scripts/make-elf.py "$test_program"
+        elif [[ $root == tests/host/script_test.npk ]]; then
+            scripts/make-scripts.py "$test_program"
         elif [[ -n $expected ]]; then
             # The pinned runtime writes its allocation totals to stderr at exit.
             NPK_HEAP_STATS=1 timeout 30 "$test_program" 2>"$test_program.heap" || {

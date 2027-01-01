@@ -1,0 +1,50 @@
+mod:interpreter;
+
+use "../formats/elf.npk".{Header, ELF_HEADER_SIZE, elf_header};
+use "../formats/script.npk".{Script, script_line};
+use "./errors.npk".{EACCES, EIO, ELOOP, ELIBBAD};
+
+// The provider keeps each file open and its prefix alive. Read through
+// EOF or the script window for a program, or 64 bytes for a loader.
+pub struct:FileHead = {
+    bool:regular;
+    bool:executable;
+    fixed uint8[]:bytes;
+};
+
+pub enum:Program = {
+    Binary(Header);
+    Redirect(Script, int64);
+};
+
+func:decode = Program(fixed uint8[]:b, int64:depth) {
+    if (b.len >= 2i64 && b[0] == 35u8 && b[1] == 33u8) {
+        if (depth >= 5i64) { fail ELOOP; }
+        Script:s = relay script_line(b);
+        pass Program.Redirect(s, depth + 1i64);
+    }
+    Header:h = relay elf_header(b);
+    pass Program.Binary(h);
+};
+
+pub func:program_head = Program(fixed uint8[]:b) {
+    pass relay decode(b, 0i64);
+};
+
+// On Redirect, save the argument and relay the provider's lookup of
+// the name. Pass its file and the returned depth to the next step.
+pub func:follow_script = Program(int64:depth, FileHead:f) {
+    if (depth < 1i64 || depth > 5i64) { fail ELOOP; }
+    if (!f.regular || !f.executable) { fail EACCES; }
+    pass relay decode(f.bytes, depth);
+};
+
+// For a nonempty elf_path, relay the lookup before acting on a possible
+// mapping fault. The loader must be ELF even if its prefix starts with #!.
+pub func:follow_loader = Header(FileHead:f) {
+    if (!f.regular || !f.executable) { fail EACCES; }
+    if (f.bytes.len < ELF_HEADER_SIZE) { fail EIO; }
+    Result<Header>:r = elf_header(f.bytes);
+    if (r.is_error) { fail ELIBBAD; }
+    pass r.value;
+};
