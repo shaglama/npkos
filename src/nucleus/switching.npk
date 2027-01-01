@@ -6,6 +6,9 @@ use "./door.npk".{
 };
 use "./layout.npk".{Switch, SWITCH_SIZE};
 use "../kernel/job.npk".{Job};
+use "../kernel/turns.npk".{Turns, WORKERS, turns_new, pick_next, commit_turn, tick};
+use "./schedule.npk".{ready, check_choice};
+use "./schedule_error.npk".{InvalidSelection};
 use "./jobs.npk".{Assignment, Join, Outcome, assign_job, run_job, finished, take_answer};
 use "./deferred.npk".{finish_pending};
 use "./unwind.npk".{thread_label};
@@ -28,13 +31,16 @@ struct:Live = {
     uint64:home;
     Context?:owner;
     Assignment:job;
-    ThreadKey?:caller;
+    ThreadKey?:joining;
     atomic<int64>:claimed;
 };
 struct:Group = {
     Threads:table;
-    ThreadSlot?[3]:slots;
-    Live[3]:members;
+    ThreadSlot?[5]:slots;
+    Live[5]:members;
+    int64:size;
+    bool:scheduled;
+    Turns:turns;
     int64:previous;
 };
 
@@ -61,7 +67,7 @@ func:bind = NIL(Group->:g, int64:i, Context:c) never fails {
     }
     p.home = raw address_of(g) =>! uint64;
     p.owner = c;
-    p.caller = NIL;
+    p.joining = NIL;
     p.saved.number = i =>! uint32;
     p.saved.locks = c.locks;
     p.saved.slot = c.slot;
@@ -85,7 +91,8 @@ func:seed = NIL(Live->:p, func NIL() never fails:entry) never fails {
     pass NIL;
 };
 
-pub func:begin_group = bool() never fails {
+pub func:begin_group = bool(int64:workers) never fails {
+    if (workers < 1i64 || workers > WORKERS) { pass false; }
     KernelState->:s = raw kernel_state();
     if (raw thread_here() != 0u64 || s.stack_stage.load() != 3i64
         || #size_of<Switch> != SWITCH_SIZE) { pass false; }
@@ -93,9 +100,13 @@ pub func:begin_group = bool() never fails {
     if (v == 0u64) { pass false; }
     discard(memset(#wild_ptr<int8>(v =>! int64), 0i64, #size_of<Group>));
     Group->:g = #wild_ptr<Group>(v =>! int64) =>! Group->;
+    if (g.members.len != WORKERS + 1i64 || g.slots.len != g.members.len) { !!! Unreachable; }
+    g.size = workers + 1i64;
+    g.turns = raw turns_new(workers);
+    g.scheduled = true;
     // The slice and table are disjoint fields of this same allocation.
     int64:at = raw address_of(@g.slots[0]);
-    wild ThreadSlot?[]:slots = #wild_slice<ThreadSlot?>(#wild_ptr<ThreadSlot?>(at), 3i64);
+    wild ThreadSlot?[]:slots = #wild_slice<ThreadSlot?>(#wild_ptr<ThreadSlot?>(at), g.size);
     drop thread_init(@g.table, slots =>! ThreadSlot?[]);
     drop bind(g, 0i64, raw adopt_boot(@g.table) ??! Unreachable);
     drop identify(raw address_of(@g.members[0]) =>! uint64);
@@ -105,8 +116,9 @@ pub func:begin_group = bool() never fails {
 // The switch probe publishes neither of its fixed continuations until
 // both stacks and both initial return frames exist.
 pub func:begin_pair = bool(func NIL() never fails:first, func NIL() never fails:second) never fails {
-    if (!(raw begin_group())) { pass false; }
+    if (!(raw begin_group(2i64))) { pass false; }
     Group->:g = raw group(raw current());
+    g.scheduled = false;
     for (int64:i in 1i64...3i64) {
         string:name = "first";
         if (i == 2i64) { name = "second"; }
@@ -141,6 +153,10 @@ pub func:arrive = NIL() never fails {
     Context:c = p.owner ??! Unreachable;
     if (!(raw leave_context(@g.table, c))) { !!! Unreachable; }
     p.claimed.store(0i64);
+    if (g.scheduled) {
+        ThreadSlot:s = raw thread_view(@g.table, c.key) ??! Unreachable;
+        if (s.phase == Phase.Ended) { drop collect(g, c.key); }
+    }
     pass NIL;
 };
 
@@ -150,7 +166,7 @@ func:dispatch = bool(int64:index, Action:a) never fails {
     Context:from = p.owner ??! Unreachable;
     KernelState->:s = raw kernel_state();
     Root->:kernel = @s.root;
-    if (index < 0i64 || index >= 3i64 || !(raw can_leave(from, a))
+    if (index < 0i64 || index >= g.size || !(raw can_leave(from, a))
         || (a == Action.Exit && from.top == 0u64) || p.claimed.load() != 1i64
         || (raw read_cr3() =>! uint64) != kernel.physical) { pass false; }
     Live->:q = @g.members[index];
@@ -164,6 +180,7 @@ func:dispatch = bool(int64:index, Action:a) never fails {
         || (to.top != 0u64 && m.top != to.top) || (m.rsp & 15u64) != 8u64
         || m.top < 56u64 || m.rsp < m.minimum || m.rsp > m.top - 56u64) { pass false; }
     if (raw thread_change(@g.table, from.key, a, to.key, 0i64) != Change.Applied) { pass false; }
+    if (g.scheduled) { drop commit_turn(@g.turns, a); }
     q.claimed.store(1i64);
     g.previous = raw thread_index(from.key);
     if (!(raw show_context(@g.table, to))) { !!! Unreachable; }
@@ -201,8 +218,8 @@ pub func:reap_previous = bool() never fails {
 pub func:end_group = bool() never fails {
     Live->:p = raw current();
     Group->:g = raw group(p);
-    if (p.saved.number != 0u32) { pass false; }
-    for (int64:i in 1i64...3i64) {
+    if (p.saved.number != 0u32 || g.turns.count != 0i64 || g.turns.active != NIL) { pass false; }
+    for (int64:i in 1i64...g.size) {
         if (g.members[i].owner != NIL && !(raw reap(g, i))) { pass false; }
     }
     uint64:v = p.home;
@@ -218,14 +235,8 @@ func:worker = NIL() never fails {
     uint8[32]:name = raw thread_label(p.saved.top - 1u64, false);
     drop interrupts_restore(true);
     drop run_job(@p.job, name);
-    // Each caller stays ready until its callee exits. The chain ends
-    // at boot, including when the last runnable job has finished.
     discard(raw interrupts_save());
-    Group->:g = raw group(p);
-    ThreadKey:key = p.caller ??! Unreachable;
-    ThreadSlot:s = raw thread_view(@g.table, key) ??! Unreachable;
-    if (s.phase != Phase.Ready) { !!! Unreachable; }
-    discard(raw transfer(raw thread_index(key), Action.Exit, resume));
+    discard(raw change(Action.Exit));
     !!! Unreachable;
 };
 
@@ -238,6 +249,7 @@ func:start = Join?(string:name, move dyn Job:task) never fails {
         pass NIL;
     }
     Group->:g = raw group(p);
+    if (!g.scheduled) { pass NIL; }
     Context?:fresh = raw new_context(@g.table, name);
     if (fresh == NIL) { pass NIL; }
     Context:c = fresh ??! Unreachable;
@@ -251,9 +263,7 @@ func:start = Join?(string:name, move dyn Job:task) never fails {
         q.owner = NIL;
         pass NIL;
     }
-    if (raw thread_change(@g.table, c.key, Action.Publish, NIL, 0i64) != Change.Applied) {
-        !!! Unreachable;
-    }
+    if (!(raw ready(@g.table, @g.turns, c.key, Action.Publish))) { !!! Unreachable; }
     pass move(ticket);
 };
 
@@ -280,37 +290,89 @@ func:collect = NIL(Group->:g, ThreadKey:key) never fails {
     pass NIL;
 };
 
-// A worker can join a peer. Never resume a suspended caller down
-// its own chain, even though that key is ready in the thread table.
-func:drive = bool(Live->:p, ThreadKey:key) never fails {
+// The policy returns only a key. Keep IF clear from the peek through
+// the state transition, queue update and stack handover.
+func:apply = bool(Action:a, ThreadKey?:answer) never fails {
+    Live->:p = raw current();
     Group->:g = raw group(p);
-    ThreadSlot?:v = raw thread_view(@g.table, key);
-    if (v == NIL || (v ??! Unreachable).phase != Phase.Ready) { pass false; }
-    int64:i = raw thread_index(key);
-    Live->:q = @g.members[i];
-    if (q.caller != NIL || q.owner == NIL) { pass false; }
     Context:from = p.owner ??! Unreachable;
-    q.caller = from.key;
-    if (!(raw transfer(i, Action.Yield, resume))) {
-        q.caller = NIL;
+    Context:idle = g.members[0].owner ??! Unreachable;
+    ThreadKey:next = raw check_choice(@g.table, @g.turns, idle.key, from.key, a, answer);
+    if (raw same_thread(from.key, next)) {
+        drop commit_turn(@g.turns, a);
         pass false;
     }
-    drop collect(g, key);
+    int64:i = raw thread_index(next);
+    Context:to = g.members[i].owner ??! InvalidSelection;
+    if (!(raw same_thread(next, to.key)) || !(raw transfer(i, a, resume))) {
+        !!! InvalidSelection;
+    }
     pass true;
 };
 
-// Boot calls with interrupts masked, including for detached workers.
-pub func:run_next = bool() never fails {
+func:change = bool(Action:a) never fails {
     Live->:p = raw current();
     Group->:g = raw group(p);
-    if (p.saved.number != 0u32) { pass false; }
-    for (int64:i in 1i64...3i64) {
-        Live->:q = @g.members[i];
-        if (q.owner == NIL) { continue; }
-        Context:c = q.owner ??! Unreachable;
-        if (raw drive(p, c.key)) { pass true; }
+    if (!g.scheduled || !(raw can_leave(p.owner ??! Unreachable, a))) { pass false; }
+    pass raw apply(a, raw pick_next(@g.turns, a));
+};
+
+// Boot is the idle continuation. It never enters the ready queue.
+pub func:run_next = bool() never fails {
+    Live->:p = raw current();
+    pass p.saved.number == 0u32 && raw change(Action.Yield);
+};
+
+// A false return also covers a renewed turn with nobody else ready.
+pub func:yield_turn = bool() never fails {
+    bool:enabled = raw interrupts_save();
+    bool:changed = raw change(Action.Yield);
+    drop interrupts_restore(enabled);
+    pass changed;
+};
+
+pub func:charge = bool(uint64:elapsed) never fails {
+    bool:enabled = raw interrupts_save();
+    Group->:g = raw group(raw current());
+    bool:changed = raw tick(@g.turns, elapsed) && raw change(Action.Yield);
+    drop interrupts_restore(enabled);
+    pass changed;
+};
+
+pub func:park = bool() never fails {
+    bool:enabled = raw interrupts_save();
+    Live->:p = raw current();
+    bool:changed = p.saved.number != 0u32 && raw change(Action.Park);
+    drop interrupts_restore(enabled);
+    pass changed;
+};
+
+pub func:wake = bool(ThreadKey:key) never fails {
+    bool:enabled = raw interrupts_save();
+    Group->:g = raw group(raw current());
+    bool:changed = g.scheduled && raw ready(@g.table, @g.turns, key, Action.Wake);
+    drop interrupts_restore(enabled);
+    pass changed;
+};
+
+// Test only. Submit an old selection through the same check as a real turn.
+pub func:stale_choice = NIL(ThreadKey:key) never fails {
+    discard(raw interrupts_save());
+    discard(raw apply(Action.Yield, key));
+    !!! Unreachable;
+};
+
+// A waiting joiner stays runnable until M3.3 adds registered waits.
+// Refuse cycles before yielding, including a join of oneself.
+func:cycle = bool(Group->:g, ThreadKey:from, ThreadKey:key) never fails {
+    for (int64:i in 0i64...g.size) {
+        if (raw same_thread(from, key)) { pass true; }
+        if (raw thread_view(@g.table, key) == NIL) { pass false; }
+        ThreadKey?:other = g.members[raw thread_index(key)].joining;
+        if (other == NIL) { pass false; }
+        key = other ??! Unreachable;
     }
-    pass false;
+    pass true;
 };
 
 func:wait_for = Outcome?(Join:j) never fails {
@@ -318,11 +380,20 @@ func:wait_for = Outcome?(Join:j) never fails {
     Live->:p = raw current();
     Context:from = p.owner ??! Unreachable;
     if (!(raw can_leave(from, Action.Yield))) { pass NIL; }
-    // A completed result belongs to this handle even when the table
-    // has since recycled its key or the stack has a new owner.
-    if (!(raw finished(j))) {
-        if (raw same_thread(j.key, from.key) || !(raw drive(p, j.key))) { pass NIL; }
+    if (raw finished(j)) { pass raw take_answer(j); }
+    Group->:g = raw group(p);
+    if (raw cycle(g, from.key, j.key)) { pass NIL; }
+    p.joining = j.key;
+    // A runnable target may yield any number of times before it returns.
+    while (!(raw finished(j))) unbounded {
+        ThreadSlot?:v = raw thread_view(@g.table, j.key);
+        if (v == NIL || (v ??! Unreachable).phase != Phase.Ready
+            || !(raw change(Action.Yield))) {
+            p.joining = NIL;
+            pass NIL;
+        }
     }
+    p.joining = NIL;
     pass raw take_answer(j);
 };
 

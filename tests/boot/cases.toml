@@ -2086,3 +2086,21 @@ checks = [
     "join a peer and refuse self-join",
     "join or detach 10000 jobs and recover storage",
 ]
+
+[[case]]
+name = "ready queue rotates, parks and wakes three workers"
+kernel = "turns_test"
+command = "guarded poison"
+status = 0
+checks = ["rotate, park and wake three workers"]
+
+[[case]]
+name = "ready queue refuses a stale selection after slot reuse"
+kernel = "turns_test"
+command = "guarded stale"
+status = 1
+serial = """
+[    0.000000] thread prior finished
+panic: InvalidSelection
+  at ../../src/nucleus/schedule.npk:{at: src/nucleus/schedule.npk#stale}
+"""

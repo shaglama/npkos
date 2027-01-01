@@ -161,6 +161,14 @@ For a [live switch](../src/nucleus/switching.npk), keep the table, its slice and
 - Give `thread_change` a destination only for `Yield`, `Park` or `Exit`. Only `Exit` accepts a nonzero status. Call `Leave` with the outgoing key on the incoming stack, after the last use of the old one.
 - `Reap` requires an ended thread with its stack idle. Read the saved status before `Collect` makes the key stale. After the maximum generation the slot retires permanently.
 
+## A ready queue
+
+[Reserve the group](../src/nucleus/switching.npk) with `begin_group(workers)` before starting any job. Slot zero belongs to boot. Give [the queue](../src/kernel/turns.npk) one place per worker, including workers that will block. Only a successful `Publish` or `Wake` adds a new runnable key.
+
+- Keep IF clear from `pick_next` through [validation](../src/nucleus/schedule.npk) and the switch. Use the validated key to find the record. Commit the queue only after `thread_change` succeeds.
+- `yield_turn()` returns whether a switch took place. When a worker runs alone, a yield renews the budget and returns false. `charge(ns)` is for synthetic time. Expiry stays pending until a turn starts.
+- `run_next()` lets boot run the queue until it empties. Workers can still be parked. `end_group()` refuses to free their storage.
+
 ## A join handle
 
 [Start a job](../src/nucleus/switching.npk) only from boot for now. The call consumes the box even on failure. The [job probe](../src/nucleus/job_probe.npk) tests each reservation and the dropped handle.
@@ -172,7 +180,7 @@ Join:worker = move(ticket) ??! Unreachable;
 pass raw thread_join(@worker);
 ```
 
-A successful join returns one `Outcome`, including when the worker returned an error. A repeated join, a self-join or a caller that cannot switch gets `NIL`. To detach, let the handle go out of scope. Never hold a guard across a join. For a `fixed` handle in a shared object, keep the reference alive and call `join_shared` by value ([N29](../research/findings.md#n29-returning-a-popped-owner-through-a-guard)).
+A successful join returns one `Outcome`, including when the worker returned an error. A repeated join, a cycle (including a self-join), a blocked target or a caller that cannot switch gives `NIL`. To detach, let the handle go out of scope. Never hold a guard across a join. For a `fixed` handle in a shared object, keep the reference alive and call `join_shared` by value ([N29](../research/findings.md#n29-returning-a-popped-owner-through-a-guard)).
 
 ## Numbers from outside
 

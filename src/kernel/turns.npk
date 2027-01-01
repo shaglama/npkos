@@ -1,0 +1,89 @@
+mod:turns;
+
+use "../structures/thread_state.npk".{ThreadKey, thread_index, same_thread, Action};
+
+// Slot zero is the permanent idle context. All other slots have room
+// from admission until exit, including while blocked. The boot group
+// holds at most four workers, so the whole queue fits in its allocation.
+pub fixed int64:WORKERS = 4i64;
+fixed uint64:BUDGET_NS = 4000000u64;
+
+pub struct:Turns = {
+    hidden ThreadKey?[4]:line;
+    hidden int64[5]:positions; // one plus the physical offset, zero if absent
+    hidden int64:capacity;
+    hidden int64:first;
+    hidden uint64:remaining;
+    sealed int64:count;
+    sealed ThreadKey?:active; // NIL while idle
+};
+
+pub func:turns_new = Turns(int64:capacity) never fails {
+    if (capacity < 0i64 || capacity > WORKERS) { !!! Unreachable; }
+    pass Turns{ line: [], positions: [], capacity: capacity, first: 0i64,
+        remaining: 0u64, count: 0i64, active: NIL };
+};
+
+func:offset = int64(Turns->:q, int64:distance) never fails {
+    int64:i = q.first + distance;
+    if (i >= q.capacity) { i -= q.capacity; }
+    pass i;
+};
+
+pub func:ready_at = ThreadKey?(Turns->:q, int64:i) never fails {
+    if (i < 0i64 || i >= q.count) { pass NIL; }
+    pass q.line[raw offset(q, i)];
+};
+
+pub func:queued = bool(Turns->:q, ThreadKey:key) never fails {
+    int64:i = raw thread_index(key);
+    if (i <= 0i64 || i > q.capacity || q.positions[i] == 0i64) { pass false; }
+    pass raw same_thread(q.line[q.positions[i] - 1i64] ??! Unreachable, key);
+};
+
+// The caller validates the generation at publication or wake.
+pub func:became_ready = bool(Turns->:q, ThreadKey:key) never fails {
+    int64:i = raw thread_index(key);
+    if (i <= 0i64 || i > q.capacity || q.positions[i] != 0i64 || q.count == q.capacity
+        || (q.active != NIL && raw thread_index(q.active ??! Unreachable) == i)) { pass false; }
+    int64:tail = raw offset(q, q.count);
+    q.line[tail] = key;
+    q.positions[i] = tail + 1i64;
+    q.count += 1i64;
+    pass true;
+};
+
+// Expiry stays pending until a turn is committed. A late charge
+// cannot wrap the counter or take time away from the next thread.
+pub func:tick = bool(Turns->:q, uint64:elapsed) never fails {
+    if (q.active == NIL) { pass false; }
+    if (elapsed >= q.remaining) { q.remaining = 0u64; pass true; }
+    q.remaining -= elapsed;
+    pass false;
+};
+
+// Peek under exclusion, leaving the queue intact for validation.
+pub func:pick_next = ThreadKey?(Turns->:q, Action:a) never fails {
+    if (q.count != 0i64) { pass q.line[q.first] ??! Unreachable; }
+    if (a == Action.Yield) { pass q.active; }
+    pass NIL;
+};
+
+pub func:commit_turn = NIL(Turns->:q, Action:a) never fails {
+    ThreadKey?:prior = q.active;
+    q.remaining = BUDGET_NS;
+    if (q.count == 0i64) {
+        if (a != Action.Yield) { q.active = NIL; }
+        pass NIL;
+    }
+    ThreadKey:next = q.line[q.first] ??! Unreachable;
+    q.positions[raw thread_index(next)] = 0i64;
+    q.line[q.first] = NIL;
+    q.first = raw offset(q, 1i64);
+    q.count -= 1i64;
+    q.active = next;
+    if (prior != NIL && a == Action.Yield) {
+        if (!(raw became_ready(q, prior ??! Unreachable))) { !!! Unreachable; }
+    }
+    pass NIL;
+};

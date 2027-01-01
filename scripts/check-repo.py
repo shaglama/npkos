@@ -331,7 +331,8 @@ def check_imports(name, module):
             probes = ("src/nucleus/list_probe.npk", "src/nucleus/hold_probe.npk",
                       "src/nucleus/lock_probe.npk", "src/nucleus/shared/ref_probe.npk",
                       "src/nucleus/reserve_probe.npk", "src/nucleus/thread_stack_probe.npk",
-                      "src/nucleus/switch_probe.npk", "src/nucleus/job_probe.npk")
+                      "src/nucleus/switch_probe.npk", "src/nucleus/job_probe.npk",
+                      "src/nucleus/turns_probe.npk")
             probe = name in probes and re.match(
                 r"\s*\.\s*\{prepare_locks, retire_locks\};", after
             )
@@ -354,22 +355,36 @@ def check_imports(name, module):
         if target == ROOT / "src/structures/thread_state.npk" and re.search(r"\bthread_init\b", after):
             if public or name != "src/nucleus/switching.npk":
                 complain(name, line, "only the live thread group initializes a table in place")
+        if target == ROOT / NUCLEUS / "schedule.npk":
+            if public or name != "src/nucleus/switching.npk":
+                complain(name, line, "only the switcher may commit a ready thread")
+        if target == ROOT / NUCLEUS / "turns_probe.npk":
+            if public or name != "tests/kernel/turns_test.npk":
+                complain(name, line, "only turns_test may import the ready queue probe")
         if target == ROOT / NUCLEUS / "switching.npk":
             pair = name == "src/nucleus/switch_probe.npk" and re.match(
                 r"\s*\.\s*\{begin_pair, transfer, arrive, reap_previous, end_group\};", after
             )
             jobs = name == "src/nucleus/job_probe.npk" and re.match(
-                r"\s*\.\s*\{begin_group, thread_start, run_next, thread_join, join_shared, end_group\};", after
+                r"\s*\.\s*\{\s*begin_group, thread_start, run_next, yield_turn, thread_join, "
+                r"join_shared, end_group\s*\};", after
             )
-            if public or not (pair or jobs):
-                complain(name, line, "only the switch and job probes may dispatch threads")
+            turns = name == "src/nucleus/turns_probe.npk" and re.match(
+                r"\s*\.\s*\{\s*begin_group, thread_start, run_next, yield_turn, charge, "
+                r"park, wake, stale_choice, end_group\s*\};", after
+            )
+            if public or not (pair or jobs or turns):
+                complain(name, line, "only the switch, job and ready queue probes may dispatch threads")
         if target == ROOT / NUCLEUS / "jobs.npk":
             probe = name == "src/nucleus/job_probe.npk" and re.match(
                 r"\s*\.\s*\{Outcome, Join, box_job, finished\};", after
             )
+            turns = name == "src/nucleus/turns_probe.npk" and re.match(
+                r"\s*\.\s*\{Join, box_job, finished\};", after
+            )
             example = name in ("tests/accept/join_owner.npk", "tests/refuse/join_moved.npk")
             example = example and re.match(r"\s*\.\s*\{Join\};", after)
-            if public or not (name == "src/nucleus/switching.npk" or probe or example):
+            if public or not (name == "src/nucleus/switching.npk" or probe or turns or example):
                 complain(name, line, "only the switcher may assign and run jobs")
         if target == ROOT / NUCLEUS / "job_probe.npk":
             if public or name != "tests/kernel/threads_test.npk":

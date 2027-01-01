@@ -2,7 +2,7 @@
 
 Whoever stops working brings this page up to date. It is for the one who comes next, and it is short: what is finished is in the cards and in the history.
 
-**2026-12-31.** [M1.1 through M1.8 and M1.11 through M1.14](steps/01-machine.md) are done. All 256 gates reach Nitpick. The kernel reports processor exceptions even on a broken stack and names the functions it can trace safely. Devices start masked. The timer test takes 4,000 hardware interrupts on the processor's own stack while the main loop checks arithmetic and error handling. The 256 KiB log keeps messages even when `quiet` or `loglevel=` hides them on the console. The command line parser separates options, arguments and environment for the first program. The kernel identifies the processor and reports missing required features before continuing.
+**2027-01-01.** [M1.1 through M1.8 and M1.11 through M1.14](steps/01-machine.md) are done. All 256 gates reach Nitpick. The kernel reports processor exceptions even on a broken stack and names the functions it can trace safely. Devices start masked. The timer test takes 4,000 hardware interrupts on the processor's own stack while the main loop checks arithmetic and error handling. The 256 KiB log keeps messages even when `quiet` or `loglevel=` hides them on the console. The command line parser separates options, arguments and environment for the first program. The kernel identifies the processor and reports missing required features before continuing.
 
 [M2.16](steps/02-memory.md#m216-the-pvh-handoff) saves the PVH map, command lines and module descriptors before `main`. [M2.17](steps/02-memory.md#m217-memory-the-loader-and-kernel-occupy) uses [M2.1](steps/02-memory.md#m21-the-map-of-memory) to reserve the image and loader data and publish the physical map.
 
@@ -74,9 +74,11 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.17](steps/03-threads-and-time.md#m317-starting-and-finishing-a-job) runs owned jobs on the guarded stacks. Run `scripts/boot-test.py 'owned jobs'` and `scripts/compile-test.py` for rejection, cleanup, returned errors and the bounds panic.
 
-[M3.35](steps/03-threads-and-time.md#m335-joining-and-reclaiming-a-thread) joins and detaches workers and reclaims them on the caller's stack. Run `scripts/boot-test.py 'thread joins'` for a peer join, 10,000 starts and the host frame inventory.
+[M3.35](steps/03-threads-and-time.md#m335-joining-and-reclaiming-a-thread) joins and detaches workers and reclaims them on the incoming stack. Run `scripts/boot-test.py 'thread joins'` for a peer join, 10,000 starts and the host frame inventory.
 
-Start [M3.2](steps/03-threads-and-time.md#m32-taking-turns) with a FIFO of ready keys. Keep the join handle independent of the stack when replacing direct handovers. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
+[M3.2](steps/03-threads-and-time.md#m32-taking-turns) schedules jobs cooperatively on the boot processor. Run `scripts/boot-test.py 'ready queue' 'thread joins'` for rotation, parking, wake, stale selection and peer joins.
+
+Start [M3.18](steps/03-threads-and-time.md#m318-preempting-on-interrupt-return) with the outer interrupt return hook. The FIFO takes synthetic charges today. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 
