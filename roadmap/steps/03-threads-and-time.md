@@ -442,7 +442,11 @@ The [race probe](../../src/nucleus/wait_race.npk) tests 24 combinations of deliv
 
 **Must catch** publishing readiness before writing the final field, with a forced yield in between.
 
-**State** open
+**State** done (#81)
+
+**As built** A [cell](../../src/nucleus/once.npk) holds one optional slot and a wait list. A worker claims the empty cell with its stable scheduler identity. A second claim by the same worker gives `RecursiveOnce`. Competitors register, recheck and park without a spin guard. On error only the caller receives the error. The cell becomes empty and all waiters can try again. On success the worker publishes the filled slot and wakes the list. A [read-only view](../patterns.md#initializing-once) contains zero or one elements. The [compiler tests](../../tests/accept/once.npk) cover the owner lifetime, writes, construction and the `OnceValue` bound. [Repository checks](../../scripts/sharing.py) follow shared fields and nested borrows.
+
+The [probe](../../src/nucleus/once_probe.npk) yields between words, then counts nineteen parked peers on each attempt. A woken peer claims the retry before the original maker rejoins. Publishing a pair with the last word still zero before the yield stopped both cases at both optimization levels. The [IR check](../../scripts/check-once.py) requires the slot store before release, a broadcast on each outcome and one atomic load without waiting in the optimized reader. Run `scripts/boot-test.py 'initialize once'` with and without `--kvm`.
 
 ### M3.22 Measuring the cycle counter
 

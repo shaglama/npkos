@@ -229,6 +229,8 @@ Reading `t.count` through a pointer to a table gives LLVM a load of the entire t
 
 On 2026-12-31 on an Intel Xeon Gold 6146, the larger case in [the stack test](../src/nucleus/stack_probe.npk) reached an LLVM 20.1.8 crash. Replacing `(<-serial) == ~0u64` with `s.area_serial == ~0u64` in `rollback` and running `scripts/build.sh -O0 tests/kernel/stack_areas.npk` produced a whole `KernelState` load. `llc` stopped in X86 instruction selection for `npk.stack_probe.rollback`. Taking the field address first passes at both optimization levels.
 
+On 2027-01-01, `scripts/build.sh -O0 tests/kernel/once_test.npk` with compiler `2ab8d2c4` gave `load %"npk.once.Once<Pair>"` before `wake_all(item.pending)`. The same happened when registering on the list. The extra fields include the atomic state and the slot a worker may be filling. [Once](../src/nucleus/once.npk) takes the field address first and [CI](../scripts/check-once.py) checks both levels for the aggregate load.
+
 ## N17 An uncalled function can add an error to failsafe
 
 The pinned compiler includes a panic from an uncalled function in a module imported only for its error name. This is a conservative result from the reachability check. It affects which errors a kernel must acknowledge, even if LLVM will remove the function.
@@ -707,3 +709,5 @@ The [KVM clock](../src/nucleus/kvm.npk) borrows the page once and passes
 its address as a number to private callbacks. The [repository check](../scripts/check-repo.py)
 limits who can supply them. Neither the real callbacks nor the test callbacks
 may retain that address past disable.
+
+The [initialization probe](../src/nucleus/once_probe.npk) also calls a function that takes a callback twice, once on entry and again after an error. With compiler `2ab8d2c4` on 2027-01-01, replacing both occurrences of `raw keep(@r), make_pair` with `self.input, make_pair` and compiling `tests/kernel/once_test.npk` with `--extra-picky=no-wildx` gave `NITPICK-BORROW-015` on the job and `NITPICK-BORROW-002` at its invocation. The checker treats the call as a possible store of a view of the job into the cell. A fresh counted owner for each call compiles. The cell only stores the returned pair of integers.

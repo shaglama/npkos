@@ -83,6 +83,8 @@ A worker waiting for a peer to finish can sleep until the result is ready. It [r
 
 A worker can [wait on up to four lists](roadmap/patterns.md#several-wait-lists). A wake, interruption, timeout or cancellation can win the wait once. The [test](src/nucleus/wait_race.npk) delivers the competing events from an interrupt and retries old notifications against new waits. Timeout and pending signal inputs are synthetic.
 
+Workers can [initialize a shared value once](roadmap/patterns.md#initializing-once). One worker builds the value while the others sleep. If it returns an error, a waiting worker can try again. A [test kernel](tests/kernel/once_test.npk) pauses the worker between two writes and checks that all twenty readers see the complete pair.
+
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 
 [A live test](tests/kernel/flush_test.npk) switches to a private root and repeats the 50,000 edits. It reads through the new mappings and checks that a removed page faults and a page made read-only refuses a write. The kernel holds removed pages and empty tables until the processor has invalidated the old translations.

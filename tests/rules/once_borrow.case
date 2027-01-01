@@ -1,0 +1,6 @@
+// published field Local.address must not borrow
+// file src/nucleus/values.npk
+use "./once.npk".{OnceValue};
+struct:Local = { fixed int64->:address; }; // refused
+struct:Pair = { fixed Local:left; fixed int64:right; };
+impl:Pair:OnceValue = { };

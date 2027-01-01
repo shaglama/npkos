@@ -1,0 +1,10 @@
+// NITPICK-TYPE-017
+mod:once_unmarked;
+
+use "../../src/nucleus/once.npk".{Once, once_new};
+
+struct:Local = { int64:n; };
+
+func:unmarked = Once<Local>() never fails {
+    pass raw once_new::<Local>(); // refused
+};

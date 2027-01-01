@@ -1,0 +1,74 @@
+mod:once;
+
+use "./wait.npk".{WaitList, Registration, wait_list};
+use "./switching.npk".{worker_identity, wait_begin, wait_sleep, wake_all, link_count};
+
+// A published object obeys the shared field rules without needing the
+// raw accessor of a separately reference-counted object.
+pub trait:OnceValue = { };
+pub error:RecursiveOnce;
+pub error:CannotInitialize;
+
+pub struct:Once<T> = {
+    hidden atomic<uint64>:state;
+    hidden WaitList:pending;
+    hidden T?[1]:value;
+};
+
+// Zero is vacant. Every live worker identity is an aligned kernel
+// address. A reader never follows it as a pointer.
+fixed uint64:READY = 1u64;
+
+pub func:once_new<T: OnceValue> = Once<T>() never fails {
+    pass Once{ state: 0u64, pending: raw wait_list(), value: [] };
+};
+
+// The acquire observes the complete slot. No path leaves READY.
+// The zero-length view carries the same lifetime as the full one.
+pub func:once_view<T> = fixed T?[](Once<T>->:item) never fails {
+    if (item.state.load() != READY) { pass item.value[0i64...0i64]; }
+    pass item.value[0i64...1i64];
+};
+
+func:wait_for_maker<T> = bool(Once<T>->:item, uint64:owner) never fails {
+    WaitList->:pending = @item.pending;
+    Registration:t = raw wait_begin(<-pending);
+    if (item.state.load() != owner) { pass true; }
+    pass raw wait_sleep(move(t));
+};
+
+// Only the maker receives its error. Every waiter competes again after
+// failure. The callback can block and can initialize a different cell.
+pub func:once_init<T: OnceValue, C> = Error?(Once<T>->:item, C:context,
+    func T(C):make) never fails {
+    if (item.state.load() == READY) { pass NIL; }
+    uint64:me = raw worker_identity();
+    if (me <= READY) { pass CannotInitialize; }
+    // Every failed claim either finishes or waits for the current maker.
+    while (true) unbounded {
+        uint64:prior = item.state.compare_exchange(0u64, me);
+        if (prior == READY) { pass NIL; }
+        if (prior == me) { pass RecursiveOnce; }
+        if (prior == 0u64) { break; }
+        if (!(raw wait_for_maker(item, prior))) { pass CannotInitialize; }
+    }
+    Result<T>:r = make(context);
+    // N16. A by-value field read can load the whole object, even the
+    // slot that a retrying maker has already started to fill.
+    WaitList->:pending = @item.pending;
+    if (r.is_error) {
+        item.state.store(0u64);
+        discard(raw wake_all(<-pending));
+        pass r.err;
+    } else {
+        item.value[0i64] = move(r.value);
+    }
+    item.state.store(READY);
+    discard(raw wake_all(<-pending));
+    pass NIL;
+};
+
+pub func:once_waiters<T> = int64(Once<T>->:item) never fails {
+    WaitList->:pending = @item.pending;
+    pass raw link_count(<-pending);
+};
