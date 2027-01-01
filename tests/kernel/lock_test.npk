@@ -5,6 +5,7 @@ use "./check.npk".{Checks, checks_start, check, checks_finish};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/kernel/processor.npk".{boot_processor};
 use "../../src/nucleus/boot.npk".{command_line};
+use "../../src/drivers/uart.npk".{Uart, uart_console, uart_write_signed, uart_write};
 use "../../src/nucleus/runtime.npk".{HeapBadHold};
 use "../../src/nucleus/door.npk".{DoorMismatch};
 use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
@@ -14,9 +15,13 @@ use "../../src/nucleus/physical.npk".{prepare_memory};
 use "../../src/nucleus/tables.npk".{build_root, activate};
 use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
 use "../../src/nucleus/lock_probe.npk".{
-    start, failure, orders, capacity, pairs, slots, interleave, deferred, stop, misuse, Planned
+    start, failure, orders, capacity, pairs, slots, interleave, deferred, stop, misuse, Planned,
+    contention, guard_ticks
 };
 use "../../src/formats/reservations.npk".{Plan};
+
+fixed int64[2]:LEVELS = [1000i64, 5010i64];
+fixed int64:COUNT = 1000000i64;
 
 func:main = int32(cstring[]:_~argv) {
     Processor:cpu = raw boot_processor();
@@ -24,6 +29,28 @@ func:main = int32(cstring[]:_~argv) {
         || !(raw activate(@cpu)) || !(raw prepare_frames()) || !(raw prepare_blocks())
         || !(raw start())) { exit 2i32; }
     string:line = raw command_line();
+    if (raw line.eq("cost")) {
+        Uart:u = raw uart_console();
+        for (int64:i in 0i64...11i64) {
+            for (int64:level in LEVELS) {
+                int64:ticks = raw guard_ticks(level, COUNT);
+                drop uart_write_signed(@u, level);
+                drop uart_write(@u, " ");
+                drop uart_write_signed(@u, COUNT);
+                drop uart_write(@u, " ");
+                drop uart_write_signed(@u, ticks);
+                drop uart_write(@u, "\n");
+            }
+        }
+        if (!(raw stop())) { exit 2i32; }
+        exit 0i32;
+    }
+    if (raw line.eq("timer")) {
+        Checks:timed = raw checks_start();
+        drop check(@timed, "64 timer requests wait for the last guard", raw contention());
+        drop check(@timed, "root and free lists", raw stop());
+        exit raw checks_finish(@timed);
+    }
     if (!(raw line.eq("poison"))) { drop misuse(line); exit 2i32; }
     Checks:t = raw checks_start();
     bool:ok = raw failure();
@@ -35,6 +62,11 @@ func:main = int32(cstring[]:_~argv) {
     if (ok) { ok = raw slots(); drop check(@t, "only live entries release guards", ok); }
     if (ok) { ok = raw interleave(); drop check(@t, "interrupt and interrupted guards", ok); }
     if (ok) { ok = raw deferred(); drop check(@t, "drain after the last guard", ok); }
+    if (ok) {
+        // Exercise the measurement path under emulation without a speed threshold.
+        for (int64:level in LEVELS) { ok = raw guard_ticks(level, 1024i64) > 0i64 && ok; }
+        drop check(@t, "guarded increments at both levels", ok);
+    }
     drop check(@t, "root and free lists", raw stop());
     exit raw checks_finish(@t);
 };

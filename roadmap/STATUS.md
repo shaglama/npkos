@@ -44,7 +44,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.34](steps/02-memory.md#m234-two-locks-at-the-same-level) adds `lock_two` for two distinct locks at one level. The same guard boots exercise both argument orders, capacity, cleanup and invalid pairs. The compiler tests cover both borrows.
 
-Start [M2.35](steps/02-memory.md#m235-interrupt-contention-and-the-cost-of-a-spin-guard) with timer contention and a KVM measurement. Keep the slab and frame locks innermost.
+[M2.35](steps/02-memory.md#m235-interrupt-contention-and-the-cost-of-a-spin-guard) checks a pending timer against the same lock as the interrupted code. Run `scripts/boot-test.py 'pending timer'` or [measure the two guard paths](../research/2026-12-31-spin-guards.md) under KVM.
+
+Start [M2.14](steps/02-memory.md#m214-pages-with-an-owner) with the private slice lifetime tests and the one-way move to a shared page. [N23](../research/findings.md#n23-tying-a-raw-slice-to-its-owner) records a compile-only experiment for the borrow.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

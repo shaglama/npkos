@@ -1,7 +1,10 @@
 mod:lock_probe;
 
-use "./door.npk".{address_of, interrupts_restore, interrupts_save};
-use "./lock_list.npk".{LockEntry, LockList, current_locks, locks_clear, list_at};
+use "./door.npk".{
+    address_of, cycles, interrupts_restore, interrupts_save, port_in8, port_out8, relax
+};
+use "../kernel/pit.npk".{pit_start, pit_ticks, pit_finish};
+use "./lock_list.npk".{LockEntry, LockList, current_locks, interrupt_locks, locks_clear, list_at};
 use "./lock_context.npk".{prepare_locks, retire_locks};
 use "./lock.npk".{Lock, Held, HeldPair, lock_new, lock_take, lock_two, data, left_data, right_data};
 use "./slabs.npk".{slab_drain};
@@ -279,6 +282,86 @@ pub func:misuse = NIL(string:test) never fails {
         HeldPair<int64>:p = raw lock_two(@c, @d);
     }
     pass NIL;
+};
+
+// The first delivery synchronizes with the running timer. Mask just
+// IRQ0 between turns so a slow or descheduled guest cannot lose a turn.
+fixed int64:ROUNDS = 64i64;
+fixed int64:PRIMARY = 20hexi64;
+fixed int64:MASK = 21hexi64;
+
+pub func:tick = NIL(Lock<int64>->:counter) never fails {
+    drop port_out8(PRIMARY, 0Bhexu8);            // OCW3 selects the in-service register
+    if (raw port_in8(PRIMARY) != 1u8) { !!! Unreachable; }
+    drop port_out8(MASK, 0FFhexu8);
+    Held<int64>:h = raw lock_take(counter);
+    int64->:p = raw data(@h);
+    if (raw current_locks() != raw interrupt_locks() || !(raw state(false, 1u64, 5010i64))
+        || <-p != 2i64 * raw pit_ticks()) {
+        !!! Unreachable;
+    }
+    <-p += 1i64;
+    pass NIL;
+};
+
+func:turn = NIL(Lock<int64>->:counter, int64:n) never fails {
+    Lock<int64>:other = raw lock_new(5000i64, 0i64);
+    Held<int64>?[1]:first = [];
+    first[0] = raw lock_take(@other);
+    Held<int64>:h = raw lock_take(counter);
+    int64->:p = raw data(@h);
+    if (<-p != 2i64 * n - 1i64 || raw port_in8(MASK) != 0FFhexu8) { !!! Unreachable; }
+    drop port_out8(PRIMARY, 0Ahexu8);            // OCW3 selects pending requests
+    drop port_out8(MASK, 0FEhexu8);
+    // Wait for a real IRQ0 while the CPU still masks delivery. The
+    // host timeout catches a stopped clock or a handler spinning on h.
+    while ((raw port_in8(PRIMARY) & 1u8) == 0u8) unbounded { drop relax(); }
+    if (!(raw state(false, 2u64, 5010i64))) { !!! Unreachable; }
+    first[0] = NIL;
+    if (!(raw state(false, 1u64, 5010i64)) || raw pit_ticks() != n
+        || (raw port_in8(PRIMARY) & 1u8) == 0u8) { !!! Unreachable; }
+    <-p += 1i64;
+    pass NIL;
+};
+
+pub func:contention = bool() never fails {
+    Lock<int64>:counter = raw lock_new(5010i64, 0i64);
+    if (!(raw test_range(10i64, raw address_of(@counter) =>! uint64, 0u64))
+        || !(raw pit_start(ROUNDS + 1i64))) { !!! Unreachable; }
+    for (int64:i in 0i64...ROUNDS) {
+        // The handler masks the line again before the next iteration.
+        while (raw pit_ticks() == i) unbounded { drop relax(); }
+        drop turn(@counter, i + 1i64);
+    }
+    // Leave the address published until the last handler has returned.
+    while (raw pit_ticks() == ROUNDS) unbounded { drop relax(); }
+    if (!(raw pit_finish()) || !(raw test_range(10i64, 0u64, 0u64))) { !!! Unreachable; }
+    if (!(raw state(false, 0u64, 0i64)) || raw port_in8(MASK) != 0FFhexu8) { pass false; }
+    Held<int64>:last = raw lock_take(@counter);
+    pass <-(raw data(@last)) == 2i64 * ROUNDS + 1i64;
+};
+
+// Keep the IF and value checks outside the timed loop. Both levels
+// start with interrupts enabled and all controller inputs masked.
+pub func:guard_ticks = int64(int64:level, int64:count) never fails {
+    Lock<int64>:counter = raw lock_new(level, 0i64);
+    drop interrupts_restore(true);
+    {
+        Held<int64>:warm = raw lock_take(@counter);
+        if (!(raw state(level < 5000i64, 1u64, level))) { !!! Unreachable; }
+    }
+    if (!(raw state(true, 0u64, 0i64))) { !!! Unreachable; }
+    uint64:before = raw cycles();
+    for (int64:i in 0i64...count) {
+        Held<int64>:h = raw lock_take(@counter);
+        int64->:p = raw data(@h);
+        <-p += 1i64;
+    }
+    uint64:ticks = raw cycles() -% before;
+    if (!(raw interrupts_save()) || !(raw state(false, 0u64, 0i64))) { !!! Unreachable; }
+    Held<int64>:last = raw lock_take(@counter);
+    if (<-(raw data(@last)) != count) { !!! Unreachable; }
+    pass ticks =>! int64;
 };
 
 pub func:stop = bool() never fails {
