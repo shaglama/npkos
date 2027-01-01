@@ -84,7 +84,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.3](steps/03-threads-and-time.md#m33-waiting) registers workers before testing a condition and parks joiners until completion. Run `scripts/boot-test.py 'registered waits' 'thread joins'` for the wake races and channel. With `--kvm` the million-value test runs at both levels.
 
-Start [M3.20](steps/03-threads-and-time.md#m320-several-wait-lists-and-interruption) with independently owned links, one generation per attempt and one winning reason. Unlink the losers before reusing a wait. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
+[M3.20](steps/03-threads-and-time.md#m320-several-wait-lists-and-interruption) lets one worker wait on four lists. Run `scripts/boot-test.py 'several wait'` for rollback, stale notifications, stop requests and the interrupt races.
+
+Start [M3.36](steps/03-threads-and-time.md#m336-larger-thread-groups) by sizing the group, queue and wait storage together. The four-worker limit needs to rise before the 20-way sleeping lock test. [M3.5](steps/03-threads-and-time.md#m35-what-time-it-is) can proceed independently. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

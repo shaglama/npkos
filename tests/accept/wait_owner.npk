@@ -1,6 +1,10 @@
 mod:wait_owner;
 
-use "../../src/nucleus/wait.npk".{Registration};
+use "../../src/nucleus/wait.npk".{Registration, WakeId, wait_id};
+
+func:notice = WakeId(Registration->:t) never fails {
+    pass raw wait_id(t);
+};
 
 func:take = NIL(move Registration:t) never fails { pass NIL; };
 

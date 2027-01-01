@@ -2183,3 +2183,10 @@ receiving from 800001
 receiving from 900001
 received 1000000
 """
+
+[[case]]
+name = "several wait lists with interruption, timeout, cancellation and reuse"
+kernel = "wait_test"
+command = "guarded poison several"
+status = 0
+checks = ["one winner across wait lists and generations"]

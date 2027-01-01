@@ -1,0 +1,167 @@
+mod:wait_race;
+
+use "../kernel/job.npk".{Job};
+use "./jobs.npk".{Join, box_job, finished};
+use "./wait.npk".{WaitList, Registration, WakeId, Reason, wait_list, wait_id};
+use "./switching.npk".{
+    thread_start, run_next, thread_join, wait_interruptible, wait_add, wait_event,
+    wait_event_hook, wake_attempt, request_stop, wake_one, wake_all, link_count
+};
+use "./percpu.npk".{in_interrupt};
+use "./testing.npk".{processor_test, test_range};
+use "./door.npk".{address_of};
+
+// Vector 246 sees a copy of the identities in test storage. The four
+// words never contain a pointer into either thread's stack.
+struct:Delivery = { WaitList:a; WaitList:b; WakeId:id; int64:choice; };
+
+func:reason = Reason(int64:choice) never fails {
+    if (choice == 2i64) { pass Reason.Interrupted; }
+    if (choice == 3i64) { pass Reason.TimedOut; }
+    if (choice == 4i64) { pass Reason.Cancelled; }
+    pass Reason.Notified;
+};
+
+pub func:contend = NIL(Delivery->:d) never fails {
+    if (!(raw in_interrupt())) { !!! Unreachable; }
+    if (d.choice == 0i64) {
+        if (!(raw wake_one(d.a))) { !!! Unreachable; }
+    } else if (d.choice == 1i64) {
+        if (!(raw wake_one(d.b))) { !!! Unreachable; }
+    } else if (!(raw wake_attempt(d.id, raw reason(d.choice)))) { !!! Unreachable; }
+    if (raw wake_one(d.a) || raw wake_all(d.b) != 0i64
+        || raw wake_attempt(d.id, Reason.Interrupted) || raw wake_attempt(d.id, Reason.TimedOut)
+        || raw wake_attempt(d.id, Reason.Cancelled)) { !!! Unreachable; }
+    pass NIL;
+};
+
+func:deliver = NIL() never fails {
+    if (raw processor_test(5i64) != 1i64) { !!! Unreachable; }
+    pass NIL;
+};
+
+func:pending = bool() never fails { pass true; };
+func:quiet = bool() never fails { pass false; };
+
+// Reusing the exact two lists makes a leftover link visible, even
+// if the previous winner still prevents it from accepting a wake.
+func:race = WakeId(WaitList:a, WaitList:b, WakeId?:previous, int64:phase, int64:choice) never fails {
+    Registration:first = raw wait_interruptible(a);
+    if (raw link_count(a) != 1i64 || raw link_count(b) != 0i64) { !!! Unreachable; }
+    WakeId:id = raw wait_id(@first);
+    Delivery:d = Delivery{ a: a, b: b, id: id, choice: choice };
+    if (#size_of<Delivery> != 32i64
+        || !(raw test_range(4i64, raw address_of(@d) =>! uint64, 0u64))) { !!! Unreachable; }
+    if (phase == 0i64) { drop deliver(); }
+    Registration:t = raw wait_add(move(first), b) ??! Unreachable;
+    if (phase == 1i64) { drop deliver(); }
+    if (previous != NIL) {
+        WakeId:stale = previous ??! Unreachable;
+        if (raw wake_attempt(stale, Reason.Notified) || raw wake_attempt(stale, Reason.Interrupted)
+            || raw wake_attempt(stale, Reason.TimedOut) || raw wake_attempt(stale, Reason.Cancelled)) {
+            !!! Unreachable;
+        }
+    }
+    if (raw link_count(a) != 1i64 || raw link_count(b) != 1i64) { !!! Unreachable; }
+    if (phase == 2i64) { drop deliver(); }
+    Reason:won;
+    if (phase == 3i64) {
+        won = raw wait_event_hook(move(t), quiet, deliver) ??! Unreachable;
+    } else if (phase == 4i64) {
+        // Boot can deliver only after this stack has been left.
+        won = raw wait_event(move(t), quiet) ??! Unreachable;
+    } else {
+        // An already pending signal cannot replace an earlier winner.
+        won = raw wait_event(move(t), pending) ??! Unreachable;
+    }
+    if (won != raw reason(choice) || raw wake_one(a) || raw wake_one(b)
+        || raw wake_attempt(id, Reason.TimedOut)) { !!! Unreachable; }
+    pass id;
+};
+
+func:exhaust = NIL(WaitList:a, WaitList:b) never fails {
+    WaitList:c = raw wait_list();
+    WaitList:d = raw wait_list();
+    Registration:x = raw wait_interruptible(a);
+    Registration:y = raw wait_add(move(x), b) ??! Unreachable;
+    Registration:z = raw wait_add(move(y), c) ??! Unreachable;
+    Registration:full = raw wait_add(move(z), d) ??! Unreachable;
+    if (raw wait_add(move(full), raw wait_list()) != NIL
+        || raw link_count(a) != 0i64 || raw link_count(b) != 0i64
+        || raw link_count(c) != 0i64 || raw link_count(d) != 0i64) { !!! Unreachable; }
+    Registration:one = raw wait_interruptible(a);
+    Registration:two = raw wait_add(move(one), b) ??! Unreachable;
+    if (raw wait_add(move(two), a) != NIL || raw wake_one(a) || raw wake_one(b)) {
+        !!! Unreachable;
+    }
+    pass NIL;
+};
+
+enum:Plan = { Compete; Stop; StopAfterWake; };
+struct:Racer = { fixed WaitList:a; fixed WaitList:b; fixed Plan:plan; };
+impl:Racer:Job = {
+    func:run = NIL(Racer->:self) {
+        WaitList:a = self.a;
+        WaitList:b = self.b;
+        if (self.plan != Plan.Compete) {
+            // A stop remains pending for this worker until it exits.
+            for (int64:i in 0i64...2i64) {
+                Registration:x = raw wait_interruptible(a);
+                Registration:t = raw wait_add(move(x), b) ??! Unreachable;
+                Reason:expected = Reason.Interrupted;
+                if (self.plan == Plan.StopAfterWake && i == 0i64) { expected = Reason.Notified; }
+                if ((raw wait_event(move(t), quiet) ??! Unreachable) != expected) { !!! Unreachable; }
+            }
+            pass NIL;
+        }
+        drop exhaust(a, b);
+        WakeId?:previous = NIL;
+        // Between links, before and after the check, between park and
+        // handover, then on boot. Try each list and all directed reasons.
+        for (int64:phase in 0i64...5i64) {
+            for (int64:choice in 0i64...5i64) {
+                // Only the first list exists between registrations.
+                if (phase == 0i64 && choice == 1i64) { continue; }
+                previous = raw race(a, b, previous, phase, choice);
+            }
+        }
+        Registration:last = raw wait_interruptible(b);
+        if ((raw wait_event(move(last), pending) ??! Unreachable) != Reason.Interrupted) {
+            !!! Unreachable;
+        }
+        pass NIL;
+    };
+};
+
+func:start = Join(WaitList:a, WaitList:b, Plan:plan) never fails {
+    Racer:r = Racer{ a: a, b: b, plan: plan };
+    pass raw thread_start("racer", box_job(move(r)) ?! Unreachable) ??! Unreachable;
+};
+
+pub func:exercise_races = bool() never fails {
+    WaitList:a = raw wait_list();
+    WaitList:b = raw wait_list();
+    Join:j = raw start(a, b, Plan.Compete);
+    // Every post-commit interrupt in phase three leaves the worker
+    // ready on arrival at boot. The next dispatch reaches phase four.
+    for (int64:i in 0i64...6i64) {
+        if (raw finished(j) || !(raw run_next())) { !!! Unreachable; }
+    }
+    for (int64:i in 0i64...5i64) {
+        if (raw finished(j) || raw run_next()) { !!! Unreachable; }
+        drop deliver();
+        if (!(raw run_next())) { !!! Unreachable; }
+    }
+    if (!(raw finished(j)) || raw thread_join(@j) == NIL || raw run_next()) { !!! Unreachable; }
+    Join:late = raw start(a, b, Plan.Stop);
+    if (raw request_stop(j) || !(raw run_next()) || raw finished(late)) { !!! Unreachable; }
+    if (!(raw request_stop(late)) || raw thread_join(@late) == NIL) { !!! Unreachable; }
+    Join:early = raw start(a, b, Plan.Stop);
+    if (raw request_stop(late) || !(raw request_stop(early))) { !!! Unreachable; }
+    if (raw thread_join(@early) == NIL || raw run_next()) { !!! Unreachable; }
+    Join:won = raw start(a, b, Plan.StopAfterWake);
+    if (!(raw run_next()) || !(raw wake_one(b)) || !(raw request_stop(won))
+        || raw request_stop(won) || raw thread_join(@won) == NIL) { !!! Unreachable; }
+    if (raw link_count(a) != 0i64 || raw link_count(b) != 0i64) { !!! Unreachable; }
+    pass true;
+};

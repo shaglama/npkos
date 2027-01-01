@@ -21,7 +21,11 @@ func:trial = int32() never fails {
     }
     Checks:t = raw checks_on(u);
     bool:ok = raw exercise_wait(u, false, raw word_is("held"));
-    drop check(@t, "registered wakes and cleanup", ok);
+    if (raw word_is("several")) {
+        drop check(@t, "one winner across wait lists and generations", ok);
+    } else {
+        drop check(@t, "registered wakes and cleanup", ok);
+    }
     pass raw checks_finish(@t);
 };
 

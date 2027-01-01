@@ -111,6 +111,8 @@ For [deferred switches](roadmap/patterns.md#deferred-switches-and-idle), release
 
 For a [registered wait](roadmap/patterns.md#a-registered-wait), call `wait_begin` before checking the condition. End the predicate guard before `wait_sleep(move(ticket))` or dropping the ticket. A worker needs a fresh registration after each wake. Keep the wait list at 8000 and the ready queue at 8500. Release both guards before moving RSP. Only the incoming stack may clear the outgoing claim. Run `scripts/boot-test.py 'registered waits' 'thread joins'` and `scripts/compile-test.py`. Add `--kvm` to the boot command for the million-value channel at both levels.
 
+For [several wait lists](roadmap/patterns.md#several-wait-lists), `wait_add(move(t), list)` returns the whole registration or drops it on refusal. Register every list before checking all conditions. Send a copied `WakeId` to a delayed producer. Keep a persistent condition visible even when another event wins. Use `wait_interruptible` and `wait_event` for stop requests. Run `scripts/boot-test.py 'several wait' 'registered waits' 'thread joins'` and `scripts/compile-test.py`.
+
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
 
 ## Tests

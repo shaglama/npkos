@@ -29,7 +29,7 @@ case "$2" in
     */heap_test.npk) entries+=,npk_dalloc ;;
     */interrupts.npk) entries+=,npk.interrupts.inspect ;;
     */preempt_test.npk) entries+=,npk.preempt_test.inside,npk.preempt_probe.awaken ;;
-    */wait_test.npk) entries+=,npk.wait_probe.interrupted ;;
+    */wait_test.npk) entries+=,npk.wait_probe.interrupted,npk.wait_race.contend ;;
     */threads_test.npk) entries+=,npk.switch_probe.interrupted ;;
     */thread_stacks.npk) entries+=,npk.thread_stack_probe.inspect ;;
     */stack_areas.npk) entries+=,npk.stack_probe.bounds ;;

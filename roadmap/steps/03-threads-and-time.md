@@ -74,7 +74,7 @@ Stop with `SleepWithLock` and the offending level before parking with any spin g
 
 **State** done (#69)
 
-**As built** The [registry](../../src/nucleus/wait.npk) reserves a link for boot and each of four workers. Each list and registration has a fresh number. The [token](../../src/nucleus/tokens.npk) encodes a registration number in the noncanonical address range. Dropping it unlinks only the matching generation in the current context. A wake marks the oldest unnotified link or all of them. Only parked workers need a place on the ready queue.
+**As built** The [registry](../../src/nucleus/wait.npk) initially reserved a link for boot and each of four workers. [M3.20](#m320-several-wait-lists-and-interruption) extends each attempt to four lists. Each list and registration has a fresh number. The [token](../../src/nucleus/tokens.npk) encodes a registration number in the noncanonical address range. Dropping it unlinks only the matching generation in the current context. A wake marks the oldest unnotified link or all of them. Only parked workers need a place on the ready queue.
 
 The [switcher](../../src/nucleus/switching.npk) checks for a spin guard before taking either internal lock. The wait list at 8000 can take the queue at 8500. On the boot processor IF stays clear across the decision to park and the queue commit. Both locks are free before the physical switch. An interrupt can make the outgoing worker ready then. Its stack remains claimed until the incoming thread acknowledges `Leave`.
 
@@ -86,7 +86,7 @@ Run `scripts/boot-test.py 'registered waits'` for the race cases and 10,000 cons
 
 ### M3.4 Locks that can be held while waiting
 
-**After** M3.20
+**After** M3.36
 
 **Files** `src/nucleus/{sleep_lock,lock_list,tokens,unlock}.npk`, `scripts/sharing.py`, `tests/kernel/sleep_lock_test.npk`
 
@@ -406,7 +406,15 @@ Supply `Interrupted` for stop requests and a hook for pending signals. M6 wires 
 
 **Must catch** leaving the losing registration linked across a new wait.
 
-**State** in work (m3.20/multiple-waits)
+**State** done (#70)
+
+**As built** The [group](../../src/nucleus/switching.npk) reserves four links per context. Each link has an independent owner and serial. The first serial also identifies the attempt. List wakeups follow the order each link joined its list. A fifth link or a duplicate consumes the registration and releases every link already added.
+
+The [registry](../../src/nucleus/wait.npk) elects one of `Notified`, `Interrupted`, `TimedOut` and `Cancelled` under the wait guard. Only that election can enqueue a parked worker. The first token release closes the attempt. The last permits reuse. A directed notification carries just a `WakeId`. The owner of a condition publishes changes even after a wake loses, and the worker registers again before [checking every condition](../patterns.md#several-wait-lists).
+
+`request_stop` checks the thread key and the completion list identity. A stop remains pending through the worker's next interruptible wait, even if a different reason already won. Ordinary joins remain uninterruptible. The signal hook checks pending state with IF clear before the park decision. M6 supplies the signal source and [M3.26](#m326-timed-waits-and-tickless-idle) supplies live deadlines.
+
+The [race probe](../../src/nucleus/wait_race.npk) tests 24 combinations of delivery point and first event. [Vector 246](../../tests/kernel/wait_test.asm) reads copied identities and tries all competing reasons. Leaving the second link in place after the first won failed the next registration's inventory at both levels. The [two-worker probe](../../src/nucleus/wait_probe.npk) checks FIFO order, publication between registrations and a change after a spurious wake. Run `scripts/boot-test.py 'several wait' 'registered waits' 'thread joins'`.
 
 ### M3.21 Initialize once
 
@@ -526,7 +534,7 @@ Arm the earliest of the queue, a required scheduling event and any watchdog chec
 
 ### M3.28 Charging real execution
 
-**After** M3.27
+**After** M3.27, M3.36
 
 **Files** `src/kernel/{fair,schedule}.npk`, `src/nucleus/schedule.npk`, `tests/kernel/fair_test.npk`
 
@@ -657,3 +665,19 @@ On a different stack collect an ended thread only after observing the busy flag 
 The [switcher](../../src/nucleus/switching.npk) originally yielded through the [FIFO](#m32-taking-turns) without a guard while the target was runnable. [M3.3](#m33-waiting) parks the joiner on the target's completion list. Only boot can start jobs. A worker can join its peer. Self-joins and cycles fail. The incoming thread acknowledges `Leave`, checks the phase and both stack claims, drains pending work and retires the resources before `Collect`. [Stack release](../../src/nucleus/stacks.npk) checks a local address before reading the header.
 
 The [probe](../../src/nucleus/job_probe.npk) warms the permanent area classes with a peer join. It then runs 10,000 workers with early and late joins and drops, checks stack and slot reuse and compares the drained counts. The [host inventory](../../scripts/frames.py) allows exactly six permanent stack mappings and one descriptor frame per occupied class. The join case gets the memory sweep's time allowance for the mapping and switch work. The [fixed handle](../../research/findings.md#n29-returning-a-popped-owner-through-a-guard) in the peer test uses a by-value loan.
+
+### M3.36 Larger thread groups
+
+**After** M3.20
+
+**Files** `src/kernel/turns.npk`, `src/nucleus/{switching,wait}.npk`, `tests/host/turns.npk`, `tests/kernel/{turns_test,wait_test}.npk`
+
+**Do** The [group](../../src/nucleus/switching.npk), [FIFO](../../src/kernel/turns.npk) and [wait registry](../../src/nucleus/wait.npk) currently admit four workers plus boot. M3.4 needs 20 live contenders and M3.28 exercises up to 100. Reserve stable storage for the requested capacity through 100 before publishing the group. Keep one queue place per worker, one additional thread slot for boot and four wait links per context. Check sizes and roll back failed reservations before installing scheduler callbacks.
+
+Avoid copying whole tables onto a stack ([N16](../../research/findings.md#n16-reading-a-field-can-load-the-whole-structure-in-llvm-ir)). Keep selection and wake allocation-free. Bound interrupt work by the admitted capacity. Preserve FIFO order per list without scanning the entire registry again for every broadcast recipient. Release storage only after every stack claim, registration and callback has retired.
+
+**Done when** retain the small FIFO model and test wrap, full admission, wake and stale keys at 20 and 100. In a kernel admit that many simultaneous workers, refuse one extra, park all on two lists, wake them in order, recycle the last slot and compare the drained allocations to a warmed baseline. Exercise a failed reservation and a successful retry.
+
+**Must catch** a group that admits a worker beyond the storage reserved for its queue position or wait links. Exercise the highest admitted key through park, wake and collection.
+
+**State** open
