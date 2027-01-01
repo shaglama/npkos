@@ -777,6 +777,17 @@ boots returned 70 through the wildcard instead of 1 at both levels.
 Keep these arms until the compiler includes possible values of a dynamic
 raise in its required set.
 
+### Generating the other arms
+
+On 2027-01-01, `scripts/test-failsafe.py` with the same compiler produced
+both `first.Bad` and `second.Bad` for a root that imported neither module
+directly. The qualified spellings compiled. Removing both qualifiers in
+a disposable generator produced `NITPICK-RESOLVE-002` for `Bad`. The
+report still lists both identities when missing arms cause
+`NITPICK-REACH-002`. A stale name can instead stop name resolution
+before the compiler writes the report. The [generator](../scripts/failsafe.py)
+reads it from a temporary copy with only the generated arm removed.
+
 ## N36 A fixed slice at the door
 
 The pinned compiler deliberately requires an explicit cast when passing a

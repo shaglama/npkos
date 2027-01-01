@@ -3,8 +3,6 @@ mod:errno_test;
 use "./check.npk".{Checks, checks_start, check, checks_finish};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/nucleus/boot.npk".{command_line};
-use "../../src/nucleus/door.npk".{DoorMismatch};
-use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/frame_errors.npk".{NoMemory, FrameBadGive};
 use "../../src/linux/errno.npk".{errno_of};
 use "../../src/kernel/errors.npk".{
@@ -86,13 +84,15 @@ func:main = int32(cstring[]:_~argv) {
 func:failsafe = int32(Error:e) {
     drop panic(e);
     pick (e) {
-        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
-         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
-         WildLeak, DoorMismatch, PortUnavailable, NoMemory, EACCES, Restart, FrameBadGive) {
-            exit 1i32;
-        },
-        // A dynamic raise can escape --reach (N35). Neither expected panic
-        // may pass the boot test by falling through to the wildcard.
+        // Dynamic raises can escape --reach (N35). The two panic
+        // boots must fail if execution falls through to the wildcard.
+        (errors.Restart, frame_errors.FrameBadGive) { exit 1i32; },
+        // failsafe.py exit 1
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak, door.DoorMismatch, errors.EACCES,
+         frame_errors.NoMemory, ports.PortUnavailable) { exit 1i32; },
+        // until here
         (*) { exit 70i32; }
     }
     exit 1i32;
