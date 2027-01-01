@@ -1,0 +1,10 @@
+// NITPICK-TYPE-080
+// note ../../src/structures/thread_state.npk
+mod:write_thread_index;
+
+use "../../src/structures/thread_state.npk".{ThreadKey};
+
+func:change = NIL(ThreadKey->:k) never fails {
+    k.index = 1i64; // refused
+    pass NIL;
+};

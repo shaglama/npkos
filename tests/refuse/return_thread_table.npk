@@ -1,0 +1,9 @@
+// NITPICK-BORROW-001
+mod:return_thread_table;
+
+use "../../src/structures/thread_state.npk".{ThreadSlot, Threads, thread_table};
+
+func:escape = Threads() never fails {
+    ThreadSlot?[1]:slots = [];
+    pass raw thread_table(slots[0i64...1i64], 1u64); // refused
+};

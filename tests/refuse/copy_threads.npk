@@ -1,0 +1,9 @@
+// NITPICK-BORROW-016
+mod:copy_threads;
+
+use "../../src/structures/thread_state.npk".{ThreadKey, Threads, thread_reserve};
+
+func:duplicate = ThreadKey?(Threads->:t) never fails {
+    Threads:copy = <-t; // refused
+    pass raw thread_reserve(@copy);
+};

@@ -59,6 +59,8 @@ A [hash table](src/structures/table.npk) lets callers check every name with the 
 
 A [fixed-capacity ring](src/structures/ring.npk) returns values in the order they arrived. A full ring leaves the value with its caller. A [kernel test](src/nucleus/container_probe.npk) moves one owned list through the ID table, ring, ordered map and hash table, reserving each block before the container grows.
 
+The [thread table](src/structures/thread_state.npk) checks which thread can run next and when a stack is safe to reclaim. A [host test](tests/host/thread_state_test.npk) compares a million actions with a separate model and checks that a delayed wake cannot reach a new thread in the same slot. The kernel still runs a single thread.
+
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 
 [A live test](tests/kernel/flush_test.npk) switches to a private root and repeats the 50,000 edits. It reads through the new mappings and checks that a removed page faults and a page made read-only refuses a write. The kernel holds removed pages and empty tables until the processor has invalidated the old translations.

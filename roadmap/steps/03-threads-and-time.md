@@ -16,7 +16,7 @@ One processor runs several kernel threads. Each can wait for work, an interrupt 
 
 **After** M1.7, M1.11, M2.7, M2.11, M2.24, M2.25
 
-**Files** `src/structures/thread_state.npk`, `tests/host/thread_state.npk`, `tests/{accept,refuse}/`
+**Files** `src/structures/thread_state.npk`, `tests/host/thread_state_test.npk`, `tests/{accept,refuse}/`
 
 **Do** Write the transition rules before switching a stack. Use caller-owned slots and an opaque key containing an index and generation. Reserve a slot before creation. Publish it ready only after initialization. A failed creation releases its unpublished slot. Reuse changes the generation. Retire a slot if the generation would wrap.
 
@@ -28,7 +28,11 @@ The nucleus will serialize changes and keep the only live table. A key alone con
 
 **Must catch** a delayed wake for the previous occupant of a recycled slot makes its new occupant ready.
 
-**State** open
+**State** done (#60)
+
+**As built** The [single-CPU table](../../src/structures/thread_state.npk) borrows caller storage. `thread_reserve` takes the lowest vacant slot. `thread_change` checks both keys and claims the incoming stack in the same operation as yield, park or exit. A rejected dispatch leaves the current thread running. `Leave` ends the handover. `Reap` records stack reclamation and `Collect` releases the result slot. Neither operation frees memory itself.
+
+The [host model](../../tests/host/thread_state_test.npk) uses seed 314159. It checks every state and action pair and all ten destination states for each of the three switches. A separate trace starts near the last generation. The kernel still runs one context. [M3.16](#m316-switching-stacks-voluntarily) will connect these checks to real stacks.
 
 ### M3.2 Taking turns
 

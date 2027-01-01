@@ -1,0 +1,130 @@
+mod:thread_state;
+
+// Keys belong to one table for its entire lifetime. Only the nucleus will
+// associate a live key with storage for a stack or a saved context.
+pub struct:ThreadKey = { hidden int64:index; hidden uint64:generation; };
+pub enum:Phase = { Vacant; Reserved; Ready; Running; Waiting; Ended; Reaped; Retired; };
+pub enum:Action = { Boot; Publish; Abort; Yield; Park; Exit; Wake; Leave; Reap; Collect; };
+pub enum:Change = { Applied; Invalid; Stale; Repeated; Busy; };
+
+pub struct:ThreadSlot = {
+    hidden uint64:generation;
+    sealed Phase:phase;
+    sealed bool:busy;
+    sealed int64:status;
+};
+
+// One CPU. Between deciding to switch and leaving the old stack both
+// stacks are busy. The caller serializes operations, including interrupts.
+pub struct:Threads = {
+    hidden ThreadSlot?[]:slots;
+    hidden ThreadKey?:running;
+    hidden int64:leaving;
+    hidden atomic<int8>:marker; // forbid copying the control fields through a pointer (N24)
+};
+
+func:vacant = ThreadSlot(uint64:generation) never fails {
+    pass ThreadSlot{ generation: generation, phase: Phase.Vacant, busy: false, status: 0i64 };
+};
+
+// Initialize once, with generation 1 in the kernel. A different first
+// generation lets a small test reach the last usable key.
+pub func:thread_table = Threads(ThreadSlot?[]:slots, uint64:first) never fails {
+    for (int64:i in 0i64...slots.len) { slots[i] = raw vacant(first); }
+    pass Threads{ slots: slots, running: NIL, leaving: -1i64, marker: 0i8 };
+};
+
+pub func:same_thread = bool(ThreadKey:a, ThreadKey:b) never fails {
+    pass a.index == b.index && a.generation == b.generation;
+};
+
+pub func:thread_index = int64(ThreadKey:k) never fails { pass k.index; };
+
+pub func:running_thread = ThreadKey?(Threads->:t) never fails { pass t.running; };
+
+pub func:thread_view = ThreadSlot?(Threads->:t, ThreadKey:k) never fails {
+    if (k.index < 0i64 || k.index >= t.slots.len) { pass NIL; }
+    ThreadSlot:s = t.slots[k.index] ??! Unreachable;
+    if (s.generation != k.generation || s.phase == Phase.Vacant || s.phase == Phase.Retired) {
+        pass NIL;
+    }
+    pass s;
+};
+
+pub func:thread_reserve = ThreadKey?(Threads->:t) never fails {
+    for (int64:i in 0i64...t.slots.len) {
+        ThreadSlot:s = t.slots[i] ??! Unreachable;
+        if (s.phase == Phase.Vacant) {
+            s.phase = Phase.Reserved;
+            t.slots[i] = s;
+            pass ThreadKey{ index: i, generation: s.generation };
+        }
+    }
+    pass NIL;
+};
+
+func:recycle = ThreadSlot(uint64:generation) never fails {
+    if (generation != ~0u64) { pass raw vacant(generation + 1u64); }
+    pass ThreadSlot{ generation: generation, phase: Phase.Retired, busy: false, status: 0i64 };
+};
+
+// Yield, park and exit include dispatch. Validate both keys before making
+// either change. Only exit carries a status. Leave is the incoming thread's
+// acknowledgement that the outgoing stack can be used again.
+pub func:thread_change = Change(Threads->:t, ThreadKey:k, Action:a, ThreadKey?:next,
+                               int64:status) never fails {
+    ThreadSlot?:v = raw thread_view(t, k);
+    if (v == NIL) { pass Change.Stale; }
+    ThreadSlot:s = v ??! Unreachable;
+    if (a != Action.Exit && status != 0i64) { pass Change.Invalid; }
+    if (a == Action.Yield || a == Action.Park || a == Action.Exit) {
+        if (s.phase != Phase.Running || next == NIL) { pass Change.Invalid; }
+        ThreadKey:target = next ??! Unreachable;
+        ThreadSlot?:candidate = raw thread_view(t, target);
+        if (candidate == NIL) { pass Change.Stale; }
+        ThreadSlot:incoming = candidate ??! Unreachable;
+        if (incoming.phase != Phase.Ready) { pass Change.Invalid; }
+        if (incoming.busy || t.leaving >= 0i64) { pass Change.Busy; }
+
+        incoming.busy = true;
+        incoming.phase = Phase.Running;
+        t.slots[target.index] = incoming;
+        t.running = target;
+        t.leaving = k.index;
+        s.phase = Phase.Ready;
+        if (a == Action.Park) { s.phase = Phase.Waiting; }
+        if (a == Action.Exit) { s.phase = Phase.Ended; s.status = status; }
+    } else if (next != NIL) {
+        pass Change.Invalid;
+    } else if (a == Action.Boot) {
+        if (s.phase != Phase.Reserved || t.running != NIL) { pass Change.Invalid; }
+        s.busy = true;
+        s.phase = Phase.Running;
+        t.running = k;
+    } else if (a == Action.Publish) {
+        if (s.phase != Phase.Reserved) { pass Change.Invalid; }
+        s.phase = Phase.Ready;
+    } else if (a == Action.Abort) {
+        if (s.phase != Phase.Reserved) { pass Change.Invalid; }
+        s = raw recycle(k.generation);
+    } else if (a == Action.Wake) {
+        if (s.phase == Phase.Ready) { pass Change.Repeated; }
+        if (s.phase != Phase.Waiting) { pass Change.Invalid; }
+        s.phase = Phase.Ready;
+    } else if (a == Action.Leave) {
+        if (t.leaving != k.index) { pass Change.Invalid; }
+        t.leaving = -1i64;
+        s.busy = false;
+    } else if (a == Action.Reap) {
+        if (s.phase != Phase.Ended) { pass Change.Invalid; }
+        if (s.busy) { pass Change.Busy; }
+        s.phase = Phase.Reaped;
+    } else if (a == Action.Collect) {
+        if (s.phase != Phase.Reaped) { pass Change.Invalid; }
+        s = raw recycle(k.generation);
+    } else {
+        pass Change.Invalid;
+    }
+    t.slots[k.index] = s;
+    pass Change.Applied;
+};
