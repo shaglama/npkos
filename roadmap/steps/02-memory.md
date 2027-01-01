@@ -747,7 +747,7 @@ In disposable builds, forcing a drain at the inner interrupt return stopped the 
 
 **Must catch** restoring the interrupted list after the inner interrupt.
 
-**State** open
+**State** in work (m2.32/held-lists)
 
 ### M2.33 Spin lock guards
 
