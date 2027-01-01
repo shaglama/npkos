@@ -1,0 +1,10 @@
+// published field Local.data must not borrow
+// file src/nucleus/values.npk
+use "./once.npk".{OnceValue};
+trait:Source = { func:read = int64(Self->:self); };
+struct:Message = { hidden dyn Source:source; };
+impl:Message:OnceValue = { };
+struct:Local = { fixed uint8[]:data; }; // refused
+impl:Local:Source = {
+    func:read = int64(Local->:self) { pass self.data.len; };
+};

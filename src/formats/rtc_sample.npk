@@ -1,0 +1,80 @@
+mod:rtc_sample;
+
+use "./calendar.npk".{Date, to_unix};
+
+pub struct:Fields = {
+    uint8:mode; uint8:second; uint8:minute; uint8:hour;
+    uint8:weekday; uint8:day; uint8:month; uint8:year;
+};
+
+pub func:selector = uint8(bool:masked, uint8:reg) never fails {
+    if (masked) { pass 80hexu8 | (reg & 7Fhexu8); }
+    pass reg & 7Fhexu8;
+};
+
+// Return a negative value for an invalid digit, including one that
+// would give a plausible number if multiplied out without validation.
+func:unpack = int64(uint8:v, bool:binary) never fails {
+    if (binary) { pass v => int64; }
+    int64:hi = (v >> 4u8) => int64;
+    int64:lo = (v & 15u8) => int64;
+    if (hi > 9i64 || lo > 9i64) { pass -1i64; }
+    pass hi * 10i64 + lo;
+};
+
+pub func:decode = int64?(Fields:f) never fails {
+    if ((f.mode & 80hexu8) != 0u8) { pass NIL; }
+    bool:binary = (f.mode & 4u8) != 0u8;
+    int64:h = raw unpack(f.hour, binary);
+    if ((f.mode & 2u8) == 0u8) {
+        h = raw unpack(f.hour & 7Fhexu8, binary);
+        if (h < 1i64 || h > 12i64) { pass NIL; }
+        if (h == 12i64) { h = 0i64; }
+        if ((f.hour & 80hexu8) != 0u8) { h += 12i64; }
+    }
+    int64:y = raw unpack(f.year, binary);
+    if (y < 0i64 || y > 99i64 || f.weekday < 1u8 || f.weekday > 7u8) { pass NIL; }
+    // Until firmware identifies a century register, use 1970 through 2069.
+    if (y < 70i64) { y += 2000i64; } else { y += 1900i64; }
+    pass raw to_unix(Date{ year: y, month: raw unpack(f.month, binary),
+        day: raw unpack(f.day, binary), hour: h, minute: raw unpack(f.minute, binary),
+        second: raw unpack(f.second, binary) });
+};
+
+func:same = bool(Fields:a, Fields:b) never fails {
+    pass a.mode == b.mode && a.hour == b.hour && a.minute == b.minute && a.second == b.second
+        && a.weekday == b.weekday && a.day == b.day && a.month == b.month && a.year == b.year;
+};
+
+// Reading register C would acknowledge interrupts. Check A (divider and
+// update), B (SET and format) and D (valid RAM and time) around the fields.
+// A descheduled guest can miss an entire update while UIP looks clear.
+pub func:rtc_seconds = int64?(func uint8(uint8, int64) never fails:read_reg) never fails {
+    Fields?:prior = NIL;
+    int64:samples = 0i64;
+    for (int64:i in 0i64...32768i64) {
+        int64:step = 2i64 * i;
+        uint8:a = raw read_reg(10u8, step);
+        if ((a & 70hexu8) > 20hexu8) { pass NIL; }
+        if ((a & 80hexu8) != 0u8) { prior = NIL; continue; }
+        if (samples == 8i64) { pass NIL; }
+        samples += 1i64;
+        uint8:b = raw read_reg(11u8, step);
+        if ((b & 80hexu8) != 0u8 || (raw read_reg(13u8, step) & 80hexu8) == 0u8) {
+            pass NIL;
+        }
+        Fields:f = Fields{ mode: b, second: raw read_reg(0u8, step),
+            minute: raw read_reg(2u8, step), hour: raw read_reg(4u8, step),
+            weekday: raw read_reg(6u8, step), day: raw read_reg(7u8, step),
+            month: raw read_reg(8u8, step), year: raw read_reg(9u8, step) };
+        if (raw read_reg(11u8, step + 1i64) != b
+            || (raw read_reg(13u8, step + 1i64) & 80hexu8) == 0u8
+            || raw read_reg(10u8, step + 1i64) != a) {
+            prior = NIL;
+            continue;
+        }
+        if (prior != NIL && raw same(prior ??! Unreachable, f)) { pass raw decode(f); }
+        prior = f;
+    }
+    pass NIL;
+};

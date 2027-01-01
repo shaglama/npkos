@@ -229,6 +229,8 @@ Reading `t.count` through a pointer to a table gives LLVM a load of the entire t
 
 On 2026-12-31 on an Intel Xeon Gold 6146, the larger case in [the stack test](../src/nucleus/stack_probe.npk) reached an LLVM 20.1.8 crash. Replacing `(<-serial) == ~0u64` with `s.area_serial == ~0u64` in `rollback` and running `scripts/build.sh -O0 tests/kernel/stack_areas.npk` produced a whole `KernelState` load. `llc` stopped in X86 instruction selection for `npk.stack_probe.rollback`. Taking the field address first passes at both optimization levels.
 
+On 2027-01-01, `scripts/build.sh -O0 tests/kernel/once_test.npk` with compiler `2ab8d2c4` gave `load %"npk.once.Once<Pair>"` before `wake_all(item.pending)`. The same happened when registering on the list. The extra fields include the atomic state and the slot a worker may be filling. [Once](../src/nucleus/once.npk) takes the field address first and [CI](../scripts/check-once.py) checks both levels for the aggregate load.
+
 ## N17 An uncalled function can add an error to failsafe
 
 The pinned compiler includes a panic from an uncalled function in a module imported only for its error name. This is a conservative result from the reachability check. It affects which errors a kernel must acknowledge, even if LLVM will remove the function.
@@ -707,3 +709,85 @@ The [KVM clock](../src/nucleus/kvm.npk) borrows the page once and passes
 its address as a number to private callbacks. The [repository check](../scripts/check-repo.py)
 limits who can supply them. Neither the real callbacks nor the test callbacks
 may retain that address past disable.
+
+The [initialization probe](../src/nucleus/once_probe.npk) also calls a function that takes a callback twice, once on entry and again after an error. With compiler `2ab8d2c4` on 2027-01-01, replacing both occurrences of `raw keep(@r), make_pair` with `self.input, make_pair` and compiling `tests/kernel/once_test.npk` with `--extra-picky=no-wildx` gave `NITPICK-BORROW-015` on the job and `NITPICK-BORROW-002` at its invocation. The checker treats the call as a possible store of a view of the job into the cell. A fresh counted owner for each call compiles. The cell only stores the returned pair of integers.
+
+## N33 Underscores in an enum pattern
+
+On 2027-01-01, `.tools/npk/npkc arms.npk --extra-picky=no-wildx -o arms.ll`
+gave `NITPICK-EMIT-002` at the returned underscore with compiler `2ab8d2c4`.
+
+```nitpick
+mod:arms;
+pub enum:Row = { Cpu(uint32, uint32, uint32); };
+pub func:number = uint32(Row:r) never fails {
+    pick (r) { (Row.Cpu(id, unused, _)) { pass _; } }
+};
+```
+
+Returning `id` compiles. Returning `id` with `Row.Cpu(id, _, _)` gives
+`NITPICK-RESOLVE-001` for a repeated name. [Locality](../src/formats/locality.npk)
+uses distinct names. A discard should be repeatable and the frontend
+should reject reading it as a value.
+
+## N34 Linux constants in the prelude
+
+On 2027-01-01, `.tools/npk/npkc build/abi/flags.npk --extra-picky=no-wildx -o build/abi/flags.ll`
+with compiler `2ab8d2c4` gave `NITPICK-RESOLVE-001` on the second line.
+
+```nitpick
+mod:flags;
+pub fixed uint64:O_CREAT = 64u64;
+```
+
+The prelude reserves this name and other file flags and mode bits even in a
+module that imports nothing. `LINUX_O_CREAT` compiles. [The generator](../scripts/abi.py)
+uses that prefix for every macro so a later addition to the prelude cannot
+take over the original header name. A freestanding prelude without Linux
+bindings would allow the original spellings.
+
+## N35 Raising an error through a parameter
+
+With compiler `2ab8d2c4`, `--reach` can omit an error that reaches `failsafe`.
+Save this as `build/raised.npk` and append the `failsafe` from
+[frame_map_test.npk](../tests/host/frame_map_test.npk), changing only the
+wildcard arm to `(*) { exit 71i32; }`.
+
+```nitpick
+mod:raised;
+error:Unmapped;
+func:raise_it = NIL(Error:e) never fails { !!! e; };
+func:main = int32(cstring[]:_~argv) {
+    drop raise_it(Unmapped);
+    exit 0i32;
+};
+```
+
+On 2027-01-01 on an x86-64 Xeon Gold 6146,
+`.tools/npk/npkc build/raised.npk --reach build/list -o build/raised.ll`
+accepted this program and left `Unmapped` out of the list. Building the IR as
+in [host-test.sh](../scripts/host-test.sh) gave exit 71 at both levels.
+Replacing the parameter with `Error:_~e` and using `!!! Unmapped;` instead
+gave `NITPICK-REACH-002` and listed the missing identity.
+
+The [number mapper](../src/linux/errno.npk) raises an unmapped error unchanged.
+The [test kernel](../tests/kernel/errno_test.npk) names `Restart` and `FrameBadGive`
+explicitly. Removing both from the arm still compiled, but the two panic
+boots returned 70 through the wildcard instead of 1 at both levels.
+Keep these arms until the compiler includes possible values of a dynamic
+raise in its required set.
+
+## N36 A fixed slice at the door
+
+The pinned compiler deliberately requires an explicit cast when passing a
+read-only slice to `sys`. The operation number alone gives the compiler
+no way to tell which register points to output.
+
+To reproduce on x86-64 with `.tools/npk/npkc tests/accept/program_copy.npk --extra-picky=no-wildx -o build/program_copy.ll`,
+change the source argument in [copy_out_now](../src/nucleus/program_memory.npk).
+Using `@source[0]` gives `NITPICK-TYPE-071`. Using `source.ptr` gives
+`NITPICK-TYPE-106`. The accepted form is `source.ptr =>! uint8->`.
+The IR extracts the pointer and count from the same slice. The [assembly](../src/floor/x86_64/copy.asm)
+uses this pointer only as the source and retains nothing after return.
+Keep the cast at this one call until the door can express a read-only
+pointer. The public argument remains `fixed uint8[]`.

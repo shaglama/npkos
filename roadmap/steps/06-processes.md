@@ -206,7 +206,7 @@ Calls that wait for a length of time are special. After a handler, `nanosleep` a
 
 **Do** Waiters are in one table for the whole system, with 256 buckets for each processor that there is. The bucket follows from the key alone, so that whoever wakes looks where the others wait. The key is the address space and the address for private ones, the shared object or file and the offset in it for shared ones.
 
-`FUTEX_WAIT`: queue up in the bucket, then read the word under the bucket's lock, then sleep. The read is `outside_peek` ([M5.3](05-first-programs.md)), which doesn't wait for a page: if it isn't there, leave the bucket, touch the page, and start again with the key. `WAKE`, `WAIT_BITSET`, `WAKE_BITSET`, `REQUEUE`, `CMP_REQUEUE`, `WAKE_OP`. Times: relative for `WAIT`, absolute for the others, with `FUTEX_CLOCK_REALTIME` where it is allowed.
+`FUTEX_WAIT`: queue up in the bucket, then read the word under the bucket's lock, then sleep. The read is `outside_peek` ([M5.20](05-first-programs.md#m520-atomic-words-in-a-program)), which doesn't wait for a page: if it isn't there, leave the bucket, touch the page, and start again with the key. `WAKE`, `WAIT_BITSET`, `WAKE_BITSET`, `REQUEUE`, `CMP_REQUEUE`, `WAKE_OP`. Times: relative for `WAIT`, absolute for the others, with `FUTEX_CLOCK_REALTIME` where it is allowed.
 
 Two buckets are locked with `lock_two`. Two different keys can lead to the same bucket, which is then locked once. A waiter that is moved must know its new bucket: it takes the lock of the one it believes in, and looks again.
 

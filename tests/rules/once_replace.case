@@ -1,0 +1,10 @@
+// assign local Once item only at its declaration
+// file src/nucleus/values.npk
+use "./once.npk".{Once, once_new, once_view};
+func:replace = NIL() never fails {
+    Once<Pair>:item = raw once_new::<Pair>();
+    fixed Pair?[]:v = raw once_view(@item);
+    item = raw once_new::<Pair>(); // refused
+    discard(v.len);
+    pass NIL;
+};

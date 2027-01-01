@@ -1,0 +1,82 @@
+mod:rtc;
+
+use "./door.npk".{
+    KernelState, kernel_state, interrupts_save, interrupts_restore, panic_stage, port_in8, port_out8
+};
+use "./percpu.npk".{cpu_number, in_interrupt};
+use "./timekeeper.npk".{monotonic};
+use "../formats/monotonic.npk".{Moment, Health};
+use "../formats/calendar.npk".{Stamp, Offset, offset_at, wall_at};
+use "../formats/rtc_sample.npk".{rtc_seconds, selector};
+
+// The boot IDT and NMI stack are already installed. Keep NMI enabled
+// on every selection. Reading port 70h cannot recover the mask reliably.
+fixed bool:NMI_MASKED = false;
+
+func:read_reg = uint8(uint8:reg, int64:_~step) never fails {
+    drop port_out8(70hexi64, raw selector(NMI_MASKED, reg));
+    pass raw port_in8(71hexi64);
+};
+
+// Claim with IF clear on the boot CPU. A nested caller must never
+// spin on an interrupted owner or change the index between OUT and IN.
+func:claim = bool(KernelState->:s) never fails {
+    pass raw cpu_number() == 0i64 && !(raw in_interrupt()) && raw panic_stage() == 0i64
+        && s.clock_stage.load() == 2i64 && s.civil_busy.compare_exchange(0i64, 1i64) == 0i64;
+};
+
+func:adjust = bool(KernelState->:s, Stamp:value) never fails {
+    Moment:now = raw monotonic();
+    if (now.status != Health.Ready) { pass false; }
+    Offset?:change = raw offset_at(value, now.time);
+    if (change == NIL) { pass false; }
+    s.utc = change;
+    pass true;
+};
+
+// Sample only at startup before the scheduler timer. The second is
+// associated with the monotonic reading immediately after validation.
+pub func:start_wall = bool() never fails {
+    if (raw interrupts_save()) { drop interrupts_restore(true); pass false; }
+    KernelState->:s = raw kernel_state();
+    if (s.timer_goal.load() != 0i64 || !(raw claim(s))) { pass false; }
+    Offset?->:installed = @s.utc;
+    bool:ok = false;
+    if (<-installed == NIL) {
+        int64?:v = raw rtc_seconds(read_reg);
+        if (v != NIL) {
+            ok = raw adjust(s, Stamp{ seconds: v ??! Unreachable, nanos: 0i64 });
+        }
+    }
+    s.civil_busy.store(0i64);
+    pass ok;
+};
+
+pub func:set_wall = bool(Stamp:value) never fails {
+    bool:enabled = raw interrupts_save();
+    KernelState->:s = raw kernel_state();
+    bool:ok = false;
+    if (raw claim(s)) {
+        ok = raw adjust(s, value);
+        s.civil_busy.store(0i64);
+    }
+    drop interrupts_restore(enabled);
+    pass ok;
+};
+
+pub func:wall_time = Stamp?() never fails {
+    bool:enabled = raw interrupts_save();
+    KernelState->:s = raw kernel_state();
+    Stamp?:v = NIL;
+    if (raw claim(s)) {
+        Offset?->:installed = @s.utc;
+        Offset?:k = <-installed;
+        if (k != NIL) {
+            Moment:now = raw monotonic();
+            if (now.status == Health.Ready) { v = raw wall_at(k ??! Unreachable, now.time); }
+        }
+        s.civil_busy.store(0i64);
+    }
+    drop interrupts_restore(enabled);
+    pass v;
+};

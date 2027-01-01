@@ -1,6 +1,7 @@
 mod:time;
 
 use "../nucleus/clock.npk".{Calibration, calibrate};
+pub use "../nucleus/rtc.npk".{start_wall, wall_time};
 use "../nucleus/kvm.npk".{Guest};
 use "../nucleus/cpu.npk".{Processor, Feature, has};
 use "../formats/calibration.npk".{Survey, Source, Frequency};

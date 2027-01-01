@@ -149,3 +149,36 @@ most idle time at 0.67%. Both `scripts/timer-latency.py --vcpu 7` and the same c
 For 1,238 of the 1,271 misses the last poll was at or before the target. In 1,270 cases at least 100
 µs passed between that poll and the handler sample. The longest delay was at xAPIC countdown request
 950, with 94,648,364 ns between poll and handler. The idle KVM check remains open.
+
+## Recheck with the interrupted copy
+
+On 2027-01-01, after integrating the SMAP changes on the same shared 16-vCPU Xeon Gold 6146
+guest, the [test dispatcher](../tests/kernel/preempt_test.asm) uses 18 through 20 for the copy
+and 21 for the local tick. Both tests had chosen 18 independently. In the optimized image the
+two calls to `floor_switch` now appear under `smap_entry.outer` and `npk.switching.change`.
+
+After the builds above, with QEMU 8.2.2 and the pinned SeaBIOS, I ran
+
+```sh
+mpstat -P ALL 3 1
+scripts/timer-latency.py --vcpu 14
+scripts/timer-latency.py --vcpu 14 --classic
+taskset -c 14 scripts/turn-share.py --local
+taskset -c 14 scripts/turn-share.py --countdown
+taskset -c 14 scripts/turn-share.py
+```
+
+The host was 35.84% idle overall and CPU 14 was 60.67% idle before the run.
+All 4,000 requests expired once and none early. Six missed the bound.
+
+| Interface | Mode | Maximum lateness (ns) | Requests at or above 100 µs (zero-based) |
+| :--- | :--- | ---: | :--- |
+| x2APIC | Countdown | 633,763 | 100, 247 |
+| x2APIC | TSC deadline | 126,900 | 659 |
+| xAPIC | Countdown | 259,951 | 479, 596 |
+| xAPIC | TSC deadline | 7,215,495 | 272 |
+
+For all six, the last guest poll was before the target. The gap to the handler sample ranged
+from 319,852 to 15,096,901 ns. The timestamps cannot distinguish host scheduling delays from
+interrupt delivery time. The idle KVM check remains open. All three two-second share checks
+passed, with individual shares from 33.160% to 33.659%.

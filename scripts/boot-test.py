@@ -27,10 +27,11 @@ from tables import verify_tables
 
 ROOT = Path(__file__).resolve().parent.parent
 SECONDS = 30
+DEFAULT_MEMORY = "128M"
 FAULT_SAMPLE = struct.Struct("<QQQ")  # RSP before the fault, saved RFLAGS, CR2
 REQUIRED = {"name", "kernel", "command", "status"}
-OPTIONAL = {"serial", "checks", "cpus", "memory", "machine", "options", "module", "full_sweep",
-            "replay_guarded", "optimized_or_kvm"}
+OPTIONAL = {"serial", "checks", "cpus", "sockets", "memory", "machine", "options", "module", "full_sweep",
+            "replay_guarded", "optimized_or_kvm", "acpi_table"}
 
 # A guest that resets itself after a triple fault ends QEMU with status 0.
 # The exit device always gives an odd one.
@@ -67,10 +68,23 @@ def validate(case):
         invalid("status must fit in the seven bits of isa-debug-exit")
     if type(case.get("cpus", 1)) is not int or case.get("cpus", 1) < 1:
         invalid("cpus must be a positive integer")
+    if "sockets" in case:
+        sockets = case["sockets"]
+        if type(sockets) is not int or sockets < 1 or case.get("cpus", 1) % sockets:
+            invalid("sockets must be a positive divisor of cpus")
     for key in ("checks", "options"):
         items = case.get(key, [])
         if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
             invalid(f"{key} needs a list of strings")
+    if "acpi_table" in case:
+        if not isinstance(case["acpi_table"], str):
+            invalid("acpi_table needs a hex string")
+        try:
+            table = bytes.fromhex(case["acpi_table"])
+        except ValueError:
+            invalid("invalid hex in acpi_table")
+        if len(table) < 36 or int.from_bytes(table[4:8], "little") != len(table) or sum(table) % 256:
+            invalid("bad ACPI table length or checksum")
     if "checks" in case:
         if case["status"] != 0 or not case["checks"]:
             invalid("a list of checks needs names and a successful exit")
@@ -78,15 +92,25 @@ def validate(case):
             invalid("each check needs a name on one line")
 
 
+def acpi_enabled(case):
+    return "acpi=off" not in case.get("machine", "q35").split(",")[1:]
+
+
 def command(case, image, kvm, cpu):
     options = case.get("options", [])
+    if not acpi_enabled(case):
+        rom = subprocess.check_output([ROOT / "scripts/acpi-bios.sh"], text=True).strip()
+        options = [*options, "-bios", rom]
+    topology = str(case.get("cpus", 1))
+    if "sockets" in case:
+        topology += f",sockets={case['sockets']}"
     return [
         *QEMU,
         "-machine", case.get("machine", "q35"),
         "-accel", "kvm" if kvm else "tcg,thread=multi",
         *([] if "-cpu" in options else ["-cpu", cpu]),
-        "-smp", str(case.get("cpus", 1)),
-        "-m", case.get("memory", "128M"),
+        "-smp", topology,
+        "-m", case.get("memory", DEFAULT_MEMORY),
         *options,
         "-kernel", str(image), "-append", case["command"],
     ]
@@ -168,7 +192,7 @@ def expected(case, image, kvm):
     for tag in ("{memory}", "{totals}", "{memory64}"):
         if tag in text:
             text = text.replace(tag, memory_report(
-                image, case.get("memory", "128M"), kvm, case.get("module", False),
+                image, case.get("memory", DEFAULT_MEMORY), kvm, case.get("module", False),
                 tag == "{memory64}", tag != "{totals}",
             ))
     return text.replace("\n", "\r\n").encode()
@@ -253,7 +277,8 @@ def boot(level, case, kvm, cpu):
     handoff = case["kernel"] == "sleep_lock_test" and "long" in case["command"].split()
     long_run = case.get("full_sweep") or joins or timer_switches or channel or handoff
     timeout = 180 if long_run else SECONDS
-    tables = case["kernel"] == "tables_test" and case.get("memory") == "6G"
+    memory = case.get("memory", DEFAULT_MEMORY)
+    tables = case["kernel"] == "tables_test" and memory == "6G"
     frames = (case["kernel"] in ("frames_test", *BLOCK_KERNELS)
               and case.get("module", False))
     problems = []
@@ -263,8 +288,13 @@ def boot(level, case, kvm, cpu):
                 # A sparse file keeps the guest's writes available after isa-debug-exit.
                 ram = stack.enter_context(tempfile.NamedTemporaryFile(dir=image.parent))
                 args[args.index("-machine") + 1] += ",memory-backend=guestmem"
-                args.extend(["-object", f"memory-backend-file,id=guestmem,size={case['memory']},"
+                args.extend(["-object", f"memory-backend-file,id=guestmem,size={memory},"
                              f"share=on,mem-path={ram.name.replace(',', ',,')}"])
+            if "acpi_table" in case:
+                table = stack.enter_context(tempfile.NamedTemporaryFile(dir=image.parent))
+                table.write(bytes.fromhex(case["acpi_table"]))
+                table.flush()
+                args.extend(["-acpitable", f"file={table.name.replace(',', ',,')}"])
             if case.get("module"):
                 module = stack.enter_context(tempfile.NamedTemporaryFile(dir=image.parent))
                 module.write(MODULE)
@@ -285,7 +315,7 @@ def boot(level, case, kvm, cpu):
                     problems.append(f"page tables: {error}")
             if frames and run.returncode in (1, 5):
                 try:
-                    verify_frames(image, ram, case["memory"], case["kernel"])
+                    verify_frames(image, ram, memory, case["kernel"], acpi=acpi_enabled(case))
                 except ValueError as error:
                     problems.append(f"frame inventory: {error}")
     except subprocess.TimeoutExpired as late:

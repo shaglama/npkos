@@ -91,6 +91,36 @@ pub func:exercise_preemption = bool() never fails {
         && raw trial() && raw end_group() && raw retire_locks() && raw heap_live() == before;
 };
 
+// The scheduler still requires the kernel root. The test assembly
+// therefore uses two kernel buffers at the actual copy instruction.
+struct:Copier = { fixed bool:first; };
+impl:Copier:Job = {
+    func:run = NIL(Copier->:self) {
+        if (self.first) {
+            // One delivery with a period longer than the 4 ms budget.
+            if (!(raw interrupts_save()) || !(raw pic_start_timer(6000u16, 1i64))
+                || raw processor_test(19i64) != 1i64) { !!! Unreachable; }
+        } else if (raw processor_test(20i64) != 1i64) { !!! Unreachable; }
+        pass NIL;
+    };
+};
+
+func:copy_turn = bool() never fails {
+    dyn Job:first = box_job(Copier{ first: true }) ?! Unreachable;
+    Join:a = raw thread_start("copy", move(first)) ??! Unreachable;
+    dyn Job:other = box_job(Copier{ first: false }) ?! Unreachable;
+    Join:b = raw thread_start("peer", move(other)) ??! Unreachable;
+    if (raw processor_test(18i64) != 1i64 || !(raw run_next())) { pass false; }
+    drop interrupts_restore(true);
+    pass raw pit_finish() && raw pit_ticks() == 1i64 && raw finished(a) && raw finished(b);
+};
+
+pub func:exercise_copy = bool() never fails {
+    uint64:before = raw heap_live();
+    pass raw prepare_reserve() && raw prepare_locks() && raw begin_group(2i64)
+        && raw copy_turn() && raw end_group() && raw retire_locks() && raw heap_live() == before;
+};
+
 struct:Gates = {
     Lock<int64>:low;
     Lock<int64>:inner;
@@ -392,7 +422,7 @@ func:local_run = bool(Processor->:cpu, bool:pending, bool:measure) never fails {
     if (measure) { rounds = 540u64; window = 6400000000u64; }
     if (pending) { second = 1u64; }
     if (!(raw prepare_tick(cpu)) || (t.counts == 0u64) != raw has(cpu, Feature.TscDeadline)
-        || raw takeover() || !(raw test_range(18i64, window, second))) { pass false; }
+        || raw takeover() || !(raw test_range(21i64, window, second))) { pass false; }
     Join:a = raw runner("first", true, pending, rounds);
     Join:b = raw runner("second", false, pending, rounds);
     Join:c = raw runner("third", false, pending, rounds);

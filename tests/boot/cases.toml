@@ -21,6 +21,7 @@
 #
 # Optional QEMU settings
 # cpus     number of processors (default 1)
+# sockets  number of sockets, must divide cpus evenly
 # module   supply the 12,345-byte test file with -initrd
 # replay_guarded   also run the case after moving to guarded stacks
 # full_sweep   only run with --full-sweep on a host with room to back all 6 GiB
@@ -1838,6 +1839,114 @@ checks = [
 ]
 
 [[case]]
+name = "ACPI directory from PVH and the BIOS search"
+kernel = "areas_test"
+command = "acpi"
+module = true
+status = 0
+checks = ["ACPI directory and interrupt table", "Q35 root system table", "kernel root and free lists"]
+
+[[case]]
+name = "ACPI directory on two sockets above the RAM cap"
+kernel = "areas_test"
+command = "acpi mem=64M"
+memory = "256M"
+cpus = 4
+sockets = 2
+status = 0
+checks = ["ACPI directory and interrupt table", "Q35 root system table", "kernel root and free lists"]
+
+[[case]]
+name = "ACPI MADT on four processors and two sockets"
+kernel = "areas_test"
+command = "madt"
+memory = "256M"
+cpus = 4
+sockets = 2
+status = 0
+serial = """
+local APIC 0xfee00000 dual 8259
+CPU 0 APIC 0 enabled
+CPU 1 APIC 1 enabled
+CPU 2 APIC 2 enabled
+CPU 3 APIC 3 enabled
+I/O APIC 0 at 0xfec00000 base 0
+IRQ 0 GSI 2 flags 0
+IRQ 5 GSI 5 flags 13
+IRQ 9 GSI 9 flags 13
+IRQ 10 GSI 10 flags 13
+IRQ 11 GSI 11 flags 13
+NMI all LINT 1 flags 0
+ok MADT listing
+ok kernel root and free lists
+fine
+"""
+
+[[case]]
+name = "ACPI platform with HPET and no SPCR"
+kernel = "areas_test"
+command = "platform"
+status = 0
+checks = ["platform tables", "kernel root and free lists"]
+
+[[case]]
+name = "ACPI platform with SPCR and no HPET"
+kernel = "areas_test"
+command = "platform serial"
+machine = "q35,hpet=off"
+# Revision 4, polled 16550 at 0x123450000 with 32-bit MMIO. No device lives there.
+acpi_table = """
+53 50 43 52 5a 00 00 00 04 e6 4e 50 4b 4f 53 20
+54 45 53 54 55 41 52 54 00 00 00 00 4e 50 4b 53
+00 00 00 00 12 00 00 00 00 20 00 03 00 00 45 23
+01 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00
+ff ff ff ff 00 00 00 00 00 00 00 00 00 36 6e 01
+60 e3 16 00 02 00 58 00 2e 00
+"""
+status = 0
+checks = ["platform tables", "kernel root and free lists"]
+
+[[case]]
+name = "ACPI locality on two nodes with asymmetric distances"
+kernel = "areas_test"
+command = "locality split"
+memory = "256M"
+cpus = 4
+sockets = 2
+options = [
+    "-object", "memory-backend-ram,size=128M,id=ram0",
+    "-object", "memory-backend-ram,size=128M,id=ram1",
+    "-numa", "node,nodeid=0,memdev=ram0,cpus=0-1",
+    "-numa", "node,nodeid=1,memdev=ram1,cpus=2-3",
+    "-numa", "dist,src=0,dst=1,val=23",
+    "-numa", "dist,src=1,dst=0,val=29",
+]
+status = 0
+checks = ["processor and memory domains", "kernel root and free lists"]
+
+[[case]]
+name = "ACPI locality falls back to a single domain"
+kernel = "areas_test"
+command = "locality"
+memory = "256M"
+cpus = 4
+sockets = 2
+status = 0
+checks = ["processor and memory domains", "kernel root and free lists"]
+
+[[case]]
+name = "ACPI directory absent"
+kernel = "areas_test"
+command = "absent"
+machine = "q35,acpi=off"
+module = true
+status = 0
+checks = [
+    "temporary firmware pages", "no ACPI directory", "search released every mapping",
+    "kernel root and free lists",
+]
+
+[[case]]
 name = "guarded areas in low RAM"
 kernel = "areas_test"
 options = ["-device", "bochs-display,addr=03.0,vgamem=16M"]
@@ -2438,6 +2547,14 @@ status = 0
 checks = ["one clock", "finite deadlines", "million reads with IRQ0"]
 
 [[case]]
+name = "civil time at a fixed RTC base and a backwards wall clock step"
+kernel = "clock_test"
+command = "guest running civil"
+options = ["-rtc", "base=2000-02-29T12:34:00,clock=vm"]
+status = 0
+checks = ["RTC leap day and independent deadline"]
+
+[[case]]
 name = "monotonic time without a reference"
 kernel = "clock_test"
 command = "guest running absent clearcpuid=kvmclock"
@@ -2538,3 +2655,98 @@ checks = [
     "verified timer mode", "overdue and rearm in handler",
     "cancel pending vector", "replace pending vector", "1000 deadlines",
 ]
+
+[[case]]
+name = "initialize once with twenty workers and recursive entry"
+kernel = "once_test"
+command = "guarded once"
+status = 0
+checks = ["publish one complete pair to twenty readers"]
+
+[[case]]
+name = "initialize once after an error and wake all waiters"
+kernel = "once_test"
+command = "guarded once retry"
+status = 0
+checks = ["wake nineteen readers after a failed maker"]
+
+[[case]]
+name = "Linux errno numbers and aliases"
+kernel = "errno_test"
+command = ""
+status = 0
+checks = ["all 131 Linux error numbers", "aliases", "negative answers"]
+
+[[case]]
+name = "Linux errno refuses an internal restart"
+kernel = "errno_test"
+command = "restart"
+status = 1
+serial = """
+panic: Restart
+  at ../../src/linux/errno.npk:{at: src/linux/errno.npk#unmapped}
+"""
+
+[[case]]
+name = "Linux errno refuses an allocator invariant failure"
+kernel = "errno_test"
+command = "internal"
+status = 1
+serial = """
+panic: FrameBadGive
+  at ../../src/linux/errno.npk:{at: src/linux/errno.npk#unmapped}
+"""
+
+[[case]]
+name = "program copy ranges and precise faults"
+kernel = "copy_test"
+command = ""
+memory = "128M"
+status = 0
+checks = [
+    "SMAP selection and trap entry",
+    "direct access follows SMAP",
+    "both ends and overflow",
+    "no copy through kernel or private roots",
+    "user leaves and spin exclusion",
+    "empty and last byte",
+    "two writable pages",
+    "read-only second page",
+    "removed second page",
+    "first fault at each byte",
+    "kernel operand faults reach trap dispatch",
+]
+
+[[case]]
+name = "program copy with SMAP masked"
+kernel = "copy_test"
+command = "clearcpuid=smap"
+memory = "128M"
+status = 0
+checks = [
+    "SMAP selection and trap entry",
+    "direct access follows SMAP",
+    "both ends and overflow",
+    "no copy through kernel or private roots",
+    "user leaves and spin exclusion",
+    "empty and last byte",
+    "two writable pages",
+    "read-only second page",
+    "removed second page",
+    "first fault at each byte",
+    "kernel operand faults reach trap dispatch",
+]
+
+[[case]]
+name = "timer switch during a program copy"
+kernel = "preempt_test"
+command = "guarded copy"
+status = 0
+checks = ["interrupt and resume the copy with its own AC"]
+
+[[case]]
+name = "timer switch during a program copy with SMAP masked"
+kernel = "preempt_test"
+command = "guarded copy clearcpuid=smap"
+status = 0
+checks = ["interrupt and resume the copy with its own AC"]

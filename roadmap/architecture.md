@@ -49,7 +49,7 @@ Four levels of page tables, 48-bit addresses. Every program has the lower half t
 - The image: code is read and run, constants are only read, data is read and written. Nothing is writable and executable.
 - The upper half is the same in all address spaces: the 256 upper entries of the root table are filled at boot and never change.
 - There is one exception. On a processor with the flaw Meltdown, a program runs with a second root table, in which the kernel is missing but for the way in. Each entry begins there on a small stack and changes to the first one ([M17.4](steps/17-security.md)).
-- The kernel touches a program's memory only through the copy functions, with SMAP on where the processor has it.
+- The kernel touches a program's memory only through the copy functions. [M5.18](steps/05-first-programs.md#m518-smap-and-the-access-flag) turns on SMAP when the processor table permits it.
 - Five levels of page tables come with [M18.15](steps/18-real-machines.md), if a machine needs them.
 
 [The kernel root](../src/nucleus/tables.npk) has 256 permanent upper children and an empty lower half. The RAM window includes whole pages of available and occupied RAM below the address ceiling, including the tables themselves and the module payloads. A single firmware byte leaves the whole frame unmapped. The window uses the largest supported leaf that fits without crossing a change of use or permissions. The boot entry segment has only a read-only, non-executable window mapping. The high image begins at the start of the regular text segment.
@@ -62,11 +62,25 @@ Without PAT the kernel requests write-back with both cache bits clear and uncach
 
 [Private roots](../src/nucleus/edits.npk) copy the 256 upper entries and own their lower tables. On a private root the editor accepts only page-aligned addresses below the last page of the lower half. It can allocate a zeroed page or accept a loan of program memory. The caller keeps borrowed memory until the mappings and pending batches are gone. Bit 9 in an ordinary leaf marks an owned page. The editor accepts readable pages with the same cache policy as the window and forbids simultaneous write and execute permission. The boot CPU can switch to one private tree with interrupts masked. It flushes global translations before leaving this interval.
 
+A program root further requires the user bit on every lower leaf. It finishes invalidations at each live edit. With interrupts masked, the floor clears the per-processor permission to copy before changing roots and sets it only after installing a program root. This excludes low supervisor mappings in ordinary private roots and the identity map during bootstrap.
+
+[Program copies](../src/nucleus/program_memory.npk) check the start and length without adding them. The [floor](../src/floor/x86_64/copy.asm) transfers bytes forward. For a page fault at either repeat instruction, the saved source or destination on the program side must equal CR2 and the fault code must agree with that access. The interrupted RCX gives the residual. Faults elsewhere continue to the usual trap handler. The immediate operations never bring in a page.
+
+Before enabling SMAP, the boot CPU patches three aligned eight-byte words while the bootstrap mappings still permit writes. Two put [STAC](https://intel.github.io/SDM/instruction/STAC.html) and [CLAC](https://intel.github.io/SDM/instruction/CLAC.html) on either side of the repeats. The third clears AC at [trap entry](../src/floor/x86_64/entry.asm). A serializing CPUID follows the stores. The original instructions work both before activation and with SMAP absent or masked. The copy sites use three-byte nops and the entry clears AC through a temporary flags word. The hardware frame keeps its own flags through a timer switch. The fault return resumes at the clear, even for an empty prefix.
+
 [Guarded areas](../src/nucleus/areas.npk) occupy 16 regions of 2 TiB each. Slot sizes double from 16 KiB to 512 MiB. The first page, the page after the last payload page and all remaining pages of the slot stay unmapped. Only the boot CPU edits the shared area directories, with the kernel root active and the table-walk guard held. RAM leaves are writable, non-executable, supervisor and global. Removal stops at the permanent upper child. A device reservation can also hold a slot empty.
 
 [External pages](../src/nucleus/external.npk) carry bit 10 in place of the ownership bit. The area records both the page count and the exact byte range. Only those bytes may be used. Under the table guard the allocator checks the physical pages against every live external mapping. Even disjoint byte ranges on one page must agree on cache policy. The entry stays visible to the allocator until removal and invalidation finish.
 
 On Q35 the only device range admitted today is the first four pages of the Bochs display framebuffer at PCI 00:03.0. The nucleus checks the device and BAR before checking the complete memory map. It accepts uncached or, with PAT, write-combining. The BIOS search window and validated SeaBIOS table storage keep the bootstrap write-back selector. [Firmware reads](../src/nucleus/firmware.npk) create a read-only, non-executable area for one copy. Neither device nor firmware frames enter the buddy lists.
+
+The [ACPI reader](../src/kernel/firmware.npk) uses these copies in the area test kernel. It checks the 20-byte legacy pointer before asking for an extended length. The [directory parser](../src/formats/acpi.npk) keeps 64-bit addresses intact, including when the nucleus cannot map them. A bad pointer checksum stops discovery at that address. A bad description table checksum produces a warning. Signature and extent checks still apply to the complete copy. See the [Q35 fixtures](../research/2027-01-01-acpi.md).
+
+The [MADT decoder](../src/formats/madt.npk) keeps firmware order and full processor IDs. Only enabled and online-capable slots participate in identity checks. A disabled slot can repeat an ID. The local APIC address override applies to the whole table. Global interrupt bases describe where each I/O controller starts. Its last input must come from a register read after the nucleus admits the device.
+
+The [platform reader](../src/formats/platform.npk) checks each register bank and PCI configuration range against the processor's physical address width or the 16-bit port space. Each ECAM range starts at the first bus actually described. A conflict invalidates the entire allocation list. The timer and console remain independent. The area test kernel uses the descriptions only for comparison.
+
+The [locality decoder](../src/formats/locality.npk) joins SRAT to enabled MADT processors by APIC ID. Every enabled CPU needs exactly one record. Memory affinities describe disjoint intervals within the physical address width. They cannot add usable RAM. An absent or invalid SRAT selects one domain. An unusable SLIT leaves valid affinities intact. Distances are directional and need no symmetry.
 
 Each class has 64 chains of live descriptors indexed by slot number and a free list. One release puts the slot number into a ring and makes the number displaced from the ring eligible for reuse. The last 256 releases per class stay in the image even when an empty class returns its descriptor frames. A generation shared across classes distinguishes successive owners of the same address. Looking up an interior byte gives only the extent and purpose.
 
@@ -211,6 +225,10 @@ A worker contending for a sleeping lock records its ticket and the word's addres
 
 Selection clears the address and keeps the ticket until resumption. No new caller can claim the word in between. An ordinary wake by key refuses a worker with a ticket. A stop after selection leaves the grant intact. When the outgoing owner holds a spin guard, cleanup links the grants by worker index. The last spin release detaches the chain before taking the ready queue guard. The selected worker verifies the word and fills its own list entry on resumption.
 
+[`Once<T>`](patterns.md#initializing-once) uses one atomic word. Zero means empty, one means ready and any other value identifies the worker building the payload. The identity names a stable scheduler record and is only compared. A contender registers on the cell's list, then checks the identity again before sleeping. A change means it can retry immediately. If the same worker has already claimed a retry, that attempt will also wake the list.
+
+Only the worker that changed zero to its identity may write the slot. It calls the maker without a spin guard. On error it restores zero. On success it stores the complete value before publishing one. Both outcomes wake all waiters. The [reader](../src/nucleus/once.npk) tests readiness with one acquire load. The ready state is permanent, so the borrow needs only the lifetime of the cell. The [IR check](../scripts/check-once.py) also rules out reading a whole cell to fetch its wait list.
+
 **Read much, written rarely.** Tables like mounts, routes and the names of devices are values that never change once they are published. A writer makes a new one and replaces the old one. A reader takes the current one without a lock, also inside of another reader, and doesn't wait while it has it (`Published<T>`, [M4.9](steps/04-all-processors.md)).
 
 ## Threads, interrupts and waiting
@@ -252,7 +270,7 @@ For a frequency of `p/q` Hz, the [scale](../src/formats/scale.npk) keeps the quo
 
 The [processor snapshot](../src/nucleus/cpu.npk) checks the maximum basic leaf and keeps an optional TSC rate. [Native calibration](../src/nucleus/clock.npk) first checks for progress. An invariant TSC with a complete crystal ratio needs no PIT. When native calibration needs a measurement, the boot processor claims the shared command port with interrupts masked. The same atomic word that starts counter 0 takes the value −2 until counter 2 has finished and the speaker controls are restored. An enabled speaker refuses the claim before any write.
 
-The [survey](../src/formats/calibration.npk) requires an observed transition and limits each interval to four million reads and fewer than two billion cycles. It accepts a batch when the spread is at most 0.1% of the median. It refuses a contradictory crystal rate or ten unstable batches. See [the tests and device manuals](../research/2027-01-01-calibration.md).
+The [survey](../src/formats/calibration.npk) requires an observed transition and limits each interval to four million reads and fewer than two billion cycles. An interval whose final count write and edge observations together exceed their usual cost by more than 0.1% of the measured duration cannot enter a batch. A batch needs three accepted intervals with a spread of at most 0.1% of their median. The survey refuses a contradictory crystal rate or exhaustion of the 30 physical intervals. The log counts complete batches, so a noisy source can exhaust the budget with fewer than ten. See [the tests and device manuals](../research/2027-01-01-calibration.md).
 
 After block allocation is ready the [boot processor](../src/npkos.npk) can also query the [KVM clock](../research/2027-01-01-kvm-clock.md). Each registration uses a fresh zeroed page and ends before the owner releases it. A verified rate confirms a matching crystal rate or supplies a missing one. A contradiction refuses both. Without an invariant counter the [probe](../src/nucleus/kvm.npk) checks three intervals between fresh publications. A missing or unusable interface leaves native calibration available.
 
@@ -264,9 +282,16 @@ The [scheduler tick](../src/nucleus/scheduler_tick.npk) prepares the local timer
 
 The [journal](../src/nucleus/journal.npk) keeps its 256-byte record. Nonnegative stamps count early IRQ0 deliveries. Negative stamps hold the complement of elapsed microseconds, which fit in 55 bits even at the last nanosecond. Each record carries its own units. The log uses the last good time during a stall and stays on the early format if calibration fails. See [the measurements](../research/2027-01-01-monotonic.md).
 
+## Civil time
+
+The [battery clock](../src/nucleus/rtc.npk) seeds an optional UTC offset after the monotonic clock starts. The boot processor holds a single claim with IF clear for each read or update. It waits for two [matching samples](../src/formats/rtc_sample.npk) before associating the RTC second with a fresh monotonic instant. A missing or unstable RTC leaves the monotonic clock running. The [device notes](../research/2027-01-01-civil-time.md) explain the NMI policy, update checks and provisional century window.
+
+The [calendar](../src/formats/calendar.npk) keeps signed seconds and a nonnegative fraction below one billion nanoseconds. A conversion first shifts the origin to year one so that division rounds down even before the Unix epoch. Subtracting the monotonic sample from a civil time gives a normalized offset. Reading wall time adds that offset to a fresh healthy sample. Changing the offset cannot change the counter basis, published maximum or deadline conversions.
+
 ## Errors and numbers
 
-- Errors that a program can see are named as in the manual pages: `ENOENT`, `EINVAL`. They are declared in one file, and code of any layer above the nucleus uses them directly. One function turns an error into its number.
+- [Kernel errors](../src/kernel/errors.npk) carry the names from `errno.h`. Each alias has its own identity. [errno_of](../src/linux/errno.npk) returns the positive Linux number and maps `NoMemory` to `ENOMEM`. The system call boundary negates the number once.
+- A caller handles `Restart` before translation. Linux's `ERESTART` has its own number. An unmapped error reaching `errno_of` stops the kernel with the original error.
 - A failed check of the compiler is a mistake in the kernel, and stops it. So **nothing that comes from outside may reach a check that stops**: no index, no addition, no shift, no conversion.
 - Numbers from programs, devices and disks have their own types. They can't be used in arithmetic by accident:
   - `Arg` is an argument of a system call. It turns into something useful by a function that can refuse: `arg_fd`, `arg_size`, `arg_address`, `arg_flags`.
@@ -280,7 +305,7 @@ The [journal](../src/nucleus/journal.npk) keeps its 256-byte record. Nonnegative
 3. The function gets the thread and up to six `Arg`s. It converts them, does its work with functions of `src/kernel/`, `src/files/` or `src/net/`, and returns a number or fails.
 4. On the way out: a signal is delivered, another thread runs if it is time, and the registers go back. Tracers and `seccomp` look in at the beginning and at the end.
 
-Structures are described in `abi/*.toml` and turned into Nitpick by a script. CI compiles the same descriptions as C against the system's own headers, and compares each size, offset and constant. Padding has a name and is written as zero, so no byte of the kernel leaks out.
+[ABI descriptions](../abi) give each structure its fields in C order. [The generator](../scripts/abi.py) checks the layouts and constants against the system's x86-64 Linux userspace headers. Each [generated Nitpick type](../src/linux/abi) has its own encoder. It writes only the value fields into a zeroed byte array in little-endian order. A gap in the record stays zero in the output even when its field holds another value. The program memory interface takes those bytes for the transfer.
 
 A call that npkos doesn't have answers `ENOSYS`, and is logged once for each program. [syscalls.tsv](syscalls.tsv) says for each one of the 385 when it comes, or why it won't.
 

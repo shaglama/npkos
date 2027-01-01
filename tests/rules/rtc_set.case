@@ -1,0 +1,4 @@
+// use kernel time, only clock_test may set wall time
+// check imports
+// file src/kernel/time.npk
+pub use "../nucleus/rtc.npk".{start_wall, set_wall, wall_time}; // refused

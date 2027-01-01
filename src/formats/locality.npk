@@ -1,0 +1,212 @@
+mod:locality;
+
+use "./acpi.npk".{table_length, signature};
+use "./madt.npk".{Item, CpuInfo, Availability};
+
+// ACPI 6.5 sections 5.2.16 and 5.2.17. Affinity describes proximity,
+// never the presence of usable RAM or permission to start a processor.
+pub struct:Bank = {
+    uint64:start; uint64:length; uint32:domain; bool:hot; bool:persistent;
+};
+pub enum:Affinity = {
+    Empty;
+    Cpu(uint32, uint32, uint32);  // APIC ID, proximity domain, clock domain
+    Memory(Bank);
+};
+pub struct:Locality = {
+    fixed Affinity[]:entries;
+    fixed uint8[]:matrix;
+    sealed int64:side;
+};
+
+// Read unaligned fields only within a complete record.
+func:dword = uint32(fixed uint8[]:b, int64:at) never fails {
+    pass (b[at] => uint32) | ((b[at + 1i64] => uint32) << 8u32)
+        | ((b[at + 2i64] => uint32) << 16u32) | ((b[at + 3i64] => uint32) << 24u32);
+};
+
+func:qword = uint64(fixed uint8[]:b, int64:at) never fails {
+    pass (raw dword(b, at) => uint64) | ((raw dword(b, at + 4i64) => uint64) << 32u64);
+};
+
+func:entry = Affinity?(fixed uint8[]:b, uint64:top) never fails {
+    pick (b[0]) {
+        (0u8) {
+            if (b.len != 16i64) { pass NIL; }
+            uint32:flags = raw dword(b, 4i64);
+            if ((flags & 1u32) == 0u32) { pass Affinity.Empty; }
+            if (flags != 1u32 || b[8] != 0u8) { pass NIL; }
+            uint32:d = (b[2] => uint32) | (raw dword(b, 8i64) & 0FFFFFF00hexu32);
+            pass Affinity.Cpu(b[3] => uint32, d, raw dword(b, 12i64));
+        },
+        (1u8) {
+            if (b.len != 40i64) { pass NIL; }
+            uint32:flags = raw dword(b, 28i64);
+            if ((flags & 1u32) == 0u32) { pass Affinity.Empty; }
+            uint64:start = raw qword(b, 8i64);
+            uint64:n = raw qword(b, 16i64);
+            if (flags > 7u32 || n == 0u64 || start > top || n - 1u64 > top - start) {
+                pass NIL;
+            }
+            pass Affinity.Memory(Bank{ start: start, length: n, domain: raw dword(b, 2i64),
+                hot: (flags & 2u32) != 0u32, persistent: (flags & 4u32) != 0u32 });
+        },
+        (2u8) {
+            if (b.len != 24i64) { pass NIL; }
+            uint32:flags = raw dword(b, 12i64);
+            if ((flags & 1u32) == 0u32) { pass Affinity.Empty; }
+            if (flags != 1u32 || b[2] != 0u8 || b[3] != 0u8) { pass NIL; }
+            pass Affinity.Cpu(raw dword(b, 8i64), raw dword(b, 4i64), raw dword(b, 16i64));
+        },
+        (*) { pass Affinity.Empty; }
+    }
+};
+
+// Only the enabled MADT prefix members participate. A disabled slot may
+// repeat the ID of an enabled processor later in the same table.
+func:running = bool(fixed Item[]:items, uint32:id) never fails {
+    for (Item:x in items) {
+        pick (x) {
+            (Item.Cpu(c)) { if (c.state == Availability.Enabled && c.id == id) { pass true; } },
+            (*) { }
+        }
+    }
+    pass false;
+};
+
+func:conflict = bool(Affinity:x, Affinity:y) never fails {
+    pick (x) {
+        (Affinity.Cpu(id, unused, _)) {
+            pick (y) {
+                (Affinity.Cpu(other, unused, _)) { pass other == id; },
+                (*) { pass false; }
+            }
+        },
+        (Affinity.Memory(a)) {
+            pick (y) {
+                (Affinity.Memory(b)) {
+                    if (a.start >= b.start) { pass a.start - b.start < b.length; }
+                    pass b.start - a.start < a.length;
+                },
+                (*) { pass false; }
+            }
+        },
+        (Affinity.Empty) { pass false; }
+    }
+};
+
+func:scan = bool(fixed uint8[]:b, fixed Item[]:items, uint64:top, Affinity[]:out,
+    int64->:count) never fails {
+    int64:needed = 0i64;
+    for (Item:x in items) {
+        pick (x) {
+            (Item.Cpu(c)) { if (c.state == Availability.Enabled) { needed += 1i64; } },
+            (*) { }
+        }
+    }
+    if (needed == 0i64) { pass false; }
+    int64:at = 48i64;
+    while (at < b.len) decreases b.len - at {
+        if (b.len - at < 2i64) { pass false; }
+        int64:n = b[at + 1i64] => int64;
+        if (n < 2i64 || n > b.len - at) { pass false; }
+        Affinity?:found = raw entry(b[at...(at + n)], top);
+        if (found == NIL) { pass false; }
+        at += n;
+        Affinity:x = found ??! Unreachable;
+        pick (x) {
+            (Affinity.Empty) { continue; },
+            (Affinity.Cpu(id, unused, _)) {
+                if (!(raw running(items, id))) { pass false; }
+                needed -= 1i64;
+            },
+            (Affinity.Memory(_)) { }
+        }
+        int64:i = <-count;
+        if (i == out.len || i == 1024i64) { pass false; }
+        for (int64:j in 0i64...i) {
+            if (raw conflict(x, out[j])) { pass false; }
+        }
+        out[i] = x;
+        <-count = i + 1i64;
+    }
+    // Each accepted ID is unique and enabled, so equality gives full coverage.
+    pass needed == 0i64;
+};
+
+// Pass only the prefix returned by decode_madt. No partial map survives a
+// refusal. Bound the pairwise comparisons even with a large output slice.
+pub func:decode_srat = int64(fixed uint8[]:b, fixed Item[]:items, int64:bits,
+    Affinity[]:out) never fails {
+    if (b.len < 48i64 || raw table_length(b) != b.len || !(raw signature(b, "SRAT"))
+        || b[8] == 0u8 || items.len > 1024i64 || bits < 1i64 || bits > 64i64) { pass 0i64; }
+    int64:n = 0i64;
+    uint64:top = ~0u64 >> ((64i64 - bits) =>! uint64);
+    if (!(raw scan(b, items, top, out, @n))) {
+        for (int64:i in 0i64...n) { out[i] = Affinity.Empty; }
+        pass 0i64;
+    }
+    pass n;
+};
+
+pub func:decode_slit = int64(fixed uint8[]:b) never fails {
+    if (b.len < 44i64 || raw table_length(b) != b.len || !(raw signature(b, "SLIT"))
+        || b[8] != 1u8) { pass 0i64; }
+    // The 32-bit table length bounds the side to 65535. Square in 128
+    // bits so even a full-width firmware value cannot wrap to a small size.
+    uint128:n = raw qword(b, 36i64) => uint128;
+    if (n == 0u128 || n * n != (b.len - 44i64) =>! uint128) { pass 0i64; }
+    int64:side = n =>! int64;
+    for (int64:i in 0i64...(b.len - 44i64)) {
+        uint8:v = b[44i64 + i];
+        if (v < 10u8 || (i % (side + 1i64) == 0i64 && v != 10u8)) { pass 0i64; }
+    }
+    pass side;
+};
+
+// A missing SRAT puts all active processors and known RAM in domain zero.
+// A missing or inconsistent SLIT loses only the distance information.
+pub func:locality = Locality(fixed Affinity[]:entries, fixed uint8[]:slit) never fails {
+    if (entries.len == 0i64) {
+        pass Locality{ entries: entries, matrix: slit[0i64...0i64], side: 1i64 };
+    }
+    int64:n = raw decode_slit(slit);
+    for (Affinity:x in entries) {
+        pick (x) {
+            (Affinity.Cpu(unused, d, _)) { if ((d => int64) >= n) { n = 0i64; } },
+            (Affinity.Memory(b)) { if ((b.domain => int64) >= n) { n = 0i64; } },
+            (Affinity.Empty) { n = 0i64; }
+        }
+    }
+    if (n == 0i64) { pass Locality{ entries: entries, matrix: slit[0i64...0i64], side: n }; }
+    pass Locality{ entries: entries, matrix: slit[44i64...slit.len], side: n };
+};
+
+pub func:cpu_domain = uint32?(Locality:l, CpuInfo:c) never fails {
+    if (c.state != Availability.Enabled) { pass NIL; }
+    if (l.entries.len == 0i64) { pass 0u32; }
+    for (Affinity:x in l.entries) {
+        pick (x) {
+            (Affinity.Cpu(id, d, _)) { if (id == c.id) { pass d; } },
+            (*) { }
+        }
+    }
+    pass NIL;
+};
+
+pub func:memory_domain = uint32?(Locality:l, uint64:p) never fails {
+    if (l.entries.len == 0i64) { pass 0u32; }
+    for (Affinity:x in l.entries) {
+        pick (x) {
+            (Affinity.Memory(b)) { if (p >= b.start && p - b.start < b.length) { pass b.domain; } },
+            (*) { }
+        }
+    }
+    pass NIL;
+};
+
+pub func:distance = uint8?(Locality:l, uint32:source, uint32:target) never fails {
+    if ((source => int64) >= l.side || (target => int64) >= l.side) { pass NIL; }
+    if (l.entries.len == 0i64) { pass 10u8; }
+    pass l.matrix[(source => int64) * l.side + (target => int64)];
+};

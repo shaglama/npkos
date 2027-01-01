@@ -30,6 +30,7 @@ pub struct:Tree = {
     int64:allowance;
     sealed bool:live;
     hidden bool:upper;
+    hidden bool:program;
     hidden bool:enabled;
     hidden Gather:pending;
 };
@@ -71,7 +72,8 @@ func:recycle = NIL(uint64:p, uint8:kind) never fails {
 // Three is enough for any single edit. A smaller per-edit allowance
 // exercises the ordinary allocation failure path at a chosen depth.
 pub func:private_root = Tree(int64:allowance) never fails {
-    Tree:t = Tree{ root: 0u64, allowance: allowance, live: false, upper: false, enabled: false,
+    Tree:t = Tree{ root: 0u64, allowance: allowance, live: false, upper: false,
+        program: false, enabled: false,
         pending: Gather{ count: 0i64, items: [] } };
     if (allowance <= 0i64) { pass t; }
     t.root = raw allocate(PAGE_TABLE);
@@ -87,6 +89,14 @@ pub func:private_root = Tree(int64:allowance) never fails {
     pass t;
 };
 
+// Only these roots may be used for program copies. Ordinary private
+// roots also permit supervisor mappings in the lower half.
+pub func:program_root = Tree() never fails {
+    Tree:t = raw private_root(3i64);
+    t.program = true;
+    pass t;
+};
+
 // The caller holds early_busy on the boot CPU and must finish this
 // gather before unlocking. The permanent upper directories already exist.
 pub func:area_tree = Tree?() never fails {
@@ -96,7 +106,7 @@ pub func:area_tree = Tree?() never fails {
         || (raw read_cr3() =>! uint64) != kernel.physical
         || (raw read_cr4() & 20080hexi64) != 80hexi64) { pass NIL; }
     pass Tree{ root: kernel.physical, allowance: 2i64, live: true, upper: true,
-        enabled: false, pending: Gather{ count: 0i64, items: [] } };
+        program: false, enabled: false, pending: Gather{ count: 0i64, items: [] } };
 };
 
 pub func:inactive_finish = NIL(Batch->:b) never fails {
@@ -159,7 +169,7 @@ pub func:start_private = bool(Tree->:t) never fails {
         drop interrupts_restore(enabled);
         pass false;
     }
-    drop install_root(t.root, control);
+    drop install_root(t.root, control, t.program);
     t.enabled = enabled;
     t.live = true;
     pass true;
@@ -170,7 +180,7 @@ pub func:stop_private = NIL(Tree->:t) never fails {
     drop gather_finish(t);
     KernelState->:s = raw kernel_state();
     Root->:kernel = @s.root;
-    drop install_root(kernel.physical, raw read_cr4());
+    drop install_root(kernel.physical, raw read_cr4(), false);
     // Only shared upper addresses may be touched before the flush.
     if (!(raw finish_pending(s, true))) { drop invalidate_all(); }
     t.live = false;
@@ -368,6 +378,7 @@ func:edit = Batch(Tree->:t, uint64:v, Edit:op, uint64:p, Rights:a) never fails {
     uint64:before = raw translation(e, v, d);
     uint64:next = 0u64;
     if (op != Edit.Remove) {
+        if (t.program && !a.user) { pass b; }
         if (op == Edit.Change) { p = before & ADDRESS; }
         bool:owned = op == Edit.Fresh || (op == Edit.Change && (before & OWNED) != 0u64);
         if (op != Edit.Borrow && !(raw allowed(p, a, owned))) { pass b; }
@@ -400,6 +411,9 @@ func:edit = Batch(Tree->:t, uint64:v, Edit:op, uint64:p, Rights:a) never fails {
         g.items[g.count] = b;
         g.count += 1i64;
         b.queued = true;
+        // A checked range can be used immediately after a program edit.
+        // Never let a copy reach a removed or newly read-only page.
+        if (t.program) { drop gather_finish(t); }
     }
     pass b;
 };

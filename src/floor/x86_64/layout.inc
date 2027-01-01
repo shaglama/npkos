@@ -21,9 +21,10 @@ CPU_INTERRUPT_LOCKS            equ     0x80
 CPU_HEAP_SLOT                  equ     0x88
 CPU_PANIC_RSP                  equ     0x90
 CPU_CLEANUP                    equ     0x98
-CPU_BEFORE_TASK_STATE          equ     0xa0
+CPU_PROGRAM_ROOT               equ     0xa0
+CPU_BEFORE_TASK_STATE          equ     0xa8
 CPU_BEFORE_TASK_STATE_WIDTH    equ     0x1
-CPU_BEFORE_TASK_STATE_COUNT    equ     0x360
+CPU_BEFORE_TASK_STATE_COUNT    equ     0x358
 CPU_TASK_STATE                 equ     0x400
 CPU_TASK_STATE_WIDTH           equ     0x1
 CPU_TASK_STATE_COUNT           equ     0x68

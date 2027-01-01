@@ -1,0 +1,241 @@
+mod:madt_test;
+
+use "../data/acpi/controllers.npk".{
+    one_cpu, four_cpus, tp68_pointer, tp68_root, tp68_madt, tp68_other,
+    g2_pointer, g2_root, g2_madt
+};
+use "../../src/formats/acpi.npk".{Root, Status, table_status, entries, child, root_pointer};
+use "../../src/formats/madt.npk".{Item, Topology, Availability, decode_madt};
+
+func:directory = bool(fixed uint8[]:p, fixed uint8[]:b, uint64:address, int64:index,
+    uint64:apic) never fails {
+    for (int64:i in 0i64...p.len) {
+        if (raw root_pointer(p[0i64...i]) != NIL) { pass false; }
+    }
+    for (int64:i in 0i64...b.len) {
+        fixed uint8[]:cut = b[0i64...i];
+        if (raw table_status(cut) != Status.Invalid || raw entries(cut, true) >= 0i64
+            || raw child(cut, index) != NIL) { pass false; }
+    }
+    Root:r = raw root_pointer(p) ??! Unreachable;
+    pass r.wide && r.address == address && raw table_status(b) == Status.Valid
+        && (raw child(b, index) ?? 0u64) == apic;
+};
+
+func:processor = bool(Item:x, uint32:acpi_id, uint32:id, Availability:state, bool:wide) never fails {
+    pick (x) {
+        (Item.Cpu(c)) {
+            pass c.acpi_id == acpi_id && c.id == id && c.state == state && c.extended == wide;
+        },
+        (*) { pass false; }
+    }
+};
+
+func:fixture = bool(fixed uint8[]:b, int64:count, int64:active, int64:disabled) never fails {
+    Item[16]:items = [];
+    for (int64:i in 0i64...b.len) {
+        if (raw decode_madt(b[0i64...i], items[0i64...16i64]) != NIL) { pass false; }
+    }
+    if (raw table_status(b) != Status.Valid) { pass false; }
+    Topology:t = raw decode_madt(b, items[0i64...count]) ??! Unreachable;
+    if (t.count != count || !t.dual || t.local != 0FEE00000hexu64) { pass false; }
+    for (int64:i in 0i64...(active + disabled)) {
+        uint32:acpi_id = i =>! uint32;
+        if (disabled > 0i64) { acpi_id += 1u32; }
+        if (i < active) {
+            if (!(raw processor(items[i], acpi_id, i =>! uint32, Availability.Enabled, false))) {
+                pass false;
+            }
+        } else if (!(raw processor(items[i], acpi_id, 0u32, Availability.Disabled, false))) {
+            pass false;
+        }
+    }
+    pass true;
+};
+
+func:machines = bool() never fails {
+    uint8[36]:p = raw tp68_pointer();
+    uint8[148]:r = raw tp68_root();
+    uint8[104]:a = raw tp68_madt();
+    uint8[104]:b = raw tp68_other();
+    uint8[36]:q = raw g2_pointer();
+    uint8[188]:s = raw g2_root();
+    uint8[152]:c = raw g2_madt();
+    pass raw directory(p[0i64...36i64], r[0i64...148i64], 0BF6D87F0hexu64, 1i64, 0BF6DFCC6hexu64)
+        && (raw child(r[0i64...148i64], 7i64) ?? 0u64) == 0BF6DFF70hexu64
+        && raw fixture(a[0i64...104i64], 7i64, 2i64, 0i64)
+        && raw fixture(b[0i64...104i64], 7i64, 2i64, 0i64)
+        && raw directory(q[0i64...36i64], s[0i64...188i64], 0DAFFE170hexu64, 7i64, 0DAFE3000hexu64)
+        && raw fixture(c[0i64...152i64], 13i64, 4i64, 4i64);
+};
+
+func:empty = bool(Item:x) never fails {
+    pick (x) { (Item.Empty) { pass true; }, (*) { pass false; } }
+};
+
+func:refused = bool(fixed uint8[]:b, int64:room) never fails {
+    Item[16]:items = [];
+    if (raw decode_madt(b, items[0i64...room]) != NIL) { pass false; }
+    for (int64:i in 0i64...room) {
+        if (!(raw empty(items[i]))) { pass false; }
+    }
+    pass true;
+};
+
+// Replace everything after the first Q35 CPU. A checksum warning is
+// independent of structural validity, as in the firmware reader.
+func:extra = NIL(uint8[]:b, fixed uint8[]:tail) never fails {
+    b[4] = (52i64 + tail.len) =>! uint8;
+    for (int64:i in 0i64...tail.len) { b[52i64 + i] = tail[i]; }
+    pass NIL;
+};
+
+func:extended = bool(uint8[]:b) never fails {
+    uint8[51]:tail = [
+        127u8, 3u8, 0u8,
+        9u8, 16u8, 0u8, 0u8, 18u8, 0u8, 0u8, 128u8, 2u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 255u8,
+        5u8, 12u8, 0u8, 0u8, 0u8, 0u8, 224u8, 254u8, 1u8, 0u8, 0u8, 0u8,
+        3u8, 8u8, 15u8, 0u8, 5u8, 0u8, 0u8, 1u8,
+        10u8, 12u8, 5u8, 0u8, 1u8, 0u8, 0u8, 255u8, 1u8, 0u8, 0u8, 0u8
+    ];
+    drop extra(b, tail[0i64...51i64]);
+    Item[4]:items = [];
+    Topology:t = raw decode_madt(b[0i64...103i64], items[0i64...4i64]) ??! Unreachable;
+    if (t.count != 4i64 || t.local != 1FEE00000hexu64
+        || !(raw processor(items[1], 0FF000001hexu32, 80000012hexu32,
+            Availability.OnlineCapable, true))) { pass false; }
+    pick (items[2]) {
+        (Item.Nmi(w)) { if (w.gsi != 1000005hexu32 || w.flags != 15u16) { pass false; } },
+        (*) { pass false; }
+    }
+    pick (items[3]) {
+        (Item.Local(l)) {
+            if (!l.extended || l.all || l.acpi_id != 0FF000001hexu32
+                || l.lint != 1u8 || l.flags != 5u16) { pass false; }
+        },
+        (*) { pass false; }
+    }
+    // A usable x2APIC slot must not reuse a legacy APIC ID or ACPI UID.
+    b[59] = 0u8;
+    b[62] = 0u8;
+    if (!(raw refused(b[0i64...103i64], 4i64))) { pass false; }
+    b[59] = 18u8;
+    b[62] = 128u8;
+    b[67] = 0u8;
+    b[70] = 0u8;
+    if (!(raw refused(b[0i64...103i64], 4i64))) { pass false; }
+    drop extra(b, tail[0i64...51i64]);
+    // Cut inside each entry while keeping the outer length consistent.
+    for (int64:i in 1i64...51i64) {
+        if (i == 3i64 || i == 19i64 || i == 31i64 || i == 39i64) { continue; }
+        b[4] = (52i64 + i) =>! uint8;
+        if (!(raw refused(b[0i64...(52i64 + i)], 4i64))) { pass false; }
+    }
+    pass true;
+};
+
+func:bad_byte = bool(uint8[]:b, int64:at, uint8:value) never fails {
+    uint8:before = b[at];
+    b[at] = value;
+    bool:bad = raw refused(b, 16i64);
+    b[at] = before;
+    pass bad;
+};
+
+func:changes = bool(uint8[]:b) never fails {
+    // Four CPUs at +44, I/O APIC at +76, five ISA overrides and one local NMI.
+    for (int64:i in 0i64...11i64) {
+        if (!(raw refused(b, i))) { pass false; }
+    }
+    if (!(raw bad_byte(b, 0i64, 0u8)) || !(raw bad_byte(b, 45i64, 1u8))
+        || !(raw bad_byte(b, 54i64, 0u8)) || !(raw bad_byte(b, 55i64, 0u8))
+        || !(raw bad_byte(b, 56i64, 3u8)) || !(raw bad_byte(b, 90i64, 1u8))
+        || !(raw bad_byte(b, 91i64, 16u8)) || !(raw bad_byte(b, 101i64, 0u8))
+        || !(raw bad_byte(b, 102i64, 2u8)) || !(raw bad_byte(b, 139i64, 7u8))
+        || !(raw bad_byte(b, 143i64, 2u8))) { pass false; }
+    for (int64:i in 0i64...256i64) {
+        uint8:f = i =>! uint8;
+        // The last local NMI occupies exactly six bytes.
+        if (raw bad_byte(b, 139i64, f) != (i != 6i64)) { pass false; }
+        bool:invalid = f >= 16u8 || (f & 3u8) == 2u8 || (f & 12u8) == 8u8;
+        if (raw bad_byte(b, 96i64, f) != invalid) { pass false; }
+    }
+    pass true;
+};
+
+func:collisions = bool(uint8[]:b) never fails {
+    uint8[24]:twice = [
+        1u8, 12u8, 2u8, 0u8, 0u8, 0u8, 192u8, 254u8, 0u8, 0u8, 0u8, 0u8,
+        1u8, 12u8, 3u8, 0u8, 0u8, 16u8, 192u8, 254u8, 24u8, 0u8, 0u8, 0u8
+    ];
+    drop extra(b, twice[0i64...24i64]);
+    Item[3]:items = [];
+    if (raw decode_madt(b[0i64...76i64], items[0i64...3i64]) == NIL
+        || !(raw bad_byte(b[0i64...76i64], 66i64, 2u8))
+        || !(raw bad_byte(b[0i64...76i64], 69i64, 0u8))
+        || !(raw bad_byte(b[0i64...76i64], 72i64, 0u8))) { pass false; }
+    b[52] = 5u8;
+    b[64] = 5u8;
+    if (!(raw refused(b[0i64...76i64], 3i64))) { pass false; }
+    uint8[18]:lines = [
+        4u8, 6u8, 255u8, 0u8, 0u8, 1u8,
+        10u8, 12u8, 0u8, 0u8, 1u8, 1u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8
+    ];
+    drop extra(b, lines[0i64...18i64]);
+    if (!(raw refused(b[0i64...70i64], 3i64))) { pass false; }
+    uint8[18]:shared = [
+        2u8, 10u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        3u8, 8u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8
+    ];
+    drop extra(b, shared[0i64...18i64]);
+    pass raw refused(b[0i64...70i64], 3i64);
+};
+
+// One entry fills the table. Unknown types can skip any size of at least two.
+func:lengths = bool() never fails {
+    uint8[11]:sizes = [8u8, 12u8, 10u8, 8u8, 6u8, 12u8, 0u8, 0u8, 0u8, 16u8, 12u8];
+    uint8[120]:q = raw one_cpu();
+    uint8[299]:b = [];
+    for (int64:i in 0i64...44i64) { b[i] = q[i]; }
+    Item[1]:items = [];
+    for (int64:k in 0i64...256i64) {
+        b[44] = k =>! uint8;
+        b[49] = 0u8;
+        if (k == 1i64 || k == 5i64) { b[49] = 16u8; } // address 0x1000
+        for (int64:n in 0i64...256i64) {
+            int64:m = 44i64 + n;
+            if (m < 46i64) { m = 46i64; }
+            b[4] = m =>! uint8;
+            b[5] = (m / 256i64) =>! uint8;
+            b[45] = n =>! uint8;
+            bool:want = n >= 2i64 && (k >= sizes.len || sizes[k] == 0u8 || sizes[k] == b[45]);
+            if ((raw decode_madt(b[0i64...m], items[0i64...1i64]) != NIL) != want) { pass false; }
+        }
+    }
+    pass true;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    uint8[120]:a = raw one_cpu();
+    uint8[144]:b = raw four_cpus();
+    if (!(raw fixture(a[0i64...120i64], 8i64, 1i64, 0i64))
+        || !(raw fixture(b[0i64...144i64], 11i64, 4i64, 0i64))) { exit 1i32; }
+    if (!(raw machines())) { exit 2i32; }
+    a[114] = 127u8; // An unknown entry must still make progress.
+    a[115] = 0u8;
+    if (!(raw refused(a[0i64...120i64], 16i64))) { exit 3i32; }
+    if (!(raw extended(a[0i64...120i64]))) { exit 4i32; }
+    if (!(raw changes(b[0i64...144i64]))) { exit 5i32; }
+    if (!(raw collisions(b[0i64...144i64]))) { exit 6i32; }
+    if (!(raw lengths())) { exit 7i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+};

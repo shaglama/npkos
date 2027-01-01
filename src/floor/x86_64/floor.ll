@@ -22,6 +22,7 @@ declare ptr addrspace(256) @cpu_interrupt_depth()
 declare ptr addrspace(256) @cpu_preempt_count()
 declare ptr addrspace(256) @cpu_reschedule()
 declare ptr addrspace(256) @cpu_cleanup()
+declare ptr addrspace(256) @cpu_program_root()
 declare void @floor_poll()
 declare ptr addrspace(256) @cpu_current_thread()
 declare ptr addrspace(256) @cpu_held_locks()
@@ -43,6 +44,10 @@ declare void @floor_seed(ptr, ptr)
 declare void @floor_switch(ptr, ptr)
 declare extern_weak dso_local void @test_switch(ptr, ptr)
 declare void @floor_install_pat(i64)
+declare void @floor_prepare_smap()
+declare i64 @floor_copy_in(i64, i64, i64)
+declare i64 @floor_copy_out(i64, i64, i64)
+declare i64 @floor_copy_fault(ptr, i64)
 declare void @floor_install_stacks(ptr, ptr, ptr) noreturn
 declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 
@@ -73,7 +78,8 @@ declare i64 @boot_root()
                         i64, i64, i64, ptr }, ; scheduler and live turn clock
                       i64, [7 x i64], i64, ; clock stage, basis and atomic maximum
                       [48 x i8], [5 x i64], ; local APIC page owner, state and counters
-                      [8 x i64], ptr } ; one-shot timer and expiry callback
+                      [8 x i64], ptr, ; one-shot timer and expiry callback
+                      i64, [3 x i64] } ; civil clock claim and optional UTC offset
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
@@ -159,7 +165,16 @@ define void @floor_trap(ptr %frame, i64 %vector) {
   %flag = call ptr addrspace(256) @cpu_panic_flag()
   %stage = load volatile i32, ptr addrspace(256) %flag
   %active = icmp ne i32 %stage, 0
-  br i1 %active, label %failed, label %dispatch
+  br i1 %active, label %failed, label %check_page
+check_page:
+  %page = icmp eq i64 %vector, 14
+  br i1 %page, label %copy_fault, label %dispatch
+copy_fault:
+  ; Only the two nonwaiting instructions can return here. No Nitpick
+  ; code ran, so the interrupted error trail is still in place.
+  %fixed = call i64 @floor_copy_fault(ptr %frame, i64 %cr2)
+  %recovered = icmp eq i64 %fixed, 1
+  br i1 %recovered, label %done, label %dispatch
 failed:
   call void @floor_stop(i32 70)
   unreachable
@@ -476,6 +491,9 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 54, label %reschedule
     i64 55, label %poll
     i64 56, label %memory_fence
+    i64 57, label %copy_in_now
+    i64 58, label %copy_out_now
+    i64 59, label %prepare_smap
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -523,10 +541,22 @@ write_msr:
 bootstrap_root:
   %initial = call i64 @boot_root()
   ret i64 %initial
+prepare_smap:
+  call void @floor_prepare_smap()
+  ret i64 0
 install_root:
+  %program = call ptr addrspace(256) @cpu_program_root()
+  store volatile i64 0, ptr addrspace(256) %program
   call void asm sideeffect "mov $0, %cr3", "r,~{memory}"(i64 %a)
   call void asm sideeffect "mov $0, %cr4", "r,~{memory}"(i64 %b)
+  store volatile i64 %c, ptr addrspace(256) %program
   ret i64 0
+copy_in_now:
+  %in_left = call i64 @floor_copy_in(i64 %b, i64 %a, i64 %c)
+  ret i64 %in_left
+copy_out_now:
+  %out_left = call i64 @floor_copy_out(i64 %a, i64 %b, i64 %c)
+  ret i64 %out_left
 poll:
   call void @poll_if_due()
   ret i64 0

@@ -1,0 +1,11 @@
+// NITPICK-TYPE-007
+mod:abi_impostor;
+
+use "../../src/linux/abi/signals.npk".{sigaction_bytes};
+
+struct:Other = { uint64:sa_handler; uint64:sa_flags; uint64:sa_restorer; uint64:sa_mask; };
+
+func:attempt = NIL(Other:v) never fails {
+    discard(raw sigaction_bytes(v)); // refused
+    pass NIL;
+};

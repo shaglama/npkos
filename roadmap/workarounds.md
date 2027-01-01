@@ -33,6 +33,11 @@ Add a line with each new detour, in the same pull request. The findings have the
 | W25 | Store the key and position in one slice of entries | [Ready queue](../src/kernel/turns.npk) | Two indices into the same slice | the compiler accepts [independent mutable slices](../research/findings.md#n30-writing-through-one-of-two-slices) in one returned structure |
 | W26 | Divide a wide dividend by shifts and subtraction | [Clock scale](../src/formats/scale.npk) | Up to 64 steps outside the read path | [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers) is resolved for both quotient and remainder at both levels |
 | W27 | Borrow the shared page once and pass its address to private callbacks | [KVM clock](../src/nucleus/kvm.npk) | Restricted imports and a manual lifetime check | repeated calls through a function parameter can take the pointer directly ([N32](../research/findings.md#n32-repeating-a-call-through-a-function-parameter)) |
+| W28 | Pass a fresh counted owner to each attempt | [Initialization probe](../src/nucleus/once_probe.npk) | An extra reference per call in the test | the maker can take the job's existing field on both calls ([N32](../research/findings.md#n32-repeating-a-call-through-a-function-parameter)) |
+| W29 | Bind an unused enum field by name | [Locality](../src/formats/locality.npk) | An extra name in a pattern | the compiler accepts two discards in one pattern ([N33](../research/findings.md#n33-underscores-in-an-enum-pattern)) |
+| W30 | Prefix header constants with `LINUX_` | [ABI generator](../scripts/abi.py) | Longer names | a freestanding prelude leaves [the header names](../research/findings.md#n34-linux-constants-in-the-prelude) free |
+| W31 | Name dynamically raised errors by hand and give the wildcard a distinct exit | [Errno test](../tests/kernel/errno_test.npk) | Two extra names outside the compiler's list | [N35](../research/findings.md#n35-raising-an-error-through-a-parameter) is resolved and `--reach` covers both panic cases |
+| W32 | Cast the source pointer of a fixed slice at the door | [copy_out_now](../src/nucleus/program_memory.npk) | Check direction and lifetime in the floor | [N36](../research/findings.md#n36-a-fixed-slice-at-the-door) when a register can take a read-only pointer |
 
 ## Planned
 

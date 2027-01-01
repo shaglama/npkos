@@ -1,0 +1,10 @@
+mod:encode;
+
+// Each generated caller owns a fresh, zeroed array. Only fields with
+// values reach this function, so no padding bytes are ever read.
+pub func:put_le = NIL(uint8[]:out, int64:at, int64:width, uint64:value) never fails {
+    for (int64:i in 0i64...width) {
+        out[at + i] = (value >> ((8i64 * i) =>! uint64)) =>! uint8;
+    }
+    pass NIL;
+};

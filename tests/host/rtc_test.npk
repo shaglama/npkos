@@ -1,0 +1,128 @@
+mod:rtc_test;
+
+use "../../src/formats/rtc_sample.npk".{Fields, decode, rtc_seconds, selector};
+
+fixed int64:START = 946684800i64; // 2000-01-01 UTC
+
+func:hour_case = int64(uint8:mode, uint8:hour) never fails {
+    Fields:f = Fields{ mode: mode, second: 0u8, minute: 0u8, hour: hour,
+        weekday: 7u8, day: 1u8, month: 1u8, year: 0u8 };
+    pass (raw decode(f) ?? 0i64) - START;
+};
+
+func:hours = bool() never fails {
+    pass raw hour_case(0u8, 12hexu8) == 0i64 && raw hour_case(0u8, 92hexu8) == 43200i64
+        && raw hour_case(4u8, 12u8) == 0i64 && raw hour_case(4u8, 8Chexu8) == 43200i64
+        && raw hour_case(0u8, 91hexu8) == 82800i64 && raw hour_case(4u8, 81hexu8) == 46800i64
+        && raw hour_case(2u8, 23hexu8) == 82800i64 && raw hour_case(6u8, 23u8) == 82800i64
+        && raw hour_case(0u8, 0u8) < 0i64 && raw hour_case(4u8, 13u8) < 0i64
+        && raw hour_case(2u8, 80hexu8) < 0i64 && raw hour_case(6u8, 24u8) < 0i64;
+};
+
+func:invalid = bool() never fails {
+    Fields:f = Fields{ mode: 2u8, second: 0u8, minute: 0u8, hour: 0u8,
+        weekday: 5u8, day: 1u8, month: 1u8, year: 70hexu8 };
+    if ((raw decode(f) ?? -1i64) != 0i64) { pass false; }
+    f.year = 69hexu8;
+    if ((raw decode(f) ?? 0i64) != 3124224000i64) { pass false; }
+    f.second = 1Ahexu8;
+    if (raw decode(f) != NIL) { pass false; }
+    f.second = 0u8;
+    f.year = 0A0hexu8;
+    if (raw decode(f) != NIL) { pass false; }
+    f.mode = 6u8;
+    f.year = 100u8;
+    if (raw decode(f) != NIL) { pass false; }
+    f.year = 70u8;
+    f.weekday = 0u8;
+    if (raw decode(f) != NIL) { pass false; }
+    f.weekday = 7u8;
+    f.month = 2u8;
+    f.day = 29u8;
+    pass raw decode(f) == NIL;
+};
+
+// A step is even at the start of a read and odd at the final status check.
+func:midnight = uint8(uint8:reg, int64:_~step) never fails {
+    if (reg == 10u8) { pass 26hexu8; }
+    if (reg == 11u8) { pass 2u8; }
+    if (reg == 13u8) { pass 80hexu8; }
+    if (reg == 6u8) { pass 7u8; }
+    if (reg == 7u8 || reg == 8u8) { pass 1u8; }
+    if (reg == 0u8 || reg == 2u8 || reg == 4u8 || reg == 9u8) { pass 0u8; }
+    !!! Unreachable;
+};
+
+func:rollover = uint8(uint8:reg, int64:step) never fails {
+    // A complete update fits between two port reads during a host pause.
+    if (step == 0i64 && reg == 0u8) { pass 59hexu8; }
+    pass raw midnight(reg, step);
+};
+
+func:changing = uint8(uint8:reg, int64:step) never fails {
+    if (reg == 7u8 && step % 4i64 == 0i64) { pass 2u8; }
+    pass raw midnight(reg, step);
+};
+
+func:updating = uint8(uint8:reg, int64:step) never fails {
+    if (reg != 10u8 || step >= 65536i64) { !!! Unreachable; }
+    pass 0A6hexu8;
+};
+
+func:late_update = uint8(uint8:reg, int64:step) never fails {
+    if (reg == 10u8 && step % 2i64 == 1i64) { pass 0A6hexu8; }
+    pass raw midnight(reg, step);
+};
+
+func:clears = uint8(uint8:reg, int64:step) never fails {
+    if (step < 128i64) {
+        if (reg != 10u8) { !!! Unreachable; }
+        pass 0A6hexu8;
+    }
+    pass raw midnight(reg, step);
+};
+
+func:switched = uint8(uint8:reg, int64:step) never fails {
+    if (reg == 11u8 && step % 2i64 == 1i64) { pass 6u8; }
+    pass raw midnight(reg, step);
+};
+
+func:reset = uint8(uint8:reg, int64:step) never fails {
+    if (reg == 10u8) { pass 66hexu8; }
+    pass raw midnight(reg, step);
+};
+
+func:absent = uint8(uint8:_~reg, int64:_~step) never fails { pass 0FFhexu8; };
+func:setting = uint8(uint8:reg, int64:step) never fails {
+    if (reg == 11u8) { pass 82hexu8; }
+    pass raw midnight(reg, step);
+};
+func:empty_battery = uint8(uint8:reg, int64:step) never fails {
+    if (reg == 13u8) { pass 0u8; }
+    pass raw midnight(reg, step);
+};
+
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw hours())) { exit 1i32; }
+    if (!(raw invalid())) { exit 2i32; }
+    if ((raw rtc_seconds(rollover) ?? 0i64) != START) { exit 3i32; }
+    if (raw rtc_seconds(changing) != NIL || raw rtc_seconds(late_update) != NIL) { exit 4i32; }
+    if (raw rtc_seconds(updating) != NIL || raw rtc_seconds(absent) != NIL
+        || raw rtc_seconds(setting) != NIL || raw rtc_seconds(empty_battery) != NIL) { exit 5i32; }
+    if (raw selector(true, 10u8) != 8Ahexu8 || raw selector(false, 10u8) != 10u8) {
+        exit 6i32;
+    }
+    if ((raw rtc_seconds(clears) ?? 0i64) != START || raw rtc_seconds(switched) != NIL
+        || raw rtc_seconds(reset) != NIL) { exit 7i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

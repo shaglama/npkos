@@ -1,0 +1,202 @@
+mod:platform;
+
+use "./acpi.npk".{signature, table_length};
+
+// These are descriptions of firmware claims. No mapping or port authority
+// comes with them. The caller checks the checksum when copying each table.
+pub struct:Hpet = {
+    uint64:address; uint32:id; bool:wide; bool:legacy;
+    uint8:number; uint16:minimum; uint8:protection; uint8:oem;
+};
+
+// address is the first byte for bus first. Both bus numbers are inclusive.
+pub struct:Ecam = {
+    uint16:segment; uint8:first; uint8:last; uint64:address; uint64:length;
+};
+
+pub struct:PciPort = {
+    uint16:vendor; uint16:device_id; uint8:segment;
+    uint8:bus; uint8:device; uint8:fn; bool:keep;
+};
+
+pub struct:Console = {
+    uint8:kind; bool:ports; uint64:address; uint8:stride; uint8:width;
+    uint32:baud; uint32:clock; uint8:flow; uint8:terminal;
+    uint8:interrupts; uint8?:irq; uint32?:gsi; PciPort?:pci;
+};
+
+// Fields can be unaligned. Check the enclosing record before any load.
+func:word = uint16(fixed uint8[]:b, int64:at) never fails {
+    pass (b[at] => uint16) | ((b[at + 1i64] => uint16) << 8u16);
+};
+
+func:dword = uint32(fixed uint8[]:b, int64:at) never fails {
+    pass (raw word(b, at) => uint32) | ((raw word(b, at + 2i64) => uint32) << 16u32);
+};
+
+func:qword = uint64(fixed uint8[]:b, int64:at) never fails {
+    pass (raw dword(b, at) => uint64) | ((raw dword(b, at + 4i64) => uint64) << 32u64);
+};
+
+// Test the last byte without adding to an untrusted address. The last
+// byte may itself be the highest address, even with a 64-bit input.
+func:fits = bool(uint64:address, uint64:offset, int64:bits) never fails {
+    if (bits < 1i64 || bits > 64i64 || address == 0u64) { pass false; }
+    uint64:top = ~0u64 >> ((64i64 - bits) =>! uint64);
+    pass address <= top && offset <= top - address;
+};
+
+// IA-PC HPET 1.0a, section 3.2.4. Accept an unspecified register width
+// (as on Q35) or a memory block with 32- or 64-bit register accesses.
+pub func:decode_hpet = Hpet?(fixed uint8[]:b, int64:bits) never fails {
+    if (b.len != 56i64 || raw table_length(b) != b.len || !(raw signature(b, "HPET"))
+        || b[8] != 1u8 || b[40] != 0u8 || b[42] != 0u8
+        || (b[41] != 0u8 && b[41] != 32u8 && b[41] != 64u8)
+        || (b[43] != 0u8 && b[43] != 3u8 && b[43] != 4u8)
+        || (b[41] == 32u8 && b[43] == 4u8) || (b[55] & 15u8) > 2u8) { pass NIL; }
+    uint64:p = raw qword(b, 44i64);
+    if (p % 1024u64 != 0u64 || !(raw fits(p, 1023u64, bits))) { pass NIL; }
+    uint32:id = raw dword(b, 36i64);
+    pass Hpet{ address: p, id: id, wide: (id & 8192u32) != 0u32,
+        legacy: (id & 32768u32) != 0u32, number: b[52], minimum: raw word(b, 53i64),
+        protection: b[55] & 15u8, oem: b[55] >> 4u8 };
+};
+
+fixed uint64:BUS_BYTES = 1048576u64;
+
+// PCI Firmware 3.3, 4.1.2-3. The base always corresponds to bus zero,
+// even if firmware only describes an interval in the middle of a segment.
+func:allocation = Ecam?(fixed uint8[]:b, int64:bits) never fails {
+    uint64:base = raw qword(b, 0i64);
+    uint64:first = (b[10] => uint64) * BUS_BYTES;
+    uint64:past = ((b[11] => uint64) + 1u64) * BUS_BYTES;
+    if (first >= past || base % BUS_BYTES != 0u64
+        || !(raw fits(base, past - 1u64, bits))) { pass NIL; }
+    pass Ecam{ segment: raw word(b, 8i64), first: b[10], last: b[11],
+        address: base + first, length: past - first };
+};
+
+func:distinct = bool(Ecam:x, fixed Ecam?[]:previous) never fails {
+    for (int64:i in 0i64...previous.len) {
+        Ecam:y = previous[i] ??! Unreachable;
+        if (x.segment == y.segment && x.first <= y.last && y.first <= x.last) { pass false; }
+        if (x.address >= y.address) {
+            if (x.address - y.address < y.length) { pass false; }
+        } else if (y.address - x.address < x.length) { pass false; }
+    }
+    pass true;
+};
+
+// Only the returned prefix is usable. Bound the pairwise conflict check
+// and retract the whole prefix if any later record fails.
+pub func:decode_mcfg = int64(fixed uint8[]:b, int64:bits, Ecam?[]:items) never fails {
+    if (b.len < 60i64 || raw table_length(b) != b.len || !(raw signature(b, "MCFG"))
+        || b[8] != 1u8 || (b.len - 44i64) % 16i64 != 0i64) { pass 0i64; }
+    int64:n = (b.len - 44i64) / 16i64;
+    if (n > items.len || n > 1024i64) { pass 0i64; }
+    for (int64:i in 0i64...n) {
+        int64:at = 44i64 + i * 16i64;
+        Ecam?:x = raw allocation(b[at...(at + 16i64)], bits);
+        if (x == NIL || !(raw distinct(x ??! Unreachable, items[0i64...i]))) {
+            for (int64:j in 0i64...i) { items[j] = NIL; }
+            pass 0i64;
+        }
+        items[i] = x;
+    }
+    pass n;
+};
+
+// SPCR revision 4 ends with a namespace path or a single period, each
+// NUL terminated. Validate the copy without retaining a pointer into it.
+func:namespace_ok = bool(fixed uint8[]:b) never fails {
+    if (b.len < 90i64) { pass false; }
+    int64:n = raw word(b, 84i64) => int64;
+    int64:at = raw word(b, 86i64) => int64;
+    if (n < 2i64 || at < 88i64 || at + n != b.len || b[b.len - 1i64] != 0u8) { pass false; }
+    if (n == 2i64) { pass b[at] == 46u8; }
+    if (b[at] != 92u8) { pass false; }
+    int64:part = 0i64;
+    for (int64:i in (at + 1i64)...(b.len - 1i64)) {
+        uint8:v = b[i];
+        if (v == 46u8) {
+            if (part == 0i64) { pass false; }
+            part = 0i64;
+        } else {
+            if (part == 4i64 || !(v == 95u8 || (v >= 65u8 && v <= 90u8)
+                || (part != 0i64 && v >= 48u8 && v <= 57u8))) { pass false; }
+            part = part + 1i64;
+        }
+    }
+    pass part != 0i64;
+};
+
+func:rate = uint32?(uint8:code, uint32:precise) never fails {
+    if (code == 0u8) { pass precise; }
+    if (precise != 0u32) { pass NIL; }
+    pick (code) {
+        (3u8) { pass 9600u32; },
+        (4u8) { pass 19200u32; },
+        (6u8) { pass 57600u32; },
+        (7u8) { pass 115200u32; },
+        (*) { pass NIL; }
+    }
+};
+
+// The PC UART has eight registers. For DBG2 subtype 0x12 the GAS bit
+// width gives the spacing and the access size gives the transfer width.
+// Both are returned in bytes. A zero baud rate leaves the UART as is.
+pub func:decode_spcr = Console?(fixed uint8[]:b, int64:bits) never fails {
+    if (b.len < 80i64 || raw table_length(b) != b.len || !(raw signature(b, "SPCR"))
+        || b[8] < 1u8 || b[8] > 4u8 || (b[8] < 4u8 && b.len != 80i64)
+        || b[37] != 0u8 || b[38] != 0u8 || b[39] != 0u8
+        || b[40] > 1u8 || b[42] != 0u8) { pass NIL; }
+    uint64:p = raw qword(b, 44i64);
+    bool:ports = b[40] == 1u8;
+    uint8:stride = 1u8;
+    uint8:width = 1u8;
+    if (b[36] == 18u8 && b[8] >= 2u8) {
+        if (ports || b[43] < 1u8 || b[43] > 4u8
+            || (b[41] != 8u8 && b[41] != 16u8 && b[41] != 32u8 && b[41] != 64u8)) { pass NIL; }
+        stride = b[41] / 8u8;
+        width = 1u8 << (b[43] - 1u8);
+        if (width > stride || p % (width => uint64) != 0u64) { pass NIL; }
+    } else if (b[36] > 1u8 || (b[36] == 0u8 && !ports)
+        || b[41] != 8u8 || b[43] > 1u8) { pass NIL; }
+    if (ports) {
+        if (!(raw fits(p, 7u64, 16i64))) { pass NIL; }
+    } else if (!(raw fits(p, 7u64 * (stride => uint64) + (width => uint64) - 1u64, bits))) {
+        pass NIL;
+    }
+    if (b[52] > 7u8 || b[59] != 0u8 || b[60] != 1u8
+        || b[61] > 7u8 || b[62] > 3u8 || b[63] != 0u8) { pass NIL; }
+    uint8?:irq = NIL;
+    uint32?:gsi = NIL;
+    if ((b[52] & 1u8) != 0u8) {
+        if (b[53] < 2u8 || b[53] == 8u8 || b[53] == 13u8 || b[53] > 15u8) { pass NIL; }
+        irq = b[53];
+    }
+    if ((b[52] & 6u8) != 0u8) { gsi = raw dword(b, 54i64); }
+    uint16:vendor = raw word(b, 66i64);
+    uint16:device_id = raw word(b, 64i64);
+    uint32:flags = raw dword(b, 71i64);
+    PciPort?:pci = NIL;
+    if (vendor == 65535u16 || device_id == 65535u16) {
+        if (vendor != device_id || raw qword(b, 68i64) != 0u64) { pass NIL; }
+    } else {
+        if (b[69] > 31u8 || b[70] > 7u8 || flags > 1u32) { pass NIL; }
+        pci = PciPort{ vendor: vendor, device_id: device_id, segment: b[75],
+            bus: b[68], device: b[69], fn: b[70], keep: flags == 1u32 };
+    }
+    uint32:clock = raw dword(b, 76i64);
+    if (b[8] < 3u8 && clock != 0u32) { pass NIL; }
+    uint32:precise = 0u32;
+    if (b[8] == 4u8) {
+        if (!(raw namespace_ok(b))) { pass NIL; }
+        precise = raw dword(b, 80i64);
+    }
+    uint32?:baud = raw rate(b[58], precise);
+    if (baud == NIL) { pass NIL; }
+    pass Console{ kind: b[36], ports: ports, address: p, stride: stride, width: width,
+        clock: clock, baud: baud ??! Unreachable, flow: b[61], terminal: b[62],
+        interrupts: b[52], irq: irq, gsi: gsi, pci: pci };
+};

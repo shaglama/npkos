@@ -23,8 +23,8 @@ npkos in more than 300 cards. A card is one piece of work that one person or age
 | [M1 The machine under control](steps/01-machine.md) | 15 | Every fault and interrupt is caught and explained |
 | [M2 Memory](steps/02-memory.md) | 35 | Frames, a heap, page tables, and owners that give everything back |
 | [M3 Threads and time](steps/03-threads-and-time.md) | 40 | 100 threads share a processor fairly, wait and wake each other |
-| [M4 All processors](steps/04-all-processors.md) | 10 | The same on 64 of them |
-| [M5 The first programs](steps/05-first-programs.md) | 17 | Static programs for Linux run and end |
+| [M4 All processors](steps/04-all-processors.md) | 14 | The same on 64 of them |
+| [M5 The first programs](steps/05-first-programs.md) | 21 | Static programs for Linux run and end |
 | [M6 Processes](steps/06-processes.md) | 23 | `fork`, signals, futexes, `ptrace`, `seccomp` |
 | [M7 Files, and everything that looks like one](steps/07-files.md) | 30 | busybox runs from memory, with `/proc`, `/sys`, terminals and pipes |
 | [M8 Programs from Linux distributions](steps/08-linux-userland.md) | 15 | Alpine's and Debian's tools, compilers and package managers work |
@@ -72,7 +72,7 @@ A milestone is a subject. A version is something that others can try, and it usu
 
 | | What it can do | Its last cards |
 | :--- | :--- | :--- |
-| **0.0.1** | A first look: static programs for Linux run in QEMU, and say the same as on Linux | M5.15 |
+| **0.0.1** | A first look: static programs for Linux run in QEMU, and say the same as on Linux | M4.12, M4.13, M4.14, M5.15 |
 | **0.0.2** | A second one: busybox is the whole system, with a shell | M8.3 |
 | **0.1** | One command starts QEMU, and there is a shell with Alpine's tools. npkos compiles itself | M8.15 |
 | **0.2** | A network: npkos gets an address, `ssh` leads into it, `apt` and `curl` lead out. All files are in memory. Fuzzers attack the interface from outside and the nucleus from inside | M9.9, M9.12, M9.15, M11.23, M11.25, M17.2 |

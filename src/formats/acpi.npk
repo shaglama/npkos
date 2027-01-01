@@ -1,0 +1,91 @@
+mod:acpi;
+
+// ACPI 6.5, sections 5.2.5 through 5.2.8. Addresses are physical and
+// confer no access. Even an XSDT's first eight-byte field is unaligned.
+pub struct:Root = { uint64:address; bool:wide; };
+pub enum:Status = { Invalid; BadSum; Valid; };
+
+func:little = uint64(fixed uint8[]:b, int64:at, int64:n) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...n) {
+        v = v | ((b[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+pub func:signature = bool(fixed uint8[]:b, string:name) never fails {
+    fixed uint8[]:want = string_bytes(name);
+    if (b.len < want.len) { pass false; }
+    for (int64:i in 0i64...want.len) {
+        if (b[i] != want[i]) { pass false; }
+    }
+    pass true;
+};
+
+func:correct = bool(fixed uint8[]:b) never fails {
+    uint8:sum = 0u8;
+    for (uint8:v in b) { sum = sum +% v; }
+    pass sum == 0u8;
+};
+
+// Next total copy size. The first 20 bytes must stand on their own.
+// Only a revision with a length field can ask for another copy.
+pub func:pointer_need = int64(fixed uint8[]:b) never fails {
+    if (b.len == 0i64) { pass 20i64; }
+    if (b.len < 20i64 || !(raw signature(b, "RSD PTR "))
+        || !(raw correct(b[0i64...20i64]))) { pass 0i64; }
+    if (b[15] == 0u8) { pass 20i64; }
+    if (b[15] < 2u8) { pass 0i64; }
+    if (b.len < 24i64) { pass 24i64; }
+    int64:n = raw little(b, 20i64, 4i64) =>! int64;
+    if (n < 36i64) { pass 0i64; }
+    pass n;
+};
+
+pub func:root_pointer = Root?(fixed uint8[]:b) never fails {
+    if (b.len < 20i64 || raw pointer_need(b) != b.len) { pass NIL; }
+    if (b[15] >= 2u8) {
+        if (!(raw correct(b))) { pass NIL; }
+        uint64:x = raw little(b, 24i64, 8i64);
+        if (x != 0u64) { pass Root{ address: x, wide: true }; }
+    }
+    uint64:p = raw little(b, 16i64, 4i64);
+    if (p == 0u64) { pass NIL; }
+    pass Root{ address: p, wide: false };
+};
+
+// A header can size a copy. Only that complete copy can be parsed.
+pub func:table_length = int64(fixed uint8[]:b) never fails {
+    if (b.len < 36i64) { pass 0i64; }
+    int64:n = raw little(b, 4i64, 4i64) =>! int64;
+    if (n < 36i64) { pass 0i64; }
+    pass n;
+};
+
+pub func:table_status = Status(fixed uint8[]:b) never fails {
+    if (b.len == 0i64 || raw table_length(b) != b.len) { pass Status.Invalid; }
+    if (!(raw correct(b))) { pass Status.BadSum; }
+    pass Status.Valid;
+};
+
+pub func:entries = int64(fixed uint8[]:b, bool:wide) never fails {
+    if (b.len < 36i64 || raw table_length(b) != b.len) { pass -1i64; }
+    int64:stride = 4i64;
+    if (wide) {
+        if (!(raw signature(b, "XSDT"))) { pass -1i64; }
+        stride = 8i64;
+    } else if (!(raw signature(b, "RSDT"))) { pass -1i64; }
+    int64:n = b.len - 36i64;
+    if (n % stride != 0i64) { pass -1i64; }
+    pass n / stride;
+};
+
+pub func:child = uint64?(fixed uint8[]:b, int64:index) never fails {
+    bool:wide = raw signature(b, "XSDT");
+    if (index < 0i64 || index >= raw entries(b, wide)) { pass NIL; }
+    int64:stride = 4i64;
+    if (wide) { stride = 8i64; }
+    uint64:p = raw little(b, 36i64 + index * stride, stride);
+    if (p == 0u64) { pass NIL; }
+    pass p;
+};

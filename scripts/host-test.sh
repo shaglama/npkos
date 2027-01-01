@@ -22,6 +22,8 @@ for root in "${roots[@]}"; do
         "$LLVM_BIN/ld.lld" -static "$test_program.o" .tools/npk/npkrt.o -o "$test_program"
         if [[ $root == tests/host/clock.npk ]]; then
             scripts/clock-oracle.py "$test_program"
+        elif [[ $root == tests/host/calendar.npk ]]; then
+            scripts/calendar-oracle.py "$test_program"
         elif [[ -n $expected ]]; then
             # The pinned runtime writes its allocation totals to stderr at exit.
             NPK_HEAP_STATS=1 timeout 30 "$test_program" 2>"$test_program.heap" || {

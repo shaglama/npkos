@@ -13,8 +13,16 @@ PANIC_STACK     equ     16 * 1024
 ; RDI in its own slot. Nothing touches %gs until the base is known.
         extern  floor_trap, floor_after_interrupt
 MSR_GS_BASE     equ     0xc0000101
+; All IDT gates converge here, including the dedicated stacks. Clear
+; live AC before even looking at the vector. IRET restores the saved
+; flags on the interrupted stack, also after a timer handover.
+        global  smap_entry
+        align   8
 trap_entry:
-        cld
+smap_entry:
+        db      0x0f, 0x1f, 0x00                ; three-byte nop until SMAP selection
+        jmp     near .clear_ac
+.ready: cld
         xchg    rdi, [rsp]
         push    rsi
         push    rdx
@@ -186,6 +194,14 @@ trap_entry:
         pop     rdi
         add     rsp, 8                          ; error code
         iretq
+
+; Valid before processor identification and on CPUs without CLAC.
+; Change a fresh flags word, never the interrupted one.
+.clear_ac:
+        pushfq
+        and     dword [rsp], ~(1 << 18)
+        popfq
+        jmp     .ready
 
 ; One bounded retry through the ordinary outer return path. Leave an
 ; explicit CLI region intact. A hardware interrupt can serve the request

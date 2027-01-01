@@ -79,9 +79,13 @@ When a timer expires while a worker holds two guards, the other worker gets its 
 
 Given a counter rate, the [clock arithmetic](src/formats/clock.npk) converts ticks to nanoseconds since boot and finds the first tick that reaches a deadline. A [test kernel](tests/kernel/scale_test.npk) changes the origin 3,000 times without losing a fraction of a tick. The boot processor checks the reported rate, reads the [KVM clock](research/2027-01-01-kvm-clock.md) when advertised and can measure the rate with [counter 2 of the 8254](research/2027-01-01-calibration.md). The [monotonic clock](src/nucleus/timekeeper.npk) starts at installation. A [test kernel](tests/kernel/clock_test.npk) makes a million reads under timer interrupts. The [measurements](research/2027-01-01-monotonic.md) compare a guest second with the host clock.
 
+The [battery clock](research/2027-01-01-civil-time.md) supplies UTC at boot when two complete readings agree. A missing or invalid clock leaves wall time unavailable. Monotonic deadlines keep working. The [calendar](src/formats/calendar.npk) handles years 1601 through 9999. For the two digits on the device, the kernel currently assumes 1970 through 2069.
+
 A worker waiting for a peer to finish can sleep until the result is ready. It [registers](roadmap/patterns.md#a-registered-wait) before checking the result, so a wake just before sleep still counts. A [test kernel](tests/kernel/wait_test.npk) forces an interrupt while the outgoing stack is still in use. It also sends one million consecutive numbers through a channel that holds just one.
 
 A worker can [wait on up to four lists](roadmap/patterns.md#several-wait-lists). A wake, interruption, timeout or cancellation can win the wait once. The [test](src/nucleus/wait_race.npk) delivers the competing events from an interrupt and retries old notifications against new waits. Timeout and pending signal inputs are synthetic.
+
+Workers can [initialize a shared value once](roadmap/patterns.md#initializing-once). One worker builds the value while the others sleep. If it returns an error, a waiting worker can try again. A [test kernel](tests/kernel/once_test.npk) pauses the worker between two writes and checks that all twenty readers see the complete pair.
 
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 
@@ -98,6 +102,12 @@ The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six r
 If the processor supports a [page attribute table](src/nucleus/pat.npk), the kernel sets up write-back, write-combining and uncached selectors before switching page tables. With `clearcpuid=pat` it skips the register and refuses write-combining. All current RAM mappings use the same write-back selector.
 
 The [area tests](src/nucleus/external_probe.npk) map QEMU's display memory twice and check that both addresses show the same byte. A conflicting cache setting is refused even if the two ranges share only part of a page. The tests also find and checksum the ACPI root table using [temporary read-only mappings](src/nucleus/firmware.npk).
+
+The [ACPI reader](src/kernel/firmware.npk) follows the loader's root pointer or scans the BIOS when none was supplied. [Guest tests](research/2027-01-01-acpi.md) find the same interrupt controller table both ways, including on a four-processor guest with two sockets. The [MADT test](research/2027-01-01-madt.md) lists the four processors, the I/O APIC, the five ISA interrupt overrides and the NMI line. The kernel still runs on the boot processor alone.
+
+The [platform tests](research/2027-01-01-platform.md) read the high precision event timer, PCI configuration ranges and serial console settings from firmware. They check the descriptions against Q35 guests and captured Lenovo and Sun records. Discovering a device leaves it untouched.
+
+A [two-node guest](research/2027-01-01-locality.md) checks which memory is near each processor and how far apart the nodes are in each direction. A second guest without locality tables uses one domain. These tests leave the allocator and scheduler unchanged.
 
 The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers. The [stack trace](src/kernel/symbols.npk) gives function names and offsets for up to 16 kernel addresses, followed by any source lines from the interrupted error trail. The kernel then stops with `MachineFault`.
 
@@ -125,6 +135,10 @@ The [kernel log](src/kernel/log.npk) holds the last 1,024 messages. A [test](tes
 
 The serial driver uses a [range of eight ports](src/nucleus/ports.npk) granted once by the kernel. The panic handler can take over the console even if the driver failed during setup.
 
+The first [Linux ABI definitions](src/linux/abi) cover `stat`, `sigaction`, `termios2` and `clone_args` on x86-64. [Host tests](tests/host/abi_test.npk) check the bytes produced for each structure. A [test kernel](tests/kernel/errno_test.npk) checks the translation of 136 Linux error names to 131 numbers.
+
+A [copy test](tests/kernel/copy_test.npk) maps program pages and transfers bytes across page boundaries. If an access fails, the kernel reports how many bytes remain. On processors with Supervisor Mode Access Prevention (SMAP), direct kernel reads and writes to those pages fault. The [copy instructions](src/floor/x86_64/copy.asm) allow access just for the transfer. Only this test creates a program address space. Running Linux programs is still ahead.
+
 ## Try it
 
 You need Linux on x86-64 with git, curl, Python 3.11 or newer, QEMU, NASM, and LLVM **20.1.8** in `/usr/lib/llvm-20/bin`. Set `LLVM_BIN` if yours is in another directory.
@@ -149,6 +163,10 @@ The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messag
 
 `scripts/test.sh` runs all checks. CI runs the same script on every pull request. The [compiler tests](scripts/compile-test.py) check which uses of the [kernel guards](src/nucleus/lock.npk) compile and which must fail at a particular source line.
 
+The [ABI check](scripts/abi.py) needs a C compiler (`cc` or set `CC`) and Linux userspace headers. On Ubuntu the packages are `gcc` and `linux-libc-dev`.
+
+The [ACPI-off test](research/2027-01-01-acpi.md) needs SeaBIOS 1.17.0. Its [setup script](scripts/acpi-bios.sh) copies a matching system ROM or uses curl, `dpkg-deb` and tar to extract it from a verified Ubuntu package. It caches the ROM in `.tools/bin/`. Other boots use QEMU's default firmware.
+
 [Repository checks](scripts/sharing.py) cover rules for sharing an object across threads. They follow a shared trait to the types that implement it and check how each one protects its fields. A [test kernel](tests/kernel/ref_test.npk) uses [counted owners](src/nucleus/ref.npk) for 3,000 lookups across two locks. It also releases a chain of 100,000 objects without growing the stack. Cleanup waits for the last spin guard and the outermost interrupt to finish.
 
 ## How it is made
@@ -157,7 +175,8 @@ The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messag
 | :--- | :--- |
 | [src/floor/](src/floor/x86_64) | What Nitpick cannot say: the first instructions after the boot loader, and the few functions that the compiler expects under every program, in assembly and LLVM IR |
 | [src/nucleus/](src/nucleus) | The only Nitpick code that may use raw pointers and the machine's instructions. It gives the rest of the kernel a safe way to use them |
-| [src/kernel/](src/kernel), [src/drivers/](src/drivers) | Everything else. [A check](scripts/check-repo.py) refuses raw pointers here |
+| [src/kernel/](src/kernel), [src/drivers/](src/drivers) | Kernel services and device drivers. [A check](scripts/check-repo.py) refuses raw pointers here |
+| [abi/](abi), [src/linux/](src/linux) | Linux interface descriptions and their Nitpick definitions |
 | [tests/](tests) | Small kernels, the output expected from each boot, and tests that run on Linux |
 | [roadmap/](roadmap/README.md) | The plan: architecture, decisions, code patterns, and what to do next |
 | [research/](research) | Measurements and experiments, and [what npkos found out about Nitpick](research/findings.md) |

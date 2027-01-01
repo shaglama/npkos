@@ -92,6 +92,8 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.37](steps/03-threads-and-time.md#m337-sleeping-lock-handoff) adds blocking acquisition and FIFO handoff. Run `scripts/boot-test.py --kvm 'sleeping lock handoff'` for stop races, delayed wakes and two million grants at both levels.
 
+[M3.21](steps/03-threads-and-time.md#m321-initialize-once) lets one worker publish a value to all readers. Run `scripts/boot-test.py 'initialize once'` to check recursion, an error followed by a retry and twenty readers on the boot CPU.
+
 [M3.5](steps/03-threads-and-time.md#m35-what-time-it-is) converts samples to nanoseconds and finite deadlines back to ticks. Run `scripts/host-test.sh` for the integer oracle and `scripts/boot-test.py 'clock arithmetic'` for runtime operands.
 
 [M3.22](steps/03-threads-and-time.md#m322-measuring-the-cycle-counter) measures the boot counter in a test kernel. Run `scripts/boot-test.py 'counter calibration'` for the PIT fallback and refusals. [Measurements](../research/2027-01-01-calibration.md) include the KVM guest using the PIT.
@@ -100,19 +102,29 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.39](steps/03-threads-and-time.md#m339-monotonic-time-on-the-boot-processor) installs the clock in normal boot. Check `Health.Ready` before using a [reading](patterns.md#reading-monotonic-time). The [serial markers](../research/2027-01-01-monotonic.md) compare one guest second with host time.
 
+[M3.23](steps/03-threads-and-time.md#m323-civil-time-and-the-battery-clock) reads the battery clock at boot. [Wall time](patterns.md#reading-wall-time) is optional and uses a separate UTC offset. The [tests](../research/2027-01-01-civil-time.md) cover a midnight rollover and a backward step across the Unix epoch.
+
+[M4.1](steps/04-all-processors.md#m41-the-firmwares-tables) finds ACPI tables through PVH or the BIOS search in the area tests. [The captures](../research/2027-01-01-acpi.md) cover one and two sockets and ACPI off.
+
+[M4.11](steps/04-all-processors.md#m411-processors-and-interrupt-wiring) lists the processors and interrupt wiring of a [two-socket guest](../research/2027-01-01-madt.md). Only enabled entries can run. [M4.2](steps/04-all-processors.md#m42-interrupt-lines-and-vectors) needs the I/O APIC input count from hardware before routing any line.
+
+[M4.13](steps/04-all-processors.md#m413-platform-timer-configuration-space-and-console) reads [HPET, MCFG and SPCR](../research/2027-01-01-platform.md) in the area tests. No new device mappings are authorized. The console and clock selection are unchanged.
+
+[M4.14](steps/04-all-processors.md#m414-processor-and-memory-locality) decodes SRAT and SLIT in the area tests. [Two-node and fallback guests](../research/2027-01-01-locality.md) check the results. Normal boot still runs only on the first processor.
+
 [M3.6](steps/03-threads-and-time.md#m36-the-processors-own-interrupt-controller-and-timer) starts the local APIC in its test kernel. [Both register interfaces](../research/2027-01-01-local-apic.md) delivered self interrupts with a nested spurious vector. Setup masks all local sources.
 
 [M3.24](steps/03-threads-and-time.md#m324-one-interrupt-at-a-deadline) adds local one-shot timers in the APIC test. The [strict timing check](../research/2027-01-01-local-timer.md) found late deliveries under nested KVM. The legacy preemption and idle cases still use IRQ0.
 
-[M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-local-timer) transfers a partial or expired turn to the local APIC in the preemption test. The [guest results](../research/2027-01-01-scheduler-tick.md) include late samples on a shared machine. Repeat `scripts/timer-latency.py` with and without `--classic` on idle KVM. Every sample must be less than 100 µs late. Keep all the logs.
-
 Preserve the PIC path for serial input and reserve vector 0xfb for deferred switches. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
+
+[M5.1](steps/05-first-programs.md#m51-linuxs-structures-and-constants) checks the first four Linux layouts against x86-64 headers. Use [the generator](patterns.md#a-linux-structure) for new constants. [M5.2](steps/05-first-programs.md#m52-errors-with-their-names) maps [Linux errors](patterns.md#an-error-becomes-a-number) and `NoMemory`. [M5.3](steps/05-first-programs.md#m53-copying-to-and-from-a-program) checks [program ranges](patterns.md#copying-program-bytes) and stops at the first inaccessible byte. Only the copy test creates these roots. [M5.18](steps/05-first-programs.md#m518-smap-and-the-access-flag) enables SMAP and checks [AC across a timer switch](patterns.md#the-access-flag). M5.4 still needs to mask AC on syscall entry. M5.6 will switch program roots with the thread.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 
 ## In work
 
-Nothing.
+[M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-local-timer) transfers a partial or expired turn to the local APIC in the preemption test. The [guest results](../research/2027-01-01-scheduler-tick.md) include late samples on a shared machine. Repeat `scripts/timer-latency.py` with and without `--classic` on idle KVM. Every sample must be less than 100 µs late. Keep all the logs.
 
 ## Good to know
 

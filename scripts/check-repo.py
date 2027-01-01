@@ -137,7 +137,7 @@ def owner_type(words, colon):
             depth -= 1
             if depth == 0:
                 if i and words[i - 1] in (
-                        "Held", "HeldPair", "Lock", "Ref", "SleepHeld", "SleepLock"):
+                        "Held", "HeldPair", "Lock", "Ref", "SleepHeld", "SleepLock", "Once"):
                     return words[i - 1]
                 break
     return None
@@ -326,6 +326,11 @@ def check_imports(name, module, complain=complain):
         if target == ROOT / NUCLEUS / "page.npk" and re.search(r"\bshared_address\b", after):
             if public or name != "src/nucleus/kvm.npk":
                 complain(name, line, "only the KVM clock may take a shared page address")
+        if target == ROOT / NUCLEUS / "rtc.npk":
+            clock = name == "src/kernel/time.npk" and after.strip() == ".{start_wall, wall_time};"
+            test = name == "tests/kernel/clock_test.npk" and after.strip() == ".{set_wall};"
+            if not (clock and public or test and not public):
+                complain(name, line, "use kernel time, only clock_test may set wall time")
         if target == ROOT / NUCLEUS / "kvm.npk":
             if public or name not in ("src/nucleus/clock.npk", "src/kernel/time.npk",
                                       "src/nucleus/kvm_probe.npk"):
@@ -344,6 +349,12 @@ def check_imports(name, module, complain=complain):
         if target == ROOT / NUCLEUS / "lock_probe.npk":
             if public or name != "tests/kernel/lock_test.npk":
                 complain(name, line, "only lock_test may import the guard probes")
+        if target == ROOT / NUCLEUS / "once.npk":
+            if public or not name.startswith((NUCLEUS, "tests/refuse/", "tests/accept/")):
+                complain(name, line, "only the nucleus and compiler tests may import once.npk")
+        if target == ROOT / NUCLEUS / "once_probe.npk":
+            if public or name != "tests/kernel/once_test.npk":
+                complain(name, line, "only once_test may import the initialization probes")
         if target == ROOT / NUCLEUS / "sleep_probe.npk":
             if public or name != "tests/kernel/sleep_lock_test.npk":
                 complain(name, line, "only sleep_lock_test may import the sleeping guard probes")
@@ -363,7 +374,8 @@ def check_imports(name, module, complain=complain):
                       "src/nucleus/reserve_probe.npk", "src/nucleus/thread_stack_probe.npk",
                       "src/nucleus/switch_probe.npk", "src/nucleus/job_probe.npk",
                       "src/nucleus/turns_probe.npk", "src/nucleus/preempt_probe.npk",
-                      "src/nucleus/wait_probe.npk", "src/nucleus/sleep_probe.npk")
+                      "src/nucleus/wait_probe.npk", "src/nucleus/sleep_probe.npk",
+                      "src/nucleus/once_probe.npk")
             probe = name in probes and re.match(
                 r"\s*\.\s*\{prepare_locks, retire_locks\};", after
             )
@@ -391,7 +403,7 @@ def check_imports(name, module, complain=complain):
                 complain(name, line, "only the switcher may commit a ready thread")
         if target == ROOT / NUCLEUS / "wait.npk":
             probe = name in ("src/nucleus/wait_probe.npk", "src/nucleus/turns_probe.npk",
-                             "src/nucleus/sleep_probe.npk") and re.match(
+                             "src/nucleus/sleep_probe.npk", "src/nucleus/once.npk") and re.match(
                 r"\s*\.\s*\{WaitList, Registration, wait_list\};", after
             )
             jobs = name == "src/nucleus/jobs.npk" and re.match(r"\s*\.\s*\{WaitList\};", after)
@@ -451,7 +463,12 @@ def check_imports(name, module, complain=complain):
                 r"wait_begin, wait_sleep, wake_one, request_stop, wake\s*\};", after
             )
             lock = name == "src/nucleus/sleep_lock.npk" and after.strip() == ".{wait_for_lock};"
-            if public or not (pair or jobs or turns or timer or waits or race or sleeping or lock):
+            once = {
+                "src/nucleus/once_probe.npk": "begin_group, thread_start, run_next, yield_turn, end_group",
+                "src/nucleus/once.npk": "worker_identity, wait_begin, wait_sleep, wake_all, link_count",
+            }
+            allowed = name in once and after.strip() == ".{" + once[name] + "};"
+            if public or not (pair or jobs or turns or timer or waits or race or sleeping or lock or allowed):
                 complain(name, line, "only the thread probes may dispatch threads")
         if target == ROOT / NUCLEUS / "jobs.npk":
             probe = name == "src/nucleus/job_probe.npk" and re.match(
@@ -459,7 +476,7 @@ def check_imports(name, module, complain=complain):
             )
             turns = name in ("src/nucleus/turns_probe.npk", "src/nucleus/preempt_probe.npk",
                              "src/nucleus/wait_probe.npk", "src/nucleus/wait_race.npk",
-                             "src/nucleus/sleep_probe.npk")
+                             "src/nucleus/sleep_probe.npk", "src/nucleus/once_probe.npk")
             turns = turns and re.match(
                 r"\s*\.\s*\{Join, box_job, finished\};", after
             )
@@ -552,8 +569,21 @@ def check_imports(name, module, complain=complain):
         if target == ROOT / NUCLEUS / "slab_probe.npk":
             if public or name != "tests/kernel/slabs_test.npk":
                 complain(name, line, "only slabs_test may import the slab probes")
+        if target == ROOT / NUCLEUS / "edits.npk" and re.search(r"\bprogram_root\b", after):
+            if public or name != "src/nucleus/copy_probe.npk":
+                complain(name, line, "only the copy probe may create a program root")
+        if target == ROOT / DOOR and re.search(r"\bprepare_smap\b", after):
+            if public or name != "src/nucleus/tables.npk":
+                complain(name, line, "only root activation may select the SMAP instructions")
+        if target == ROOT / DOOR and re.search(r"\bOP_COPY_(IN|OUT)_NOW\b", after):
+            if public or name != "src/nucleus/program_memory.npk":
+                complain(name, line, "only program_memory may issue program copies")
+        if target == ROOT / NUCLEUS / "copy_probe.npk":
+            if public or name != "tests/kernel/copy_test.npk":
+                complain(name, line, "only copy_test may import the program copy probes")
         if target == ROOT / NUCLEUS / "table_probe.npk":
-            if name == "src/nucleus/kvm_probe.npk" and not public and after.strip() == ".{available};":
+            if (name in ("src/nucleus/kvm_probe.npk", "src/nucleus/copy_probe.npk")
+                    and not public and after.strip() == ".{available};"):
                 continue
             if public or name not in (
                 "tests/kernel/table_test.npk", "src/nucleus/flush_probe.npk",

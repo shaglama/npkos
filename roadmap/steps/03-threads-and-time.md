@@ -442,7 +442,11 @@ The [race probe](../../src/nucleus/wait_race.npk) tests 24 combinations of deliv
 
 **Must catch** publishing readiness before writing the final field, with a forced yield in between.
 
-**State** open
+**State** done (#81)
+
+**As built** A [cell](../../src/nucleus/once.npk) holds one optional slot and a wait list. A worker claims the empty cell with its stable scheduler identity. A second claim by the same worker gives `RecursiveOnce`. Competitors register, recheck and park without a spin guard. On error only the caller receives the error. The cell becomes empty and all waiters can try again. On success the worker publishes the filled slot and wakes the list. A [read-only view](../patterns.md#initializing-once) contains zero or one elements. The [compiler tests](../../tests/accept/once.npk) cover the owner lifetime, writes, construction and the `OnceValue` bound. [Repository checks](../../scripts/sharing.py) follow shared fields and nested borrows.
+
+The [probe](../../src/nucleus/once_probe.npk) yields between words, then counts nineteen parked peers on each attempt. A woken peer claims the retry before the original maker rejoins. Publishing a pair with the last word still zero before the yield stopped both cases at both optimization levels. The [IR check](../../scripts/check-once.py) requires the slot store before release, a broadcast on each outcome and one atomic load without waiting in the optimized reader. Run `scripts/boot-test.py 'initialize once'` with and without `--kvm`.
 
 ### M3.22 Measuring the cycle counter
 
@@ -466,7 +470,9 @@ The device registration lifetime and the publication protocol need their own fau
 
 **As built** The [processor table](../../src/nucleus/cpu.npk) records the TSC feature and optional crystal ratio. [Calibration](../../src/nucleus/clock.npk) checks for forward progress. It takes a complete invariant crystal rate directly. Otherwise the [survey](../../src/formats/calibration.npk) requires three consistent intervals and checks any crystal claim against their median. [The log](../../src/kernel/time.npk) records the source, rational Hz, stability and batch count or the refusal.
 
-The [host test](../../tests/host/calibration_test.npk) timed out at both levels with the iteration bound removed. Restoring it made both pass. The [boot test](../../tests/kernel/clock_test.npk) exercises counter 2, missing hardware, masking and the shared control port. See the [measurements and commands](../../research/2027-01-01-calibration.md). Normal boot still uses the tick log.
+The [host test](../../tests/host/calibration_test.npk) timed out at both levels with the iteration bound removed. Restoring it made both pass. The [boot test](../../tests/kernel/clock_test.npk) exercises counter 2, missing hardware, masking and the shared control port. See the [measurements and commands](../../research/2027-01-01-calibration.md). Normal boot uses the clock installed by [M3.39](#m339-monotonic-time-on-the-boot-processor).
+
+A [follow-up](../../research/2027-01-01-calibration.md#scheduling-gaps-during-measurement) filters delayed edge observations before grouping accepted intervals in threes. Every rejected interval still counts toward the original 30 attempts. Two accepted samples alone give no rate. The agreement and hardware timeout checks are unchanged.
 
 ### M3.23 Civil time and the battery clock
 
@@ -476,7 +482,7 @@ The [host test](../../tests/host/calibration_test.npk) timed out at both levels 
 
 **Read** MC146818A data sheet, time and calendar registers and registers A and B.
 
-**Do** Convert Gregorian dates from 1601 through 9999 to signed seconds from the Unix epoch and back. Keep subseconds separate. Validate every component and handle negative timestamps with floor division. Use an explicit century policy until M4.1 supplies firmware information.
+**Do** Convert Gregorian dates from 1601 through 9999 to signed seconds from the Unix epoch and back. Keep subseconds separate. Validate every component and handle negative timestamps with floor division. Use an explicit century policy until M4.12 supplies firmware information.
 
 Serialize ports `0x70` and `0x71` in the nucleus. Preserve the NMI mask policy. Wait for a stable reading with update-in-progress clear, two matching complete samples and a retry limit. Decode the status bits for BCD or binary, 12 or 24 hours and noon or midnight. Reject invalid digits and a missing clock without blocking monotonic time. Store wall time as an offset from an associated monotonic sample.
 
@@ -484,7 +490,11 @@ Serialize ports `0x70` and `0x71` in the nucleus. Preserve the NMI mask policy. 
 
 **Must catch** treating 12 AM as noon or accepting the mixed fields from a midnight update.
 
-**State** open
+**State** done (#83)
+
+**As built** The [sampler](../../src/formats/rtc_sample.npk) requires two matching snapshots under one [port claim](../../src/nucleus/rtc.npk). The boot processor reads the RTC as UTC in 1970 through 2069 until [M4.12](04-all-processors.md#m412-fixed-firmware-registers) supplies century information. A failed read leaves wall time unavailable. The [calendar](../../src/formats/calendar.npk) applies the offset in signed seconds and normalized nanoseconds. Only the clock test can change it after installation.
+
+The [host oracle](../../scripts/calendar-oracle.py) checked 100,312 dates per level. The [register model](../../tests/host/rtc_test.npk) caught both a 12 AM conversion to noon and a torn snapshot during rollover. Both faults were removed. The [guest](../../tests/kernel/clock_test.npk) moved wall time back across 1970 without changing a monotonic deadline. See the [commands and results](../../research/2027-01-01-civil-time.md).
 
 ### M3.24 One interrupt at a deadline
 
@@ -658,7 +668,7 @@ Dropping the registration prevents new claims immediately. Mask while changing m
 
 **Do** Provide bounded snapshots of thread states, frames, memory and timers for the future console and `/proc/sysrq-trigger` handlers. Keep reporting usable on the panic stack without heap allocation or blocking. Test panic with the normal console and scheduler locks occupied.
 
-Parse `panic=N` with overflow checks. Preserve the existing stop behaviour when absent or zero. For a positive delay use bounded polling independent of timer interrupts. After the report try a bounded keyboard-controller reset, then the floor's triple-fault fallback. M4.1 supplies the ACPI reset register for use before those attempts. Only the panic path may request a reset.
+Parse `panic=N` with overflow checks. Preserve the existing stop behaviour when absent or zero. For a positive delay use bounded polling independent of timer interrupts. After the report try a bounded keyboard-controller reset, then the floor's triple-fault fallback. M4.12 supplies the ACPI reset register for use before those attempts. Only the panic path may request a reset.
 
 **Done when** a dedicated QEMU test sees the complete expected panic marker before a requested reset. Cover a missing controller and a stuck one. An unexpected reset still fails every ordinary boot. Compare snapshots in running, waiting, retired and memory-pressure cases.
 

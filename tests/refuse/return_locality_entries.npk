@@ -1,0 +1,11 @@
+// NITPICK-BORROW-001
+mod:return_locality_entries;
+
+use "../../src/formats/locality.npk".{Affinity, Locality};
+use "../../src/formats/madt.npk".{Item};
+use "../../src/kernel/firmware.npk".{read_locality};
+
+func:escape = Locality(fixed uint8[]:root, fixed Item[]:items, uint8[]:scratch) never fails {
+    Affinity[8]:out = [];
+    pass raw read_locality(root, scratch, items, 36i64, out[0i64...8i64]); // refused
+};

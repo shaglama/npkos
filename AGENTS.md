@@ -21,6 +21,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | :--- | :--- |
 | `scripts/roadmap.py next` | the cards that can be started now; `show M1.1` prints one, `progress` counts |
 | `scripts/layout.py` | regenerate the assembly, IR and Nitpick layouts after editing `src/floor/x86_64/layout.toml` |
+| `scripts/abi.py` | regenerate the Linux ABI modules from `abi/*.toml` and verify with `scripts/abi.py --check` |
 | `scripts/test.sh` | all checks, as in CI |
 | `scripts/build.sh -O2 src/npkos.npk` | one kernel, as `build/O2/npkos.elf` |
 | `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |
@@ -52,6 +53,8 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 [Spin guards](src/nucleus/lock.npk) stay in the nucleus while N21 is open. Take strictly increasing [levels](src/kernel/levels.npk) after `prepare_locks`. For two distinct locks at one level use `lock_two(@a, @b)`. It takes two slots. `left_data(@h)` refers to `a` and `right_data(@h)` to `b` regardless of address order. Only levels 5000 through 8999 may run in a device interrupt. Dedicated fault stacks have no list. Keep the guard for the full use of every pointer from `raw data(@h)`. Never sleep or change contexts with a live guard. Only [token cleanup](src/nucleus/tokens.npk) may release one. Run `scripts/boot-test.py 'spin guard'`.
 
 [Sleeping guards](roadmap/patterns.md#a-sleeping-guard) use levels 1 through 999. On the boot CPU after `prepare_locks`, `sleep_try` gives `NIL` for a busy lock. Use `sleep_take` to park an eligible worker. Handle `NIL` on cancellation or a refused wait. A stop after selection leaves the worker's grant intact. Leave two of the fifteen slots for the scheduler. Keep `sleep_data(@h)` and its guard in the acquiring context. A worker may park with the guard if its producer can run without that lock. End all guards before exit or group retirement. Run `scripts/boot-test.py 'sleeping guards' 'spin guards' 'registered waits'`, `scripts/boot-test.py --kvm 'sleeping lock handoff'` and `scripts/compile-test.py`.
+
+For [one-time initialization](roadmap/patterns.md#initializing-once), keep `Once<T>` in the nucleus. Give `T` the `OnceValue` marker and shared fields without borrowed storage. Only a worker that can park can start a maker. A returned error permits another attempt. Check `once_view` for an empty slice before reading. Use a field pointer for the wait list (N16). Run `scripts/boot-test.py 'initialize once'` and `scripts/compile-test.py`.
 
 Keep IF clear from a failed claim through parking and from selection through atomic transfer. Only the owner may dereference the lock word during cleanup ([N31](research/findings.md#n31-passing-a-reconstructed-pointer-to-a-callback)). Under a spin guard transfer ownership immediately and leave the wake for the final spin release.
 
@@ -97,6 +100,14 @@ Create and free areas on the boot CPU with the kernel root active. Retain the wh
 
 `device_reserve` leaves the range empty. Use `area_of_device` for mappings. Add device authorizations in [external.npk](src/nucleus/external.npk) and check every touched page against the full map. Only the area registry can check other aliases. Read firmware with [firmware_copy](src/nucleus/firmware.npk).
 
+For [ACPI tables](roadmap/patterns.md#reading-an-acpi-table) keep the directory and child copies separate. Check the returned lengths before slicing. Use `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI directory' 'guarded areas'`. Repeat the boots with `--kvm`. To reproduce the Q35 fixtures run `research/pvh.py --acpi` after building the optimized kernel.
+
+For the [MADT](src/formats/madt.npk) use only the successful item prefix. Preserve both processor IDs at full width. Do not match disabled slots. Keep GSI bases separate from ISA source numbers. Run `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI MADT' 'ACPI directory' 'guarded areas'` with and without `--kvm` for the boots.
+
+For [platform tables](src/formats/platform.npk) pass the processor's physical width to `read_platform`. Only use the first `windows` ranges. Each address includes the first bus offset. Keep device authorization separate. Run `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI platform' 'ACPI directory' 'guarded areas'` with and without `--kvm` for the boots.
+
+For [locality](roadmap/patterns.md#reading-an-acpi-table) keep the affinity output and SLIT scratch bytes alive for the whole view. Use only enabled APIC IDs. Firmware proximity cannot authorize RAM. Run `scripts/host-test.sh`, `scripts/compile-test.py` and `scripts/boot-test.py 'ACPI' 'guarded areas'` with and without `--kvm` for the boots.
+
 [enter_stacks](src/nucleus/stacks.npk) returns only on failure. Its continuation cannot use pointers or pending cleanup from the old stack. Keep all six owners in kernel state. The panic unwinder must read bounds without taking the area guard.
 
 [Thread stacks](src/nucleus/stacks.npk) keep the area owner and name above the usable top. A name takes 1–32 printable ASCII bytes. With IF clear call `show_context` after dispatch and before moving RSP. Call `leave_context` on the incoming stack before reusing the outgoing one. The [panic reader](src/nucleus/unwind.npk) may inspect only published copies and must never wait for the interrupted writer. Run `scripts/boot-test.py 'thread stacks' 'guarded stack'`.
@@ -125,6 +136,8 @@ For [clock deadlines](roadmap/patterns.md#a-clock-deadline), check the sample st
 
 For [KVM calibration](src/nucleus/kvm.npk) use `counter_rate(@cpu)` after `prepare_blocks` on the boot CPU, with the kernel root active, IF clear and counter 0 idle. Keep the shared page alive until MSR disable even on refusal. Use aligned volatile words between matching even versions. Keep the numeric address inside the private callbacks ([N32](research/findings.md#n32-repeating-a-call-through-a-function-parameter)). Run `scripts/boot-test.py 'KVM clock' 'owned pages'` with and without `--kvm`, `scripts/host-test.sh` and `scripts/compile-test.py`.
 
+For [civil time](roadmap/patterns.md#reading-wall-time), sample the RTC on the boot CPU with IF clear after installing the monotonic clock and before starting a timer. Keep NMI enabled on each index write. Only the clock test may change the offset. Run `scripts/host-test.sh` and `scripts/boot-test.py 'civil time' 'monotonic time'` with and without `--kvm` for the boots.
+
 For [monotonic time](src/nucleus/timekeeper.npk) install the successful survey once on the boot CPU before counter 0 starts. Check `Health.Ready` before using a reading for elapsed time or deadlines. On failure only the log may reuse the last published time. Never reset the unsigned maximum. Run `scripts/host-test.sh`, `scripts/boot-test.py 'monotonic time' 'npkos starts' 'log during'` and `scripts/clock-second.py --kvm` on an otherwise idle host.
 
 Only the [APIC test](tests/kernel/apic_test.npk) and the [scheduler tick](src/nucleus/scheduler_tick.npk) start the [local controller](src/nucleus/apic.npk). Use the boot CPU with IF clear, the kernel root active and IRQ0 idle. Keep the xAPIC area owner for the whole boot. Only use x2APIC MSRs after checking the live mode. A spurious `0xff` must leave the ISR intact. Run `scripts/boot-test.py 'local APIC'` with and without `--kvm` and `scripts/host-test.sh`.
@@ -134,6 +147,14 @@ For [local deadlines](src/nucleus/apic_timer.npk) install the clock and APIC bef
 For the [scheduler handoff](src/nucleus/scheduler_tick.npk) prepare the local timer before starting IRQ0. Keep IF clear from checking the claim through the last charge and any arm. Preserve a pending request until a turn commits. Leave the other PIC lines alone. Run `scripts/boot-test.py 'scheduler tick' 'timer preemption' 'local APIC timer'` with and without `--kvm`. Use `scripts/turn-share.py --local` and `--countdown` for the local timer shares.
 
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
+
+For [Linux structures](roadmap/patterns.md#a-linux-structure) keep the C names in TOML. Use `scripts/abi.py add linux/fcntl.h 'O_*'` to import numeric macros. Their Nitpick names start with `LINUX_` ([N34](research/findings.md#n34-linux-constants-in-the-prelude)). Use the generated encoder for a structure and keep its gaps out of the output. Run `scripts/abi.py --check`, `scripts/host-test.sh` and `scripts/compile-test.py`.
+
+For [Linux errors](roadmap/patterns.md#an-error-becomes-a-number) use `scripts/abi.py add errno.h 'E*'` and regenerate both declarations and mapping with `scripts/abi.py`. Handle `Restart` before `errno_of`. Only the system call boundary negates its answer. Check `scripts/abi.py --check` and `scripts/boot-test.py 'Linux errno'`.
+
+For [program copies](roadmap/patterns.md#copying-program-bytes) check the entire interval with `outside` and handle the count **left** on both paths. Keep the [fixed source cast](research/findings.md#n36-a-fixed-slice-at-the-door) at the door. Only the copy probe may create program roots. Run `scripts/compile-test.py` and `scripts/boot-test.py 'program copy' 'live page tables'` with and without `--kvm` for the boots.
+
+For [SMAP](roadmap/patterns.md#the-access-flag) keep every flag site in the [patch table](src/floor/x86_64/copy.asm). Only root activation may patch text. A short transfer must resume at the clear. Preserve the interrupted AC in the saved frame and clear it in every handler. Run the program copy boots above and repeat with `--cpu qemu64`. The masked cases exercise `clearcpuid=smap`.
 
 ## Tests
 
@@ -147,7 +168,7 @@ Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings
 ## How Nitpick behaves here
 
 - **There is no system under the program.** Every `npk_*` function that the compiler calls must be in `floor.ll`. If one is missing, npkld names it.
-- **`failsafe` is the panic handler.** Every failed check goes there, on its own stack. A processor exception gets its report on that stack first, then `failsafe` receives `MachineFault`. It has to name each error that can reach it, or the compiler refuses (`NITPICK-REACH-002`) and lists the missing ones. An uncalled function in an imported module can add to that list. Keep shared error declarations separate from the code that raises them when the panic handler needs only their names ([N17](research/findings.md#n17-an-uncalled-function-can-add-an-error-to-failsafe)).
+- **`failsafe` is the panic handler.** Every failed check goes there, on its own stack. A processor exception gets its report on that stack first, then `failsafe` receives `MachineFault`. Name every error that can reach it. The compiler lists missing names with `NITPICK-REACH-002` but can miss a dynamic `!!! e` ([N35](research/findings.md#n35-raising-an-error-through-a-parameter)). An uncalled function in an imported module can add to that list. Keep shared error declarations separate from the code that raises them when the panic handler needs only their names ([N17](research/findings.md#n17-an-uncalled-function-can-add-an-error-to-failsafe)).
 - **There are no global variables.** A module's bindings are all `fixed`. State lives in `main` or behind a pointer that starts there.
 - **Every function checks its stack** against the limit word at `%gs:0x70`, before it uses any. Code in the floor does not, and has 8 KiB of reserve.
 - **Compiler heap calls need a ready allocator.** Import `HeapBadHold` from [runtime.npk](src/nucleus/runtime.npk) in a kernel using them, name it in `failsafe` and wait for `prepare_blocks`. Keep startup and panic independent of the heap. Backquotes, `+` on strings and nonempty `string_slice` still need M2.13.
@@ -169,7 +190,7 @@ Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings
 - Import by name, `use "../nucleus/ports.npk".{read8};`. A wildcard makes the compiler slow ([N04](research/findings.md#n04-a-wildcard-import-costs-time-that-grows-with-the-square-of-the-names)), so a check refuses it.
 - A file starts with `mod:` and the file's own name. Many short words are taken, among them `acquire`, `buffer`, `defer`, `end`, `fail`, `fd`, `give`, `Handle`, `hidden`, `in`, `limit`, `move`, `old`, `on`, `open`, `pid`, `raw`, `Reader`, `release`, `result`, `stack`, `thread`, `unit`, `use` and `where`.
 - The pinned compiler accepts `noinline` but omits it from LLVM IR ([N15](research/findings.md#n15-noinline-is-missing-from-the-llvm-output)). When the call itself matters, check the optimized assembly.
-- Initialize a local `Held`, `HeldPair`, `Lock`, `SleepHeld`, `SleepLock` or `Ref` at its declaration. Never replace one, including through a parameter or an enclosing object. The compiler can accept assignment with a live borrow ([N21](research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed)). The repository check recognizes explicitly typed locals and parameters.
+- Initialize a local `Held`, `HeldPair`, `Lock`, `SleepHeld`, `SleepLock`, `Once` or `Ref` at its declaration. Never replace one, including through a parameter or an enclosing object. The compiler can accept assignment with a live borrow ([N21](research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed)). The repository check recognizes explicitly typed locals and parameters.
 - A `fixed` field does not prevent replacing the entire object through a pointer ([N24](research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object)). Follow aliases and generic calls when reviewing shared types. The checker covers stores through explicitly typed pointers and direct accessor results.
 - When a returned structure contains a borrowed pointer and a number from a local field, copy the number into a scalar first ([N22](research/findings.md#n22-a-copied-number-can-make-a-returned-borrow-fail)).
 - When exposing a slice backed by a raw address, tie it to the owner as in [page_bytes](src/nucleus/page.npk). Without the lifetime branch the compiler accepts a slice escaping its owner ([N23](research/findings.md#n23-tying-a-raw-slice-to-its-owner)).
@@ -179,8 +200,9 @@ Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings
 - Read individual scalar fields of `KernelState` through a field pointer. A whole-structure load can crash LLVM at `-O0` (N16). Passing the address of a function value to a generic can also fail type checking ([N19](research/findings.md#n19-a-pointer-to-a-function-value-in-a-generic-call)).
 - Registers of devices are read and written only by operations of the door. The compiler may drop or join ordinary loads ([N06](research/findings.md#n06-a-read-from-a-device-can-disappear)).
 - An operation of the door that returns a number below zero has failed. A result that can be negative goes through a pointer, except that `address_of` checks and removes the high bit of a kernel pointer and the caller restores it ([N11](research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero)).
+- Use at most one `_` in an enum pattern and never read it as a value ([N33](research/findings.md#n33-underscores-in-an-enum-pattern)).
 - Generic functions can't be called with a dot ([N12](research/findings.md#n12-a-generic-function-cannot-be-called-with-a-dot)), and can't be values ([N05](research/findings.md#n05-a-generic-function-used-as-a-value-has-no-code)).
-- `npkc FILE --reach OUT` lists the errors that `failsafe` has to name.
+- `npkc FILE --reach OUT` lists the errors that the compiler requires in `failsafe`. Keep explicit arms for dynamic raises and test them separately from the wildcard.
 - The [cheat sheet](https://github.com/alternative-intelligence-cp/nitpick-docs/blob/main/02_CHEAT_SHEET.md) has an example of almost everything. If it and the compiler disagree, the compiler is right: note it in the findings.
 
 ## Style

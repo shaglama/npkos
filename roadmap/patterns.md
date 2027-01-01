@@ -205,6 +205,24 @@ pass true;
 - A [worker](../src/nucleus/sleep_probe.npk) can yield or park while it holds the guard. Keep both the guard and its borrowed data in the original thread. The producer that wakes it must be able to run without taking that lock.
 - Compiler cleanup releases the guard on return, including an error. End the guard before thread exit. Boot must drop its own guards before ending the group.
 
+## Initializing once
+
+Use [`Once<T>`](../src/nucleus/once.npk) inside the nucleus for a value that stays in place until its owner drops. The [compiler example](../tests/accept/once.npk) uses two fixed fields. The [boot test](../src/nucleus/once_probe.npk) keeps the cell in a shared object.
+
+```nitpick
+Once<Pair>:item = raw once_new::<Pair>();
+Error?:problem = raw once_init(@item, 7i64, make_pair);
+if (problem != NIL) { pass 0i64; }
+fixed Pair?[]:view = raw once_view(@item);
+Pair:p = view[0i64] ??! Unreachable;
+pass p.left + p.right;
+```
+
+- Implement `OnceValue` for the payload. Follow the [shared field rules](#a-shared-object). The payload owns its data. Check aliases and nested types for borrowed pointers or slices. Only a separately counted object needs a `Ref` accessor.
+- Make the cell on the boot processor after scheduler setup. A worker able to park can call `once_init` with a context and a fallible maker. Pass a fresh `raw keep(@r)` for a counted context. The maker can sleep. Keep its dependencies free of cycles. Recursive entry on the same cell gives `RecursiveOnce`. A caller that cannot start or wait gets `CannotInitialize`.
+- A returned error goes to that maker's caller. Its partial work must be safe to retry. Every waiter wakes and competes again. One success ends all attempts. A ready `once_init` returns `NIL` without calling the maker, even on boot.
+- To read without waiting use `once_view`. Before publication its length is zero. Afterwards it has one occupied slot. Keep the view within the lifetime of the original cell. Never replace the cell or a containing object.
+
 ## A registered wait
 
 Create a [wait list](../src/nucleus/wait.npk) with `wait_list()` once per condition. A copy names the same list. The group reserves four links per context. In a worker, register first, check the condition under its own synchronization, then release all spin guards before sleeping. Here the [one-slot channel](../src/nucleus/wait_probe.npk) has a single reader and a single writer.
@@ -285,6 +303,12 @@ pass raw after_ns(m.time, delay);
 
 Keep the resulting instant. `deadline_tick(target)` checks the source again and gives an optional absolute tick. Handle a failed conversion or a target already due. `Offline`, `Stalled` and `Saturated` cannot establish elapsed time. Bound every wait independently of the source. The [boot test](../tests/kernel/clock_test.npk) also reads the clock from IRQ0.
 
+## Reading wall time
+
+Call `wall_time()` through [kernel time](../src/kernel/time.npk) on the boot processor outside interrupts. A missing reading gives `NIL`. The [compiler example](../tests/accept/clock.npk) converts a successful reading with `from_unix`. Keep the nanosecond fraction with its second. Half a second before the epoch is second −1 plus 500,000,000 nanoseconds.
+
+Normal boot calls `start_wall()` after clock installation, with IF clear and the scheduler timer idle. It can fail without stopping boot. The [clock test](../tests/kernel/clock_test.npk) can also call `set_wall`. An invalid adjustment preserves the old offset. Use [monotonic time](#reading-monotonic-time) for elapsed intervals and deadlines.
+
 ## Numbers from outside
 
 `+` stops the kernel when a sum doesn't fit. In `tbb64` it becomes the marker `ERR` instead, and stays that through all further steps. Compiled, this is an addition and a few comparisons.
@@ -321,7 +345,45 @@ Here `bytes.len - size` can't overflow, and `at + i` is below `bytes.len`. Write
 
 When the caller owns the input, a parser can return a `fixed uint8[]` view of part of it. [The command line parser](../src/formats/words.npk) returns two such views in a `Word`. Bind the source before taking a view so its lifetime covers the result. `string_slice` copies nonempty text and needs a heap.
 
+## Reading an ACPI table
+
+After `prepare_blocks` on the boot CPU with the kernel root active, pass `(raw boot_info()).rsdp` and caller storage to [read_directory](../src/kernel/firmware.npk). Zero as the address selects the BIOS search. Zero as the returned length means there is no usable copy. Only pass the exact successful prefix to `find_table`, together with a four-byte signature and a separate destination. That call returns the byte count of the first matching table it can copy, or zero. On failure either destination may contain partial data.
+
+The [guest test](../tests/kernel/areas_test.npk) uses small arrays for known Q35 tables. For larger requests use fallible storage. Check the whole header again after copying. The [host tests](../tests/host/acpi_test.npk) exercise the same decoder on truncated inputs.
+
+After directory discovery, call [read_madt](../src/kernel/firmware.npk) with the directory prefix, separate scratch bytes and an `Item[]`. The [listing](../tests/kernel/areas_test.npk) handles `NIL` before using `Topology.count`. Only the first `count` items are valid. Scratch bytes can be reused immediately. The [decoder](../src/formats/madt.npk) limits pairwise identity checks to 1,024 output items. Use a smaller caller limit when possible.
+
+Match `Item.Cpu` by ACPI UID or APIC ID only after checking availability. Only `Enabled` is ready to run. A disabled slot can reuse both numbers. For a local NMI check `all` before using its UID. Treat a GSI from `Item.Nmi` as reserved when assigning device interrupts.
+
+Call [read_platform](../src/kernel/firmware.npk) with the directory prefix, scratch bytes, `cpu.physical_bits` and an `Ecam?[]`. Only the first `windows` slots are usable, at most 1,024. An address already includes the first bus offset. For bus `b` in that interval add `(b - first) * 1048576` bytes. Check the optional timer and console separately. The console's `stride` and `width` are in bytes. No description authorizes I/O.
+
+For [locality](../src/formats/locality.npk), pass the exact MADT item prefix to [read_locality](../src/kernel/firmware.npk) with the directory, scratch space, physical width and an `Affinity[]`. The view borrows both output arrays. Keep them unchanged until the last lookup. Empty entries select domain zero. With entries but no usable matrix, `side` is zero and `distance` gives `NIL`. A returned 255 means unreachable. Check `cpu_domain` only for processors from that MADT and `memory_domain` only for known RAM.
+
+## A Linux structure
+
+Describe each structure above the generated constants in its [ABI file](../abi). Use `member:type`, an optional array count as in `c_cc:u8[19]`, and a third part for a Nitpick spelling such as `stack:u64:stack_address`. Mark reserved fields with `:gap`. The generator also names any padding needed for alignment. Handler and restorer addresses are plain numbers.
+
+```sh
+scripts/abi.py add linux/fcntl.h 'O_*'
+scripts/abi.py
+scripts/abi.py --check
+```
+
+For a new header give `add` the area, for example `--area files`. It updates just the matched macros and preserves values missing from this host. Keep the part below the constants marker for the script. Use the original spelling in TOML and `LINUX_O_CREAT` in Nitpick. Only `add` runs a compiled C program.
+
+```nitpick
+use "../linux/abi/files.npk".{Stat, stat_bytes};
+
+Stat[1]:records = [];
+records[0].st_size = length;
+uint8[144]:bytes = raw stat_bytes(records[0]);
+```
+
+The [encoder](../src/linux/abi/files.npk) makes a fresh array without reading either gap. Pass its bytes to the copy operation once [M5.3](steps/05-first-programs.md#m53-copying-to-and-from-a-program) supplies it. Keep arbitrary Nitpick records out of that interface.
+
 ## An error becomes a number
+
+Import the names you can raise from [errors.npk](../src/kernel/errors.npk). Use [errno_of](../src/linux/errno.npk) only after handling internal errors such as `Restart`. It returns a positive `int64`. The [test kernel](../tests/kernel/errno_test.npk) uses this form for both `EACCES` and `NoMemory`.
 
 ```nitpick
 func:answer = int64(Lock<Table>->:table, int64:number, uint8[]:into) never fails {
@@ -332,6 +394,29 @@ func:answer = int64(Lock<Table>->:table, int64:number, uint8[]:into) never fails
 ```
 
 Keep the `Result` in a local, and read `.err` and `.value` only in the branches of `if (r.is_error)`. Everywhere else the compiler refuses it (`NITPICK-TAINT-001`).
+
+Run `scripts/abi.py add errno.h 'E*'` to refresh [the numbers](../abi/errnos.toml), then `scripts/abi.py` and `scripts/abi.py --check`. Extend the kernel test separately when adding a name. Keep the translation of nucleus errors in the generator.
+
+## Copying program bytes
+
+Use [outside](../src/nucleus/program_memory.npk) to check the entire interval, including its exclusive end. Use a slice of at most that size. The result counts **bytes left** in the slice. On a short transfer only the prefix is usable. A successful check does not pin the pages or guarantee a coherent snapshot.
+
+```npk
+func:read_bytes = int64(uint64:at, uint8[]:into) {
+    Outside:o = relay outside(at, into.len =>! uint64);
+    pass raw copy_in_now(@o, into);
+};
+```
+
+[The reverse direction](../tests/accept/program_copy.npk) takes a `fixed uint8[]`. Both calls refuse a nonempty transfer in interrupt context, under a spin lock or outside a program root by returning the whole count. Neither waits. Only the [copy probe](../src/nucleus/copy_probe.npk) can create a program root today. It uses the boot CPU with interrupts masked. The editor finishes each invalidation before another copy can begin.
+
+## The access flag
+
+The [boot table switch](../src/nucleus/tables.npk) selects the [SMAP instructions](../src/floor/x86_64/copy.asm) once, with IF clear before the final root takes effect. Keep each replacement aligned and exactly eight bytes long. The initial instructions must work on a processor without SMAP. Check both the actual bytes and the control bit in [the test kernel](../tests/kernel/copy_test.asm).
+
+- Keep AC set only for the access. Put both the normal exit and the short-copy return through the same clear.
+- Clear live AC on every trap before calling any handler. Leave the interrupted flags on the thread stack for IRET. The [timer test](../tests/kernel/copy_turn.inc) checks the handler, the peer and the first instruction on return. Its buffers are in the kernel because the current scheduler requires the kernel root.
+- A test that expects write protection on a user page must permit the instruction to reach that page. See [the live table probe](../tests/kernel/flush.inc). With AC clear, SMAP alone can cause the expected fault even if the translation is still writable.
 
 ## An operation of the machine
 

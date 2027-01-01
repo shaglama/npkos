@@ -57,3 +57,7 @@ define ptr addrspace(256) @cpu_panic_rsp() alwaysinline {
 define ptr addrspace(256) @cpu_cleanup() alwaysinline {
   ret ptr addrspace(256) inttoptr (i64 152 to ptr addrspace(256))
 }
+
+define ptr addrspace(256) @cpu_program_root() alwaysinline {
+  ret ptr addrspace(256) inttoptr (i64 160 to ptr addrspace(256))
+}

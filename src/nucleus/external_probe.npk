@@ -120,6 +120,8 @@ pub func:display = bool(bool:pat, bool:headless) never fails {
     pass raw area_drain();
 };
 
+pub func:firmware_released = bool() never fails { pass raw area_drain(); };
+
 func:sum = uint8(fixed uint8[]:bytes) never fails {
     uint8:s = 0u8;
     for (uint8:b in bytes) { s = s +% b; }

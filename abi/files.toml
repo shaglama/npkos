@@ -1,0 +1,63 @@
+[struct.stat]
+header = "asm/stat.h"
+fields = [
+    "st_dev:ulong", "st_ino:ulong", "st_nlink:ulong",
+    "st_mode:u32", "st_uid:u32", "st_gid:u32", "__pad0:u32:gap",
+    "st_rdev:ulong", "st_size:long", "st_blksize:long", "st_blocks:long",
+    "st_atime:ulong", "st_atime_nsec:ulong", "st_mtime:ulong", "st_mtime_nsec:ulong",
+    "st_ctime:ulong", "st_ctime_nsec:ulong", "__unused:long[3]:gap",
+]
+
+# Constants from scripts/abi.py add
+
+[constants."linux/fcntl.h"]
+AT_EMPTY_PATH = 4096
+AT_FDCWD = -100
+AT_NO_AUTOMOUNT = 2048
+AT_SYMLINK_NOFOLLOW = 256
+O_ACCMODE = 3
+O_APPEND = 1024
+O_CLOEXEC = 524288
+O_CREAT = 64
+O_DIRECT = 16384
+O_DIRECTORY = 65536
+O_DSYNC = 4096
+O_EXCL = 128
+O_LARGEFILE = 32768
+O_NDELAY = 2048
+O_NOATIME = 262144
+O_NOCTTY = 256
+O_NOFOLLOW = 131072
+O_NONBLOCK = 2048
+O_PATH = 2097152
+O_RDONLY = 0
+O_RDWR = 2
+O_SYNC = 1052672
+O_TMPFILE = 4259840
+O_TRUNC = 512
+O_WRONLY = 1
+
+[constants."linux/stat.h"]
+S_IFBLK = 24576
+S_IFCHR = 8192
+S_IFDIR = 16384
+S_IFIFO = 4096
+S_IFLNK = 40960
+S_IFMT = 61440
+S_IFREG = 32768
+S_IFSOCK = 49152
+S_IRGRP = 32
+S_IROTH = 4
+S_IRUSR = 256
+S_IRWXG = 56
+S_IRWXO = 7
+S_IRWXU = 448
+S_ISGID = 1024
+S_ISUID = 2048
+S_ISVTX = 512
+S_IWGRP = 16
+S_IWOTH = 2
+S_IWUSR = 128
+S_IXGRP = 8
+S_IXOTH = 1
+S_IXUSR = 64

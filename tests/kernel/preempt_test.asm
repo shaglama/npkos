@@ -138,9 +138,10 @@ totals: xor     eax, eax
         inc     eax
 .out:   ret
 
-probe:  cmp     esi, 18
-        je      .local
-        cmp     esi, 6
+; The copy test uses 18 for setup and 19 and 20 for its two workers.
+COPY_MODE  equ  18
+LOCAL_MODE equ  21
+probe:  cmp     esi, 6
         je      .set
         cmp     esi, 7
         je      .locks
@@ -154,6 +155,14 @@ probe:  cmp     esi, 18
         je      .set
         cmp     esi, 13
         je      .measure
+        cmp     esi, COPY_MODE
+        je      .set
+        cmp     esi, 19
+        je      copy_worker
+        cmp     esi, 20
+        je      copy_peer
+        cmp     esi, LOCAL_MODE
+        je      .local
         cmp     esi, 17
         je      .cleanup
         ja      broken
@@ -213,13 +222,15 @@ test_flush:
 .done:  ret
 
 test_trap:
+        cmp     dword [rel mode], COPY_MODE
+        je      copy_irq
         cmp     dword [rel mode], 6
         je      .defer
         cmp     dword [rel mode], 11
         je      idle_irq
         cmp     dword [rel mode], 13
         je      account
-        cmp     dword [rel mode], 18
+        cmp     dword [rel mode], LOCAL_MODE
         je      local_tick
         cmp     esi, 240
         jne     .other
@@ -384,6 +395,8 @@ deeper: cmp     qword [gs:CPU_INTERRUPT_DEPTH], 2
         inc     qword [rel nested]
         mov     eax, 1
         ret
+
+%include "tests/kernel/copy_turn.inc"
 
 wrong_trail:
         cli

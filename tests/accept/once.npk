@@ -1,0 +1,17 @@
+mod:once;
+
+use "../../src/nucleus/once.npk".{Once, OnceValue, once_new, once_view, once_init};
+
+struct:Pair = { fixed int64:left; fixed int64:right; };
+impl:Pair:OnceValue = { };
+
+func:make_pair = Pair(int64:n) { pass Pair{ left: n, right: 42i64 }; };
+
+func:read_pair = int64() never fails {
+    Once<Pair>:item = raw once_new::<Pair>();
+    int64:n = 7i64;
+    if (raw once_init(@item, n, make_pair) != NIL) { pass 0i64; }
+    fixed Pair?[]:view = raw once_view(@item);
+    Pair:p = view[0i64] ??! Unreachable;
+    pass p.left + p.right;
+};

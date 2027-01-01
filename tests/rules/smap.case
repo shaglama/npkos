@@ -1,0 +1,4 @@
+// only root activation may select the SMAP instructions
+// check imports
+// file src/nucleus/other.npk
+use "./door.npk".{prepare_smap}; // refused

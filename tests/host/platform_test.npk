@@ -1,0 +1,266 @@
+mod:platform_test;
+
+use "../data/acpi/devices.npk".{
+    q35_hpet, tp68_hpet, g2_hpet, q35_mcfg, tp68_mcfg, g2_mcfg, sun_spcr
+};
+use "../../src/formats/acpi.npk".{Status, table_status};
+use "../../src/formats/platform.npk".{Hpet, Ecam, Console, PciPort, decode_hpet, decode_mcfg, decode_spcr};
+
+func:put = NIL(uint8[]:b, int64:at, int64:n, uint64:v) never fails {
+    for (int64:i in 0i64...n) {
+        b[at + i] = v =>! uint8;
+        v = v >> 8u64;
+    }
+    pass NIL;
+};
+
+func:timer = bool(fixed uint8[]:b, uint32:id, uint16:ticks) never fails {
+    if (raw table_status(b) != Status.Valid) { pass false; }
+    for (int64:i in 0i64...b.len) {
+        if (raw decode_hpet(b[0i64...i], 32i64) != NIL) { pass false; }
+    }
+    Hpet:p = raw decode_hpet(b, 32i64) ??! Unreachable;
+    pass p.address == 0FED00000hexu64 && p.id == id && p.minimum == ticks
+        && p.number == 0u8 && p.protection == 0u8 && p.wide && p.legacy;
+};
+
+func:timers = bool() never fails {
+    uint8[56]:a = raw q35_hpet();
+    uint8[56]:b = raw tp68_hpet();
+    uint8[56]:c = raw g2_hpet();
+    if (!(raw timer(a[0i64...56i64], 8086A201hexu32, 0u16))
+        || !(raw timer(b[0i64...56i64], 8086A201hexu32, 128u16))
+        || !(raw timer(c[0i64...56i64], 8086A301hexu32, 128u16))) { pass false; }
+    if (raw decode_hpet(a[0i64...56i64], 65i64) != NIL) { pass false; }
+    a[0] = 0u8;
+    if (raw decode_hpet(a[0i64...56i64], 64i64) != NIL) { pass false; }
+    a[0] = 72u8;
+    for (int64:i in 40i64...45i64) {
+        a[i] = 1u8;
+        if (raw decode_hpet(a[0i64...56i64], 64i64) != NIL) { pass false; }
+        a[i] = 0u8;
+    }
+    a[41] = 64u8;
+    a[43] = 4u8;
+    a[55] = 0A2hexu8;
+    if (raw decode_hpet(a[0i64...56i64], 31i64) != NIL) { pass false; }
+    Hpet:h = raw decode_hpet(a[0i64...56i64], 32i64) ??! Unreachable;
+    if (h.protection != 2u8 || h.oem != 10u8) { pass false; }
+    a[55] = 3u8;
+    pass raw decode_hpet(a[0i64...56i64], 64i64) == NIL;
+};
+
+func:window = bool(fixed uint8[]:b, uint64:address, uint8:last) never fails {
+    Ecam?[1]:items = [];
+    if (raw table_status(b) != Status.Valid) { pass false; }
+    for (int64:i in 0i64...b.len) {
+        if (raw decode_mcfg(b[0i64...i], 32i64, items[0i64...1i64]) != 0i64) { pass false; }
+    }
+    if (raw decode_mcfg(b, 32i64, items[0i64...1i64]) != 1i64) { pass false; }
+    Ecam:x = items[0] ??! Unreachable;
+    pass x.first == 0u8 && x.last == last && x.segment == 0u16 && x.address == address
+        && x.length == ((last => uint64) + 1u64) * 1048576u64;
+};
+
+func:windows = bool() never fails {
+    uint8[60]:a = raw q35_mcfg();
+    uint8[60]:b = raw tp68_mcfg();
+    uint8[60]:c = raw g2_mcfg();
+    pass raw window(a[0i64...60i64], 0B0000000hexu64, 255u8)
+        && raw window(b[0i64...60i64], 0E0000000hexu64, 255u8)
+        && raw window(c[0i64...60i64], 0F8000000hexu64, 63u8);
+};
+
+func:allocations = bool() never fails {
+    uint8[60]:a = raw q35_mcfg();
+    uint8[76]:b = [];
+    for (int64:i in 0i64...60i64) { b[i] = a[i]; }
+    b[4] = 76u8;
+    b[55] = 63u8;
+    drop put(b[0i64...76i64], 60i64, 8i64, 1DE000000hexu64);
+    b[68] = 42u8;
+    b[69] = 1u8;
+    b[70] = 64u8;
+    b[71] = 127u8;
+    Ecam?[2]:items = [];
+    if (raw decode_mcfg(b[0i64...76i64], 36i64, items[0i64...2i64]) != 2i64) { pass false; }
+    Ecam:x = items[1] ??! Unreachable;
+    if (x.address != 1E2000000hexu64 || x.length != 4000000hexu64 || x.segment != 298u16
+        || x.first != 64u8 || x.last != 127u8) { pass false; }
+    if (raw decode_mcfg(b[0i64...76i64], 36i64, items[0i64...1i64]) != 0i64
+        || raw decode_mcfg(b[0i64...76i64], 32i64, items[0i64...2i64]) != 0i64) { pass false; }
+    b[68] = 0u8;
+    b[69] = 0u8;
+    if (raw decode_mcfg(b[0i64...76i64], 36i64, items[0i64...2i64]) != 2i64) { pass false; }
+    b[70] = 63u8;
+    if (raw decode_mcfg(b[0i64...76i64], 36i64, items[0i64...2i64]) != 0i64
+        || items[0] != NIL) { pass false; }
+    b[68] = 1u8;
+    drop put(b[0i64...76i64], 60i64, 8i64, 0B0000000hexu64);
+    // Different segments cannot cover the same physical byte.
+    pass raw decode_mcfg(b[0i64...76i64], 36i64, items[0i64...2i64]) == 0i64;
+};
+
+// At the TP-G2 base the first 128 buses fit below 4 GiB. A wider
+// processor could address all 256. Exercise every pair of endpoints.
+func:intervals = bool() never fails {
+    uint8[60]:b = raw g2_mcfg();
+    Ecam?[1]:items = [];
+    for (uint64:first in 0u64...256u64) {
+        b[54] = first =>! uint8;
+        for (uint64:last in 0u64...256u64) {
+            b[55] = last =>! uint8;
+            int64:low = raw decode_mcfg(b[0i64...60i64], 32i64, items[0i64...1i64]);
+            int64:high = raw decode_mcfg(b[0i64...60i64], 36i64, items[0i64...1i64]);
+            if ((low == 1i64) != (first <= last && last < 128u64)
+                || (high == 1i64) != (first <= last)) { pass false; }
+            if (first > last) { continue; }
+            Ecam:x = items[0] ??! Unreachable;
+            if (x.address != (3968u64 + first) << 20u64
+                || x.address + x.length != (3969u64 + last) << 20u64) { pass false; }
+        }
+    }
+    pass true;
+};
+
+func:extents = bool() never fails {
+    uint8[60]:b = raw q35_mcfg();
+    Ecam?[1]:items = [];
+    // The final MiB fits exactly. A second bus crosses the address limit.
+    drop put(b[0i64...60i64], 44i64, 8i64, ~0FFFFFhexu64);
+    b[55] = 0u8;
+    if (raw decode_mcfg(b[0i64...60i64], 64i64, items[0i64...1i64]) != 1i64) { pass false; }
+    b[55] = 1u8;
+    if (raw decode_mcfg(b[0i64...60i64], 64i64, items[0i64...1i64]) != 0i64) { pass false; }
+    b[54] = 1u8;
+    if (raw decode_mcfg(b[0i64...60i64], 64i64, items[0i64...1i64]) != 0i64) { pass false; }
+    drop put(b[0i64...60i64], 44i64, 8i64, 0FFF00000hexu64);
+    b[54] = 0u8;
+    if (raw decode_mcfg(b[0i64...60i64], 32i64, items[0i64...1i64]) != 0i64) { pass false; }
+    b[44] = 1u8;
+    if (raw decode_mcfg(b[0i64...60i64], 64i64, items[0i64...1i64]) != 0i64) { pass false; }
+    b[44] = 0u8;
+    b[54] = 2u8;
+    pass raw decode_mcfg(b[0i64...60i64], 64i64, items[0i64...1i64]) == 0i64;
+};
+
+func:partials = bool() never fails {
+    uint8[60]:a = raw q35_mcfg();
+    uint8[76]:b = [];
+    Ecam?[2]:items = [];
+    for (int64:i in 0i64...60i64) { b[i] = a[i]; }
+    for (int64:n in 44i64...76i64) {
+        if (n == 60i64) { continue; }
+        b[4] = n =>! uint8;
+        if (raw decode_mcfg(b[0i64...n], 64i64, items[0i64...2i64]) != 0i64) { pass false; }
+    }
+    pass true;
+};
+
+func:consoles = bool() never fails {
+    uint8[80]:a = raw sun_spcr();
+    if (raw table_status(a[0i64...80i64]) != Status.Valid) { pass false; }
+    for (int64:i in 0i64...80i64) {
+        if (raw decode_spcr(a[0i64...i], 36i64) != NIL) { pass false; }
+    }
+    Console:c = raw decode_spcr(a[0i64...80i64], 36i64) ??! Unreachable;
+    if (!c.ports || c.address != 3F8hexu64 || c.kind != 0u8 || c.width != 1u8
+        || c.stride != 1u8 || c.baud != 9600u32 || c.clock != 0u32 || c.flow != 0u8
+        || c.terminal != 3u8 || c.pci != NIL || (c.irq ?? 0u8) != 4u8 || c.gsi != NIL
+        || c.interrupts != 1u8) { pass false; }
+    // Preserve the full last port number and refuse a bank straddling 64 KiB.
+    a[45] = 255u8;
+    if (raw decode_spcr(a[0i64...80i64], 36i64) == NIL) { pass false; }
+    a[44] = 249u8;
+    if (raw decode_spcr(a[0i64...80i64], 36i64) != NIL) { pass false; }
+    a[44] = 0u8;
+    a[45] = 0u8;
+    if (raw decode_spcr(a[0i64...80i64], 36i64) != NIL) { pass false; }
+    a[45] = 3u8;
+    uint8[15]:fields = [8u8, 36u8, 40u8, 41u8, 42u8, 43u8, 52u8, 53u8, 58u8, 59u8,
+        60u8, 61u8, 62u8, 64u8, 70u8];
+    for (uint8:v in fields) {
+        uint8:saved = a[v => int64];
+        a[v => int64] = 13u8;
+        if (raw decode_spcr(a[0i64...80i64], 36i64) != NIL) { pass false; }
+        a[v => int64] = saved;
+    }
+    pass true;
+};
+
+func:modern = bool() never fails {
+    uint8[80]:a = raw sun_spcr();
+    uint8[98]:b = [];
+    for (int64:i in 0i64...80i64) { b[i] = a[i]; }
+    b[4] = 90u8;
+    b[8] = 4u8;
+    b[36] = 18u8;
+    b[40] = 0u8;
+    b[41] = 32u8;
+    b[43] = 2u8;
+    drop put(b[0i64...90i64], 44i64, 8i64, 1FFFFFFE0hexu64);
+    b[52] = 2u8;
+    b[57] = 128u8;
+    b[58] = 0u8;
+    drop put(b[0i64...90i64], 64i64, 4i64, 12345678hexu64);
+    b[68] = 201u8;
+    b[69] = 31u8;
+    b[70] = 7u8;
+    b[71] = 1u8;
+    b[75] = 2u8;
+    drop put(b[0i64...90i64], 76i64, 4i64, 24000000u64);
+    drop put(b[0i64...90i64], 80i64, 4i64, 1500000u64);
+    b[84] = 2u8;
+    b[86] = 88u8;
+    b[88] = 46u8;
+    for (int64:i in 0i64...90i64) {
+        if (raw decode_spcr(b[0i64...i], 33i64) != NIL) { pass false; }
+    }
+    Console:c = raw decode_spcr(b[0i64...90i64], 33i64) ??! Unreachable;
+    PciPort:p = c.pci ??! Unreachable;
+    if (c.ports || c.width != 2u8 || c.stride != 4u8 || c.address != 1FFFFFFE0hexu64
+        || c.clock != 24000000u32 || c.baud != 1500000u32 || c.irq != NIL
+        || (c.gsi ?? 0u32) != 80000000hexu32 || !p.keep || p.vendor != 1234hexu16
+        || p.device_id != 5678hexu16 || p.bus != 201u8 || p.segment != 2u8
+        || p.device != 31u8 || p.fn != 7u8) { pass false; }
+    uint8[11]:fields = [40u8, 41u8, 43u8, 44u8, 58u8, 69u8, 70u8, 71u8, 84u8, 86u8, 89u8];
+    uint8[11]:bad = [1u8, 33u8, 4u8, 225u8, 3u8, 32u8, 8u8, 2u8, 3u8, 89u8, 1u8];
+    for (int64:i in 0i64...11i64) {
+        int64:at = fields[i] => int64;
+        uint8:saved = b[at];
+        b[at] = bad[i];
+        if (raw decode_spcr(b[0i64...90i64], 33i64) != NIL) { pass false; }
+        b[at] = saved;
+    }
+    b[44] = 228u8;
+    if (raw decode_spcr(b[0i64...90i64], 33i64) != NIL) { pass false; }
+    b[44] = 224u8;
+    b[4] = 98u8;
+    b[84] = 10u8;
+    uint8[9]:path = [92u8, 95u8, 83u8, 66u8, 46u8, 85u8, 65u8, 82u8, 48u8];
+    for (int64:i in 0i64...9i64) { b[88i64 + i] = path[i]; }
+    if (raw decode_spcr(b[0i64...98i64], 33i64) == NIL) { pass false; }
+    b[93] = 46u8;
+    pass raw decode_spcr(b[0i64...98i64], 33i64) == NIL;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw timers())) { exit 1i32; }
+    if (!(raw windows())) { exit 2i32; }
+    if (!(raw allocations())) { exit 3i32; }
+    if (!(raw extents())) { exit 4i32; }
+    if (!(raw partials())) { exit 5i32; }
+    if (!(raw consoles())) { exit 6i32; }
+    if (!(raw modern())) { exit 7i32; }
+    if (!(raw intervals())) { exit 8i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+};

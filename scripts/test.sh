@@ -14,6 +14,7 @@ echo "[1/7] Rules of the repository, and the plan"
 scripts/check-repo.py
 scripts/roadmap.py
 scripts/layout.py --check
+scripts/abi.py --check
 
 echo "[2/7] Pinned tools"
 for tool in nasm qemu-system-x86_64; do
@@ -46,6 +47,7 @@ done
 scripts/check-heap.py "$LLVM_BIN/llvm-dis" build/{O0,O2}/heap_test.bc
 scripts/check-holds.py build/{O0,O2}/{hold_test,lock_test,page_test,ref_test,reserve_test,sleep_lock_test}.ll
 scripts/check-pages.py "$LLVM_BIN/llvm-dis" build/O2/page_test.opt.bc
+scripts/check-once.py "$LLVM_BIN/llvm-dis" build/O2/once_test.opt.bc build/{O0,O2}/once_test.ll
 scripts/check-kvm.py "$LLVM_BIN/llvm-dis" build/O2/clock_test.opt.bc
 scripts/check-registers.py "$LLVM_BIN/llvm-objdump" build/O2/machine.elf
 scripts/check-flush.py "$LLVM_BIN/llvm-objdump" build/{O0,O2}/flush_test.elf

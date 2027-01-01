@@ -1,0 +1,113 @@
+mod:once_probe;
+
+use "../kernel/job.npk".{Job};
+use "./once.npk".{
+    Once, OnceValue, RecursiveOnce, CannotInitialize, once_new, once_view, once_init, once_waiters
+};
+use "./ref.npk".{Ref, Kept, Shared, none, keep, ref_new, ref_from};
+use "./jobs.npk".{Join, box_job, finished};
+use "./switching.npk".{begin_group, thread_start, run_next, yield_turn, end_group};
+use "./lock_context.npk".{prepare_locks, retire_locks};
+use "./frames.npk".{prepare_reserve};
+use "./heap.npk".{heap_live};
+
+pub error:Planned;
+struct:Pair = { fixed int64:first; fixed int64:last; };
+impl:Pair:OnceValue = { };
+
+struct:Contest = {
+    Once<Pair>:cell;
+    fixed bool:retry;
+    atomic<int64>:attempts;
+    atomic<int64>:arrivals;
+    atomic<int64>:readers;
+    atomic<int64>:errors;
+};
+impl:Contest:Shared = { };
+func:contest = Contest->(Ref<Contest>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Contest>(r.place) =>! Contest->;
+};
+
+// Keep this entry visible in the optimized image to inspect the ready path.
+pub func:read_pair = int64(Once<Pair>->:item) never fails {
+    fixed Pair?[]:view = raw once_view(item);
+    if (view.len == 0i64) { pass 0i64; }
+    Pair:value = view[0i64] ??! Unreachable;
+    if (value.last != value.first + 37i64) { !!! Unreachable; }
+    pass value.last;
+};
+
+func:unexpected = Pair(int64:_~n) { !!! Unreachable; };
+
+func:make_pair = Pair(Kept<Contest>:input) {
+    Ref<Contest>:r = raw ref_from(input);
+    Contest->:p = raw contest(@r);
+    int64:n = p.attempts.fetch_add(1i64);
+    Error:inner = raw once_init(@p.cell, 0i64, unexpected) ??! Unreachable;
+    if (inner != RecursiveOnce) { !!! Unreachable; }
+
+    // Leave the last word unwritten until all nineteen competitors
+    // have looked for a value and parked. Repeat after a returned error.
+    int64[2]:parts = [];
+    parts[0] = 5i64 + n;
+    if (!(raw yield_turn()) || p.arrivals.load() != 20i64 || p.readers.load() != 0i64
+        || raw once_waiters(@p.cell) != 19i64 || raw read_pair(@p.cell) != 0i64) {
+        !!! Unreachable;
+    }
+    if (p.retry && n == 0i64) { fail Planned; }
+    parts[1] = parts[0] + 37i64;
+    pass Pair{ first: parts[0], last: parts[1] };
+};
+
+struct:Contestant = { fixed Kept<Contest>:input; };
+impl:Contestant:Job = {
+    func:run = NIL(Contestant->:self) {
+        Ref<Contest>:r = raw ref_from(self.input);
+        Contest->:p = raw contest(@r);
+        discard(p.arrivals.fetch_add(1i64));
+        if (raw read_pair(@p.cell) != 0i64) { !!! Unreachable; }
+        Error?:problem = raw once_init(@p.cell, raw keep(@r), make_pair);
+        if (problem != NIL) {
+            // A woken peer must already have claimed the retry before
+            // this original maker can join the nineteen waiters.
+            if (!p.retry || (problem ??! Unreachable) != Planned
+                || p.errors.fetch_add(1i64) != 0i64 || raw read_pair(@p.cell) != 0i64
+                || !(raw yield_turn()) || p.attempts.load() != 2i64
+                || raw once_init(@p.cell, raw keep(@r), make_pair) != NIL) { !!! Unreachable; }
+        }
+        int64:expected = 42i64;
+        if (p.retry) { expected = 43i64; }
+        if (raw read_pair(@p.cell) != expected
+            || raw once_init(@p.cell, 0i64, unexpected) != NIL) { !!! Unreachable; }
+        discard(p.readers.fetch_add(1i64));
+        pass NIL;
+    };
+};
+
+func:race = bool(bool:retry) never fails {
+    Ref<Contest>:r = raw ref_new(Contest{
+        cell: raw once_new::<Pair>(), retry: retry, attempts: 0i64, arrivals: 0i64,
+        readers: 0i64, errors: 0i64
+    });
+    Contest->:p = raw contest(@r);
+    Error:outside = raw once_init(@p.cell, 0i64, unexpected) ??! Unreachable;
+    if (outside != CannotInitialize) { pass false; }
+    for (int64:i in 0i64...20i64) {
+        Contestant:task = Contestant{ input: raw keep(@r) };
+        Join:j = raw thread_start("reader", box_job(move(task)) ?! Unreachable) ??! Unreachable;
+        if (raw finished(j)) { pass false; }
+    }
+    int64:failed = 0i64;
+    if (retry) { failed = 1i64; }
+    pass raw run_next() && !(raw run_next()) && p.attempts.load() == 1i64 + failed
+        && p.errors.load() == failed && p.readers.load() == 20i64
+        && raw once_waiters(@p.cell) == 0i64 && raw read_pair(@p.cell) == 42i64 + failed
+        && raw once_init(@p.cell, 0i64, unexpected) == NIL;
+};
+
+pub func:exercise_once = bool(bool:retry) never fails {
+    uint64:before = raw heap_live();
+    pass raw prepare_reserve() && raw prepare_locks() && raw begin_group(20i64)
+        && raw race(retry) && raw end_group() && raw retire_locks() && raw heap_live() == before;
+};
