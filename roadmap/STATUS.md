@@ -36,11 +36,13 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.31](steps/02-memory.md#m231-releases-in-interrupts-and-under-locks) keeps pending area returns through nested interrupts, spin locks and reentry into the table guard. The same two tests include the combined case and the checks for a recursive drain.
 
-[M2.10](steps/02-memory.md#m210-locks-that-end-by-themselves) checks guard lifetimes with a compile-only model. Run `scripts/compile-test.py` and `scripts/check-repo.py` for the two kinds of refusal. [N21](../research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed) explains why both are needed.
+[M2.10](steps/02-memory.md#m210-locks-that-end-by-themselves) checks guard lifetimes against the kernel types. Run `scripts/compile-test.py` and `scripts/check-repo.py` for the two kinds of refusal. [N21](../research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed) explains why both are needed.
 
 [M2.32](steps/02-memory.md#m232-held-locks-on-entry-and-return) installs boot and device lock lists and switches them on outer entry and return. Run `scripts/boot-test.py 'held lock lists' 'area holds'` to include reentry from the return hook.
 
-Start [M2.33](steps/02-memory.md#m233-spin-lock-guards) with the lock ordering tests. Replace the compile-only model with the real guards and run the same lifetime checks. Keep the slab and frame locks innermost.
+[M2.33](steps/02-memory.md#m233-spin-lock-guards) gives the nucleus single spin guards with automatic cleanup and checked levels. Run `scripts/boot-test.py 'spin guard'` for release order, interrupt state, error exits and misuse.
+
+Start [M2.34](steps/02-memory.md#m234-two-locks-at-the-same-level) with lifetime tests for both arguments to `lock_two`. Keep the slab and frame locks innermost.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

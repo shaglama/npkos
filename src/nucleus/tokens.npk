@@ -1,6 +1,8 @@
 mod:tokens;
 
 use "./hold.npk".{Hold, hold_new, hold_slot};
+use "./lock_list.npk".{current_locks};
+use "./unlock.npk".{give_guard};
 use "./tables.npk".{AREAS};
 use "./heap.npk".{heap_give};
 use "./slabs.npk".{SlabKind, slab_take, slab_size, slab_give};
@@ -39,7 +41,11 @@ pub func:held_address = uint64(Hold->:h) never fails {
     pass t.item.address;
 };
 
+pub func:hold_lock = Hold(uint64:slot) never fails { pass raw hold_new(slot); };
+
 pub func:let_go = bool(uint64:v, bool:poison) never fails {
+    uint64:base = raw current_locks();
+    if (base != 0u64 && (v & ~511u64) == base) { pass raw give_guard(base, v); }
     // Guarded heap blocks follow the area queue even on the kernel
     // root. Explicit heap operations keep their own context checks.
     if (v < AREAS && raw heap_give(v, poison)) { pass true; }

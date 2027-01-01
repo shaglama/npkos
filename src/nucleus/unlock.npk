@@ -1,0 +1,59 @@
+mod:unlock;
+
+use "./door.npk".{KernelState, PendingAreas, kernel_state, interrupts_restore};
+use "./lock_list.npk".{LockList, LockEntry, list_at};
+use "./preempt.npk".{unpin_cpu};
+use "./spin.npk".{spin_give};
+use "./deferred.npk".{finish_pending};
+use "../kernel/levels.npk".{FIRST_INTERRUPT};
+
+// Slot order need not match acquisition order after a hole is reused.
+func:remaining = int64(LockList->:l, uint64:bits) never fails {
+    int64:level = 0i64;
+    int64:i = 0i64;
+    while (bits != 0u64) decreases bits {
+        if ((bits & 1u64) != 0u64) {
+            LockEntry->:entry = @l.entries[i];
+            if (entry.level > level) { level = entry.level; }
+        }
+        bits = bits >> 1u64;
+        i += 1i64;
+    }
+    pass level;
+};
+
+// Only the current list can authorize a guard return. The header and
+// interior bytes must never reach the stored word address.
+pub func:give_guard = bool(uint64:base, uint64:v) never fails {
+    uint64:offset = v & 511u64;
+    if (offset == 0u64 || offset % 32u64 != 0u64) { pass false; }
+    uint64:i = offset / 32u64 - 1u64;
+    uint64:bit = 1u64 << i;
+    LockList->:l = raw list_at(base);
+    uint64->:used = @l.used;
+    if ((<-used & bit) == 0u64) { pass false; }
+    LockEntry->:entry = @l.entries[i =>! int64];
+    int64:level = entry.level;
+    atomic<int64>->:word = #wild_ptr<atomic<int64>>(entry.word =>! int64) =>! atomic<int64>->;
+    int64->:highest = @l.highest;
+    <-used = <-used ^ bit;
+    if (level == <-highest) { <-highest = raw remaining(l, <-used); }
+    bool:enable = false;
+    if (level >= FIRST_INTERRUPT) {
+        if (<-highest < FIRST_INTERRUPT) {
+            uint64->:saved = @l.saved_if;
+            enable = <-saved != 0u64;
+            <-saved = 0u64;
+        }
+        drop spin_give(word, false);
+    } else {
+        word.store(0i64);
+    }
+    if (raw unpin_cpu() == 0i64) {
+        KernelState->:s = raw kernel_state();
+        PendingAreas->:q = @s.pending_areas;
+        if (q.count != 0u64) { discard(raw finish_pending(s, false)); }
+    }
+    if (enable) { drop interrupts_restore(true); }
+    pass true;
+};

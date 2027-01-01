@@ -1,0 +1,18 @@
+mod:preempt;
+
+use "./door.npk".{OP_PREEMPT, DoorMismatch};
+
+func:change = int64(int64:delta) never fails {
+    Result<int64>:r = sys(OP_PREEMPT, delta);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value;
+};
+
+pub func:preempt_depth = int64() never fails { pass raw change(0i64); };
+
+pub func:pin_cpu = NIL() never fails {
+    discard(raw change(1i64));
+    pass NIL;
+};
+
+pub func:unpin_cpu = int64() never fails { pass raw change(-1i64); };

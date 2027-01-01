@@ -62,7 +62,8 @@ def validate(layout):
                 if width != 4 or not field.get("ir"):
                     sys.exit(f"{where}: floor.ll needs a 4-byte element and ir = true")
             if block == "Cpu" and name in (
-                "number", "interrupt_depth", "current_thread", "held_locks", "interrupt_locks"
+                "number", "interrupt_depth", "current_thread", "held_locks", "interrupt_locks",
+                "preempt_count",
             ):
                 if (width, count) != (8, 1) or not field.get("ir"):
                     sys.exit(f"{where}: floor.ll needs one 8-byte word and ir = true")

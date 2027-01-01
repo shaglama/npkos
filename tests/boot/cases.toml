@@ -1134,6 +1134,99 @@ serial = """
 """
 
 [[case]]
+name = "spin guards in low memory"
+kernel = "lock_test"
+command = "poison"
+memory = "128M"
+module = true
+status = 0
+checks = [
+    "500 failed calls release both guards", "24 orders with IF clear", "24 orders with IF set",
+    "fifteen guards and slot reuse", "only live entries release guards",
+    "interrupt and interrupted guards",
+    "drain after the last guard", "root and free lists",
+]
+
+[[case]]
+name = "spin guards in high memory"
+kernel = "lock_test"
+command = "poison"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "500 failed calls release both guards", "24 orders with IF clear", "24 orders with IF set",
+    "fifteen guards and slot reuse", "only live entries release guards",
+    "interrupt and interrupted guards",
+    "drain after the last guard", "root and free lists",
+]
+
+[[case]]
+name = "spin guards reject descending levels"
+kernel = "lock_test"
+command = "order"
+status = 1
+serial = """
+panic: LockOrder
+  held 1200 requested 1100
+  at ../../src/nucleus/lock.npk:{at: src/nucleus/lock.npk#order}
+"""
+
+[[case]]
+name = "spin guards reject the same word twice"
+kernel = "lock_test"
+command = "same"
+status = 1
+serial = """
+panic: LockOrder
+  held 1200 requested 1200
+  at ../../src/nucleus/lock.npk:{at: src/nucleus/lock.npk#order}
+"""
+
+[[case]]
+name = "spin guards reject a sixteenth guard"
+kernel = "lock_test"
+command = "full"
+status = 1
+serial = """
+panic: LockOrder
+  held 1150 requested 1160
+  at ../../src/nucleus/lock.npk:{at: src/nucleus/lock.npk#order}
+"""
+
+[[case]]
+name = "spin guards reject a low level in a handler"
+kernel = "lock_test"
+command = "low"
+status = 1
+serial = """
+panic: LockOrder
+  held 0 requested 4999
+  at ../../src/nucleus/lock.npk:{at: src/nucleus/lock.npk#order}
+"""
+
+[[case]]
+name = "spin guards reject a dedicated stack"
+kernel = "lock_test"
+command = "nmi"
+status = 1
+serial = """
+panic: LockOrder
+  held 0 requested 5000
+  at ../../src/nucleus/lock.npk:{at: src/nucleus/lock.npk#order}
+"""
+
+[[case]]
+name = "spin guards reject a foreign return"
+kernel = "lock_test"
+command = "foreign"
+status = 1
+serial = """
+panic: HeapBadHold
+  at ../../src/nucleus/runtime.npk:{at: src/nucleus/runtime.npk#owner}
+"""
+
+[[case]]
 name = "held lock lists in low memory"
 kernel = "lock_lists"
 command = "low poison"

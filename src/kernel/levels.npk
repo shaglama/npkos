@@ -1,0 +1,7 @@
+mod:levels;
+
+// The interval below FIRST_SPIN is for sleeping locks. The frame and
+// slab allocators have their own innermost locks outside this range.
+pub fixed int64:FIRST_SPIN = 1000i64;
+pub fixed int64:FIRST_INTERRUPT = 5000i64;
+pub fixed int64:FIRST_ALLOCATOR = 9000i64;

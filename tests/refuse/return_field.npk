@@ -1,7 +1,7 @@
 // NITPICK-BORROW-001
 mod:return_field;
 
-use "../support/guard.npk".{Lock, Held, lock_take, data};
+use "../../src/nucleus/lock.npk".{Lock, Held, lock_take, data};
 
 struct:Counter = { int64:count; };
 

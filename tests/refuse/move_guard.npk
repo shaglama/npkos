@@ -1,7 +1,7 @@
 // NITPICK-BORROW-013
 mod:move_guard;
 
-use "../support/guard.npk".{Lock, Held, lock_take, data};
+use "../../src/nucleus/lock.npk".{Lock, Held, lock_take, data};
 
 func:finish = NIL(move Held<int64>:_~guard) never fails { pass NIL; };
 

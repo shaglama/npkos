@@ -19,6 +19,7 @@ declare void @floor_panic_stack(i32, ptr, i64, i64) noreturn
 
 declare ptr addrspace(256) @cpu_number()
 declare ptr addrspace(256) @cpu_interrupt_depth()
+declare ptr addrspace(256) @cpu_preempt_count()
 declare ptr addrspace(256) @cpu_current_thread()
 declare ptr addrspace(256) @cpu_held_locks()
 declare ptr addrspace(256) @cpu_interrupt_locks()
@@ -56,7 +57,8 @@ declare i64 @boot_root()
                       i64, i64, [2048 x [24 x i8]], i64, i64, i64, i64,
                       i64, [1024 x i64], i64, i64, [22 x i32],
                       i64, [16 x { [7 x i64], [256 x i32], [64 x i64] }], i64,
-                      i64, [6 x [48 x i8]], i64, [56 x { i32, i32, i64 }], i64, { i64, i64, ptr, i64, i8 }, i64 }
+                      i64, [6 x [48 x i8]], i64, [56 x { i32, i32, i64 }], i64, { i64, i64, ptr, i64, i8 },
+                      i64, i64, i64 }
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
@@ -411,6 +413,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 45, label %spin_unlock
     i64 46, label %held_locks
     i64 47, label %install_locks
+    i64 48, label %preempt
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -686,6 +689,24 @@ install_locks:
   store volatile i64 %b, ptr addrspace(256) %device_target
   store volatile i64 %a, ptr addrspace(256) %active_target
   ret i64 0
+preempt:
+  ; Local to this CPU. An interrupt balances its own guards before
+  ; returning. Keep the protected accesses inside the pinned interval.
+  call void asm sideeffect "", "~{memory}"()
+  %pin_slot = call ptr addrspace(256) @cpu_preempt_count()
+  %pins = load volatile i64, ptr addrspace(256) %pin_slot
+  %reading = icmp eq i64 %a, 0
+  br i1 %reading, label %pin_read, label %pin_change
+pin_read:
+  ret i64 %pins
+pin_change:
+  %next_pins = add i64 %pins, %a
+  %bad_count = icmp slt i64 %next_pins, 0
+  br i1 %bad_count, label %unknown, label %pin_store
+pin_store:
+  store volatile i64 %next_pins, ptr addrspace(256) %pin_slot
+  call void asm sideeffect "", "~{memory}"()
+  ret i64 %next_pins
 test_trap:
   %has_trap = icmp ne ptr @test_trap, null
   br i1 %has_trap, label %run_trap, label %unknown

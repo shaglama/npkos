@@ -1,6 +1,6 @@
 mod:scopes;
 
-use "../support/guard.npk".{Lock, Held, lock_take, data};
+use "../../src/nucleus/lock.npk".{Lock, Held, lock_take, data};
 
 struct:Pair = { int64:h; int64:item; };
 

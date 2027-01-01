@@ -1,0 +1,80 @@
+mod:lock;
+
+use "./door.npk".{KernelState, kernel_state, address_of, interrupts_save, relax};
+use "./lock_error.npk".{LockOrder};
+use "./lock_list.npk".{LockList, LockEntry, current_locks, list_at};
+use "./preempt.npk".{pin_cpu};
+use "./percpu.npk".{in_interrupt};
+use "./spin.npk".{spin_take};
+use "./hold.npk".{Hold, hold_slot};
+use "./tokens.npk".{hold_lock};
+use "./runtime.npk".{HeapBadHold};
+use "../kernel/levels.npk".{FIRST_SPIN, FIRST_INTERRUPT, FIRST_ALLOCATOR};
+
+pub struct:Lock<T> = { hidden int64:level; hidden atomic<int64>:word; hidden T:value; };
+
+// The atomic member prevents a whole store through a pointer (N21).
+pub struct:Held<T> = {
+    hidden Hold:hold;
+    hidden atomic<int8>:marker;
+    hidden T->:value;
+};
+
+pub func:lock_new<T> = Lock<T>(int64:level, move T:value) never fails {
+    pass Lock{ level: level, word: 0i64, value: move(value) };
+};
+
+pub func:lock_take<T> = Held<T>(Lock<T>->:item) never fails {
+    // Do not load the protected value before acquiring the word (N16).
+    int64->:level = @item.level;
+    uint64:slot = raw take(<-level, @item.word);
+    pass Held{ hold: raw hold_lock(slot), marker: 0i8, value: @item.value };
+};
+
+pub func:data<T> = T->(Held<T>->:h) never fails {
+    if ((raw hold_slot(@h.hold) & ~511u64) != raw current_locks()) { !!! Unreachable; }
+    pass h.value;
+};
+
+func:reject = NIL(int64:held, int64:wanted) never fails {
+    discard(raw interrupts_save());
+    KernelState->:s = raw kernel_state();
+    s.order_held = held;
+    s.order_wanted = wanted;
+    !!! LockOrder; // at: order
+};
+
+func:take = uint64(int64:level, atomic<int64>->:word) never fails {
+    drop pin_cpu();
+    uint64:v = raw current_locks();
+    if (v == 0u64) { drop reject(0i64, level); }
+    LockList->:l = raw list_at(v);
+    int64->:highest = @l.highest;
+    uint64->:used = @l.used;
+    if (level <= <-highest || level < FIRST_SPIN || level >= FIRST_ALLOCATOR
+        || (level < FIRST_INTERRUPT && raw in_interrupt()) || <-used == 7FFFhexu64) {
+        drop reject(<-highest, level);
+    }
+
+    if (level >= FIRST_INTERRUPT) {
+        bool:enabled = raw spin_take(word);
+        if (<-highest < FIRST_INTERRUPT && enabled) { l.saved_if = 1u64; }
+    } else {
+        // Only another processor can own the word. A device interrupt
+        // has a separate list and is forbidden to take this level.
+        while (word.compare_exchange(0i64, 1i64) != 0i64) unbounded { drop relax(); }
+    }
+
+    uint64:bit = 1u64;
+    int64:i = 0i64;
+    while ((<-used & bit) != 0u64) decreases 15i64 - i {
+        bit = bit << 1u64;
+        i += 1i64;
+    }
+    LockEntry->:entry = @l.entries[i];
+    entry.word = raw address_of(word) =>! uint64;
+    entry.level = level;
+    <-used = <-used | bit;
+    <-highest = level;
+    pass raw address_of(entry) =>! uint64;
+};

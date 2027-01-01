@@ -1,7 +1,7 @@
 // NITPICK-TYPE-046
 mod:copy_guard;
 
-use "../support/guard.npk".{Lock, Held, lock_take, data};
+use "../../src/nucleus/lock.npk".{Lock, Held, lock_take, data};
 
 func:duplicate = int64(Lock<int64>->:item) never fails {
     Held<int64>:h = raw lock_take(item);

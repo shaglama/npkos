@@ -268,7 +268,7 @@ Only the test kernel creates holds. The boot CPU releases them immediately with 
 
 **State** done (#45)
 
-**As built** [The compiler stage](../../scripts/compile-test.py) checks two legal examples and eleven refusals against [the guard model](../../tests/support/guard.npk). It requires a single diagnostic with the expected code, filename and line. The model adds an atomic member so that writing through a pointer cannot replace a guard. Its empty string has the prototype's ownership rules and takes no lock.
+**As built** [The compiler stage](../../scripts/compile-test.py) checks two legal examples and eleven refusals against the [kernel guards](../../src/nucleus/lock.npk) since M2.33. It requires a single diagnostic with the expected code, filename and line. The original model used an empty string for ownership and an atomic member to prevent replacement through a pointer.
 
 [The repository check](../../scripts/check-repo.py) covers direct assignments to local locks and guards, including parameters. It checks five [examples](../../tests/rules) as data. The compiler accepted all five as modules. See [N21](../../research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed) for the limitation.
 
@@ -753,7 +753,7 @@ In disposable builds, forcing a drain at the inner interrupt return stopped the 
 
 [Entry](../../src/floor/x86_64/entry.asm) saves the interrupted pointer in RBX across the outer handler. Nested device interrupts keep the handler's list. Dedicated entries save and clear the pointer. [Return](../../src/nucleus/trap.npk) checks the outgoing interrupt list for live locks and restores the interrupted context before cleanup. A fresh interrupt during cleanup switches lists on the same stack.
 
-[The probes](../../src/nucleus/list_probe.npk) mark entries until M2.33 supplies real guards. They exercise both allocation failures, occupied lists, both initial IF states, a breakpoint, the NMI entry via `int 2`, a leaked interrupt entry and reuse after poisoning. The host checks the final frame records. [The area test](../../tests/kernel/hold_test.asm) interrupts a flush during return cleanup.
+[The probes](../../src/nucleus/list_probe.npk) mark entries independently of guard acquisition. They exercise both allocation failures, occupied lists, both initial IF states, a breakpoint, the NMI entry via `int 2`, a leaked interrupt entry and reuse after poisoning. The host checks the final frame records. [The area test](../../tests/kernel/hold_test.asm) interrupts a flush during return cleanup.
 
 In disposable builds, restoring the boot list at the inner return failed both memory sizes at both levels under KVM and emulation. Skipping the fresh switch during cleanup failed the same four area boots on each backend. Omitting the outgoing list check lost the expected panic. The probes also caught a missing rollback and a visible list on NMI entry. A failed probe still publishes the root and free heads for the host inventory.
 
@@ -779,7 +779,13 @@ Use the generated CPU offsets. Keep each 32-byte guard entry distinguishable fro
 
 **Must catch** restoring IF as soon as the first interrupt-masking guard ends while another such guard is still live.
 
-**State** in work (m2.33/spin-guards)
+**State** done (#47)
+
+**As built** [Single guards](../../src/nucleus/lock.npk) use one live entry each and the compiler's [hold cleanup](../../src/nucleus/tokens.npk). Acquisitions pin the CPU before reading the active list. Levels 5000 through 8999 also take the raw spin lock with IF clear. [Release](../../src/nucleus/unlock.npk) uses the list's saved IF only when the last such guard ends. A slot can be reused out of order. The last guard gives deferred area returns a chance to finish.
+
+[The probes](../../src/nucleus/lock_probe.npk) check 500 error exits, all 24 orders with IF initially clear and set, reuse after filling the list, invalid entry addresses, interrupted code and deferred cleanup. Six misuse boots check the panic reports. The device handler stands in for a second context until threads exist. The two words for the panic report must become per-CPU before SMP. The guard API stays inside the nucleus and compiler tests because [N21](../../research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed) still applies to containing objects.
+
+In disposable builds, restoring IF on the first masking release failed the 24 orders with IF set. Omitting the preemption check drained the pending area too soon. Leaving the count elevated failed the error exits. Replacing the maximum with the last occupied level initially passed. The test now refills two holes and leaves the highest level in slot 1 with slot 13 still occupied. All four faults failed both memory sizes at both optimization levels under KVM and emulation. [The IR check](../../scripts/check-holds.py) also caught weakened atomic ordering on both acquisition and release.
 
 ### M2.34 Two locks at the same level
 

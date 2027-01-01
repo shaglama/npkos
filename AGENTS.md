@@ -45,13 +45,15 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 
 [Raw frame operations](src/nucleus/buddy.npk), [spin locks](src/nucleus/spin.npk), [page table edits](src/nucleus/edits.npk) and [guarded areas](src/nucleus/areas.npk) are private to the nucleus. The repository check rejects imports from outside and public re-exports. A frame number alone cannot authorize a public release. Keep the frame lock innermost and never call an allocator or another subsystem while holding it.
 
+[Spin guards](src/nucleus/lock.npk) stay in the nucleus while N21 is open. Take strictly increasing [levels](src/kernel/levels.npk) after `prepare_locks`. Only levels 5000 through 8999 may run in a device interrupt. Dedicated fault stacks have no list. Keep the guard for the full use of every pointer from `raw data(@h)`. Never sleep or change contexts with a live guard. Only [token cleanup](src/nucleus/tokens.npk) may release one. Run `scripts/boot-test.py 'spin guard'`.
+
 [Slabs](src/nucleus/slabs.npk) are also private. Only the current owner may return a block. `slab_size` gives the block capacity. Refill and reclamation take the slab lock before the frame lock. Neither lock may be taken in a non-maskable handler.
 
 Keep interrupts masked from `spin_take` through `spin_give`. The successful compare-and-exchange acquires the writes published by the previous atomic release store. Only `spin_give` uses `OP_SPIN_UNLOCK`. Leave the frame lock innermost.
 
 Keep [heap storage](src/nucleus/heap.npk) private. An owner may write only the bytes requested. `heap_extent` includes zeroed padding on slabs and guarded areas so a resize can safely copy through the end of the extent. Only the heap uses `large_area` and `large_access`. These need the boot CPU and kernel root outside interrupt context.
 
-[Holds](src/nucleus/hold.npk) hide a string that must never be read as text. Only [tokens.npk](src/nucleus/tokens.npk) can create one. The slot is live until the registry validates the ticket and finishes unmapping. Create holds only in the test kernel on the boot CPU with the kernel root active. Area tokens can drop under a private root, under a spin lock or in a maskable interrupt. Keep cleanup out of the allocator’s own slab and frame critical sections and all non-maskable handlers. Run `scripts/boot-test.py 'area hold'` for the ownership and rejection cases.
+[Holds](src/nucleus/hold.npk) hide a string that must never be read as text. Only [tokens.npk](src/nucleus/tokens.npk) can create one. A guard names a live entry in the active list. An area token stays live until the registry validates the ticket and finishes unmapping. Create area holds only in the test kernel on the boot CPU with the kernel root active. Area tokens can drop under a private root, under a spin lock or in a maskable interrupt. Keep cleanup out of the allocator’s own slab and frame critical sections and all non-maskable handlers. Run `scripts/boot-test.py 'area hold'` for the ownership and rejection cases.
 
 [Compiler cleanup](src/nucleus/tokens.npk) queues area tokens and guarded heap blocks through their descriptors. [finish_pending](src/nucleus/deferred.npk) drains only on the boot CPU with the kernel root active, outside interrupts, spin locks and the table guard. Keep the live chains searchable by interrupt handlers. Publish and unlink with IF clear. Release the table guard with `walk_done` so any interrupted return gets a chance to finish.
 
@@ -75,7 +77,7 @@ Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings
 - Use `check(@t, "name", condition)`, `check_equal(@t, "name", expected, actual)` for signed numbers and `check_equal_text` for strings. The compiler refuses overloading by argument type (`NITPICK-RESOLVE-001`).
 - A test kernel can supply `test_sys6` and `test_trap` in its own assembly file. [interrupts.asm](tests/kernel/interrupts.asm) shows both. Only return 1 from `test_trap` when the frame is ready to resume. An unhandled trap reaches `failsafe` as `MachineFault`.
 - Each `.npk` under `tests/host/` is a program that exits with zero for success. Host tests, `src/formats/` and `src/structures/` must keep the nucleus out of all their imports, including indirect ones.
-- Use `tests/accept/` for modules that must compile. In `tests/refuse/`, put the diagnostic on the first line, such as `// NITPICK-BORROW-001`, and mark the offending line with `// refused`. One error per file. [The guard model](tests/support/guard.npk) takes no locks. Only these compiler tests may import it.
+- Use `tests/accept/` for modules that must compile. In `tests/refuse/`, put the diagnostic on the first line, such as `// NITPICK-BORROW-001`, and mark the offending line with `// refused`. One error per file. Exercise the same [guards](src/nucleus/lock.npk) that run in the kernel.
 - Repository refusals are data in `tests/rules/*.case`. Put the expected message after `// ` on the first line and mark the offending assignment with `// refused`. Always include a legal use in `tests/accept/`.
 
 ## How Nitpick behaves here

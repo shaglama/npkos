@@ -46,7 +46,7 @@ Linux's kernel frees by hand, or by counts that are changed by hand. npkos uses 
 
 ## D07: Locks have levels, checked in every build
 
-A lock with a wrong level stops the kernel at once, at the place of the mistake. In Linux the same check is too slow for everyday use, so it only runs on developers' machines. Here a level is a number in the lock, and only the last lock that a thread took has to be compared.
+The [active list](../src/nucleus/lock_list.npk) records the highest level still held. Each acquisition compares against that number. A wrong level stops the kernel and reports both levels. Guards can end out of order, so releasing the highest level requires checking the other occupied entries. There are at most fourteen.
 
 ## D08: Interrupt handlers only wake threads
 

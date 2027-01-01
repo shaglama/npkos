@@ -1,7 +1,7 @@
 // NITPICK-BORROW-001
 mod:return_guard;
 
-use "../support/guard.npk".{Lock, Held, lock_new, lock_take};
+use "../../src/nucleus/lock.npk".{Lock, Held, lock_new, lock_take};
 
 func:escape = Held<int64>() never fails {
     Lock<int64>:item = raw lock_new(1000i64, 42i64);

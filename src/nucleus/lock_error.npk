@@ -1,0 +1,15 @@
+mod:lock_error;
+
+use "./door.npk".{KernelState, kernel_state};
+
+pub error:LockOrder;
+pub struct:Order = { int64:held; int64:wanted; };
+
+// The panic stack reads these even if the log writer was interrupted.
+// Only the boot CPU runs guards. Move both words to CPU storage before SMP.
+pub func:order_details = Order() never fails {
+    KernelState->:s = raw kernel_state();
+    int64->:held = @s.order_held;
+    int64->:wanted = @s.order_wanted;
+    pass Order{ held: <-held, wanted: <-wanted };
+};

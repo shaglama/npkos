@@ -210,15 +210,17 @@ def check_imports(name, text):
         after = re.sub(r"//[^\n]*", "", text[match.end():])
         if re.match(r"\s*\.\s*\*", after):
             complain(name, line, "import by name: a wildcard makes the compiler slow (N04)")
-        if target == ROOT / "tests/support/guard.npk":
-            if match[1] or not name.startswith(("tests/refuse/", "tests/accept/")):
-                complain(name, line, "the lock model belongs only in compiler tests")
+        if target == ROOT / NUCLEUS / "lock.npk":
+            # N21 also applies to enclosing values. Keep every runtime
+            # caller inside the nucleus until the compiler rules it out.
+            if match[1] or not name.startswith((NUCLEUS, "tests/refuse/", "tests/accept/")):
+                complain(name, line, "only the nucleus and compiler tests may import guards")
         if target == ROOT / DOOR and (match[1] or not name.startswith(NUCLEUS)):
             if not re.match(r"\s*\.\s*(?:DoorMismatch|\{\s*DoorMismatch\s*,?\s*\})\s*;", after):
                 complain(name, line, "only DoorMismatch may leave the nucleus through door.npk")
         if target.parent == ROOT / NUCLEUS and target.name in (
             "buddy.npk", "slabs.npk", "heap.npk", "spin.npk", "deferred.npk", "lock_list.npk",
-            "edits.npk", "areas.npk", "pat.npk",
+            "edits.npk", "areas.npk", "pat.npk", "preempt.npk",
         ):
             if match[1] or not name.startswith(NUCLEUS):
                 complain(name, line, f"{target.name} is private to the nucleus")
@@ -226,15 +228,29 @@ def check_imports(name, text):
             if re.search(r"\b(Ticket|area_for_hold|release_held)\b", after.partition(";")[0]):
                 complain(name, line, "only tokens may bind or return an area ticket")
         if target == ROOT / NUCLEUS / "hold.npk":
-            probe = name == "src/nucleus/hold_probe.npk"
+            reader = name in ("src/nucleus/hold_probe.npk", "src/nucleus/lock.npk")
             if match[1] or not (name == "src/nucleus/tokens.npk"
-                                or probe and re.match(r"\s*\.\s*\{Hold, hold_slot\};", after)):
+                                or reader and re.match(r"\s*\.\s*\{Hold, hold_slot\};", after)
+                                or name == "src/nucleus/lock_probe.npk"
+                                and re.match(r"\s*\.\s*\{Hold\};", after)):
                 complain(name, line, "only tokens may create holds")
         if target == ROOT / NUCLEUS / "tokens.npk":
-            runtime = name in ("src/nucleus/runtime.npk", "src/nucleus/heap_probe.npk")
-            if match[1] or not (name == "src/nucleus/hold_probe.npk"
-                                or runtime and re.match(r"\s*\.\s*\{let_go\};", after)):
-                complain(name, line, "only the runtime and memory probes may use tokens")
+            allowed = {
+                "src/nucleus/runtime.npk": "let_go",
+                "src/nucleus/heap_probe.npk": "let_go",
+                "src/nucleus/hold_probe.npk": "hold_area, held_address, let_go",
+                "src/nucleus/lock.npk": "hold_lock",
+                "src/nucleus/lock_probe.npk": "hold_area, held_address, let_go",
+            }
+            if match[1] or name not in allowed or not re.match(
+                    r"\s*\.\s*\{" + allowed[name] + r"\};", after):
+                complain(name, line, "only guards, the runtime and memory probes may use tokens")
+        if target == ROOT / NUCLEUS / "unlock.npk":
+            if match[1] or name != "src/nucleus/tokens.npk":
+                complain(name, line, "only tokens may return guards")
+        if target == ROOT / NUCLEUS / "lock_probe.npk":
+            if match[1] or name != "tests/kernel/lock_test.npk":
+                complain(name, line, "only lock_test may import the guard probes")
         if target == ROOT / NUCLEUS / "hold_probe.npk":
             if match[1] or name != "tests/kernel/hold_test.npk":
                 complain(name, line, "only hold_test may import the hold probes")
@@ -246,7 +262,8 @@ def check_imports(name, text):
                 complain(name, line, "only the area allocator may issue owners")
         if target == ROOT / NUCLEUS / "lock_context.npk":
             boot = name == "src/npkos.npk" and re.match(r"\s*\.\s*\{prepare_locks\};", after)
-            probes = ("src/nucleus/list_probe.npk", "src/nucleus/hold_probe.npk")
+            probes = ("src/nucleus/list_probe.npk", "src/nucleus/hold_probe.npk",
+                      "src/nucleus/lock_probe.npk")
             if match[1] or not (boot or name in probes):
                 complain(name, line, "only boot code may install lock lists")
         if target == ROOT / NUCLEUS / "list_probe.npk":
@@ -277,6 +294,7 @@ def check_imports(name, text):
                 "src/nucleus/area_probe.npk", "src/nucleus/stack_probe.npk",
                 "src/nucleus/slab_probe.npk", "src/nucleus/heap_probe.npk",
                 "src/nucleus/hold_probe.npk", "src/nucleus/list_probe.npk",
+                "src/nucleus/lock_probe.npk",
             ):
                 complain(name, line, "only memory tests may use the shared probes")
         if target == ROOT / NUCLEUS / "pat_probe.npk":

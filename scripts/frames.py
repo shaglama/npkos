@@ -16,7 +16,7 @@ NX = 1 << 63
 RECORD = struct.Struct("<IBBHQQII")
 BLOCK_KERNELS = (
     "buddy_test", "table_test", "flush_test", "areas_test", "slabs_test", "heap_test", "hold_test",
-    "lock_lists",
+    "lock_lists", "lock_test",
 )
 
 

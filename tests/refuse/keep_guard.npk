@@ -1,7 +1,7 @@
 // NITPICK-BORROW-002
 mod:keep_guard;
 
-use "../support/guard.npk".{Lock, Held, lock_new, lock_take};
+use "../../src/nucleus/lock.npk".{Lock, Held, lock_new, lock_take};
 
 struct:Box = { Held<int64>?:saved; };
 

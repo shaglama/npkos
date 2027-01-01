@@ -38,6 +38,7 @@ offset = 0x20
 width = 8
 count = 1
 purpose = "Reasons the running thread cannot be switched out"
+ir = true
 
 [[Cpu.fields]]
 name = "reschedule"

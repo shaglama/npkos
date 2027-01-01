@@ -6,6 +6,10 @@ define ptr addrspace(256) @cpu_interrupt_depth() alwaysinline {
   ret ptr addrspace(256) inttoptr (i64 24 to ptr addrspace(256))
 }
 
+define ptr addrspace(256) @cpu_preempt_count() alwaysinline {
+  ret ptr addrspace(256) inttoptr (i64 32 to ptr addrspace(256))
+}
+
 define ptr addrspace(256) @cpu_current_thread() alwaysinline {
   ret ptr addrspace(256) inttoptr (i64 48 to ptr addrspace(256))
 }

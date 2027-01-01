@@ -1,7 +1,7 @@
 // NITPICK-BORROW-002
 mod:keep_data;
 
-use "../support/guard.npk".{Lock, Held, lock_take, data};
+use "../../src/nucleus/lock.npk".{Lock, Held, lock_take, data};
 
 func:escape = int64(Lock<int64>->:item) never fails {
     int64:first = 0i64;

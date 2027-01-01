@@ -21,6 +21,7 @@ entries=floor_start,floor_resume,floor_trap,floor_after_interrupt,floor_panic,fl
 # the register dump's breakpoint and the trace's three Nitpick callers.
 attributes=(-force-attribute=noredzone -force-attribute=npk.tokens.return_token:noinline)
 case "$2" in
+    */lock_test.npk) entries+=,npk.lock_probe.inside,npk_dalloc ;;
     */lock_lists.npk) entries+=,npk.list_probe.inspect ;;
     */hold_test.npk) entries+=,npk.hold_probe.interrupted ;;
     */heap_test.npk) entries+=,npk_dalloc ;;
