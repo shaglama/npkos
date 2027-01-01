@@ -9,7 +9,7 @@ use "./kvm.npk".{Evidence, Guest, probe};
 use "./percpu.npk".{cpu_number, in_interrupt};
 use "../formats/calibration.npk".{
     Survey, Source, Frequency, Observation, Edge, PIT_TICKS, initial,
-    unavailable, batch, poll_edge, with_kvm
+    unavailable, survey_pit, poll_edge, with_kvm
 };
 
 fixed int64:SPEAKER = 61hexi64;
@@ -40,7 +40,7 @@ func:observe = Observation(int64:_~attempt) never fails {
     pass Observation{ high: high, tick: raw stamp() };
 };
 
-func:interval = uint64?(uint8:controls) never fails {
+func:interval = Edge(uint8:controls, int64:_~attempt) never fails {
     // Intel 8254 mode 0, counter 2 only. Raise GATE before completing
     // the count. The final byte starts a fresh interval even on emulators
     // that start mode 0 at the write instead of waiting for GATE.
@@ -50,21 +50,7 @@ func:interval = uint64?(uint8:controls) never fails {
     drop port_out8(SPEAKER, (controls & 0Chexu8) | 1u8);
     uint64:start = raw stamp();
     drop port_out8(COUNTER, (PIT_TICKS >> 8u64) =>! uint8);
-    Edge:e = raw poll_edge(start, raw stamp(), observe);
-    pass e.elapsed;
-};
-
-func:measure = Survey(Survey:s, uint8:controls) never fails {
-    while (s.source == Source.Measuring) decreases 10i64 - s.batches {
-        uint64[3]:samples = [];
-        for (int64:i in 0i64...3i64) {
-            uint64?:n = raw interval(controls);
-            if (n == NIL) { pass raw unavailable(s, false); }
-            samples[i] = n ??! Unreachable;
-        }
-        s = raw batch(s, samples[0i64], samples[1i64], samples[2i64]);
-    }
-    pass s;
+    pass raw poll_edge(start, raw stamp(), observe);
 };
 
 func:reference = Survey(Survey:s) never fails {
@@ -85,7 +71,7 @@ func:reference = Survey(Survey:s) never fails {
     if (saved == 0FFhexu8) { s = raw unavailable(s, false); }
     else if ((saved & 2u8) != 0u8) { s = raw unavailable(s, true); }
     else {
-        s = raw measure(s, saved);
+        s = raw survey_pit(s, saved, interval);
         drop port_out8(SPEAKER, saved & 0Fhexu8);
     }
     state.timer_goal.store(0i64);
