@@ -32,6 +32,41 @@ smap_out:
         mov     rax, rcx
         ret
 
+; RDI points to one aligned 32-bit program word. Successful results
+; fit in EAX. Keep the fault value outside that range and positive
+; since a negative door result would signal an unknown operation.
+WORD_FAULT equ  0x100000000
+        global  floor_outside_peek, floor_outside_exchange
+        global  smap_peek, smap_exchange
+floor_outside_peek:
+        cmp     qword [gs:CPU_PROGRAM_ROOT], 1
+        jne     word_refused
+        align   8
+smap_peek:
+        db      0x0f, 0x1f, 0x00
+.read:  mov     eax, [rdi]
+.done:  db      0x0f, 0x1f, 0x00
+        ret
+
+; CMPXCHG leaves the observed word in EAX on both outcomes. Load
+; the expected word through EAX to clear its upper half on a match.
+floor_outside_exchange:
+        cmp     qword [gs:CPU_PROGRAM_ROOT], 1
+        jne     word_refused
+        mov     eax, esi
+        align   8
+smap_exchange:
+        nop                                     ; align .done for its own patch
+        db      0x0f, 0x1f, 0x00
+.swap:  lock cmpxchg [rdi], edx
+.done:  db      0x0f, 0x1f, 0x00
+        ret
+        dd      0                               ; rest of the patch word
+
+word_refused:
+        mov     rax, WORD_FAULT
+        ret
+
 ; RDI Frame, RSI captured CR2. A fault on the kernel operand must
 ; follow normal trap dispatch even at one of these instruction sites.
 ; Permit only supervisor data faults in the expected direction. The
@@ -40,8 +75,6 @@ floor_copy_fault:
         xor     eax, eax
         cmp     qword [rdi + FRAME_CS], 0x10
         jne     .out
-        cmp     qword [rdi + FRAME_RCX], 0
-        je      .out
         mov     rdx, 0x7ffffffff000
         cmp     rsi, rdx
         jae     .out
@@ -50,6 +83,8 @@ floor_copy_fault:
         lea     rdx, [rel smap_in.read]
         cmp     [rdi + FRAME_RIP], rdx
         jne     .write
+        cmp     qword [rdi + FRAME_RCX], 0
+        je      .out
         test    rcx, rcx
         jnz     .out
         cmp     [rdi + FRAME_RSI], rsi
@@ -58,12 +93,46 @@ floor_copy_fault:
         jmp     .resume
 .write: lea     rdx, [rel smap_out.write]
         cmp     [rdi + FRAME_RIP], rdx
-        jne     .out
+        jne     .word
+        cmp     qword [rdi + FRAME_RCX], 0
+        je      .out
         cmp     rcx, 2
         jne     .out
         cmp     [rdi + FRAME_RDI], rsi
         jne     .out
         lea     rdx, [rel smap_out.done]
+        jmp     .resume
+
+; These accesses never straddle a page and have no repeat count.
+; A fault must overwrite the saved accumulator, which could still
+; contain the expected value. IRET resumes at the matching AC clear.
+.word:  cmp     [rdi + FRAME_RDI], rsi
+        jne     .out
+        test    esi, 3
+        jnz     .out
+        cmp     qword [gs:CPU_PROGRAM_ROOT], 1
+        jne     .out
+        lea     rdx, [rel smap_peek.read]
+        cmp     [rdi + FRAME_RIP], rdx
+        jne     .swap
+        test    rcx, rcx
+        jnz     .out
+        lea     rdx, [rel smap_peek.done]
+        jmp     .refused
+.swap:  lea     rdx, [rel smap_exchange.swap]
+        cmp     [rdi + FRAME_RIP], rdx
+        jne     .out
+        ; QEMU TCG can fault on the read half of a missing word
+        ; (code 0). Protection failures still require a write fault.
+        cmp     qword [rdi + FRAME_NUMBER], 0
+        je      .exchange_fault
+        cmp     rcx, 2
+        jne     .out
+.exchange_fault:
+        lea     rdx, [rel smap_exchange.done]
+.refused:
+        mov     rcx, WORD_FAULT
+        mov     [rdi + FRAME_RAX], rcx
 .resume:
         mov     [rdi + FRAME_RIP], rdx
         mov     eax, 1
@@ -90,8 +159,9 @@ floor_prepare_smap:
         ret
 
 ; Each record holds a site address followed by all eight new bytes.
-; STAC, REP MOVSB, CLAC for a copy. CLAC and a five-byte nop replace
-; the trap entry's nop and branch to the portable flag clear.
+; Bracket each program access with STAC and CLAC. The four-byte
+; locked operation needs two words, installed before program roots
+; can run. Trap entry replaces its portable clear with CLAC and a nop.
         section .rodata progbits alloc noexec nowrite align=8
         extern  smap_entry
         global  smap_sites, smap_end
@@ -102,4 +172,10 @@ smap_sites:
         db      0x0f, 0x01, 0xcb, 0xf3, 0xa4, 0x0f, 0x01, 0xca
         dq      smap_entry
         db      0x0f, 0x01, 0xca, 0x0f, 0x1f, 0x44, 0x00, 0x00
+        dq      smap_peek
+        db      0x0f, 0x01, 0xcb, 0x8b, 0x07, 0x0f, 0x01, 0xca
+        dq      smap_exchange
+        db      0x90, 0x0f, 0x01, 0xcb, 0xf0, 0x0f, 0xb1, 0x17
+        dq      smap_exchange.done
+        db      0x0f, 0x01, 0xca, 0xc3, 0, 0, 0, 0
 smap_end:

@@ -558,7 +558,8 @@ def check_imports(name, module, complain=complain):
         if target == ROOT / DOOR and re.search(r"\bprepare_smap\b", after):
             if public or name != "src/nucleus/tables.npk":
                 complain(name, line, "only root activation may select the SMAP instructions")
-        if target == ROOT / DOOR and re.search(r"\bOP_COPY_(IN|OUT)_NOW\b", after):
+        if target == ROOT / DOOR and re.search(
+                r"\bOP_(COPY_(IN|OUT)_NOW|OUTSIDE_(PEEK|EXCHANGE))\b", after):
             if public or name != "src/nucleus/program_memory.npk":
                 complain(name, line, "only program_memory may issue program copies")
         if target == ROOT / NUCLEUS / "copy_probe.npk":

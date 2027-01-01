@@ -431,6 +431,22 @@ fixed uint8[]:name = raw text_bytes(@v);
 
 The slice can be empty and requires no UTF-8 conversion. Only check the next page if the copied bytes contain no zero and room remains. A short bound gives `ENAMETOOLONG`. An inaccessible required byte gives `EFAULT`. Reserving the full bound can fail with `NoMemory`.
 
+## An atomic program word
+
+Use the first four bytes of an [Outside](../src/nucleus/program_memory.npk). The address must be a multiple of four. The [compiler test](../tests/accept/program_copy.npk) shows the two accesses. When the caller knows the expected value, a single exchange suffices.
+
+```nitpick
+func:replace_word = bool(uint64:at, uint32:expected, uint32:replacement) {
+    Outside:o = relay outside(at, 4u64);
+    uint32:seen = relay outside_exchange(@o, expected, replacement);
+    pass seen == expected;
+};
+```
+
+Both operations return the observed word. Compare it with the expected word to tell whether the store took place. All 32-bit values are valid. An unaligned address gives `EINVAL`. An interval shorter than four bytes or a fault gives `EFAULT`.
+
+Neither access waits. On a missing page, leave the lock before resolving a read for `outside_peek` or a write for `outside_exchange`. Recheck the key and condition under the lock before retrying. The [probe](../src/nucleus/copy_probe.npk) edits the test mapping between attempts until the pager can do this work.
+
 ## The access flag
 
 The [boot table switch](../src/nucleus/tables.npk) selects the [SMAP instructions](../src/floor/x86_64/copy.asm) once, with IF clear before the final root takes effect. Keep each replacement aligned and exactly eight bytes long. The initial instructions must work on a processor without SMAP. Check both the actual bytes and the control bit in [the test kernel](../tests/kernel/copy_test.asm).

@@ -1,6 +1,6 @@
 mod:copy_probe;
 
-use "../kernel/errors.npk".{EFAULT, ENAMETOOLONG};
+use "../kernel/errors.npk".{EFAULT, EINVAL, ENAMETOOLONG};
 use "../linux/abi/files.npk".{Stat};
 use "../linux/abi/signals.npk".{Sigaction};
 use "../linux/abi/terminal.npk".{Termios2};
@@ -18,11 +18,12 @@ use "./edits.npk".{
 };
 use "./table_probe.npk".{available};
 use "./testing.npk".{test_range};
-use "./door.npk".{CpuId, cpuid, read_cr2, read_cr4};
+use "./door.npk".{CpuId, cpuid, read_cr2, read_cr4, OP_TEST, DoorMismatch};
 use "./cpu.npk".{Processor, Feature, has};
 use "./spin.npk".{spin_take, spin_give};
 use "./program_memory.npk".{
-    Outside, outside, copy_in_now, copy_out_now, ProgramText, copy_in_text, text_bytes
+    Outside, outside, copy_in_now, copy_out_now, outside_peek, outside_exchange,
+    ProgramText, copy_in_text, text_bytes
 };
 
 fixed uint64:STOP = 7FFFFFFFF000hexu64;
@@ -65,16 +66,148 @@ func:denied = bool() never fails {
         && raw copy_out_now(@o, bytes[0i64...1i64]) == 1i64;
 };
 
+// Check AC before another access could clear it. A matching exchange
+// must return the old word, including when all its bits were set.
+func:peek_is = bool(Outside->:o, uint32:want) never fails {
+    Result<uint32>:r = outside_peek(o);
+    if (!(raw test_range(4i64, 0u64, 0u64))) { pass false; }
+    if (r.is_error) { pass false; }
+    pass r.value == want;
+};
+
+func:exchange_is = bool(Outside->:o, uint32:expected, uint32:replacement,
+    uint32:want) never fails {
+    Result<uint32>:r = outside_exchange(o, expected, replacement);
+    if (!(raw test_range(4i64, 0u64, 0u64))) { pass false; }
+    if (r.is_error) { pass false; }
+    pass r.value == want;
+};
+
+func:exchange_error = bool(Outside->:o, uint32:expected, Error:want) never fails {
+    Result<uint32>:r = outside_exchange(o, expected, 99u32);
+    if (!(raw test_range(4i64, 0u64, 0u64))) { pass false; }
+    if (r.is_error) { pass r.err == want; }
+    pass false;
+};
+
+func:word_error = bool(Outside->:o, Error:want) never fails {
+    Result<uint32>:r = outside_peek(o);
+    if (!(raw test_range(4i64, 0u64, 0u64))) { pass false; }
+    if (r.is_error) { pass r.err == want && raw exchange_error(o, 0u32, want); }
+    pass false;
+};
+
+// KVM and TCG can report different access bits for a missing word.
+// Exercise both codes on every host, with no REP count in the frame.
+func:fixup = bool(int64:part, uint64:code, uint64:operand, uint64:fault, bool:recover) never fails {
+    Result<int64>:r = sys(OP_TEST, part, code, operand, fault);
+    if (r.is_error) { !!! DoorMismatch; }
+    if (recover) { pass r.value == 1i64; }
+    pass r.value == 0i64;
+};
+
+func:word_faults = bool() never fails {
+    for (int64:i in 0i64...32i64) {
+        uint64:code = i =>! uint64;
+        if (!(raw fixup(5i64, code, PAGE, PAGE, i <= 1i64))
+            || !(raw fixup(6i64, code, PAGE, PAGE, i == 0i64 || i == 2i64 || i == 3i64))) {
+            pass false;
+        }
+    }
+    pass raw fixup(5i64, 0u64, PAGE, 0u64, false)
+        && raw fixup(6i64, 2u64, 0u64, PAGE, false)
+        && raw fixup(6i64, 2u64, 1u64, 1u64, false)
+        && raw fixup(6i64, 2u64, STOP, STOP, false);
+};
+
+func:word_denied = bool() never fails {
+    Outside:o = outside(0u64, 4u64) ?! Unreachable;
+    pass raw word_error(@o, EFAULT) && raw fixup(5i64, 0u64, PAGE, PAGE, false)
+        && raw fixup(6i64, 2u64, PAGE, PAGE, false);
+};
+
+func:word_values = bool() never fails {
+    Outside:o = outside(PAGE - 4u64, 4u64) ?! Unreachable;
+    atomic<int64>:lock_word = 0i64;
+    bool:enabled = raw spin_take(@lock_word);
+    bool:ok = raw denied() && raw peek_is(@o, 0u32)
+        && raw exchange_is(@o, 0u32, ~0u32, 0u32) && raw peek_is(@o, ~0u32)
+        && raw exchange_is(@o, 0u32, 42u32, ~0u32) && raw peek_is(@o, ~0u32)
+        && raw exchange_is(@o, ~0u32, 80402010hexu32, ~0u32)
+        && raw peek_is(@o, 80402010hexu32);
+    drop spin_give(@lock_word, enabled);
+    uint8[4]:bytes = [];
+    pass ok && raw copy_in_now(@o, bytes[0i64...4i64]) == 0i64
+        && bytes[0] == 16u8 && bytes[1] == 32u8 && bytes[2] == 64u8 && bytes[3] == 128u8;
+};
+
+func:word_bounds = bool(Tree->:t) never fails {
+    if (!(raw table_fresh(t, STOP - PAGE, raw rights(true, true))).ok) { pass false; }
+    Outside:last = outside(STOP - 4u64, 4u64) ?! Unreachable;
+    Outside:first = outside(0u64, PAGE) ?! Unreachable;
+    atomic<int64>:lock_word = 0i64;
+    bool:enabled = raw spin_take(@lock_word);
+    bool:ok = true;
+    for (int64:i in 0i64...4i64) {
+        Outside:short = outside(0u64, i =>! uint64) ?! Unreachable;
+        ok = ok && raw word_error(@short, EFAULT);
+        if (i != 0i64) {
+            Outside:odd = outside(i =>! uint64, 4u64) ?! Unreachable;
+            ok = ok && raw word_error(@odd, EINVAL);
+        }
+    }
+    ok = ok && raw peek_is(@first, 0u32) && raw exchange_is(@last, 0u32, 7u32, 0u32)
+        && raw peek_is(@last, 7u32);
+    drop spin_give(@lock_word, enabled);
+    pass ok;
+};
+
+func:word_hole = bool(Tree->:t) never fails {
+    Outside:o = outside(PAGE, 4u64) ?! Unreachable;
+    atomic<int64>:lock_word = 0i64;
+    bool:enabled = raw spin_take(@lock_word);
+    bool:ok = raw word_error(@o, EFAULT) && raw read_cr2() == 4096i64;
+    drop spin_give(@lock_word, enabled);
+    // The probe supplies the missing page until a pager can do so.
+    if (!ok || !(raw table_fresh(t, PAGE, raw rights(true, true))).ok) { pass false; }
+    uint8[4]:bytes = [23u8, 0u8, 0u8, 0u8];
+    if (raw copy_out_now(@o, bytes[0i64...4i64]) != 0i64) { pass false; }
+    enabled = raw spin_take(@lock_word);
+    ok = raw peek_is(@o, 23u32) && raw exchange_is(@o, 23u32, 47u32, 23u32)
+        && raw peek_is(@o, 47u32);
+    drop spin_give(@lock_word, enabled);
+    pass ok;
+};
+
+func:word_protected = bool(Tree->:t) never fails {
+    Outside:o = outside(4u64, 4u64) ?! Unreachable;
+    if (!(raw exchange_is(@o, 0u32, 73u32, 0u32))
+        || !(raw table_change(t, 0u64, raw rights(true, false))).ok) { pass false; }
+    atomic<int64>:lock_word = 0i64;
+    bool:enabled = raw spin_take(@lock_word);
+    // A matching value does not make the page writable. Even a
+    // mismatch needs write permission for the locked instruction.
+    bool:ok = raw peek_is(@o, 73u32) && raw exchange_error(@o, 73u32, EFAULT)
+        && raw read_cr2() == 4i64 && raw exchange_error(@o, 72u32, EFAULT)
+        && raw peek_is(@o, 73u32);
+    drop spin_give(@lock_word, enabled);
+    if (!ok || !(raw table_change(t, 0u64, raw rights(true, true))).ok) { pass false; }
+    enabled = raw spin_take(@lock_word);
+    ok = raw exchange_is(@o, 73u32, 99u32, 73u32) && raw peek_is(@o, 99u32);
+    drop spin_give(@lock_word, enabled);
+    pass ok;
+};
+
 // Test with a present supervisor mapping at the very address a
 // program could name. Check both transitions back to the kernel.
 pub func:other_roots = bool() never fails {
     uint64:free = raw available();
     Tree:t = raw private_root(3i64);
-    if (!(raw denied()) || !(raw start_private(@t))) { pass false; }
-    bool:ok = (raw table_fresh(@t, 0u64, raw rights(false, true))).ok && raw denied();
+    if (!(raw denied()) || !(raw word_denied()) || !(raw start_private(@t))) { pass false; }
+    bool:ok = (raw table_fresh(@t, 0u64, raw rights(false, true))).ok && raw denied() && raw word_denied();
     drop stop_private(@t);
     drop table_drop(@t);
-    pass ok && raw denied() && raw available() == free;
+    pass ok && raw denied() && raw word_denied() && raw available() == free;
 };
 
 func:exclusion = bool(Tree->:t) never fails {
@@ -295,10 +428,15 @@ pub func:exercise = bool(int64:which) never fails {
         else if (which == 12i64) { ok = raw record_edges(@t); }
         else if (which == 13i64) { ok = raw before_hole(@t); }
         else if (which == 14i64) { ok = raw text_bounds(@t); }
+        else if (which == 15i64) { ok = raw word_values(); }
+        else if (which == 16i64) { ok = raw word_bounds(@t); }
+        else if (which == 17i64) { ok = raw word_hole(@t); }
+        else if (which == 18i64) { ok = raw word_protected(@t); }
+        else if (which == 19i64) { ok = raw word_faults(); }
         else { ok = raw cross(@t, which); }
     }
     drop stop_private(@t);
     drop table_drop(@t);
-    if (which >= 13i64 && !(raw slab_drain())) { pass false; }
+    if ((which == 13i64 || which == 14i64) && !(raw slab_drain())) { pass false; }
     pass ok && raw denied() && raw available() == free;
 };

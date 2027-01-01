@@ -1,9 +1,12 @@
 mod:program_memory;
 
-use "../kernel/errors.npk".{EFAULT, ENAMETOOLONG};
+use "../kernel/errors.npk".{EFAULT, EINVAL, ENAMETOOLONG};
 use "./tables.npk".{PAGE};
 use "./storage.npk".{Bytes, bytes_new, bytes_view};
-use "./door.npk".{KernelState, kernel_state, Deferred, DoorMismatch, OP_COPY_IN_NOW, OP_COPY_OUT_NOW};
+use "./door.npk".{
+    KernelState, kernel_state, Deferred, DoorMismatch, OP_COPY_IN_NOW, OP_COPY_OUT_NOW,
+    OP_OUTSIDE_PEEK, OP_OUTSIDE_EXCHANGE
+};
 use "./percpu.npk".{in_interrupt};
 
 // The last page of the canonical low half stays empty. A checked
@@ -39,6 +42,39 @@ pub func:copy_out_now = int64(Outside->:o, fixed uint8[]:source) never fails {
     Result<int64>:r = sys(OP_COPY_OUT_NOW, o.address, source.ptr =>! uint8->, source.len);
     if (r.is_error) { !!! DoorMismatch; }
     pass r.value;
+};
+
+// One aligned word at the start of a checked interval. The floor
+// can recover either fault without taking a lock or entering the pager.
+func:check_word = NIL(Outside->:o) {
+    if (o.size < 4u64 || raw in_interrupt()) { fail EFAULT; }
+    if (o.address % 4u64 != 0u64) { fail EINVAL; }
+    pass NIL;
+};
+
+// The floor zero-extends every observed word, including 0xffffffff.
+// It reserves the first larger value for a fault or an ineligible root.
+func:observed = uint32(int64:value) {
+    if (value == 4294967296i64) { fail EFAULT; }
+    if (value < 0i64 || value > 4294967295i64) { !!! DoorMismatch; }
+    pass value =>! uint32;
+};
+
+pub func:outside_peek = uint32(Outside->:o) {
+    relay check_word(o);
+    Result<int64>:r = sys(OP_OUTSIDE_PEEK, o.address);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass relay observed(r.value);
+};
+
+// Equality with expected means the exchange took place. Even a
+// mismatch requires a writable mapping. On fault retry only after
+// unlocking, resolving the write access and checking the key again.
+pub func:outside_exchange = uint32(Outside->:o, uint32:expected, uint32:replacement) {
+    relay check_word(o);
+    Result<int64>:r = sys(OP_OUTSIDE_EXCHANGE, o.address, expected => int64, replacement => int64);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass relay observed(r.value);
 };
 
 pub struct:ProgramText = { hidden Bytes:storage; hidden int64:length; };
