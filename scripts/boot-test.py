@@ -83,8 +83,15 @@ def validate(case):
             invalid("each check needs a name on one line")
 
 
+def acpi_enabled(case):
+    return "acpi=off" not in case.get("machine", "q35").split(",")[1:]
+
+
 def command(case, image, kvm, cpu):
     options = case.get("options", [])
+    if not acpi_enabled(case):
+        rom = subprocess.check_output([ROOT / "scripts/acpi-bios.sh"], text=True).strip()
+        options = [*options, "-bios", rom]
     topology = str(case.get("cpus", 1))
     if "sockets" in case:
         topology += f",sockets={case['sockets']}"
@@ -294,8 +301,7 @@ def boot(level, case, kvm, cpu):
                     problems.append(f"page tables: {error}")
             if frames and run.returncode in (1, 5):
                 try:
-                    acpi = "acpi=off" not in case.get("machine", "q35").split(",")[1:]
-                    verify_frames(image, ram, memory, case["kernel"], acpi=acpi)
+                    verify_frames(image, ram, memory, case["kernel"], acpi=acpi_enabled(case))
                 except ValueError as error:
                     problems.append(f"frame inventory: {error}")
     except subprocess.TimeoutExpired as late:

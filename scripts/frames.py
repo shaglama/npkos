@@ -28,8 +28,8 @@ def verify_frames(path, ram, size, kernel, *, acpi):
     first = (image.end + PAGE - 1) & -PAGE
     module = low - 0x2c000
     after = (module + len(MODULE) + PAGE - 1) & -PAGE
-    # With ACPI disabled Q35 reports usable RAM up to the top of low
-    # memory. The initrd stays at the same address in either case.
+    # Only the ACPI-off guest with the pinned SeaBIOS reports all of
+    # low RAM here. The initrd stays at the same address in either case.
     usable = [(first, module), (after, low - 0x20000 if acpi else low)]
     chunks = {0}
     if size == "6G":

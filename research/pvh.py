@@ -107,6 +107,9 @@ def boot(folder, slot, memory, module, cpu, machine="q35", smp="1", expect_root=
         "-m", memory, "-kernel", IMAGE, "-append", "pvh-test", "-serial", f"file:{serial}",
         "-qmp", "stdio",
     ]
+    if expect_root is False:
+        rom = subprocess.check_output([ROOT / "scripts/acpi-bios.sh"], text=True).strip()
+        args.extend(["-bios", rom])
     if module:
         initrd = folder / "module"
         initrd.write_bytes(MODULE)
