@@ -758,4 +758,4 @@ The [model](../../src/nucleus/kvm_probe.npk) failed at both levels when unequal 
 
 **Must catch** a delayed reader publishing an older value over a newer one, and a stopped counter masked indefinitely by the maximum.
 
-**State** open
+**State** in work (m3.39/monotonic-time)
