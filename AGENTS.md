@@ -94,6 +94,8 @@ Create and free areas on the boot CPU with the kernel root active. Retain the wh
 
 [enter_stacks](src/nucleus/stacks.npk) returns only on failure. Its continuation cannot use pointers or pending cleanup from the old stack. Keep all six owners in kernel state. The panic unwinder must read bounds without taking the area guard.
 
+[Thread stacks](src/nucleus/stacks.npk) keep the area owner and name above the usable top. A name takes 1–32 printable ASCII bytes. With IF clear call `show_context` after dispatch and before moving RSP. Call `leave_context` on the incoming stack before reusing the outgoing one. The [panic reader](src/nucleus/unwind.npk) may inspect only published copies and must never wait for the interrupted writer. Run `scripts/boot-test.py 'thread stacks' 'guarded stack'`.
+
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
 
 ## Tests

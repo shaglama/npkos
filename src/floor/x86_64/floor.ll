@@ -25,6 +25,7 @@ declare ptr addrspace(256) @cpu_held_locks()
 declare ptr addrspace(256) @cpu_interrupt_locks()
 declare ptr addrspace(256) @cpu_heap_slot()
 declare ptr addrspace(256) @cpu_panic_flag()
+declare ptr addrspace(256) @cpu_panic_rsp()
 declare ptr addrspace(256) @cpu_trail_count()
 declare ptr addrspace(256) @cpu_trail_sites()
 declare i32 @cpu_trail_sites_count()
@@ -59,7 +60,8 @@ declare i64 @boot_root()
                       i64, [1024 x i64], i64, i64, [22 x i32],
                       i64, [16 x { [7 x i64], [256 x i32], [64 x i64] }], i64,
                       i64, [6 x [48 x i8]], i64, [56 x { i32, i32, i64 }], i64, { i64, i64, ptr, i64, i8, i8, i8, ptr },
-                      i64, i64, i64, { i64, i64, i8 }, { i64, i64, i64, i8 } }
+                      i64, i64, i64, { i64, i64, i8 }, { i64, i64, i64, i8 },
+                      i64, [2 x { i64, i64, i64, [32 x i8] }] }
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
@@ -416,6 +418,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 47, label %install_locks
     i64 48, label %preempt
     i64 49, label %heap_slot
+    i64 50, label %panic_rsp
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -595,6 +598,12 @@ stop:
   %status = trunc i64 %a to i32
   call void @floor_stop(i32 %status)
   unreachable
+panic_rsp:
+  %before_panic = call ptr addrspace(256) @cpu_panic_rsp()
+  %panic_pointer = load volatile i64, ptr addrspace(256) %before_panic
+  %panic_out = inttoptr i64 %a to ptr
+  store i64 %panic_pointer, ptr %panic_out
+  ret i64 0
 panic_stage:
   %flag = call ptr addrspace(256) @cpu_panic_flag()
   %active = load volatile i32, ptr addrspace(256) %flag

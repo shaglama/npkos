@@ -192,6 +192,7 @@ __morestack_non_split:
         global  floor_panic_stack
 floor_panic_stack:
         cli
+        mov     [gs:CPU_PANIC_RSP], rsp
         mov     rsp, panic_stack_top
         mov     rax, panic_stack + RESERVE
         mov     [gs:CPU_STACK_LIMIT], rax

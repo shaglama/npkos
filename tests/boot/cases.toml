@@ -1991,3 +1991,26 @@ checks = [
     "reserved blocks and owner transfers between containers",
     "per-thread reservations and lock lists", "root and free lists",
 ]
+
+[[case]]
+name = "thread stacks, handover and rollback on 64 MiB"
+kernel = "thread_stacks"
+command = "poison low"
+memory = "64M"
+module = true
+status = 0
+checks = [
+    "rollback at every stack allocation", "thread guards, names and interrupted traces",
+    "retired stacks and free frames",
+]
+
+[[case]]
+name = "thread stacks and handover above 4 GiB"
+kernel = "thread_stacks"
+command = "poison high"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "thread guards, names and interrupted traces", "retired stacks and free frames",
+]

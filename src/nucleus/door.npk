@@ -59,6 +59,7 @@ pub fixed int64:OP_HELD_LOCKS = 46i64;
 pub fixed int64:OP_INSTALL_LOCKS = 47i64;
 pub fixed int64:OP_PREEMPT = 48i64;
 pub fixed int64:OP_HEAP_SLOT = 49i64;
+fixed int64:OP_PANIC_RSP = 50i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 
@@ -293,6 +294,15 @@ pub struct:FrameBudget = { uint64:free; uint64:minimum; bool:active; };
 // The lock list identifies the caller even across nested interrupts.
 pub struct:HeapSlot = { uint64:owner; uint64:block; uint64:bytes; bool:armed; };
 
+// Independent copies for the panic path. Only entries selected by
+// stack_mask are readable. The header and each guard lie outside [base, top).
+pub struct:ThreadRange = {
+    uint64:base;
+    uint64:top;
+    uint64:stop;
+    uint8[32]:name;
+};
+
 // The floor checks the compiled size against its storage before returning
 // the address. Only the nucleus can import this type.
 pub struct:KernelState = {
@@ -336,6 +346,8 @@ pub struct:KernelState = {
     atomic<int64>:large_live;                   // frame runs and guarded heap areas
     FrameBudget:budget;
     HeapSlot:kept;                              // boot context only
+    atomic<int64>:stack_mask;
+    ThreadRange[2]:thread_ranges;
 };
 
 pub func:kernel_state = KernelState->() never fails {
@@ -376,6 +388,13 @@ pub func:panic_stage = int64() never fails {
     Result<int64>:r = sys(OP_PANIC_STAGE);
     if (r.is_error) { !!! DoorMismatch; }
     pass r.value;
+};
+
+pub func:panic_rsp = uint64() never fails {
+    uint64:v = 0u64;
+    Result<int64>:r = sys(OP_PANIC_RSP, @v);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass v;
 };
 
 // The floor consumes the base addresses and the function pointer

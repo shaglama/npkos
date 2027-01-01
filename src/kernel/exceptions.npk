@@ -1,9 +1,9 @@
 mod:exceptions;
 
 use "./log.npk".{Emergency, emergency_console, emergency_text};
-use "../nucleus/unwind.npk".{stack_guard};
+use "../nucleus/unwind.npk".{stack_guard, thread_label};
 use "./symbols.npk".{write_trace};
-use "./write.npk".{put_hex, put_number, put_text};
+use "./write.npk".{put_hex, put_number, put_text, put_byte};
 use "../nucleus/layout.npk".{Frame, CPU_TRAIL_SITES_COUNT};
 
 // Intel SDM volume 3A, chapter 7, and AMD64 APM volume 2, chapter 8.
@@ -136,6 +136,22 @@ noinline func:registers = NIL(Emergency->:u, Frame->:f, uint64:cr2) never fails 
     pass NIL;
 };
 
+func:put_name = NIL(Emergency->:u, uint8[32]:name) never fails {
+    for (uint8:b in name) {
+        if (b == 0u8) { break; }
+        drop put_byte(@u.line, b);
+    }
+    pass NIL;
+};
+
+pub func:write_thread = NIL(Emergency->:u, uint8[32]:name) never fails {
+    if (name[0] == 0u8) { pass NIL; }
+    drop emergency_text(u, "  thread ");
+    drop put_name(u, name);
+    drop emergency_text(u, "\n");
+    pass NIL;
+};
+
 // Called by floor_panic on a fresh stack with the panic flag already set.
 pub func:report = NIL(Frame->:f, int64:vector, uint64:cr2) never fails {
     Emergency:console = raw emergency_console(true);
@@ -147,11 +163,16 @@ pub func:report = NIL(Frame->:f, int64:vector, uint64:cr2) never fails {
     drop emergency_text(@console, " (");
     drop explain(@console, vector, f.number);
     drop emergency_text(@console, ")\n");
+    drop write_thread(@console, raw thread_label(f.rsp, false));
     if (vector == 14i64 || vector == 8i64) {
         string:which = raw stack_guard(cr2);
         if (which.len != 0i64) {
             drop emergency_text(@console, "past the end of a stack (");
             drop emergency_text(@console, which);
+            if (raw which.eq("thread")) {
+                drop emergency_text(@console, " ");
+                drop put_name(@console, raw thread_label(cr2, true));
+            }
             drop emergency_text(@console, ")\n");
         }
     }
