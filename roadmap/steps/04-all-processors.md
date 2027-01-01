@@ -237,7 +237,7 @@ Measure how a job that is divided among 1 to 16 processors gets faster, and writ
 
 **Must catch** an entry of length zero that would leave the cursor in place and a truncated x2APIC ID.
 
-**State** open
+**State** in work (m4.11/madt)
 
 ### M4.12 Fixed firmware registers
 
