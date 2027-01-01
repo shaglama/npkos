@@ -404,7 +404,11 @@ For `copy_in_text(address, most)` check each part with `outside` before access. 
 
 **Must catch** reading across an inaccessible page after a valid terminator.
 
-**State** in work (m5.19/typed-copies)
+**State** done (#92)
+
+**As built** Each [generated layout](../../src/linux/records.npk) pairs the exact width with the reader and writer of one record type. Both check the full range first. The reader decodes only after a complete transfer. Both directions leave gaps zero. The [copy probe](../../src/nucleus/copy_probe.npk) checks every cut in all four records, including the written prefix on `EFAULT`. Ignoring the input residual failed all four checks at both levels.
+
+[Program text](../../src/nucleus/program_memory.npk) reserves the caller's bound with `bytes_new` and reads up to one page boundary at a time. Only the bytes before the first zero are visible. Extending the first read past a page ending in zero changed CR2 even though the right name came back. The test caught that change at both levels on `max` and `qemu64`. Both interfaces still use the immediate transfers until [M5.21](#m521-copies-that-can-wait-for-a-page).
 
 ### M5.20 Atomic words in a program
 

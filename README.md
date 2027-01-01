@@ -133,9 +133,11 @@ The [kernel log](src/kernel/log.npk) holds the last 1,024 messages. A [test](tes
 
 The serial driver uses a [range of eight ports](src/nucleus/ports.npk) granted once by the kernel. The panic handler can take over the console even if the driver failed during setup.
 
-The first [Linux ABI definitions](src/linux/abi) cover `stat`, `sigaction`, `termios2` and `clone_args` on x86-64. [Host tests](tests/host/abi_test.npk) check the bytes produced for each structure. A [test kernel](tests/kernel/errno_test.npk) checks the translation of 136 Linux error names to 131 numbers.
+The first [Linux ABI definitions](src/linux/abi) cover `stat`, `sigaction`, `termios2` and `clone_args` on x86-64. [Host tests](tests/host/abi_test.npk) check the fields and bytes in both directions. A [test kernel](tests/kernel/errno_test.npk) checks the translation of 136 Linux error names to 131 numbers.
 
-A [copy test](tests/kernel/copy_test.npk) maps program pages and transfers bytes across page boundaries. If an access fails, the kernel reports how many bytes remain. On processors with Supervisor Mode Access Prevention (SMAP), direct kernel reads and writes to those pages fault. The [copy instructions](src/floor/x86_64/copy.asm) allow access just for the transfer. Only this test creates a program address space. Running Linux programs is still ahead.
+A [copy test](tests/kernel/copy_test.npk) maps program pages and transfers bytes across page boundaries. If an access fails, the kernel reports how many bytes remain. On processors with Supervisor Mode Access Prevention (SMAP), direct kernel reads and writes to those pages fault. The [copy instructions](src/floor/x86_64/copy.asm) allow access just for the transfer. Only this test creates a program address space.
+
+[Typed copies](src/linux/records.npk) reject an incomplete structure with `EFAULT`. The test checks every possible cut in all four records. A [bounded name](src/nucleus/program_memory.npk) can end on the last byte of a page, even if the next page is missing. Running Linux programs is still ahead.
 
 ## Try it
 

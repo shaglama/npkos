@@ -1,11 +1,11 @@
 mod:abi_test;
 
-use "../../src/linux/abi/files.npk".{Stat, stat_bytes, LINUX_O_CREAT, LINUX_S_IFREG, LINUX_AT_FDCWD};
-use "../../src/linux/abi/signals.npk".{Sigaction, sigaction_bytes, LINUX_SA_RESETHAND};
+use "../../src/linux/abi/files.npk".{Stat, stat_bytes, stat_value, LINUX_O_CREAT, LINUX_S_IFREG, LINUX_AT_FDCWD};
+use "../../src/linux/abi/signals.npk".{Sigaction, sigaction_bytes, sigaction_value, LINUX_SA_RESETHAND};
 use "../../src/linux/abi/terminal.npk".{
-    Termios2, termios2_bytes, LINUX_NCCS, LINUX_TCGETS2, LINUX_BOTHER
+    Termios2, termios2_bytes, termios2_value, LINUX_NCCS, LINUX_TCGETS2, LINUX_BOTHER
 };
-use "../../src/linux/abi/process.npk".{CloneArgs, clone_args_bytes, LINUX_CLONE_INTO_CGROUP};
+use "../../src/linux/abi/process.npk".{CloneArgs, clone_args_bytes, clone_args_value, LINUX_CLONE_INTO_CGROUP};
 
 func:main = int32(cstring[]:_~argv) {
     if (#size_of<Stat> != 144i64 || #size_of<Sigaction> != 32i64
@@ -54,6 +54,24 @@ func:main = int32(cstring[]:_~argv) {
     p[0].cgroup = ~0u64;
     uint8[88]:d = raw clone_args_bytes(p[0]);
     if (d[4] != 2u8 || d[40] != 32u8 || d[48] != 0u8 || d[87] != 255u8) { exit 8i32; }
+    for (int64:i in 36i64...40i64) { a[i] = 255u8; }
+    for (int64:i in 120i64...144i64) { a[i] = 255u8; }
+    Stat:v = raw stat_value(a);
+    if (v.gap0 != 0u32 || v.st_gid != ~0u32 || v.st_size != -2i64
+        || v.st_rdev != 102030405060708hexu64 || v.st_ctime_nsec != ~0u64) { exit 9i32; }
+    for (int64:i in 0i64...3i64) { if (v.gap1[i] != 0i64) { exit 10i32; } }
+    Sigaction:handler = raw sigaction_value(b);
+    if (handler.sa_flags != LINUX_SA_RESETHAND || handler.sa_mask != 1u64 << 63u64
+        || handler.sa_restorer != 19u64 || handler.sa_handler != ~0u64) { exit 11i32; }
+    Termios2:settings = raw termios2_value(c);
+    if (settings.c_ispeed != 256u32 || settings.c_ospeed != ~0u32
+        || settings.c_cflag != LINUX_BOTHER =>! uint32 || settings.c_line != 17u8) { exit 12i32; }
+    for (int64:i in 0i64...19i64) {
+        if (settings.c_cc[i] != i =>! uint8) { exit 13i32; }
+    }
+    CloneArgs:child = raw clone_args_value(d);
+    if (child.flags != LINUX_CLONE_INTO_CGROUP || child.stack_address != 32u64
+        || child.cgroup != ~0u64) { exit 14i32; }
     exit 0i32;
 };
 

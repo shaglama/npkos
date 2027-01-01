@@ -152,6 +152,8 @@ For [Linux errors](roadmap/patterns.md#an-error-becomes-a-number) use `scripts/a
 
 For [program copies](roadmap/patterns.md#copying-program-bytes) check the entire interval with `outside` and handle the count **left** on both paths. Keep the [fixed source cast](research/findings.md#n36-a-fixed-slice-at-the-door) at the door. Only the copy probe may create program roots. Run `scripts/compile-test.py` and `scripts/boot-test.py 'program copy' 'live page tables'` with and without `--kvm` for the boots.
 
+For [records and names](roadmap/patterns.md#records-and-names) use the generated layout and check both directions for `EFAULT`. In generic code pass the layout constructor ([N37](research/findings.md#n37-reusing-a-generic-layout)). Keep `text_bytes` within the lifetime of its owner. Count the zero in the bound. Run `scripts/abi.py --check`, `scripts/host-test.sh` and the program copy checks above, including boots with `--cpu qemu64`.
+
 For [SMAP](roadmap/patterns.md#the-access-flag) keep every flag site in the [patch table](src/floor/x86_64/copy.asm). Only root activation may patch text. A short transfer must resume at the clear. Preserve the interrupted AC in the saved frame and clear it in every handler. Run the program copy boots above and repeat with `--cpu qemu64`. The masked cases exercise `clearcpuid=smap`.
 
 ## Tests

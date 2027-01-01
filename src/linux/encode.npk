@@ -8,3 +8,12 @@ pub func:put_le = NIL(uint8[]:out, int64:at, int64:width, uint64:value) never fa
     }
     pass NIL;
 };
+
+// Decoders use offsets from the same layouts on complete arrays.
+pub func:get_le = uint64(fixed uint8[]:src, int64:at, int64:width) never fails {
+    uint64:value = 0u64;
+    for (int64:i in 0i64...width) {
+        value = value | ((src[at + i] => uint64) << ((8i64 * i) =>! uint64));
+    }
+    pass value;
+};

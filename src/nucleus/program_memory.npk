@@ -1,6 +1,8 @@
 mod:program_memory;
 
-use "../kernel/errors.npk".{EFAULT};
+use "../kernel/errors.npk".{EFAULT, ENAMETOOLONG};
+use "./tables.npk".{PAGE};
+use "./storage.npk".{Bytes, bytes_new, bytes_view};
 use "./door.npk".{KernelState, kernel_state, Deferred, DoorMismatch, OP_COPY_IN_NOW, OP_COPY_OUT_NOW};
 use "./percpu.npk".{in_interrupt};
 
@@ -37,4 +39,43 @@ pub func:copy_out_now = int64(Outside->:o, fixed uint8[]:source) never fails {
     Result<int64>:r = sys(OP_COPY_OUT_NOW, o.address, source.ptr =>! uint8->, source.len);
     if (r.is_error) { !!! DoorMismatch; }
     pass r.value;
+};
+
+pub struct:ProgramText = { hidden Bytes:storage; hidden int64:length; };
+
+// Keep arbitrary path bytes. The terminator and any later bytes from
+// the same page stay private to the owner.
+pub func:text_bytes = fixed uint8[](ProgramText->:v) never fails {
+    uint8[]:bytes = raw bytes_view(@v.storage);
+    pass bytes[0i64...v.length];
+};
+
+func:terminated = int64(uint64:address, uint8[]:bytes) {
+    int64:at = 0i64;
+    while (at < bytes.len) decreases bytes.len - at {
+        // A zero on this page can end the name even if the next
+        // address lies outside the program or would fault.
+        int64:count = (PAGE - address % PAGE) =>! int64;
+        if (count > bytes.len - at) { count = bytes.len - at; }
+        Outside:o = relay outside(address, count =>! uint64);
+        int64:left = raw copy_in_now(@o, bytes[at...(at + count)]);
+        for (int64:i in at...(at + count - left)) {
+            if (bytes[i] == 0u8) { pass i; }
+        }
+        if (left != 0i64) { fail EFAULT; }
+        at += count;
+        address = address +% (count =>! uint64);
+    }
+    fail ENAMETOOLONG;
+};
+
+// The caller's bound includes the zero. Reject a forbidden context
+// before the first allocation, which can itself take locks.
+pub func:copy_in_text = ProgramText(uint64:address, int64:most) {
+    if (most <= 0i64) { fail ENAMETOOLONG; }
+    Outside:first = relay outside(address, 1u64);
+    if (!(raw allowed(@first, 1i64))) { fail EFAULT; }
+    Bytes:b = relay bytes_new(most);
+    int64:n = relay terminated(address, raw bytes_view(@b));
+    pass ProgramText{ storage: move(b), length: n };
 };
