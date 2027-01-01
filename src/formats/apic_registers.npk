@@ -4,6 +4,7 @@ mod:apic_registers;
 // Treat disabled and malformed states as unavailable during boot.
 pub enum:Mode = { Off; Xapic; X2apic; };
 pub fixed int64:APIC_BASE = 1Bhexi64;
+pub fixed int64:TIMER_VECTOR = 0F1hexi64;
 pub fixed int64:SELF_VECTOR = 0FAhexi64;
 pub fixed int64:ERROR_VECTOR = 0FEhexi64;
 pub fixed int64:SPURIOUS = 0FFhexi64;
@@ -61,6 +62,7 @@ pub func:respond = Response(int64:vector, uint32:service) never fails {
     // Only acknowledge a real request at the top of ISR bank seven.
     bool:is_error = vector == ERROR_VECTOR;
     bool:ours = (is_error && (service >> 30u32) == 1u32)
+        || (vector == TIMER_VECTOR && (service >> 17u32) == 1u32)
         || (vector == SELF_VECTOR && (service >> 26u32) == 1u32);
     pass Response{ handled: ours, capture: ours && is_error, eoi: ours };
 };

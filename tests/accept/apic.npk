@@ -6,3 +6,7 @@ use "../../src/nucleus/cpu.npk".{Processor, Feature, has};
 func:can_extend = bool(Processor->:cpu) never fails {
     pass raw has(cpu, Feature.Apic) && raw has(cpu, Feature.X2apic);
 };
+
+func:can_use_deadline = bool(Processor->:cpu) never fails {
+    pass raw has(cpu, Feature.Apic) && raw has(cpu, Feature.TscDeadline);
+};

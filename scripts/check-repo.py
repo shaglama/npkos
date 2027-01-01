@@ -504,7 +504,19 @@ def check_imports(name, module, complain=complain):
             handler = name == "src/nucleus/trap.npk" and re.match(
                 r"\s*\.\s*\{local_handle\};", after
             )
-            if public or not (handler or name in ("src/nucleus/apic.npk", "src/nucleus/apic_probe.npk")):
+            if public or not handler:
+                complain(name, line, "local registers belong to the APIC and its interrupt handler")
+        if target == ROOT / NUCLEUS / "apic_timer.npk":
+            handler = name == "src/nucleus/local_irq.npk" and re.match(
+                r"\s*\.\s*\{timer_interrupt\};", after
+            )
+            if public or not (handler or name == "src/nucleus/apic_probe.npk"):
+                complain(name, line, "the local timer belongs to the APIC and its interrupt handler")
+        if target == ROOT / NUCLEUS / "apic_io.npk":
+            if public or name not in (
+                "src/nucleus/apic.npk", "src/nucleus/apic_probe.npk",
+                "src/nucleus/apic_timer.npk", "src/nucleus/local_irq.npk",
+            ):
                 complain(name, line, "local registers belong to the APIC and its interrupt handler")
         if target == ROOT / NUCLEUS / "areas.npk" and re.search(r"\barea_for_apic\b", after):
             if name not in ("src/nucleus/apic.npk", "src/nucleus/apic_probe.npk"):

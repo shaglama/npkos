@@ -67,6 +67,7 @@ pub fixed int64:OP_SWITCH_STACK = 52i64;
 pub fixed int64:OP_SET_THREAD = 53i64;
 fixed int64:OP_RESCHEDULE = 54i64;
 fixed int64:OP_POLL = 55i64;
+fixed int64:OP_MEMORY_FENCE = 56i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 
@@ -248,6 +249,12 @@ pub func:wait_for_interrupt = NIL() never fails {
     pass NIL;
 };
 
+pub func:memory_fence = NIL() never fails {
+    Result<int64>:r = sys(OP_MEMORY_FENCE);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
 pub func:relax = NIL() never fails {
     Result<int64>:r = sys(OP_RELAX);
     if (r.is_error) { !!! DoorMismatch; }
@@ -360,11 +367,25 @@ pub struct:LocalApic = {
     atomic<uint64>:delivered;
 };
 
+// The boot CPU owns one timer. IF protects the current arm. The
+// interrupt publishes counts and the last logical expiry to observers.
+pub struct:LocalTimer = {
+    uint64:counts;
+    uint64:elapsed;
+    uint64:target;
+    uint64:armed;
+    atomic<uint64>:interrupts;
+    atomic<uint64>:expiries;
+    atomic<uint64>:latest;
+    atomic<uint64>:failed;
+    func NIL(uint64) never fails:expire;
+};
+
 // The floor checks the compiled size against its storage before returning
 // the address. Only the nucleus can import this type.
 pub struct:KernelState = {
     atomic<int64>:console_claim;
-    atomic<int64>:timer_goal;                   // -2 calibrating, 0 free, -1 finished
+    atomic<int64>:timer_goal;                   // -3 APIC, -2 calibrating, 0 free, -1 finished
     atomic<int64>:timer_ticks;
     atomic<int64>:log_writer;
     atomic<int64>:log_last;
@@ -410,6 +431,7 @@ pub struct:KernelState = {
     Clock:basis;
     Timeline:elapsed;
     LocalApic:apic;
+    LocalTimer:timer;
 };
 
 pub func:kernel_state = KernelState->() never fails {
