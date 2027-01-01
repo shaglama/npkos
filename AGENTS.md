@@ -52,6 +52,8 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 
 The [timer probe](src/nucleus/lock_probe.npk) lends its local lock to the interrupt handler. Publish and clear the pointer with IF clear. Keep it live until the last interrupt returns. Only the test kernel masks IRQ0 between deliveries. Run `scripts/boot-test.py 'pending timer'` for this case.
 
+[Shared types](roadmap/patterns.md#a-shared-object) have one private typed accessor in their declaring module in the nucleus. Keep the lifetime branch. Use the checked field forms even in a separate implementation of a shared trait. Only call methods through a `hidden dyn` field. Never replace a whole shared object. [The model](src/nucleus/shared/rule_probe.npk) is only for the two compiler examples until M2.11.
+
 [Slabs](src/nucleus/slabs.npk) are also private. Only the current owner may return a block. `slab_size` gives the block capacity. Refill and reclamation take the slab lock before the frame lock. Neither lock may be taken in a non-maskable handler.
 
 Keep interrupts masked from `spin_take` through `spin_give`. The successful compare-and-exchange acquires the writes published by the previous atomic release store. Only `spin_give` uses `OP_SPIN_UNLOCK`. Leave the frame lock innermost.
@@ -83,7 +85,7 @@ Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings
 - A test kernel can supply `test_sys6` and `test_trap` in its own assembly file. [interrupts.asm](tests/kernel/interrupts.asm) shows both. Only return 1 from `test_trap` when the frame is ready to resume. An unhandled trap reaches `failsafe` as `MachineFault`.
 - Each `.npk` under `tests/host/` is a program that exits with zero for success. Host tests, `src/formats/` and `src/structures/` must keep the nucleus out of all their imports, including indirect ones.
 - Use `tests/accept/` for modules that must compile. In `tests/refuse/`, put the diagnostic on the first line, such as `// NITPICK-BORROW-001`, and mark the offending line with `// refused`. One error per file. If the compiler also names the declaration, put `// note ../../src/nucleus/page.npk` with the expected path on line two. Exercise the same [guards](src/nucleus/lock.npk) that run in the kernel.
-- Repository refusals are data in `tests/rules/*.case`. Put the expected message after `// ` on the first line and mark the offending assignment with `// refused`. Always include a legal use in `tests/accept/`.
+- Repository refusals are data in `tests/rules/*.case`. Put the expected message after `// ` on the first line and mark the offending line with `// refused`. Use `// file src/nucleus/shared/item.npk` to set a virtual module path. A case may contain multiple such modules. Always include a legal use in `tests/accept/`.
 
 ## How Nitpick behaves here
 
@@ -107,9 +109,10 @@ Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings
 - `=>` widens, `=>!` cuts off. It binds tighter than `<-`: write `(<-p) =>! int8`.
 - Both sides of a shift need the same type. Text in backquotes has no `\n`.
 - Import by name, `use "../nucleus/ports.npk".{read8};`. A wildcard makes the compiler slow ([N04](research/findings.md#n04-a-wildcard-import-costs-time-that-grows-with-the-square-of-the-names)), so a check refuses it.
-- A file starts with `mod:` and the file's own name. Many short words are taken, among them `buffer`, `end`, `fail`, `fd`, `give`, `Handle`, `hidden`, `in`, `limit`, `move`, `old`, `on`, `open`, `pid`, `raw`, `release`, `result`, `stack`, `thread`, `unit`, `use` and `where`.
+- A file starts with `mod:` and the file's own name. Many short words are taken, among them `buffer`, `end`, `fail`, `fd`, `give`, `Handle`, `hidden`, `in`, `limit`, `move`, `old`, `on`, `open`, `pid`, `raw`, `Reader`, `release`, `result`, `stack`, `thread`, `unit`, `use` and `where`.
 - The pinned compiler accepts `noinline` but omits it from LLVM IR ([N15](research/findings.md#n15-noinline-is-missing-from-the-llvm-output)). When the call itself matters, check the optimized assembly.
-- Initialize a local `Held`, `HeldPair` or `Lock` at its declaration. Never replace one, including through a parameter or an enclosing object. The compiler can accept assignment with a live borrow ([N21](research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed)). The repository check recognizes explicitly typed locals and parameters.
+- Initialize a local `Held`, `HeldPair`, `Lock` or `Ref` at its declaration. Never replace one, including through a parameter or an enclosing object. The compiler can accept assignment with a live borrow ([N21](research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed)). The repository check recognizes explicitly typed locals and parameters.
+- A `fixed` field does not prevent replacing the entire object through a pointer ([N24](research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object)). Follow aliases and generic calls when reviewing shared types. The checker covers stores through explicitly typed pointers and direct accessor results.
 - When a returned structure contains a borrowed pointer and a number from a local field, copy the number into a scalar first ([N22](research/findings.md#n22-a-copied-number-can-make-a-returned-borrow-fail)).
 - When exposing a slice backed by a raw address, tie it to the owner as in [page_bytes](src/nucleus/page.npk). Without the lifetime branch the compiler accepts a slice escaping its owner ([N23](research/findings.md#n23-tying-a-raw-slice-to-its-owner)).
 - A zero-filled array cannot create a value whose fields another module sealed. Use that module’s constructor for each element or start with an array of optionals like `Area?[200]:held = [];` ([N18](research/findings.md#n18-zeroed-arrays-respect-sealed-fields)).

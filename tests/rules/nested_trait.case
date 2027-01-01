@@ -1,0 +1,18 @@
+// Cache.count needs fixed, an atomic or a lock
+// file src/nucleus/shared/chain.npk
+trait:Forward = { func:read = int64(Self->:self) never fails; };
+trait:Backward = { func:peek = int64(Self->:self) never fails; };
+struct:Chain = { hidden dyn Forward:first; };
+impl:Chain:Shared = { };
+func:chain = Chain->(Ref<Chain>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Chain>(r.place) =>! Chain->;
+};
+struct:Link = { hidden dyn Backward:next; };
+impl:Link:Forward = {
+    func:read = int64(Link->:self) never fails { pass raw self.next.peek(); };
+};
+struct:Cache = { hidden dyn Forward:prior; int64:count; }; // refused
+impl:Cache:Backward = {
+    func:peek = int64(Cache->:self) never fails { pass self.count; };
+};

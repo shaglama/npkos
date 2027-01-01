@@ -1,0 +1,15 @@
+// use Source.reader only to call a method
+// file src/nucleus/shared/source.npk
+trait:SampleSource = { func:sample = int64(Self->:self) never fails; };
+struct:Source = { hidden dyn SampleSource:reader; };
+impl:Source:Shared = { };
+func:source = Source->(Ref<Source>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Source>(r.place) =>! Source->;
+};
+func:replace = NIL(Source->:self, move dyn SampleSource:next) never fails {
+    discard(raw self.reader.sample());
+    (self.reader // Split the target over a comment.
+    ) = move(next); // refused
+    pass NIL;
+};

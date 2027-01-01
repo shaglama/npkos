@@ -1,0 +1,4 @@
+// Item needs a typed accessor in its declaring module
+// file src/nucleus/shared/item.npk
+struct:Item = { fixed int64:id; };
+impl:Item:Shared = { }; // refused

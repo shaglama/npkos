@@ -154,11 +154,13 @@ Only the test kernel creates area holds today. The nucleus provides locks and bo
 
 **The end of an object.** The last owner may go away while a lock is held or in an interrupt, where not everything is allowed. So a dying object goes on a list of the thread, and is taken apart as soon as no spin lock is held. What dies in an interrupt is handed to a thread of the kernel. Giving back takes only the innermost locks, and never waits. If something has to be *done* at the end, such as sending a last packet, the object has an `Ending`: a job that then runs in a thread that can wait, and for a program's thread before it goes back to its program.
 
-[The owner checks](steps/02-memory.md#m223-rules-for-owners-and-shared-types) will enforce three rules in `scripts/check-repo.py`.
+[The owner checks](steps/02-memory.md#m223-rules-for-owners-and-shared-types) run on all Nitpick sources, including the [compile-only reference model](../src/nucleus/shared/rule_probe.npk).
 
-- A type with `impl:X:Shared` has only `fixed` fields, atomics and locks. Everything that changes is behind a lock.
-- A shared type's accessor follows a fixed form inside the nucleus. It ties the pointer's lifetime to the reference it comes from.
-- A local of type `Ref`, `Held` or `HeldPair` is never assigned a second time.
+- A type with `impl:X:Shared` protects its fields with `fixed`, `atomic`, `Lock`, `SleepLock`, `Once` or `Published`. A `hidden dyn` field can receive method calls. The [checker](../scripts/sharing.py) follows the trait through named imports and applies the field rules to all its implementations.
+- Each marked type has one private [typed accessor](patterns.md#a-shared-object) in its declaring module in the nucleus. It ties the pointer's lifetime to the reference it comes from.
+- Assign local locks, guards and references only at declaration. The checker also refuses whole stores through explicitly typed pointers to shared types and direct calls to their accessors. See [N24](../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object) for the limits of these checks.
+
+There are no single-thread exceptions today. [M3.1](steps/03-threads-and-time.md#m31-threads) plans to transfer each `Job` to `thread_start` by move. Any exception for a mutable job will need to identify the exact implementation and the entry function that gives only that thread access to `run`.
 
 Rules that a reviewer has to know:
 

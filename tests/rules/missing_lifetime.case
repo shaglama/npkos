@@ -1,0 +1,8 @@
+// use the checked accessor form for Item
+// file src/nucleus/shared/item.npk
+struct:Item = { fixed int64:id; };
+impl:Item:Shared = { };
+func:item = Item->(Ref<Item>->:r) never fails { // refused
+    // if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Item>(r.place) =>! Item->;
+};

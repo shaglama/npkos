@@ -1,0 +1,6 @@
+// `#wild_ptr` belongs in src/nucleus/
+// file src/kernel/item.npk
+func:item = Item->(Ref<Item>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Item>(r.place) =>! Item->; // refused
+};

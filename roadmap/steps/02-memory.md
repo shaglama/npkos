@@ -288,7 +288,7 @@ When the last owner goes, the cell joins the thread's list of dying objects, who
 
 Use a counter wide enough to represent 2³¹. A count that would exceed 2³¹ stops the kernel before it could wrap.
 
-Use [M2.23](#m223-rules-for-owners-and-shared-types) for the real accessors. Keep the zero-length member that ties the returned pointer to its owner. Before M3.10, drain the interrupt list at a safe point after the outermost interrupt. Guard the drain against recursive entry from destructors.
+Use [M2.23](#m223-rules-for-owners-and-shared-types) for the real accessors. Keep the zero-length member that ties the returned pointer to its owner. Give `Ref<T>` its own atomic marker even for a payload with no atomics ([N24](../../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object)). Replace [the model](../../src/nucleus/shared/rule_probe.npk) with examples using the real types and retire its import exception. Before M3.10, drain the interrupt list at a safe point after the outermost interrupt. Guard the drain against recursive entry from destructors.
 
 **Done when** the prototype's 3,000 random lookups and 100,000-object chain return all blocks. An object losing its last owner under a lock lives until the last lock ends. Verify delayed destruction after an interrupt, count overflow and every reference misuse from the experiment, including dropping a reference with a live guard. Run the type checks on valid and invalid accessors.
 
@@ -571,7 +571,13 @@ Keep typed accessors inside the nucleus. Put the type and its accessor together 
 
 **Must catch** a forbidden assignment split across lines with an intervening comment.
 
-**State** open
+**State** done (#51)
+
+**As built** [The repository check](../../scripts/check-repo.py) recognizes `Ref` alongside `Lock`, `Held` and `HeldPair`. [The shared type check](../../scripts/sharing.py) follows named imports and re-exports, including trait implementations in other modules. It checks the complete field type, permits method calls on a hidden trait field and rejects whole stores through named shared pointers or direct accessor results. The [accessor form](../patterns.md#a-shared-object) is private to the type's module in the nucleus. Comments and line breaks can separate the tokens.
+
+[The model](../../src/nucleus/shared/rule_probe.npk) has no constructor. The compiler checks a [legal use](../../tests/accept/references.npk) and [replacement through an alias](../../tests/refuse/overwrite_reference.npk). The [repository cases](../../tests/rules) supply invalid sources as data, including multiple modules in one case. There is no `Job` exception yet. [The design](../architecture.md#owners) records the proposed handoff and its proof obligation.
+
+In a temporary nucleus module the pinned compiler accepted reassigning a reference with a live pointer. Splitting the assignment across a comment and a newline still produced the intended repository diagnostic at the equals sign. Removing the assignment restored a clean check. [N24](../../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object) records the compiler experiments.
 
 ### M2.24 The reserve and fallible allocations
 

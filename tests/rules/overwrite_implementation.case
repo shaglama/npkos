@@ -1,0 +1,18 @@
+// cannot replace shared Constant through a pointer
+// file src/nucleus/shared/source.npk
+pub trait:SampleSource = { func:change = NIL(Self->:self) never fails; };
+struct:Source = { hidden dyn SampleSource:reader; };
+impl:Source:Shared = { };
+func:source = Source->(Ref<Source>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Source>(r.place) =>! Source->;
+};
+// file src/kernel/constant.npk
+use "../nucleus/shared/source.npk".{SampleSource};
+struct:Constant = { fixed int64:value; };
+impl:Constant:SampleSource = {
+    func:change = NIL(Constant->:self) never fails {
+        <-self = Constant{ value: 1i64 }; // refused
+        pass NIL;
+    };
+};

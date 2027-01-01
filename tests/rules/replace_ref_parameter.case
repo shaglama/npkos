@@ -1,0 +1,7 @@
+// assign local Ref first only at its declaration
+mod:replace_ref_parameter;
+
+func:replace = NIL(move Ref<Item>:first, move Ref<Item>:second) never fails {
+    first /* } */ = move(second); // refused
+    pass NIL;
+};

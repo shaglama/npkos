@@ -106,7 +106,7 @@ At pin `2ab8d2c4` the [hold test](../src/nucleus/hold_probe.npk) moves a structu
   Table->:t = raw at(@p);
   ```
 
-- **What npkos does**: each shared type has a function of its own for this, one line in a fixed form.
+- **What npkos does**: each shared type has its own [typed accessor](../roadmap/patterns.md#a-shared-object) in a fixed form.
 - **What would help**: to let a `List` count as an owner here, as a `string` does.
 
 ## N09: a type that is nested too deeply is refused as if it held a `List`
@@ -386,3 +386,38 @@ for name in return_page page_subview share_borrowed replace_page replace_boxed_p
     .tools/npk/npkc "tests/refuse/$name.npk" --extra-picky=no-wildx -o "build/$name.ll"
 done
 ```
+
+## N24 Replacing a reference or a whole shared object
+
+At pin `2ab8d2c4`, the [guard assignment problem](#n21-assigning-a-new-guard-while-its-data-is-borrowed) also occurs with `Ref<T>`. The [model](../src/nucleus/shared/rule_probe.npk) has no constructor. This test compiles a function that takes its owners as arguments and never runs it.
+
+```sh
+mkdir -p build/m223
+{
+    echo 'mod:replacement;'
+    sed -n '/^trait:Shared/,/^func:none/p' src/nucleus/shared/rule_probe.npk
+    sed -n '/^struct:Info/,$p' tests/rules/replace_reference.case
+} >build/m223/replacement.npk
+.tools/npk/npkc build/m223/replacement.npk --extra-picky=no-wildx -o build/m223/replacement.ll
+```
+
+On 2026-12-31 on an Intel Xeon Gold 6146 this compiled. The assignment can end the lifetime of the first object while `view` still points to it. The [repository rule](../scripts/check-repo.py) refuses the assignment, including the line break and comment. The marker alone cannot prevent direct assignment.
+
+The marker does protect against a whole store through a pointer. Without it the [alias case](../tests/refuse/overwrite_reference.npk) compiled. With it the compiler gave `NITPICK-BORROW-016`. Use a payload with no atomic fields to test this. The compiler can already see an atomic in `T` through the zero-length array in `Ref<T>`.
+
+A separate test, saved as `build/m223/whole.npk`, shows why checking each field is insufficient.
+
+```nitpick
+mod:whole;
+struct:Info = { fixed int64:number; };
+func:replace = NIL(Info->:target, Info:next) never fails {
+    <-target = next;
+    pass NIL;
+};
+```
+
+`.tools/npk/npkc build/m223/whole.npk --extra-picky=no-wildx -o build/m223/whole.ll` accepted this too. The field is fixed within a value, but a caller can replace the value. Replacing a value [directly through the accessor](../tests/rules/overwrite_result.case) also compiled. [The shared type check](../scripts/sharing.py) rejects both that form and stores through named pointers to shared structures and implementations of their traits. This is a source convention. Reviewers still need to follow indirect aliases, enclosing objects and generic calls.
+
+The model calls its trait `SampleSource` because `Reader` is already declared by the prelude (`NITPICK-RESOLVE-001`).
+
+The compiler also accepts `# /* comment */ wild_ptr<int64>(address)`. The [boundary test](../tests/rules/split_pointer.case) uses a newline after the comment. Scan the two tokens together when looking for raw memory operations outside the nucleus.

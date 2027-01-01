@@ -16,7 +16,7 @@ func:open_file = OpenFile->(Ref<OpenFile>->:r) never fails { if (r.place == 0i64
 ```
 
 - Everything that changes is in one structure behind the lock. The other fields are `fixed`.
-- The accessor always looks like this, on one line, with the type's name three times. The first branch never runs. It tells the compiler that the pointer lives as long as the reference ([why](../research/2026-12-31-a-kernel-in-nitpick.md#three-rules-that-follow-from-the-compiler)).
+- Write one private accessor in the type's module. Use the same type for the result, the reference argument, the raw pointer and the final conversion. The [checker](../scripts/sharing.py) accepts line breaks, comments and different names for the function and its argument. The first branch never runs. It tells the compiler that the pointer lives as long as the reference ([why](../research/2026-12-31-a-kernel-in-nitpick.md#three-rules-that-follow-from-the-compiler)).
 
 ```nitpick
 Ref<OpenFile>:f = raw ref_new(OpenFile{
@@ -65,6 +65,8 @@ int64:n = relay node_read(@zeros, 0i64, into);
 - The functions around the methods are more than a detour. Here every caller gets the same promises, such as a length that is never larger than what was asked for, whichever file system answers.
 - Several threads call the same object at once. So the fields of `Zeros` are `fixed`, atomic, or behind a lock, like those of any shared type.
 - A trait whose functions have no `self` can't be used this way (`NITPICK-TYPE-015`).
+
+Use named imports for the trait. The checker follows them through re-exports. In the module that owns a hidden trait field, reserve its name for calls such as `o.node.read(...)`. Keep all shared object pointers local to checked code. A [whole store](../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object) can replace even a value with only fixed fields.
 
 This form is newer than the tag, where the field is still open to everybody. It was built and run in the same way on 2026-12-31.
 

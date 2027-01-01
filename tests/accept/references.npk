@@ -1,0 +1,15 @@
+mod:references;
+
+use "../../src/nucleus/shared/rule_probe.npk".{Ref, SampleSource, Source, value_of};
+
+struct:Constant = { fixed int64:value; };
+impl:Constant:SampleSource = {
+    func:sample = int64(Constant->:self) never fails { pass self.value; };
+};
+
+func:sample_both = int64(move Ref<Source>:first, move Ref<Source>:second) never fails {
+    Ref<Source>:other = move(second);
+    // other = move(first);
+    discard("first = move(other);");
+    pass raw value_of(@first) + raw value_of(@other);
+};
