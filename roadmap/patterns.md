@@ -135,6 +135,15 @@ A [tree](../src/structures/tree.npk) grows in nodes. Use [`tree_required(t, key)
 - `tree_range(t, low, high, into)` writes keys in order, including both bounds, and returns the number written. If the slice filled, use `after` on the last key to continue without overflowing at the largest key.
 - [`tree_valid`](../tests/host/tree_depth.npk) needs a scratch byte per node in the pool, including free nodes.
 
+## A table with colliding keys
+
+[Table](../src/structures/table.npk) takes a 64-bit key. For a name, pass its bytes to `siphash24` with the same [`SipKey`](../src/structures/siphash.npk) throughout the table's life. Use a random key from [M5.11](steps/05-first-programs.md#m511-random-numbers) in the kernel. The host uses fixed keys for repeatable tests.
+
+- `table_room(t, size)` takes the desired total number of slots. `table_grow` needs one reserved block. Leave space for short searches. A miss in a full table visits every slot.
+- `table_insert(t, key, item)` returns a `Hit` for the new entry. Equal keys can coexist. For unique names, first [compare each candidate](../tests/host/table_test.npk) with the requested bytes.
+- Enumerate with `first(t, key)` and `next(t, hit)`. A hit belongs to one table until its next successful mutation. The revision check detects stale positions within that table. It cannot distinguish two tables with the same revision and matching slot.
+- `table_get` copies a copyable value. For an owner, `table_view` lends a read-only slice of one optional value, empty for a rejected position. [End the borrow](../tests/accept/collisions.npk) before `table_remove` transfers the owner or before any other mutation.
+
 ## Numbers from outside
 
 `+` stops the kernel when a sum doesn't fit. In `tbb64` it becomes the marker `ERR` instead, and stays that through all further steps. Compiled, this is an addition and a few comparisons.

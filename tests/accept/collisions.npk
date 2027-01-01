@@ -1,0 +1,24 @@
+mod:collisions;
+
+use "../../src/structures/table.npk".{
+    Table, Hit, table_insert, table_remove, table_view, table_get, first, next
+};
+
+struct:Entry = { int64:label; List<int64>:items; };
+
+func:transfer = Entry?(Table<Entry>->:t, uint64:key, Entry?->:item) {
+    Hit:h = relay table_insert(t, key, item);
+    {
+        fixed Entry?[]:view = raw table_view(t, h);
+        if (view.len != 1i64 || view[0i64]?.label == NIL) { !!! Unreachable; }
+    }
+    pass raw table_remove(t, h);
+};
+
+func:second = int64?(Table<int64>->:t, uint64:key) never fails {
+    Hit?:found = raw first(t, key);
+    if (found == NIL) { pass NIL; }
+    Hit?:another = raw next(t, found ??! Unreachable);
+    if (another == NIL) { pass NIL; }
+    pass raw table_get(t, another ??! Unreachable);
+};

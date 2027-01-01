@@ -1,0 +1,58 @@
+mod:siphash;
+
+// SipHash-2-4, section 2 of https://www.aumasson.jp/siphash/siphash.pdf.
+// The caller supplies the two little-endian words of the 16-byte key.
+pub struct:SipKey = { uint64:k0; uint64:k1; };
+struct:State = { uint64:v0; uint64:v1; uint64:v2; uint64:v3; };
+
+func:rotate = uint64(uint64:x, uint64:n) never fails {
+    pass (x << n) | (x >> (64u64 - n));
+};
+
+func:round = NIL(State->:s) never fails {
+    s.v0 = s.v0 +% s.v1;
+    s.v2 = s.v2 +% s.v3;
+    s.v1 = raw rotate(s.v1, 13u64) ^ s.v0;
+    s.v3 = raw rotate(s.v3, 16u64) ^ s.v2;
+    s.v0 = raw rotate(s.v0, 32u64);
+    s.v2 = s.v2 +% s.v1;
+    s.v0 = s.v0 +% s.v3;
+    s.v1 = raw rotate(s.v1, 17u64) ^ s.v2;
+    s.v3 = raw rotate(s.v3, 21u64) ^ s.v0;
+    s.v2 = raw rotate(s.v2, 32u64);
+    pass NIL;
+};
+
+func:compress = NIL(State->:s, uint64:word) never fails {
+    s.v3 = s.v3 ^ word;
+    drop round(s);
+    drop round(s);
+    s.v0 = s.v0 ^ word;
+    pass NIL;
+};
+
+func:little = uint64(fixed uint8[]:bytes, int64:at, int64:n) never fails {
+    uint64:word = 0u64;
+    for (int64:i in 0i64...n) {
+        word = word | ((bytes[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass word;
+};
+
+pub func:siphash24 = uint64(SipKey:key, fixed uint8[]:bytes) never fails {
+    State:s = State{
+        v0: key.k0 ^ 736F6D6570736575hexu64, v1: key.k1 ^ 646F72616E646F6Dhexu64,
+        v2: key.k0 ^ 6C7967656E657261hexu64, v3: key.k1 ^ 7465646279746573hexu64
+    };
+    int64:at = 0i64;
+    while (bytes.len - at >= 8i64) decreases bytes.len - at {
+        drop compress(@s, raw little(bytes, at, 8i64));
+        at += 8i64;
+    }
+    // Even an exact multiple of eight has a final word with the length mod 256.
+    uint64:tail = raw little(bytes, at, bytes.len - at);
+    drop compress(@s, tail | ((bytes.len =>! uint64) << 56u64));
+    s.v2 = s.v2 ^ 0FFhexu64;
+    for (int64:i in 0i64...4i64) { drop round(@s); }
+    pass s.v0 ^ s.v1 ^ s.v2 ^ s.v3;
+};

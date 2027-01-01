@@ -1,0 +1,236 @@
+mod:table_test;
+
+use "../../src/structures/table.npk".{
+    Table, Hit, Full, MissingValue, table_new, table_room, table_grow, table_insert,
+    table_get, table_view, table_remove, first, next
+};
+use "../../src/structures/siphash.npk".{SipKey, siphash24};
+
+func:edges = bool() never fails {
+    Table<int64>:t = raw table_new::<int64>();
+    int64?:item = 96i64;
+    // The last whole 24-byte slot under the prelude's 2^47-byte ceiling.
+    if ((raw table_room(@t, 5864062014805i64) ?? -1i64) != 140737488355320i64
+        || raw table_room(@t, 5864062014806i64) != NIL
+        || raw table_room(@t, -1i64) != NIL || raw table_room(@t, 9223372036854775807i64) != NIL
+        || (raw table_room(@t, 0i64) ?? -1i64) != 0i64 || raw table_grow(@t, 0i64)
+        || raw first(@t, 0u64) != NIL) { pass false; }
+    Result<Hit>:empty = table_insert(@t, 0u64, @item);
+    if (empty.is_error) {
+        if (empty.err != Full || (item ?? -1i64) != 96i64) { pass false; }
+    } else { pass false; }
+
+    if ((raw table_room(@t, 1i64) ?? -1i64) != 24i64 || !(raw table_grow(@t, 1i64))) {
+        pass false;
+    }
+    Hit:only = table_insert(@t, ~0u64, @item) ?! Unreachable;
+    if (item != NIL || raw first(@t, 0u64) != NIL || raw next(@t, only) != NIL
+        || (raw table_remove(@t, only) ?? -1i64) != 96i64 || raw table_get(@t, only) != NIL
+        || raw table_remove(@t, only) != NIL || raw first(@t, ~0u64) != NIL) { pass false; }
+    Result<Hit>:missing = table_insert(@t, 0u64, @item);
+    if (missing.is_error) {
+        if (missing.err != MissingValue || t.count != 0i64) { pass false; }
+    } else { pass false; }
+
+    // All three start at slot five. The last one wraps to zero.
+    if (!(raw table_grow(@t, 7i64)) || raw table_grow(@t, 7i64)) { pass false; }
+    for (int64:i in 0i64...3i64) {
+        item = i;
+        discard(table_insert(@t, 5u64 + (i =>! uint64) * 7u64, @item) ?! Unreachable);
+    }
+    Hit:middle = raw first(@t, 12u64) ??! Unreachable;
+    if ((raw table_remove(@t, middle) ?? -1i64) != 1i64) { pass false; }
+    Hit?:tail = raw first(@t, 19u64);
+    if (tail == NIL || (raw table_get(@t, tail ??! Unreachable) ?? -1i64) != 2i64) {
+        pass false;
+    }
+    SipKey:key = SipKey{ k0: 91u64, k1: 37u64 };
+    uint64:hash = raw siphash24(key, string_bytes("directory"));
+    for (int64:i in 0i64...5i64) {
+        item = i;
+        discard(table_insert(@t, hash, @item) ?! Unreachable);
+    }
+    Hit?:cursor = raw first(@t, hash);
+    int64:count = 0i64;
+    while (cursor != NIL) decreases 7i64 - count {
+        Hit:h = cursor ??! Unreachable;
+        cursor = raw next(@t, h);
+        count += 1i64;
+    }
+    pass count == 5i64 && t.count == 7i64 && raw first(@t, 12u64) == NIL;
+};
+
+struct:Named = { fixed uint8[]:name; List<int64>:payload; };
+
+// Overlapping, equal-length names. Use one synthetic key for all eight.
+func:name_of = fixed uint8[](int64:n) never fails {
+    fixed uint8[]:letters = string_bytes("abracadabra!");
+    pass letters[n...(n + 5i64)];
+};
+
+func:make_value = Named(int64:n) never fails {
+    List<int64>:payload = raw list_init::<int64>(1i64);
+    drop list_push(@payload, n * 13i64);
+    pass Named{ name: raw name_of(n), payload: move(payload) };
+};
+
+// Distinguish entries with the same key without copying a list owner.
+func:by_name = Hit?(Table<Named>->:t, uint64:key, fixed uint8[]:name) never fails {
+    Hit?:cursor = raw first(t, key);
+    int64:left = t.count;
+    while (cursor != NIL) decreases left {
+        Hit:h = cursor ??! Unreachable;
+        {
+            fixed Named?[]:view = raw table_view(t, h);
+            if (view.len != 1i64) { !!! Unreachable; }
+            fixed uint8[]:bytes = view[0i64]?.name ??! Unreachable;
+            if (bytes.len == name.len) {
+                bool:equal = true;
+                for (int64:i in 0i64...name.len) {
+                    if (bytes[i] != name[i]) { equal = false; break; }
+                }
+                if (equal) { pass h; }
+            }
+        }
+        cursor = raw next(t, h);
+        left -= 1i64;
+    }
+    pass NIL;
+};
+
+func:owners = bool() never fails {
+    Table<Named>:t = raw table_new::<Named>();
+    Named?:item = NIL;
+    if ((raw table_room(@t, 7i64) ?? -1i64) != 392i64 || !(raw table_grow(@t, 7i64))) {
+        pass false;
+    }
+    for (int64:i in 0i64...7i64) {
+        item = raw make_value(i);
+        discard(table_insert(@t, ~0u64, @item) ?! Unreachable);
+        if (item != NIL) { pass false; }
+    }
+    Hit:h = raw by_name(@t, ~0u64, raw name_of(3i64)) ??! Unreachable;
+    item = raw make_value(7i64);
+    Result<Hit>:denied = table_insert(@t, ~0u64, @item);
+    if (denied.is_error) {
+        if (denied.err != Full || item == NIL) { pass false; }
+    } else { pass false; }
+    if (raw first(@t, 0u64) != NIL || raw by_name(@t, ~0u64, raw name_of(7i64)) != NIL
+        || (raw table_room(@t, 17i64) ?? -1i64) != 952i64 || raw table_grow(@t, -1i64)
+        || raw table_grow(@t, 6i64) || t.count != 7i64) { pass false; }
+    if (!(raw table_grow(@t, 17i64)) || raw table_remove(@t, h) != NIL
+        || raw next(@t, h) != NIL) { pass false; }
+    {
+        fixed Named?[]:stale = raw table_view(@t, h);
+        if (stale.len != 0i64) { pass false; }
+    }
+    discard(table_insert(@t, ~0u64, @item) ?! Unreachable);
+    if (item != NIL || t.count != 8i64) { pass false; }
+    for (int64:i in 1i64...8i64) {
+        int64:n = (i * 3i64) % 8i64;
+        Hit:found = raw by_name(@t, ~0u64, raw name_of(n)) ??! Unreachable;
+        Named:removed = raw table_remove(@t, found) ??! Unreachable;
+        if (removed.payload[0i64] != n * 13i64
+            || raw by_name(@t, ~0u64, raw name_of(n)) != NIL
+            || raw table_remove(@t, found) != NIL) { pass false; }
+    }
+    // The last owner stays in the table for automatic cleanup.
+    pass t.count == 1i64 && raw by_name(@t, ~0u64, raw name_of(0i64)) != NIL;
+};
+
+// Use synthetic keys to vary the number of distinct hashes independently
+// of the name hasher. Each value is a distinct label in [0, 64).
+func:key_for = uint64(uint64:label, bool:four) never fails {
+    if (four) { pass label % 4u64; }
+    pass label *% 6364136223846793005u64;
+};
+
+func:model = bool(bool:four) never fails {
+    Table<int64>:t = raw table_new::<int64>();
+    int64?:item = NIL;
+    int64:size = 11i64;
+    if (!(raw table_grow(@t, size))) { pass false; }
+    // The model tracks membership alone. It has no slots or probing order.
+    uint64:present = 0u64;
+    int64:count = 0i64;
+    uint64:state = 7351u64;
+    int64:refusals = 0i64;
+    for (int64:step in 0i64...1000000i64) {
+        if (step == 100000i64 || step == 300000i64) {
+            if (step == 100000i64) { size = 19i64; }
+            else { size = 31i64; }
+            if (!(raw table_grow(@t, size)) || t.count != count) { pass false; }
+        }
+        state = state *% 6364136223846793005u64 +% 1u64;
+        uint64:label = state >> 58u64;
+        uint64:key = raw key_for(label, four);
+        uint64:bit = 1u64 << label;
+        uint64:group = bit;
+        if (four) { group = 1111111111111111hexu64 << (label % 4u64); }
+
+        uint64:seen = 0u64;
+        Hit?:target = NIL;
+        Hit?:cursor = raw first(@t, key);
+        int64:left = count;
+        while (cursor != NIL) decreases left {
+            Hit:h = cursor ??! Unreachable;
+            int64:v = raw table_get(@t, h) ?? -1i64;
+            if (left == 0i64 || v < 0i64 || v >= 64i64) { pass false; }
+            uint64:found = 1u64 << (v =>! uint64);
+            if ((seen & found) != 0u64) { pass false; }
+            seen = seen | found;
+            if (found == bit) { target = h; }
+            cursor = raw next(@t, h);
+            left -= 1i64;
+        }
+        if (seen != (present & group)) { pass false; }
+
+        uint64:op = (state >> 22u64) & 3u64;
+        if (op < 2u64 && (present & bit) == 0u64) {
+            item = label =>! int64;
+            Result<Hit>:r = table_insert(@t, key, @item);
+            if (r.is_error) {
+                if (r.err != Full || count != size || (item ?? -1i64) != (label =>! int64)) {
+                    pass false;
+                }
+                refusals += 1i64;
+            } else {
+                if (count == size || item != NIL
+                    || (raw table_get(@t, r.value) ?? -1i64) != (label =>! int64)) { pass false; }
+                present = present | bit;
+                count += 1i64;
+            }
+        } else if (op == 2u64 && target != NIL) {
+            Hit:h = target ??! Unreachable;
+            if ((raw table_remove(@t, h) ?? -1i64) != (label =>! int64)
+                || raw table_get(@t, h) != NIL || raw next(@t, h) != NIL) { pass false; }
+            present = present & ~bit;
+            count -= 1i64;
+        }
+        if (t.count != count) { pass false; }
+    }
+    pass refusals > 0i64;
+};
+
+// At 24 bytes per slot, edges uses 1 and 7 slots and each model uses 11,
+// 19 and 31. Each owner run uses 7 and 17 slots at 56 bytes plus eight
+// one-word lists. All of the owner's blocks overlap during growth.
+// A leaked list would raise the peak on the second run.
+// heap: allocated=5936 peak_live=1408 count=28
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw edges())) { exit 1i32; }
+    if (!(raw owners()) || !(raw owners())) { exit 2i32; }
+    if (!(raw model(false))) { exit 3i32; }
+    if (!(raw model(true))) { exit 4i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, DecreasesViolated,
+         Full, MissingValue, ShiftRange, LimitViolated, StackExhausted, MachineFault,
+         Unreachable, HeapOom, HeapBadRequest, WildLeak) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

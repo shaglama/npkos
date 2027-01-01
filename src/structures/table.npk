@@ -1,0 +1,157 @@
+mod:table;
+
+pub use "./container_errors.npk".{Full, MissingValue};
+
+// The optional is the occupancy flag. The single-element array lets
+// table_view lend a read-only slice even when T cannot be copied.
+struct:Slot<T> = { uint64:key; T?[1]:item; };
+pub struct:Table<T> = {
+    hidden List<Slot<T>>:slots;
+    hidden T?[0]:empty;
+    hidden uint64:revision;
+    sealed int64:count;
+};
+
+// A position in one unchanged table. remaining counts unvisited slots,
+// including across the wrap when every bucket is occupied.
+pub struct:Hit = {
+    hidden uint64:key;
+    hidden uint64:revision;
+    hidden int64:index;
+    sealed int64:remaining;
+};
+
+pub func:table_new<T> = Table<T>() never fails {
+    List<Slot<T>>[1]:vacant = [];
+    pass Table{ slots: move(vacant[0i64]), empty: [], revision: 0u64, count: 0i64 };
+};
+
+pub func:table_room<T> = int64?(Table<T>->:t, int64:size) never fails {
+    int64:width = #size_of<Slot<T>>();
+    if (size < 0i64 || size > 140737488355328i64 / width) { pass NIL; }
+    if (size <= t.slots.count) { pass 0i64; }
+    pass size * width;
+};
+
+// Keys are already hashes. Reduce as unsigned before narrowing to an index.
+func:home = int64(uint64:key, int64:size) never fails {
+    pass (key % (size =>! uint64)) =>! int64;
+};
+
+func:advance = int64(int64:i, int64:size) never fails {
+    if (i + 1i64 == size) { pass 0i64; }
+    pass i + 1i64;
+};
+
+func:probe<T> = Hit?(Table<T>->:t, uint64:key, int64:i, int64:left, bool:vacant) never fails {
+    while (left > 0i64) decreases left {
+        left -= 1i64;
+        bool:empty = t.slots[i].item[0i64] == NIL;
+        if (empty && !vacant) { pass NIL; }
+        if (empty || (!vacant && t.slots[i].key == key)) {
+            pass Hit{ key: key, revision: t.revision, index: i, remaining: left };
+        }
+        i = raw advance(i, t.slots.count);
+    }
+    pass NIL;
+};
+
+func:current<T> = bool(Table<T>->:t, Hit:h) never fails {
+    pass h.revision == t.revision && h.index >= 0i64 && h.index < t.slots.count
+        && h.remaining >= 0i64 && h.remaining < t.slots.count
+        && t.slots[h.index].key == h.key && t.slots[h.index].item[0i64] != NIL;
+};
+
+pub func:first<T> = Hit?(Table<T>->:t, uint64:key) never fails {
+    int64:size = t.slots.count;
+    if (size == 0i64) { pass NIL; }
+    pass raw probe(t, key, raw home(key, size), size, false);
+};
+
+pub func:next<T> = Hit?(Table<T>->:t, Hit:h) never fails {
+    if (!(raw current(t, h))) { pass NIL; }
+    pass raw probe(t, h.key, raw advance(h.index, t.slots.count), h.remaining, false);
+};
+
+pub func:table_get<T: Copy> = T?(Table<T>->:t, Hit:h) never fails {
+    if (!(raw current(t, h))) { pass NIL; }
+    pass t.slots[h.index].item[0i64];
+};
+
+pub func:table_view<T> = fixed T?[](Table<T>->:t, Hit:h) never fails {
+    if (!(raw current(t, h))) { pass t.empty[0i64...0i64]; }
+    pass t.slots[h.index].item[0i64...1i64];
+};
+
+// Both callers have already checked that a vacancy exists.
+func:place<T> = Hit(Table<T>->:t, uint64:key, move T?:value) never fails {
+    int64:size = t.slots.count;
+    Hit:h = raw probe(t, key, raw home(key, size), size, true) ??! Unreachable;
+    t.slots[h.index].key = key;
+    t.slots[h.index].item[0i64] = move(value);
+    t.count += 1i64;
+    pass h;
+};
+
+// A duplicate always gets its own slot. Revision changes invalidate
+// positions, including those whose numeric indices happen to survive.
+pub func:table_insert<T> = Hit(Table<T>->:t, uint64:key, T?->:item) {
+    if ((<-item) == NIL) { fail MissingValue; }
+    if (t.count == t.slots.count) { fail Full; }
+    t.revision = t.revision +% 1u64;
+    Hit:h = raw place(t, key, move(<-item));
+    <-item = NIL;
+    pass h;
+};
+
+pub func:table_grow<T> = bool(Table<T>->:t, int64:size) never fails {
+    if ((raw table_room(t, size) ?? 0i64) == 0i64) { pass false; }
+    Table<T>:larger = raw table_new::<T>();
+    larger.slots = raw list_init::<Slot<T>>(size);
+    for (int64:i in 0i64...size) {
+        Slot<T>:slot = Slot{ key: 0u64, item: [] };
+        drop list_push(@larger.slots, move(slot));
+    }
+    for (int64:i in 0i64...t.slots.count) {
+        if (t.slots[i].item[0i64] != NIL) {
+            uint64:key = t.slots[i].key;
+            discard(raw place(@larger, key, move(t.slots[i].item[0i64])));
+            t.slots[i].item[0i64] = NIL;
+        }
+    }
+    t.slots = move(larger.slots);
+    t.revision = t.revision +% 1u64;
+    pass true;
+};
+
+func:distance = int64(int64:start, int64:i, int64:size) never fails {
+    if (i >= start) { pass i - start; }
+    pass size - start + i;
+};
+
+pub func:table_remove<T> = T?(Table<T>->:t, Hit:h) never fails {
+    if (!(raw current(t, h))) { pass NIL; }
+    int64:size = t.slots.count;
+    int64:hole = h.index;
+    T?:value = move(t.slots[hole].item[0i64]);
+    t.slots[hole].item[0i64] = NIL;
+    t.count -= 1i64;
+    t.revision = t.revision +% 1u64;
+
+    // In a full table the hole can follow the scan. Visit each other
+    // slot at most once, moving only entries whose probe crossed the hole.
+    int64:i = hole;
+    for (int64:step in 1i64...size) {
+        i = raw advance(i, size);
+        if (t.slots[i].item[0i64] == NIL) { break; }
+        int64:start = raw home(t.slots[i].key, size);
+        if (raw distance(start, hole, size) < raw distance(start, i, size)) {
+            t.slots[hole].key = t.slots[i].key;
+            t.slots[hole].item[0i64] = move(t.slots[i].item[0i64]);
+            t.slots[i].item[0i64] = NIL;
+            hole = i;
+        }
+    }
+    t.slots[hole].key = 0u64;
+    pass move(value);
+};

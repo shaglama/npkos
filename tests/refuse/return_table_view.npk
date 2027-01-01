@@ -1,0 +1,12 @@
+// NITPICK-BORROW-001
+mod:return_table_view;
+
+use "../../src/structures/table.npk".{Table, table_new, table_view, table_grow, table_insert, Hit};
+
+func:attempt = fixed int64?[]() {
+    Table<int64>:t = raw table_new::<int64>();
+    int64?:item = 11i64;
+    discard(raw table_grow(@t, 1i64));
+    Hit:h = relay table_insert(@t, 0u64, @item);
+    pass raw table_view(@t, h); // refused
+};
