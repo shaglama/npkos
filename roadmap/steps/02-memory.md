@@ -669,7 +669,7 @@ The [sorted model](../../tests/host/tree_test.npk) checks a million operations. 
 
 **Must catch** clearing a slot in the middle of a collision chain makes a later element disappear.
 
-**State** open
+**State** in work (m2.27/colliding-keys)
 
 ### M2.28 Device mappings and firmware reads
 
