@@ -1,0 +1,43 @@
+mod:time;
+
+use "../nucleus/clock.npk".{calibrate};
+use "../nucleus/cpu.npk".{Processor, Feature, has};
+use "../formats/calibration.npk".{Survey, Source, Frequency};
+use "./log.npk".{INFO, WARNING, log_put};
+use "./write.npk".{Buffer, new_buffer, put_text, put_number, put_byte};
+
+func:unsigned = NIL(Buffer->:b, uint64:n) never fails {
+    if (n >= 10u64) { drop put_number(b, (n / 10u64) =>! int64); }
+    drop put_byte(b, 48u8 + ((n % 10u64) =>! uint8));
+    pass NIL;
+};
+
+pub func:native_rate = Survey(Processor->:cpu, bool:pit_only) never fails {
+    Survey:s = raw calibrate(cpu, pit_only);
+    Buffer:b = raw new_buffer();
+    drop put_text(@b, "TSC ");
+    if (s.rate == NIL) {
+        if (s.source == Source.NoCounter) { drop put_text(@b, "unavailable"); }
+        if (s.source == Source.Stopped) { drop put_text(@b, "stopped or reversed"); }
+        if (s.source == Source.Busy) { drop put_text(@b, "reference busy"); }
+        if (s.source == Source.Missing) { drop put_text(@b, "no reference edge"); }
+        if (s.source == Source.Unstable) { drop put_text(@b, "unstable"); }
+        if (s.source == Source.Conflict) { drop put_text(@b, "conflicting rates"); }
+    } else {
+        Frequency:f = s.rate ??! Unreachable;
+        if (s.source == Source.Pit) { drop put_text(@b, "8254 "); }
+        else { drop put_text(@b, "CPUID.15H "); }
+        drop unsigned(@b, f.numerator);
+        drop put_text(@b, "/");
+        drop unsigned(@b, f.denominator);
+        drop put_text(@b, " Hz");
+        if (raw has(cpu, Feature.ConstantTsc) && raw has(cpu, Feature.NonstopTsc)) {
+            drop put_text(@b, " invariant");
+        } else { drop put_text(@b, " sampled"); }
+    }
+    drop put_text(@b, " batches ");
+    drop put_number(@b, s.batches);
+    if (s.rate == NIL) { discard(raw log_put(WARNING, @b)); }
+    else { discard(raw log_put(INFO, @b)); }
+    pass s;
+};

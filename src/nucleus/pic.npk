@@ -6,7 +6,8 @@ use "./door.npk".{
 };
 use "./percpu.npk".{cpu_number, in_interrupt};
 
-pub fixed int64:INPUT_HZ = 1193182i64;
+pub use "../formats/calibration.npk".{INPUT_HZ};
+
 fixed int64:PRIMARY = 20hexi64;
 fixed int64:SECONDARY = 0A0hexi64;
 fixed int64:FIRST_VECTOR = 32i64;

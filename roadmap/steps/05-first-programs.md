@@ -237,7 +237,7 @@ npkos follows what Linux does with odd files, not what the ABI says about them. 
 
 ### M5.11 Random numbers
 
-**After** M1.13, M3.22, M5.5
+**After** M1.13, M3.39, M5.5
 
 **Files** `src/kernel/random.npk`, `src/structures/chacha.npk`, `src/linux/calls_first.npk`
 

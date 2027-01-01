@@ -173,7 +173,7 @@ For the test, use timer 0: command `0x34` to port `0x43`, then the divisor of 1,
 
 **As built** Every kernel passes through [initialize](../../src/nucleus/pic.npk) before `main`, with interrupts disabled. It moves the controllers to vectors 32 through 47 and masks every input. The nucleus owns their ports and the shared timer control port. [pit.npk](../../src/kernel/pit.npk) requests one run at about 4 kHz on the boot processor. The handler masks line 0 before acknowledging the last request, so even a late reader sees the exact count. Finishing the run disables interrupts again. Spurious line 15 gets a specific acknowledgement for cascade line 2 on the primary. Other unclaimed hardware requests still reach the exception report.
 
-[The test](../../tests/kernel/ticks.npk) runs for one tick or 4,000. Its [assembly](../../tests/kernel/ticks.asm) counts requests independently in the in-service register and enters both spurious vectors during the first tick. The main loop checks a rotating sum and a two-site error trail while the handler raises and handles another error. The boot processor is still the only one running. The clock for general use comes in [M3.22](03-threads-and-time.md#m322-measuring-the-cycle-counter).
+[The test](../../tests/kernel/ticks.npk) runs for one tick or 4,000. Its [assembly](../../tests/kernel/ticks.asm) counts requests independently in the in-service register and enters both spurious vectors during the first tick. The main loop checks a rotating sum and a two-site error trail while the handler raises and handles another error. The boot processor is still the only one running. The clock for general use comes in [M3.39](03-threads-and-time.md#m339-monotonic-time-on-the-boot-processor).
 
 ### M1.8 Tests from the inside, and on the host
 
@@ -255,7 +255,7 @@ It must work in an interrupt handler, before memory management exists, and in a 
 
 **As built** The [ring](../../src/nucleus/journal.npk) has 1,024 slots of 256 bytes. Each holds four words and up to 224 bytes of text. The writer on the boot processor masks interrupts while it publishes a record. A busy writer or an exhausted sequence returns zero. Readers check the number on both sides of an atomic copy and leave the previous message intact on failure.
 
-The [console](../../src/kernel/log.npk) drains a snapshot up to a fixed number. Times count delivered PIT ticks and stay zero before the first tick, pending M3.22. A panic prints up to eight recent messages, then tries to record each diagnostic line and sends it straight to the UART even when the writer is busy. A door mismatch bypasses the log entirely.
+The [console](../../src/kernel/log.npk) drains a snapshot up to a fixed number. Times count delivered PIT ticks and stay zero before the first tick, pending M3.39. A panic prints up to eight recent messages, then tries to record each diagnostic line and sends it straight to the UART even when the writer is busy. A door mismatch bypasses the log entirely.
 
 [The test](../../tests/kernel/log_test.npk) uses a hardware watchpoint to replace a record during a read and to panic during a write. It also checks 10,000 messages each from main and the timer handler. The test pauses IRQ0 every 512 ticks until both streams have been verified through that batch. This keeps a burst of interrupts from overwriting unchecked messages when a virtual CPU falls behind. [Host tests](../../tests/host/write_test.npk) cover formatting and truncation.
 

@@ -121,6 +121,8 @@ For [several wait lists](roadmap/patterns.md#several-wait-lists), `wait_add(move
 
 For [clock deadlines](roadmap/patterns.md#a-clock-deadline), check the sample status and keep every `Instant` finite. Preserve the phase across origins with `clock_rebase`. Use `divide_wide` for an unsigned wide quotient that must fit 64 bits ([N27](research/findings.md#n27-wide-division-needs-runtime-helpers)). Run `scripts/host-test.sh` and `scripts/boot-test.py 'clock arithmetic'`.
 
+[Native calibration](src/nucleus/clock.npk) needs the boot CPU with IF clear before counter 0 starts. Use `native_rate(@cpu, false)` for automatic selection. Handle a missing rate. Keep both the cycle and iteration bounds. The [PIC](src/nucleus/pic.npk) and calibration share `timer_goal` to serialize port 43h. Run `scripts/host-test.sh` and `scripts/boot-test.py 'counter calibration'`.
+
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
 
 ## Tests

@@ -721,7 +721,7 @@ model: 107
 model name: QEMU Virtual CPU version 2.5+
 stepping: 1
 address sizes: 40 bits physical, 48 bits virtual
-flags: nx syscall fxsr sse2 cx8 pge pat
+flags: nx syscall fxsr sse2 cx8 pge pat tsc
 """
 
 [[case]]
@@ -2333,3 +2333,50 @@ checks = [
     "thirty years and two cycles", "one more cycle", "no drift across origins",
     "rational frequency", "invalid phase", "both wide operands",
 ]
+
+[[case]]
+name = "counter calibration with the 8254"
+kernel = "clock_test"
+command = "pit"
+status = 0
+checks = ["counter 2 median", "50 ms reference", "counter 0 independent"]
+
+[[case]]
+name = "counter calibration without the 8254"
+kernel = "clock_test"
+machine = "q35,pit=off"
+command = "report pit missing"
+status = 0
+serial = """
+[    0.000000] TSC no reference edge batches 0
+"""
+
+[[case]]
+name = "counter calibration with TSC disabled"
+kernel = "clock_test"
+command = "report masked clearcpuid=tsc"
+status = 0
+serial = """
+[    0.000000] TSC unavailable batches 0
+"""
+
+[[case]]
+name = "counter calibration below leaf 15H with no reference"
+kernel = "clock_test"
+machine = "q35,pit=off"
+options = ["-cpu", "qemu64,level=13"]
+command = "report missing"
+status = 0
+serial = """
+[    0.000000] TSC no reference edge batches 0
+"""
+
+[[case]]
+name = "counter calibration without hardware TSC"
+kernel = "clock_test"
+options = ["-cpu", "qemu64,-tsc"]
+command = "report masked"
+status = 0
+serial = """
+[    0.000000] TSC unavailable batches 0
+"""

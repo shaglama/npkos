@@ -1,10 +1,13 @@
 mod:testing;
 
 use "./door.npk".{
-    DoorMismatch, OP_TEST, CpuId, cpuid, read_msr, read_cr2, read_cr3, read_cr4,
+    DoorMismatch, OP_TEST, port_in8, CpuId, cpuid, read_msr, read_cr2, read_cr3, read_cr4,
     interrupts_save, interrupts_restore, cycles, relax, address_of,
     load8, load16, load32, load64, store8, store16, store32, store64
 };
+
+// Exclude the changing OUT and refresh bits from the speaker port.
+pub func:timer_controls = uint8() never fails { pass raw port_in8(61hexi64) & 0Fhexu8; };
 
 // Only the layout test links the assembly that compares these two addresses.
 pub func:field_matches<T, U> = bool(T->:base, U->:field, int64:index) never fails {

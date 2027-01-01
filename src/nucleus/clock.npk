@@ -1,0 +1,105 @@
+mod:clock;
+
+use "./door.npk".{
+    cpuid, cycles, relax, interrupts_save, interrupts_restore, panic_stage,
+    KernelState, kernel_state, port_in8, port_out8
+};
+use "./cpu.npk".{Processor, Feature, has};
+use "./percpu.npk".{cpu_number, in_interrupt};
+use "../formats/calibration.npk".{
+    Survey, Source, Frequency, Observation, Edge, PIT_TICKS, initial,
+    unavailable, batch, poll_edge
+};
+
+fixed int64:SPEAKER = 61hexi64;
+fixed int64:COUNTER = 42hexi64;
+fixed int64:CONTROL = 43hexi64;
+
+// The door wraps RDTSC in LFENCE. During calibration also serialize both
+// sides with CPUID so we need no vendor-specific LFENCE configuration.
+func:stamp = uint64() never fails {
+    discard(raw cpuid(0u32, 0u32));
+    uint64:tick = raw cycles();
+    discard(raw cpuid(0u32, 0u32));
+    pass tick;
+};
+
+func:advances = bool() never fails {
+    uint64:start = raw stamp();
+    for (int64:i in 0i64...64i64) {
+        drop relax();
+        uint64:tick = raw stamp();
+        if (tick != start) { pass tick > start; }
+    }
+    pass false;
+};
+
+func:observe = Observation(int64:_~attempt) never fails {
+    bool:high = (raw port_in8(SPEAKER) & 20hexu8) != 0u8;
+    pass Observation{ high: high, tick: raw stamp() };
+};
+
+func:interval = uint64?(uint8:controls) never fails {
+    // Intel 8254 mode 0, counter 2 only. Raise GATE before completing
+    // the count. The final byte starts a fresh interval even on emulators
+    // that start mode 0 at the write instead of waiting for GATE.
+    drop port_out8(SPEAKER, controls & 0Chexu8);
+    drop port_out8(CONTROL, 0B0hexu8);
+    drop port_out8(COUNTER, PIT_TICKS =>! uint8);
+    drop port_out8(SPEAKER, (controls & 0Chexu8) | 1u8);
+    uint64:start = raw stamp();
+    drop port_out8(COUNTER, (PIT_TICKS >> 8u64) =>! uint8);
+    Edge:e = raw poll_edge(start, raw stamp(), observe);
+    pass e.elapsed;
+};
+
+func:measure = Survey(Survey:s, uint8:controls) never fails {
+    while (s.source == Source.Measuring) decreases 10i64 - s.batches {
+        uint64[3]:samples = [];
+        for (int64:i in 0i64...3i64) {
+            uint64?:n = raw interval(controls);
+            if (n == NIL) { pass raw unavailable(s, false); }
+            samples[i] = n ??! Unreachable;
+        }
+        s = raw batch(s, samples[0i64], samples[1i64], samples[2i64]);
+    }
+    pass s;
+};
+
+func:reference = Survey(Survey:s) never fails {
+    // The counter 0 programmer claims this same word before writing 43h.
+    // Never change the programming of an active speaker.
+    if (raw cpu_number() != 0i64 || raw in_interrupt() || raw panic_stage() != 0i64) {
+        pass raw unavailable(s, true);
+    }
+    if (raw interrupts_save()) {
+        drop interrupts_restore(true);
+        pass raw unavailable(s, true);
+    }
+    KernelState->:state = raw kernel_state();
+    if (state.timer_goal.compare_exchange(0i64, -2i64) != 0i64) {
+        pass raw unavailable(s, true);
+    }
+    uint8:saved = raw port_in8(SPEAKER);
+    if (saved == 0FFhexu8) { s = raw unavailable(s, false); }
+    else if ((saved & 2u8) != 0u8) { s = raw unavailable(s, true); }
+    else {
+        s = raw measure(s, saved);
+        drop port_out8(SPEAKER, saved & 0Fhexu8);
+    }
+    state.timer_goal.store(0i64);
+    pass s;
+};
+
+// The diagnostic path can force the independent PIT measurement.
+pub func:calibrate = Survey(Processor->:cpu, bool:pit_only) never fails {
+    if (!(raw has(cpu, Feature.Tsc)) || !(raw has(cpu, Feature.Sse2))) {
+        pass raw initial(false, false, false, NIL);
+    }
+    Frequency?:claim = NIL;
+    if (!pit_only) { claim = cpu.tsc_rate; }
+    bool:stable = raw has(cpu, Feature.ConstantTsc) && raw has(cpu, Feature.NonstopTsc);
+    Survey:s = raw initial(true, raw advances(), stable, claim);
+    if (s.source == Source.Measuring) { pass raw reference(s); }
+    pass s;
+};
