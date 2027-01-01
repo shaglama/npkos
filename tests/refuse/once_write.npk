@@ -1,0 +1,9 @@
+// NITPICK-TYPE-086
+mod:once_write;
+
+use "../../src/nucleus/once.npk".{Once, once_view};
+
+func:erase<T> = NIL(Once<T>->:item) never fails {
+    fixed T?[]:view = raw once_view(item);
+    view[0i64] = NIL; // refused
+};

@@ -211,6 +211,10 @@ A worker contending for a sleeping lock records its ticket and the word's addres
 
 Selection clears the address and keeps the ticket until resumption. No new caller can claim the word in between. An ordinary wake by key refuses a worker with a ticket. A stop after selection leaves the grant intact. When the outgoing owner holds a spin guard, cleanup links the grants by worker index. The last spin release detaches the chain before taking the ready queue guard. The selected worker verifies the word and fills its own list entry on resumption.
 
+[`Once<T>`](patterns.md#initializing-once) uses one atomic word. Zero means empty, one means ready and any other value identifies the worker building the payload. The identity names a stable scheduler record and is only compared. A contender registers on the cell's list, then checks the identity again before sleeping. A change means it can retry immediately. If the same worker has already claimed a retry, that attempt will also wake the list.
+
+Only the worker that changed zero to its identity may write the slot. It calls the maker without a spin guard. On error it restores zero. On success it stores the complete value before publishing one. Both outcomes wake all waiters. The [reader](../src/nucleus/once.npk) tests readiness with one acquire load. The ready state is permanent, so the borrow needs only the lifetime of the cell. The [IR check](../scripts/check-once.py) also rules out reading a whole cell to fetch its wait list.
+
 **Read much, written rarely.** Tables like mounts, routes and the names of devices are values that never change once they are published. A writer makes a new one and replaces the old one. A reader takes the current one without a lock, also inside of another reader, and doesn't wait while it has it (`Published<T>`, [M4.9](steps/04-all-processors.md)).
 
 ## Threads, interrupts and waiting

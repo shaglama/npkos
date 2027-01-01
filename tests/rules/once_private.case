@@ -1,0 +1,4 @@
+// only the nucleus and compiler tests may import once.npk
+// check imports
+// file src/kernel/worker.npk
+use "../nucleus/once.npk".{Once}; // refused

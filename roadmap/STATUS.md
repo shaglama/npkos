@@ -92,6 +92,8 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.37](steps/03-threads-and-time.md#m337-sleeping-lock-handoff) adds blocking acquisition and FIFO handoff. Run `scripts/boot-test.py --kvm 'sleeping lock handoff'` for stop races, delayed wakes and two million grants at both levels.
 
+[M3.21](steps/03-threads-and-time.md#m321-initialize-once) lets one worker publish a value to all readers. Run `scripts/boot-test.py 'initialize once'` to check recursion, an error followed by a retry and twenty readers on the boot CPU.
+
 [M3.5](steps/03-threads-and-time.md#m35-what-time-it-is) converts samples to nanoseconds and finite deadlines back to ticks. Run `scripts/host-test.sh` for the integer oracle and `scripts/boot-test.py 'clock arithmetic'` for runtime operands.
 
 [M3.22](steps/03-threads-and-time.md#m322-measuring-the-cycle-counter) measures the boot counter in a test kernel. Run `scripts/boot-test.py 'counter calibration'` for the PIT fallback and refusals. [Measurements](../research/2027-01-01-calibration.md) include the KVM guest using the PIT.
@@ -110,7 +112,7 @@ The goal is the first preview, [version 0.0.1](README.md#versions), which runs s
 
 ## In work
 
-Nothing.
+[M3.21](steps/03-threads-and-time.md#m321-initialize-once) on `m3.21/initialize-once` passes the compiler, host, IR and focused boot checks. Two full runs each failed a normal kernel boot reporting `TSC unstable batches 10` on the shared host. Integrate the independent counter 2 sampling fix from the timer work, rerun `scripts/test.sh` and mark the card done on success.
 
 ## Good to know
 

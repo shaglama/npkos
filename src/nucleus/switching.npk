@@ -581,6 +581,28 @@ pub func:thread_join = Outcome?(Join->:j) never fails {
     pass raw join_shared(<-j);
 };
 
+// Only a worker that could park may start or wait for a maker. Its
+// stable record cannot be recycled while the maker is on its stack.
+func:eligible_worker = uint64() never fails {
+    uint64:id = raw thread_here();
+    if (id == 0u64 || raw in_interrupt()) { pass 0u64; }
+    Live->:p = raw current();
+    Group->:g = raw group(p);
+    KernelState->:s = raw kernel_state();
+    Root->:kernel = @s.root;
+    if (!g.scheduled || g.changing || p.saved.number == 0u32 || p.registered
+        || (raw read_cr3() =>! uint64) != kernel.physical
+        || !(raw can_leave(p.owner ??! Unreachable, Action.Park))) { pass 0u64; }
+    pass id;
+};
+
+pub func:worker_identity = uint64() never fails {
+    bool:enabled = raw interrupts_save();
+    uint64:id = raw eligible_worker();
+    drop interrupts_restore(enabled);
+    pass id;
+};
+
 // One registration per context. The compiler drops its owner on every
 // return, including a predicate error. The group outlives the last link.
 func:begin_wait = Registration(WaitList:list, bool:interruptible) never fails {

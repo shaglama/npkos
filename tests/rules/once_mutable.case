@@ -1,0 +1,8 @@
+// Pair.right needs fixed, an atomic or a lock
+// file src/nucleus/values.npk
+use "./once.npk".{OnceValue};
+struct:Pair = {
+    fixed int64:left;
+    int64:right; // refused
+};
+impl:Pair:OnceValue = { };

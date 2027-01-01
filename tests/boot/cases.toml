@@ -2524,3 +2524,17 @@ checks = [
     "verified timer mode", "overdue and rearm in handler",
     "cancel pending vector", "replace pending vector", "1000 deadlines",
 ]
+
+[[case]]
+name = "initialize once with twenty workers and recursive entry"
+kernel = "once_test"
+command = "guarded once"
+status = 0
+checks = ["publish one complete pair to twenty readers"]
+
+[[case]]
+name = "initialize once after an error and wake all waiters"
+kernel = "once_test"
+command = "guarded once retry"
+status = 0
+checks = ["wake nineteen readers after a failed maker"]

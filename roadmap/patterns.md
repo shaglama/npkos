@@ -205,6 +205,24 @@ pass true;
 - A [worker](../src/nucleus/sleep_probe.npk) can yield or park while it holds the guard. Keep both the guard and its borrowed data in the original thread. The producer that wakes it must be able to run without taking that lock.
 - Compiler cleanup releases the guard on return, including an error. End the guard before thread exit. Boot must drop its own guards before ending the group.
 
+## Initializing once
+
+Use [`Once<T>`](../src/nucleus/once.npk) inside the nucleus for a value that stays in place until its owner drops. The [compiler example](../tests/accept/once.npk) uses two fixed fields. The [boot test](../src/nucleus/once_probe.npk) keeps the cell in a shared object.
+
+```nitpick
+Once<Pair>:item = raw once_new::<Pair>();
+Error?:problem = raw once_init(@item, 7i64, make_pair);
+if (problem != NIL) { pass 0i64; }
+fixed Pair?[]:view = raw once_view(@item);
+Pair:p = view[0i64] ??! Unreachable;
+pass p.left + p.right;
+```
+
+- Implement `OnceValue` for the payload. Follow the [shared field rules](#a-shared-object). The payload owns its data. Check aliases and nested types for borrowed pointers or slices. Only a separately counted object needs a `Ref` accessor.
+- Make the cell on the boot processor after scheduler setup. A worker able to park can call `once_init` with a context and a fallible maker. Pass a fresh `raw keep(@r)` for a counted context. The maker can sleep. Keep its dependencies free of cycles. Recursive entry on the same cell gives `RecursiveOnce`. A caller that cannot start or wait gets `CannotInitialize`.
+- A returned error goes to that maker's caller. Its partial work must be safe to retry. Every waiter wakes and competes again. One success ends all attempts. A ready `once_init` returns `NIL` without calling the maker, even on boot.
+- To read without waiting use `once_view`. Before publication its length is zero. Afterwards it has one occupied slot. Keep the view within the lifetime of the original cell. Never replace the cell or a containing object.
+
 ## A registered wait
 
 Create a [wait list](../src/nucleus/wait.npk) with `wait_list()` once per condition. A copy names the same list. The group reserves four links per context. In a worker, register first, check the condition under its own synchronization, then release all spin guards before sleeping. Here the [one-slot channel](../src/nucleus/wait_probe.npk) has a single reader and a single writer.

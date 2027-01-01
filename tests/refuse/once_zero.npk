@@ -1,0 +1,12 @@
+// NITPICK-TYPE-118
+mod:once_zero;
+
+use "../../src/nucleus/once.npk".{Once, OnceValue};
+
+struct:Pair = { fixed int64:left; fixed int64:right; };
+impl:Pair:OnceValue = { };
+
+func:forge = Once<Pair>() never fails {
+    Once<Pair>[1]:items = []; // refused
+    pass move(items[0i64]);
+};
