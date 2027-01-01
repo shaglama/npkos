@@ -154,6 +154,8 @@ A [tree](../src/structures/tree.npk) grows in nodes. Use [`tree_required(t, key)
 
 [Initialize the table](../tests/accept/thread_key.npk) once over a slice of `ThreadSlot?` with first generation `1u64`. Keep the table and its storage together. Keys only distinguish generations within one table. A second table could issue the same key. Keep the live table in the nucleus and serialize all access.
 
+For a [live switch](../src/nucleus/switching.npk), keep the table, its slice and the saved records in one stable allocation. Use `thread_init` once on fresh zeroed storage there. A whole-table assignment through a pointer would copy the atomic marker (`NITPICK-BORROW-016`). The private raw slice points only at the slots in that allocation and expires with it.
+
 - `thread_reserve` returns `NIL` at capacity. Use `Boot` for the initial running thread. For other threads use `Publish` after initialization or `Abort` on failure.
 - Check `thread_view` under exclusion before using `thread_index` to look up resources. A copied view describes only that instant. A successful `Wake` makes the thread ready even if its stack is busy. `Repeated` leaves the ready queue alone.
 - Give `thread_change` a destination only for `Yield`, `Park` or `Exit`. Only `Exit` accepts a nonzero status. Call `Leave` with the outgoing key on the incoming stack, after the last use of the old one.

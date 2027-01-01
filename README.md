@@ -59,11 +59,13 @@ A [hash table](src/structures/table.npk) lets callers check every name with the 
 
 A [fixed-capacity ring](src/structures/ring.npk) returns values in the order they arrived. A full ring leaves the value with its caller. A [kernel test](src/nucleus/container_probe.npk) moves one owned list through the ID table, ring, ordered map and hash table, reserving each block before the container grows.
 
-The [thread table](src/structures/thread_state.npk) checks which thread can run next and when a stack is safe to reclaim. A [host test](tests/host/thread_state_test.npk) compares a million actions with a separate model and checks that a delayed wake cannot reach a new thread in the same slot. The kernel still runs a single thread.
+The [thread table](src/structures/thread_state.npk) checks which thread can run next and when a stack is safe to reclaim. A [host test](tests/host/thread_state_test.npk) compares a million actions with a separate model and checks that a delayed wake cannot reach a new thread in the same slot. Normal boot still runs a single thread.
 
 A [test kernel](tests/kernel/reserve_test.npk) alternates between two [thread contexts](src/nucleus/threads.npk) on the boot stack. Each has its own lock list and can reserve a heap block. The test asks for two blocks of the same size, allocates a third in an interrupt and verifies that each context gets the address it reserved.
 
 Each new context gets a [guarded stack](src/nucleus/stacks.npk). A [test](tests/kernel/thread_stacks.npk) builds synthetic call frames on two stacks and checks the panic unwinder through the NMI gate. During the simulated switch either stack can be traced, and a frame on one cannot lead into the other.
+
+A [test kernel](tests/kernel/threads_test.npk) switches from the boot stack to two workers and back. Each worker resumes with its own registers, interrupt setting, error trail and reserved heap block. Two more boots check that a stack overflow and a push into a guard page name the right worker.
 
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 

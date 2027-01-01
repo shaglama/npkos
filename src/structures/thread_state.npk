@@ -31,7 +31,18 @@ func:vacant = ThreadSlot(uint64:generation) never fails {
 // generation lets a small test reach the last usable key.
 pub func:thread_table = Threads(ThreadSlot?[]:slots, uint64:first) never fails {
     for (int64:i in 0i64...slots.len) { slots[i] = raw vacant(first); }
-    pass Threads{ slots: slots, running: NIL, leaving: -1i64, marker: 0i8 };
+    pass Threads{ slots: slots, running: NIL, leaving: -1i64, marker: 1i8 };
+};
+
+// A live switch needs a table outside any thread's stack. Initialize
+// fresh zeroed storage in place, without copying the atomic marker.
+pub func:thread_init = NIL(Threads->:t, ThreadSlot?[]:slots) never fails {
+    if (t.marker.compare_exchange(0i8, 1i8) != 0i8) { !!! Unreachable; }
+    for (int64:i in 0i64...slots.len) { slots[i] = raw vacant(1u64); }
+    t.slots = slots;
+    t.running = NIL;
+    t.leaving = -1i64;
+    pass NIL;
 };
 
 pub func:same_thread = bool(ThreadKey:a, ThreadKey:b) never fails {

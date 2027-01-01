@@ -1,0 +1,32 @@
+mod:threads_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive, NoMemory};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/runtime.npk".{HeapBadHold};
+use "../../src/nucleus/switch_probe.npk".{round_trip};
+use "../support/guarded.npk".{exercise};
+
+func:trial = int32() never fails {
+    Checks:t = raw checks_start();
+    drop check(@t, "boot and two workers exchange guarded stacks", raw round_trip());
+    pass raw checks_finish(@t);
+};
+
+func:main = int32(cstring[]:_~argv) {
+    exit raw exercise(trial);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         NoMemory, WildLeak, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable,
+         HeapBadHold) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

@@ -36,7 +36,6 @@ CR0_AM          equ     1 << 18
 CR0_PG          equ     1 << 31
 
 ; Intel SDM volume 3A, 64-bit TSS. A limit is the last byte, inclusive.
-TSS_RSP0        equ     4
 TSS_IST1        equ     0x24
 TSS_IOMAP       equ     0x66
 TSS_SIZE        equ     CPU_TASK_STATE_COUNT * CPU_TASK_STATE_WIDTH

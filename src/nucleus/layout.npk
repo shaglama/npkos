@@ -109,3 +109,24 @@ pub fixed int64:FRAME_CS = 136i64;
 pub fixed int64:FRAME_FLAGS = 144i64;
 pub fixed int64:FRAME_RSP = 152i64;
 pub fixed int64:FRAME_SS = 160i64;
+
+pub struct:Switch = {
+    uint64:rsp;
+    uint64:top;
+    uint64:minimum;
+    uint64:locks;
+    uint64:slot;
+    uint32[9]:trail;
+    uint32:number;
+};
+
+pub fixed int64:SWITCH_SIZE = 80i64;
+pub fixed int64:SWITCH_RSP = 0i64;
+pub fixed int64:SWITCH_TOP = 8i64;
+pub fixed int64:SWITCH_MINIMUM = 16i64;
+pub fixed int64:SWITCH_LOCKS = 24i64;
+pub fixed int64:SWITCH_SLOT = 32i64;
+pub fixed int64:SWITCH_TRAIL = 40i64;
+pub fixed int64:SWITCH_TRAIL_WIDTH = 4i64;
+pub fixed int64:SWITCH_TRAIL_COUNT = 9i64;
+pub fixed int64:SWITCH_NUMBER = 76i64;

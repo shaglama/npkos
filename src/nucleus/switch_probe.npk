@@ -1,0 +1,97 @@
+mod:switch_probe;
+
+use "./switching.npk".{begin_pair, transfer, arrive, reap_previous, end_pair};
+use "../structures/thread_state.npk".{Action};
+use "./door.npk".{address_of, interrupts_save, interrupts_restore};
+use "./frames.npk".{prepare_reserve};
+use "./preempt.npk".{pin_cpu, unpin_cpu};
+use "./layout.npk".{Frame, Switch};
+use "./percpu.npk".{thread_here};
+use "./unwind.npk".{stack_top};
+use "./lock_context.npk".{prepare_locks, retire_locks};
+use "./lock_list.npk".{current_locks, interrupt_locks, active_slot};
+use "./reserve.npk".{KeptBlock, heap_keep, arm, spent};
+use "./testing.npk".{test_range, processor_test};
+use "../kernel/words.npk".{word_is};
+
+// IST4 interrupts three instructions per switch, including the interval
+// with the incoming limit and the outgoing stack pointer.
+pub func:interrupted = int64(Frame->:f, Switch->:expected) never fails {
+    Switch->:a = #wild_ptr<Switch>(f.rdi =>! int64) =>! Switch->;
+    Switch->:b = #wild_ptr<Switch>(f.rsi =>! int64) =>! Switch->;
+    if ((f.flags & 512u64) == 0u64 && f.rsp == expected.rsp
+        && raw stack_top(a.rsp) == a.top && raw stack_top(b.rsp) == b.top) { pass 1i64; }
+    pass 0i64;
+};
+
+func:check_here = NIL(uint32:number, int64:part) never fails {
+    Switch->:p = #wild_ptr<Switch>(raw thread_here() =>! int64) =>! Switch->;
+    if (p.number != number || raw current_locks() != p.locks || raw active_slot() != p.slot
+        || !(raw test_range(part, p.top, p.minimum))) { !!! Unreachable; }
+    pass NIL;
+};
+
+func:early = NIL() never fails {
+    if (raw interrupts_save() || raw reap_previous()) { !!! Unreachable; }
+    pass NIL;
+};
+
+func:change = NIL(int64:target, Action:a) never fails {
+    if (!(raw transfer(target, a, early))) { !!! Unreachable; }
+    pass NIL;
+};
+
+// All three contexts hold reservations for blocks of the same size.
+func:visit = NIL(uint32:number, int64:target, bool:enabled) never fails {
+    uint64:device = raw interrupt_locks();
+    KeptBlock:k = heap_keep(96i64) ?! Unreachable;
+    uint64:v = raw arm(@k);
+    drop interrupts_restore(enabled);
+    drop change(target, Action.Yield);
+    if (raw interrupts_save() != enabled || raw interrupt_locks() != device) { !!! Unreachable; }
+    drop check_here(number, 0i64);
+    wild int8->:block = alloc(96i64);
+    if (raw address_of(block =>! int8->) =>! uint64 != v || !(raw spent(@k))) { !!! Unreachable; }
+    dalloc(block);
+    pass NIL;
+};
+
+func:deep = int64(int64:n) never fails {
+    int64[64]:block = [];
+    block[n & 63i64] = n;
+    if (n == 0i64) { pass 0i64; }
+    pass block[raw deep(n - 1i64) & 63i64];
+};
+
+func:first = NIL() never fails {
+    drop arrive();
+    drop check_here(1u32, 3i64);
+    if (raw word_is("checked")) { discard(raw deep(1000000i64)); }
+    drop visit(1u32, 2i64, false);
+    drop change(0i64, Action.Exit);
+    !!! Unreachable;
+};
+
+func:second = NIL() never fails {
+    drop arrive();
+    drop check_here(2u32, 3i64);
+    if (raw word_is("guard")) { discard(raw processor_test(2i64)); }
+    drop visit(2u32, 0i64, true);
+    drop change(1i64, Action.Exit);
+    !!! Unreachable;
+};
+
+pub func:round_trip = bool() never fails {
+    if (!(raw prepare_reserve()) || !(raw prepare_locks())
+        || !(raw begin_pair(first, second))) { pass false; }
+    drop check_here(0u32, 0i64);
+    drop pin_cpu();
+    bool:changed = raw transfer(1i64, Action.Yield, early);
+    if (raw unpin_cpu() != 0i64 || changed || raw transfer(1i64, Action.Exit, early)
+        || raw transfer(0i64, Action.Yield, early)
+        || raw transfer(3i64, Action.Yield, early)) { pass false; }
+    // The second round returns via a different predecessor than it left for.
+    drop visit(0u32, 1i64, true);
+    drop visit(0u32, 2i64, false);
+    pass raw processor_test(1i64) == 18i64 && raw end_pair() && raw retire_locks();
+};

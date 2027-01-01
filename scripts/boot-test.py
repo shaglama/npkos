@@ -198,7 +198,7 @@ def boot(level, case, kvm, cpu):
         return f"{image} is missing"
     wanted = expected(case, image, kvm)
     args = command(case, image, kvm, cpu)
-    faults = case["kernel"] == "faults"
+    faults = case["kernel"] == "faults" or b"{fault_flags}" in wanted
     # The opt-in sweep faults in 6 GiB of host memory before the read pass.
     timeout = 180 if case.get("full_sweep") else SECONDS
     tables = case["kernel"] == "tables_test" and case.get("memory") == "6G"

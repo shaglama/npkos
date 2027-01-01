@@ -173,6 +173,74 @@ trap_stubs:
 %assign vector vector + 1
 %endrep
 
+; A suspended SysV call has six callee-saved words below its return
+; address. The first RET reaches .first with RSP aligned for a CALL.
+        global  floor_seed
+floor_seed:
+        mov     rax, [rdi + SWITCH_TOP]
+        sub     rax, 56
+        mov     [rdi + SWITCH_RSP], rax
+        xor     ecx, ecx
+        mov     [rax], rcx
+        mov     [rax + 8], rcx
+        mov     [rax + 16], rcx
+        mov     [rax + 24], rsi                 ; R12 holds the entry
+        mov     [rax + 32], rcx                 ; terminate the frame chain
+        mov     [rax + 40], rcx
+        lea     rcx, [rel .first]
+        mov     [rax + 48], rcx
+        ret
+.first: call    r12
+        ud2
+
+; IF is clear. Both records are claimed, both ranges published. An IST
+; entry saves and restores the exact limit, lock list and partial trail
+; at any instruction. Hide the count until every incoming site is ready.
+        global  floor_switch, floor_loading, floor_swap, floor_loaded
+floor_switch:
+        push    rbx
+        push    rbp
+        push    r12
+        push    r13
+        push    r14
+        push    r15
+        mov     [rdi + SWITCH_RSP], rsp
+        xor     ecx, ecx
+.save:  mov     eax, [gs:rcx * 4 + CPU_TRAIL_COUNT]
+        mov     [rdi + rcx * 4 + SWITCH_TRAIL], eax
+        inc     ecx
+        cmp     ecx, SWITCH_TRAIL_COUNT
+        jb      .save
+floor_loading:
+        mov     dword [gs:CPU_TRAIL_COUNT], 0
+        mov     [gs:CPU_CURRENT_THREAD], rsi
+        mov     rax, [rsi + SWITCH_LOCKS]
+        mov     [gs:CPU_HELD_LOCKS], rax
+        mov     rax, [rsi + SWITCH_SLOT]
+        mov     [gs:CPU_HEAP_SLOT], rax
+        mov     rax, [rsi + SWITCH_TOP]
+        mov     [gs:CPU_KERNEL_TOP], rax
+        mov     [gs:CPU_TASK_STATE + TSS_RSP0], rax
+        mov     rax, [rsi + SWITCH_MINIMUM]
+        mov     [gs:CPU_STACK_LIMIT], rax
+floor_swap:
+        mov     rsp, [rsi + SWITCH_RSP]
+floor_loaded:
+        mov     ecx, SWITCH_TRAIL_COUNT
+.restore:
+        dec     ecx
+        mov     eax, [rsi + rcx * 4 + SWITCH_TRAIL]
+        mov     [gs:rcx * 4 + CPU_TRAIL_COUNT], eax
+        test    ecx, ecx
+        jnz     .restore
+        pop     r15
+        pop     r14
+        pop     r13
+        pop     r12
+        pop     rbp
+        pop     rbx
+        ret
+
 ; Every Nitpick function starts by comparing its stack need with the limit word, and
 ; comes here when the frame would not fit. The reserve still has room for these calls.
         global  __morestack

@@ -110,22 +110,28 @@ pub func:retire_context = bool(Threads->:t, Context:c) never fails {
     pass true;
 };
 
-// Only reserve_test selects contexts without switching the physical stack.
-// Keep IF clear until the caller acknowledges leaving the previous stack.
-pub func:test_select = bool(Threads->:t, Context:from, Context:to, Action:a) never fails {
+pub func:can_leave = bool(Context:from, Action:a) never fails {
     if (!(raw boot_context()) || (a != Action.Yield && a != Action.Exit)
         || from.locks != raw current_locks() || from.slot != raw active_slot()
         || raw preempt_depth() != 0i64) { pass false; }
     KernelState->:s = raw kernel_state();
     Deferred->:q = @s.deferred;
-    if (q.depth != 0u64 || s.early_busy.load() != 0i64 || !(raw idle(from.locks))) {
+    if (q.depth != 0u64 || q.dropping || q.running || s.early_busy.load() != 0i64
+        || !(raw idle(from.locks))) {
         pass false;
     }
     if (a == Action.Exit) {
         HeapSlot->:p = raw slot_at(from.slot);
         if (p.owner != 0u64) { pass false; }
     }
-    if (raw thread_change(t, from.key, a, to.key, 0i64) != Change.Applied) { pass false; }
+    pass true;
+};
+
+// Only reserve_test selects contexts without switching the physical stack.
+// Keep IF clear until the caller acknowledges leaving the previous stack.
+pub func:test_select = bool(Threads->:t, Context:from, Context:to, Action:a) never fails {
+    if (!(raw can_leave(from, a))
+        || raw thread_change(t, from.key, a, to.key, 0i64) != Change.Applied) { pass false; }
     drop install(to.locks, raw interrupt_locks(), to.slot);
     pass true;
 };
