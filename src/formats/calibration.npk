@@ -62,7 +62,7 @@ pub func:agrees = bool(Frequency:reference, Frequency:sample) never fails {
 };
 
 pub enum:Source = {
-    NoCounter; Stopped; Measuring; Busy; Missing; Unstable; Conflict; Crystal; Pit;
+    NoCounter; Stopped; Measuring; Busy; Missing; Unstable; Conflict; Crystal; Pit; Kvm;
 };
 pub struct:Survey = {
     sealed Source:source;
@@ -83,6 +83,23 @@ pub func:initial = Survey(bool:available, bool:advancing, bool:stable,
     else if (stable && claim != NIL) {
         s.source = Source.Crystal;
         s.rate = claim;
+    }
+    pass s;
+};
+
+// A verified independent source can confirm a processor claim.
+// Never resolve contradictory rates by picking one silently.
+pub func:with_kvm = Survey(Survey:s, Frequency:f) never fails {
+    if (s.source != Source.Measuring && s.source != Source.Crystal) { pass s; }
+    if (s.claim == NIL) {
+        s.source = Source.Kvm;
+        s.rate = f;
+    } else if (raw agrees(s.claim ??! Unreachable, f)) {
+        s.source = Source.Crystal;
+        s.rate = s.claim;
+    } else {
+        s.source = Source.Conflict;
+        s.rate = NIL;
     }
     pass s;
 };

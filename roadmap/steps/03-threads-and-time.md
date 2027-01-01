@@ -738,7 +738,11 @@ Choose among the crystal, KVM and the M3.22 reference. Preserve the consistency 
 
 **Must catch** consuming a torn sample across a version change or releasing the page while the hypervisor can still write to it.
 
-**State** in work (m3.38/kvm-clock)
+**State** done (#76)
+
+**As built** The [processor table](../../src/nucleus/cpu.npk) recognizes KVM's second clock interface. The [probe](../../src/nucleus/kvm.npk) reads a versioned sample from a shared page and disables the MSR before giving the page back. Without an invariant TSC it checks three intervals between four registrations. The [survey](../../src/formats/calibration.npk) checks a crystal claim against the verified rate and uses the native path when KVM is unavailable.
+
+The [model](../../src/nucleus/kvm_probe.npk) failed at both levels when unequal even versions were accepted and when disable was omitted. Both faults were removed before running on KVM. The [optimized check](../../scripts/check-kvm.py) covers the real MSR writes, volatile reads, comparison and cleanup. See [the boots and commands](../../research/2027-01-01-kvm-clock.md). Normal boot still logs delivered interrupts.
 
 ### M3.39 Monotonic time on the boot processor
 

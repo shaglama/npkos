@@ -2380,3 +2380,32 @@ status = 0
 serial = """
 [    0.000000] TSC unavailable batches 0
 """
+
+[[case]]
+name = "KVM clock with no PIT"
+kernel = "clock_test"
+command = "guest"
+machine = "q35,pit=off"
+status = 0
+checks = [
+    "discard changing version", "bound odd version", "disable after zero multiplier", "without PIT",
+]
+
+[[case]]
+name = "KVM clock masked with native fallback"
+kernel = "clock_test"
+command = "guest masked clearcpuid=kvmclock"
+status = 0
+checks = [
+    "discard changing version", "bound odd version", "disable after zero multiplier", "native fallback",
+]
+
+[[case]]
+name = "KVM clock masked with no PIT"
+kernel = "clock_test"
+command = "guest report absent clearcpuid=kvmclock"
+machine = "q35,pit=off"
+status = 0
+serial = """
+[    0.000000] TSC no reference edge batches 0 KVM absent or masked
+"""

@@ -1,11 +1,13 @@
 mod:clock;
 
+use "../../src/formats/pvclock.npk".{factor};
+use "../../src/formats/calibration.npk".{Frequency};
 use "../../src/formats/scale.npk".{Division, Scale, divide_wide, clock_scale};
 use "../../src/formats/clock.npk".{
     Instant, Clock, Reading, Sample, clock_start, clock_read, clock_rebase, clock_deadline, after_ns
 };
 
-// scripts/clock-oracle.py sends a count and records of 25 little-endian words.
+// scripts/clock-oracle.py sends a count and records of 27 little-endian words.
 // Ten operands precede the answers. Presence bits distinguish a missing value
 // from zero and from the largest representable finite instant.
 func:number = uint64(fixed uint8[]:bytes, int64:at) never fails {
@@ -51,6 +53,14 @@ func:deadline = bool(Clock:c, fixed uint64[]:w) never fails {
 
 func:trial = int32(fixed uint64[]:w) never fails {
     if (!(raw division(w))) { pass 2i32; }
+    // Also interpret the two input timestamps as the KVM multiplier and shift.
+    Frequency?:rate_hz = raw factor(w[2] =>! uint32, w[3] =>! uint8);
+    if (rate_hz == NIL) {
+        if (w[25] != 0u64 || w[26] != 0u64) { pass 10i32; }
+    } else {
+        Frequency:f = rate_hz ??! Unreachable;
+        if (f.numerator != w[25] || f.denominator != w[26]) { pass 10i32; }
+    }
     Instant?:sum = raw after_ns(Instant{ ns: w[8] }, w[9]);
     if (sum == NIL) {
         if (w[23] != 0u64) { pass 3i32; }
@@ -80,16 +90,16 @@ func:main = int32(cstring[]:_~argv) {
     Result<string>:input = read_stdin();
     if (input.is_error) { exit 1i32; }
     fixed uint8[]:bytes = string_bytes(input.value);
-    if (bytes.len < 208i64 || (bytes.len - 8i64) % 200i64 != 0i64
-        || raw number(bytes, 0i64) != ((bytes.len - 8i64) / 200i64) =>! uint64) { exit 1i32; }
+    if (bytes.len < 224i64 || (bytes.len - 8i64) % 216i64 != 0i64
+        || raw number(bytes, 0i64) != ((bytes.len - 8i64) / 216i64) =>! uint64) { exit 1i32; }
     int64:at = 8i64;
     while (at < bytes.len) decreases bytes.len - at {
-        uint64[25]:row = [];
-        for (int64:i in 0i64...25i64) {
+        uint64[27]:row = [];
+        for (int64:i in 0i64...27i64) {
             row[i] = raw number(bytes, at);
             at += 8i64;
         }
-        int32:code = raw trial(row[0i64...25i64]);
+        int32:code = raw trial(row[0i64...27i64]);
         if (code != 0i32) { exit code; }
     }
     exit 0i32;

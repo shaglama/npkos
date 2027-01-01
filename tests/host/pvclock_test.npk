@@ -1,0 +1,73 @@
+mod:pvclock_test;
+
+use "../../src/formats/calibration.npk".{Frequency, Source, Survey, initial, with_kvm};
+use "../../src/formats/pvclock.npk".{
+    kvm_signature, supported, factor, Stamp, consistent
+};
+
+func:leaves = bool() never fails {
+    uint32:b = 4B4D564Bhexu32;
+    uint32:c = 564B4D56hexu32;
+    uint32:d = 4Dhexu32;
+    pass raw kvm_signature(40000001hexu32, b, c, d) && raw kvm_signature(0u32, b, c, d)
+        && !(raw kvm_signature(40000000hexu32, b, c, d))
+        && !(raw kvm_signature(~0u32, b, c, d))
+        && !(raw kvm_signature(40000001hexu32, b, c, d + 1u32))
+        && !(raw kvm_signature(40000001hexu32, c, b, d))
+        && !(raw supported(1u32)) && raw supported(8u32);
+};
+
+func:factors = bool() never fails {
+    uint32:half = 1u32 << 31u32;
+    Frequency:a = (raw factor(half, 0u8)) ??! Unreachable;
+    Frequency:b = (raw factor(half, 255u8)) ??! Unreachable;
+    Frequency:c = (raw factor(half, 2u8)) ??! Unreachable;
+    if (a.numerator != 2000000000u64 || b.numerator != 4000000000u64
+        || c.numerator != 500000000u64 || a.denominator != 1u64
+        || b.denominator != 1u64 || c.denominator != 1u64) { pass false; }
+    Frequency:large = (raw factor(~0u32, 63u8)) ??! Unreachable;
+    if (large.numerator != 390625u64 || large.denominator != 3602879701057536u64) {
+        pass false;
+    }
+    pass raw factor(0u32, 1u8) == NIL && raw factor(1u32, 128u8) == NIL
+        && raw factor(half, 127u8) == NIL && raw factor(1u32, 253u8) == NIL
+        && raw factor(~0u32, 64u8) == NIL && raw factor(half, 63u8) != NIL;
+};
+
+func:rates = bool() never fails {
+    Frequency:a = Frequency{ numerator: 2000000000u64, denominator: 1u64 };
+    Frequency:b = Frequency{ numerator: 1000000000u64, denominator: 1u64 };
+    Stamp:x = Stamp{ tick: 1u64, ns: 0u64, rate: a };
+    Stamp:y = Stamp{ tick: 100000001u64, ns: 50000000u64, rate: a };
+    if (!(raw consistent(x, y)) || raw consistent(y, x) || raw consistent(x, x)
+        || raw consistent(x, Stamp{ tick: 100000001u64, ns: 50000000u64, rate: b })
+        || raw consistent(x, Stamp{ tick: ~0u64, ns: 50000000u64, rate: a })
+        || raw consistent(x, Stamp{ tick: 90000001u64, ns: 50000000u64, rate: a })) {
+        pass false;
+    }
+    Survey:s = raw initial(true, true, false, NIL);
+    Survey:c = raw initial(true, true, false, a);
+    Survey:direct = raw initial(true, true, true, a);
+    if ((raw with_kvm(direct, b)).rate != NIL) { pass false; }
+    pass (raw with_kvm(s, a)).source == Source.Kvm
+        && (raw with_kvm(c, a)).source == Source.Crystal
+        && (raw with_kvm(c, b)).source == Source.Conflict
+        && (raw with_kvm(c, b)).rate == NIL;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw leaves())) { exit 1i32; }
+    if (!(raw factors())) { exit 2i32; }
+    if (!(raw rates())) { exit 3i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

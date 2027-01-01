@@ -323,6 +323,18 @@ def check_imports(name, module, complain=complain):
             if public or name not in allowed or not re.match(
                     r"\s*\.\s*\{" + allowed[name] + r"\};", after):
                 complain(name, line, "only owners, the runtime and memory probes may use tokens")
+        if target == ROOT / NUCLEUS / "page.npk" and re.search(r"\bshared_address\b", after):
+            if public or name != "src/nucleus/kvm.npk":
+                complain(name, line, "only the KVM clock may take a shared page address")
+        if target == ROOT / NUCLEUS / "kvm.npk":
+            if public or name not in ("src/nucleus/clock.npk", "src/kernel/time.npk",
+                                      "src/nucleus/kvm_probe.npk"):
+                complain(name, line, "only clock code may import KVM operations")
+            if name != "src/nucleus/kvm_probe.npk" and re.search(r"\bregistered\b", after):
+                complain(name, line, "only the KVM probe may supply clock callbacks")
+        if target == ROOT / NUCLEUS / "kvm_probe.npk":
+            if public or name != "tests/kernel/clock_test.npk":
+                complain(name, line, "only clock_test may import the KVM probe")
         if target == ROOT / NUCLEUS / "page_probe.npk":
             if public or name != "tests/kernel/page_test.npk":
                 complain(name, line, "only page_test may import the page probes")
@@ -497,6 +509,8 @@ def check_imports(name, module, complain=complain):
             if public or name != "tests/kernel/slabs_test.npk":
                 complain(name, line, "only slabs_test may import the slab probes")
         if target == ROOT / NUCLEUS / "table_probe.npk":
+            if name == "src/nucleus/kvm_probe.npk" and not public and after.strip() == ".{available};":
+                continue
             if public or name not in (
                 "tests/kernel/table_test.npk", "src/nucleus/flush_probe.npk",
                 "src/nucleus/area_probe.npk", "src/nucleus/stack_probe.npk",

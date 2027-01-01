@@ -46,6 +46,7 @@ done
 scripts/check-heap.py "$LLVM_BIN/llvm-dis" build/{O0,O2}/heap_test.bc
 scripts/check-holds.py build/{O0,O2}/{hold_test,lock_test,page_test,ref_test,reserve_test,sleep_lock_test}.ll
 scripts/check-pages.py "$LLVM_BIN/llvm-dis" build/O2/page_test.opt.bc
+scripts/check-kvm.py "$LLVM_BIN/llvm-dis" build/O2/clock_test.opt.bc
 scripts/check-registers.py "$LLVM_BIN/llvm-objdump" build/O2/machine.elf
 scripts/check-flush.py "$LLVM_BIN/llvm-objdump" build/{O0,O2}/flush_test.elf
 scripts/check-pat.py "$LLVM_BIN/llvm-objdump" build/{O0,O2}/{npkos,pat_test}.elf

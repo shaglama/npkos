@@ -13,7 +13,14 @@ use "../../src/kernel/words.npk".{word_is};
 use "../../src/kernel/log.npk".{log_drain};
 use "../../src/kernel/pit.npk".{pit_start, pit_finish};
 use "../../src/kernel/panic.npk".{panic};
-use "../../src/kernel/time.npk".{native_rate};
+use "../../src/kernel/time.npk".{native_rate, counter_rate};
+use "../../src/nucleus/physical.npk".{prepare_memory};
+use "../../src/nucleus/tables.npk".{build_root, activate};
+use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
+use "../../src/nucleus/kvm_probe.npk".{model, free_count};
+use "../../src/nucleus/runtime.npk".{HeapBadHold};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
+use "../../src/formats/reservations.npk".{Plan};
 use "../../src/formats/calibration.npk".{Survey, Source, Frequency, PIT_TICKS};
 use "../../src/formats/scale.npk".{Scale, clock_scale, scaled};
 
@@ -29,9 +36,38 @@ func:independent = bool(Processor->:cpu) never fails {
     pass again.source == Source.Busy && again.rate == NIL;
 };
 
+func:guest_test = int32(Processor->:cpu, Uart:u) never fails {
+    if (raw prepare_memory(cpu) != Plan.Ready || raw build_root(cpu) == NIL
+        || !(raw activate(cpu)) || !(raw prepare_frames()) || !(raw prepare_blocks())) {
+        pass 2i32;
+    }
+    uint64:before = raw free_count();
+    Survey:s = raw counter_rate(cpu);
+    if (raw free_count() != before) { pass 2i32; }
+    bool:advertised = raw has(cpu, Feature.KvmClock);
+    if (raw word_is("report")) {
+        discard(raw log_drain(@u, 0i64, 8i64));
+        if (raw word_is("require") && (!advertised || s.source != Source.Kvm)) { pass 2i32; }
+        if (raw word_is("absent") && (advertised || s.source != Source.Missing)) { pass 2i32; }
+        pass 0i32;
+    }
+    Checks:t = raw checks_on(u);
+    drop check(@t, "discard changing version", raw model(0u8));
+    drop check(@t, "bound odd version", raw model(1u8));
+    drop check(@t, "disable after zero multiplier", raw model(2u8));
+    if (raw word_is("masked")) {
+        drop check(@t, "native fallback", !advertised && s.source == Source.Pit && s.rate != NIL);
+    } else {
+        drop check(@t, "without PIT", (advertised && s.source == Source.Kvm && s.rate != NIL)
+            || (!advertised && s.source == Source.Missing && s.rate == NIL));
+    }
+    pass raw checks_finish(@t);
+};
+
 func:main = int32(cstring[]:_~argv) {
     Processor:cpu = raw boot_processor();
     Uart:u = raw uart_console();
+    if (raw word_is("guest")) { exit raw guest_test(@cpu, u); }
     uint8:before = raw timer_controls();
     Survey:s = raw native_rate(@cpu, raw word_is("pit"));
     if (raw timer_controls() != before || raw pic_ticks() != 0i64
@@ -43,7 +79,8 @@ func:main = int32(cstring[]:_~argv) {
         } else if (raw word_is("masked")) {
             if (s.source != Source.NoCounter || s.rate != NIL || raw has(@cpu, Feature.Tsc)
                 || raw has(@cpu, Feature.TscDeadline) || raw has(@cpu, Feature.ConstantTsc)
-                || raw has(@cpu, Feature.NonstopTsc) || cpu.tsc_rate != NIL) { exit 2i32; }
+                || raw has(@cpu, Feature.NonstopTsc) || cpu.tsc_rate != NIL
+                || raw has(@cpu, Feature.KvmClock)) { exit 2i32; }
         } else if (s.rate == NIL) { exit 2i32; }
         exit 0i32;
     }
@@ -67,7 +104,7 @@ func:failsafe = int32(Error:e) {
     pick (e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
-         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+         WildLeak, DoorMismatch, PortUnavailable, HeapBadHold, EarlyClosed, FrameBadGive) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;

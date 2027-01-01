@@ -41,6 +41,10 @@ pub func:page_share = SharedPage(move Page:p) never fails {
     pass SharedPage{ owner: move(p) };
 };
 
+// Only the KVM clock may take this address, with the borrow live until
+// the hypervisor has stopped writing. The window maps the whole page.
+pub func:shared_address = int64(SharedPage->:p) never fails { pass p.owner.address; };
+
 // An empty copy still has to start on a byte of this page.
 func:fits = bool(int64:length, int64:offset, int64:count) never fails {
     pass offset >= 0i64 && offset < length && count <= length - offset;

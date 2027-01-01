@@ -1,0 +1,130 @@
+mod:kvm;
+
+use "./door.npk".{
+    KernelState, Root, Deferred, kernel_state, read_cr3, write_msr, load32, cycles, relax,
+    interrupts_save, interrupts_restore, panic_stage
+};
+use "./percpu.npk".{cpu_number, in_interrupt};
+use "./cpu.npk".{Processor, Feature, has};
+use "./page.npk".{Page, SharedPage, Zone, page_new, page_share, shared_address};
+use "./tables.npk".{WINDOW};
+use "../formats/calibration.npk".{Frequency, MAX_CYCLES, POLLS, agrees};
+use "../formats/scale.npk".{Scale, clock_scale, cycles_for};
+use "../formats/pvclock.npk".{Stamp, RETRIES, factor, consistent};
+
+func:pair = uint64(uint32:low, uint32:high) never fails {
+    pass (low => uint64) | ((high => uint64) << 32u64);
+};
+
+// Read aligned words of pvclock_vcpu_time_info. A version change invalidates
+// every field, even if both versions are even. A new page starts at zero.
+func:snapshot = Stamp?(int64:p, func uint32(int64, int64) never fails:word) never fails {
+    for (int64:i in 0i64...RETRIES) {
+        uint32:first = raw word(p, 0i64);
+        if ((first & 1u32) != 0u32) { continue; }
+        uint64:tick = raw pair(raw word(p, 8i64), raw word(p, 12i64));
+        uint64:ns = raw pair(raw word(p, 16i64), raw word(p, 20i64));
+        uint32:multiplier = raw word(p, 24i64);
+        uint8:shift = raw word(p, 28i64) =>! uint8;
+        uint32:last = raw word(p, 0i64);
+        if (first != last || multiplier == 0u32) { continue; }
+        Frequency?:rate = raw factor(multiplier, shift);
+        if (rate == NIL) { pass NIL; }
+        pass Stamp{ tick: tick, ns: ns, rate: rate ??! Unreachable };
+    }
+    pass NIL;
+};
+
+// Keep the borrow through disable. All refusals leave via the same call.
+// Only the private callbacks receive the numeric window address (N32).
+pub func:registered = Stamp?(SharedPage->:page, func NIL(int64, bool) never fails:change,
+                             func uint32(int64, int64) never fails:word) never fails {
+    int64:p = raw shared_address(page);
+    drop change(p, true);
+    Stamp?:v = raw snapshot(p, word);
+    drop change(p, false);
+    pass v;
+};
+
+fixed int64:SYSTEM_TIME = 4B564D01hexi64;
+
+func:change_msr = NIL(int64:p, bool:enable) never fails {
+    int64:value = 0i64;
+    if (enable) {
+        uint64:physical = (p =>! uint64) - WINDOW;
+        value = (physical | 1u64) =>! int64;
+    }
+    drop write_msr(SYSTEM_TIME, value);
+    pass NIL;
+};
+
+// All offsets in snapshot are aligned and within the first 32 bytes.
+// Each load32 is a single volatile load. x86 orders these WB reads.
+func:sample_word = uint32(int64:p, int64:offset) never fails {
+    pass raw load32(p + offset);
+};
+
+func:publication = Stamp?() never fails {
+    Page?:fresh = raw page_new(0i64, Zone.Any);
+    if (fresh == NIL) { pass NIL; }
+    SharedPage:p = raw page_share(move(fresh) ??! Unreachable);
+    pass raw registered(@p, change_msr, sample_word);
+};
+
+// Wait only between registrations. The host does not owe periodic
+// refreshes, so rereading one page cannot establish rate consistency.
+func:interval = bool(uint64:distance) never fails {
+    uint64:first = raw cycles();
+    for (int64:i in 0i64...POLLS) {
+        uint64:now = raw cycles();
+        if (now < first || now - first >= MAX_CYCLES) { pass false; }
+        if (now - first >= distance) { pass true; }
+        drop relax();
+    }
+    pass false;
+};
+
+pub enum:Guest = { Native; Absent; Unavailable; Unstable; Verified; };
+pub struct:Evidence = { Guest:status; Frequency?:rate; };
+
+func:missing = Evidence(Guest:why) never fails {
+    pass Evidence{ status: why, rate: NIL };
+};
+
+pub func:probe = Evidence(Processor->:cpu) never fails {
+    if (!(raw has(cpu, Feature.KvmClock)) || !(raw has(cpu, Feature.Tsc))
+        || !(raw has(cpu, Feature.Sse2))) { pass raw missing(Guest.Absent); }
+    if (raw cpu_number() != 0i64 || raw in_interrupt() || raw panic_stage() != 0i64) {
+        pass raw missing(Guest.Unavailable);
+    }
+    if (raw interrupts_save()) {
+        drop interrupts_restore(true);
+        pass raw missing(Guest.Unavailable);
+    }
+    KernelState->:s = raw kernel_state();
+    Root->:root = @s.root;
+    Deferred->:q = @s.deferred;
+    if (s.buddy_stage.load() != 2i64 || s.timer_goal.load() != 0i64 || q.depth != 0u64
+        || (raw read_cr3() =>! uint64) != root.physical) { pass raw missing(Guest.Unavailable); }
+
+    Stamp?:first = raw publication();
+    if (first == NIL) { pass raw missing(Guest.Unavailable); }
+    Stamp:previous = first ??! Unreachable;
+    Frequency:f = previous.rate;
+    if (!(raw has(cpu, Feature.ConstantTsc)) || !(raw has(cpu, Feature.NonstopTsc))) {
+        Scale:k = (raw clock_scale(f.numerator, f.denominator)) ??! Unreachable;
+        uint64:n = (raw cycles_for(k, 50000000u64, 0u64)) ?? MAX_CYCLES;
+        if (n == 0u64 || n >= MAX_CYCLES) { pass raw missing(Guest.Unstable); }
+        for (int64:i in 0i64...3i64) {
+            if (!(raw interval(n))) { pass raw missing(Guest.Unstable); }
+            Stamp?:next = raw publication();
+            if (next == NIL) { pass raw missing(Guest.Unavailable); }
+            Stamp:current = next ??! Unreachable;
+            if (!(raw agrees(f, current.rate)) || !(raw consistent(previous, current))) {
+                pass raw missing(Guest.Unstable);
+            }
+            previous = current;
+        }
+    }
+    pass Evidence{ status: Guest.Verified, rate: f };
+};
