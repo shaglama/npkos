@@ -148,7 +148,7 @@ Reserve local vectors above the M4.2 device range, avoiding M4.4's messages. Ins
 
 **As built** The [test kernel](../../tests/kernel/apic_test.npk) starts the boot processor's [local controller](../../src/nucleus/apic.npk) with every LVT entry masked. It reads back the mode, ID, priority and masks before sending two self interrupts on vector `0xfa`. Each one takes a nested `0xff` before the real handler reads the ISR. Acknowledging the spurious vector loses the proof of service and fails the boot.
 
-The [register model](../../tests/host/apic_test.npk) also covers errors on `0xfe`, unsupported modes and nonzero IDs. [Q35 runs](../../research/2027-01-01-local-apic.md) exercised xAPIC and x2APIC. The PIC still supplies the scheduler tick until [M3.40](#m340-hand-the-scheduler-tick-to-the-local-timer).
+The [register model](../../tests/host/apic_test.npk) also covers errors on `0xfe`, unsupported modes and nonzero IDs. [Q35 runs](../../research/2027-01-01-local-apic.md) exercised xAPIC and x2APIC. The PIC supplies the initial tick in [M3.40](#m340-hand-the-scheduler-tick-to-the-local-timer).
 
 ### M3.7 Timers
 
@@ -506,7 +506,7 @@ Test cancellation, a delayed vector for a previous arm and reprogramming in the 
 
 **As built** [Vector `0xf1`](../../src/nucleus/local_irq.npk) acknowledges a real in-service request and rechecks the current absolute deadline. A [test kernel](../../tests/kernel/apic_test.npk) starts the timer with IRQ0 idle. It replaces a pending request, simulates exhaustion of the first count for an hour-long target, checks that the handler arms the hardware again and cancels it. Writing zero for a past target failed both delivery cases at both levels under TCG and KVM.
 
-The [timing runs](../../research/2027-01-01-local-timer.md) found late deliveries under nested KVM. Idle-host qualification remains open in M3.40. The scheduler still uses the 8254.
+The [timing runs](../../research/2027-01-01-local-timer.md) found late deliveries under nested KVM. The scheduler handoff and idle-host qualification belong to [M3.40](#m340-hand-the-scheduler-tick-to-the-local-timer).
 
 ### M3.25 Dispatch and cancellation
 
@@ -776,7 +776,7 @@ The [host test](../../tests/host/monotonic_test.npk) failed with an unconditiona
 
 **After** M3.24
 
-**Files** `src/nucleus/{pic,apic,apic_timer,switching}.npk`, `tests/kernel/preempt_test.npk`, `scripts/{turn-share,timer-latency}.py`
+**Files** `src/nucleus/{pic,apic,apic_timer,scheduler_tick,switching}.npk`, `tests/kernel/preempt_test.npk`, `scripts/{turn-share,timer-latency}.py`
 
 **Read** [M3.24](#m324-one-interrupt-at-a-deadline), [deferred switches](../patterns.md#deferred-switches-and-idle) and the [guest results](../../research/2027-01-01-local-timer.md).
 
@@ -787,3 +787,7 @@ The [host test](../../tests/host/monotonic_test.npk) failed with an unconditiona
 **Must catch** clearing the pending reschedule request while switching timer sources. Hold a pin across the last old tick and check the next worker runs on release before the next timer interrupt.
 
 **State** in work (m3.40/scheduler-tick)
+
+**As built** The [scheduler tick](../../src/nucleus/scheduler_tick.npk) charges the elapsed part of the current turn when the [PIC](../../src/nucleus/pic.npk) masks IRQ0 and stops recurring edges. The next committed worker gets a fresh 4 ms deadline. A switch to idle cancels the arm. The [probe](../../src/nucleus/preempt_probe.npk) checks the original deadline during a partial turn and holds a pin across expiry with another edge pending. Clearing the pending request after the last charge failed at both compiler levels.
+
+The [guest results](../../research/2027-01-01-scheduler-tick.md) cover the two local timer modes, the three workers and the remaining timing check. Under load both calibration stages could lose observations. Counter 2 now excludes imprecisely observed edges within the original 30 intervals. The APIC countdown resamples an endpoint with a wide bracket.

@@ -2,12 +2,13 @@ mod:switching;
 
 use "./door.npk".{
     KernelState, Root, Scheduler, Deferred, kernel_state, read_cr3, address_of, interrupts_save,
-    interrupts_restore, reschedule, requested, wait_for_interrupt,
+    TICK_PIT, interrupts_restore, reschedule, requested, wait_for_interrupt,
     DoorMismatch, OP_SET_THREAD, OP_SEED_STACK, OP_SWITCH_STACK
 };
 use "./layout.npk".{Switch, SWITCH_SIZE, FRAME_SIZE};
 use "../kernel/job.npk".{Job};
 use "../kernel/turns.npk".{Turns, Place, WORKERS, turns_new, pick_next, commit_turn, tick};
+use "./scheduler_tick.npk".{commit_tick};
 use "./schedule.npk".{ready, check_choice};
 use "./wait.npk".{
     WaitList, Registration, Registry, WakeId, Reason, wait_list, wait_id, same_list, enroll,
@@ -263,6 +264,7 @@ func:prepare_switch = bool(int64:index, Action:a) never fails {
         q.claimed.store(1i64);
         g.previous = raw thread_index(from.key);
     }
+    if (g.scheduled) { drop commit_tick(index != 0i64); }
     if (!(raw show_context(@g.table, to))) { !!! Unreachable; }
     pass true;
 };
@@ -323,6 +325,8 @@ pub func:end_group = bool() never fails {
         KernelState->:s = raw kernel_state();
         Scheduler->:q = @s.scheduler;
         if (q.contenders != 0u64 || q.grants != 0i64) { !!! Unreachable; }
+        if (q.ticking == TICK_PIT || q.turn_end != 0u64) { !!! Unreachable; }
+        q.ticking = 0i64;
         q.installed.store(0i64);
         drop reschedule(false);
     }
@@ -403,9 +407,12 @@ func:selection = int64(Action:a, ThreadKey?:answer) never fails {
     Context:idle = g.members[0].owner ??! Unreachable;
     ThreadKey:next = raw check_choice(@g.table, @g.turns, idle.key, from.key, a, answer);
     if (raw same_thread(from.key, next)) {
-        Held<int64>:gate = raw lock_take(@g.queue);
-        drop commit_turn(@g.turns, a);
-        drop reschedule(false);
+        {
+            Held<int64>:gate = raw lock_take(@g.queue);
+            drop commit_turn(@g.turns, a);
+            drop reschedule(false);
+        }
+        drop commit_tick(g.turns.active != NIL);
         pass -1i64;
     }
     int64:i = raw thread_index(next);
@@ -421,7 +428,7 @@ func:apply = bool(Action:a, ThreadKey?:answer) never fails {
     pass true;
 };
 
-// The PIC has already acknowledged this delivery. A nested interrupt
+// The controller has already acknowledged this delivery. A nested interrupt
 // can charge time and request a turn but cannot commit a switch.
 func:timer_pulse = bool(uint64:elapsed) never fails {
     Group->:g = raw group(raw current());

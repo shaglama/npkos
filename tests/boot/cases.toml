@@ -2136,6 +2136,20 @@ status = 0
 checks = ["4000 timer switches at the stack limit"]
 
 [[case]]
+name = "scheduler tick handoff with a pending IRQ0 and a pinned worker"
+kernel = "preempt_test"
+command = "guarded handoff pending"
+status = 0
+checks = ["transfer a live scheduler tick"]
+
+[[case]]
+name = "scheduler tick handoff during a partial turn"
+kernel = "preempt_test"
+command = "guarded handoff clearcpuid=tsc_deadline_timer"
+status = 0
+checks = ["transfer a live scheduler tick"]
+
+[[case]]
 name = "deferred switch after a guard, raw lock, walk, drain or pin"
 kernel = "preempt_test"
 command = "guarded defer"

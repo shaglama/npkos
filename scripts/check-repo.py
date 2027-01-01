@@ -494,9 +494,23 @@ def check_imports(name, module, complain=complain):
             )
             if public or not (boot or contexts or minimum):
                 complain(name, line, "only boot and thread code may manage stacks")
+        if target == ROOT / NUCLEUS / "scheduler_tick.npk":
+            allowed = {
+                "src/nucleus/switching.npk": ".{commit_tick};",
+                "src/nucleus/preempt_probe.npk": ".{prepare_tick, begin_tick, takeover};",
+            }
+            if public or after.strip() != allowed.get(name):
+                complain(name, line, "only the switcher and preemption test may run the tick")
+        if target == ROOT / NUCLEUS / "pic.npk" and re.search(
+                r"\b(pic_borrow|pic_return)\b", after.partition(";")[0]):
+            if public or name != "src/nucleus/scheduler_tick.npk":
+                complain(name, line, "only the scheduler tick may borrow counter zero")
         if target == ROOT / NUCLEUS / "apic.npk":
-            if public or name != "src/nucleus/apic_probe.npk":
-                complain(name, line, "only the APIC probe may start the local controller")
+            tick = name == "src/nucleus/scheduler_tick.npk" and after.strip() == (
+                ".{start_apic, route_pic};"
+            )
+            if public or not (tick or name == "src/nucleus/apic_probe.npk"):
+                complain(name, line, "only the APIC probe and scheduler tick may start the controller")
         if target == ROOT / NUCLEUS / "apic_probe.npk":
             if public or name != "tests/kernel/apic_test.npk":
                 complain(name, line, "only apic_test may import the APIC probe")
@@ -510,7 +524,10 @@ def check_imports(name, module, complain=complain):
             handler = name == "src/nucleus/local_irq.npk" and re.match(
                 r"\s*\.\s*\{timer_interrupt\};", after
             )
-            if public or not (handler or name == "src/nucleus/apic_probe.npk"):
+            tick = name == "src/nucleus/scheduler_tick.npk" and after.strip() == (
+                ".{timer_start, timer_set, timer_cancel};"
+            )
+            if public or not (handler or tick or name == "src/nucleus/apic_probe.npk"):
                 complain(name, line, "the local timer belongs to the APIC and its interrupt handler")
         if target == ROOT / NUCLEUS / "apic_io.npk":
             if public or name not in (

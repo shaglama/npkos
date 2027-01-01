@@ -2,7 +2,7 @@ mod:pic;
 
 use "./door.npk".{
     KernelState, Scheduler, kernel_state, port_in8, port_out8, interrupts_save, interrupts_restore,
-    panic_stage, reschedule
+    panic_stage, reschedule, LOCAL_TIMER, LEGACY_TICK, TICK_PIT
 };
 use "./percpu.npk".{cpu_number, in_interrupt};
 
@@ -34,8 +34,8 @@ func:in_service = uint8(int64:command) never fails {
     pass raw port_in8(command);
 };
 
-// One interval per boot. Keep the shared control port in the nucleus so the
-// caller can program only counter 0, in mode 2, with a valid divisor.
+// One finite run per boot. Its caller can program only counter 0,
+// in mode 2, with a valid divisor.
 pub func:pic_start_timer = bool(uint16:divisor, int64:count) never fails {
     if (divisor < 2u16 || count <= 0i64 || raw cpu_number() != 0i64
         || raw in_interrupt() || raw panic_stage() != 0i64) { pass false; }
@@ -47,12 +47,39 @@ pub func:pic_start_timer = bool(uint16:divisor, int64:count) never fails {
     if (s.timer_goal.compare_exchange(0i64, count) != 0i64) { pass false; }
     Scheduler->:q = @s.scheduler;
     q.period_ns = ((divisor => uint64) * 1000000000u64) / (INPUT_HZ =>! uint64);
+    drop periodic(divisor);
+    drop interrupts_restore(true);
+    pass true;
+};
+
+func:periodic = NIL(uint16:divisor) never fails {
     // Intel 8254, control word and counter programming. Write low byte first.
     drop port_out8(43hexi64, 34hexu8);
     drop port_out8(40hexi64, divisor =>! uint8);
     drop port_out8(40hexi64, (divisor >> 8u16) =>! uint8);
-    drop port_out8(PRIMARY + 1i64, 0FEhexu8);
-    drop interrupts_restore(true);
+    drop port_out8(PRIMARY + 1i64, raw port_in8(PRIMARY + 1i64) & 0FEhexu8);
+    pass NIL;
+};
+
+// The boot CPU has prepared the local timer but has never armed it.
+// Only the scheduler may lend its claim to counter zero, with IF clear.
+pub func:pic_borrow = bool(KernelState->:s) never fails {
+    if (s.timer_goal.compare_exchange(LOCAL_TIMER, LEGACY_TICK) != LOCAL_TIMER) { pass false; }
+    drop periodic(1193u16);
+    pass true;
+};
+
+pub func:pic_return = bool(KernelState->:s) never fails {
+    if (s.timer_goal.load() != LEGACY_TICK || (raw in_service(PRIMARY) & 1u8) != 0u8) {
+        pass false;
+    }
+    // Preserve the cascade and all other lines. Mode 0 raises OUT once
+    // and leaves it high. A latched but unaccepted edge needs no EOI.
+    drop port_out8(PRIMARY + 1i64, raw port_in8(PRIMARY + 1i64) | 1u8);
+    drop port_out8(43hexi64, 30hexu8);
+    drop port_out8(40hexi64, 1u8);
+    drop port_out8(40hexi64, 0u8);
+    s.timer_goal.store(LOCAL_TIMER);
     pass true;
 };
 
@@ -89,14 +116,22 @@ pub func:pic_handle = bool(int64:vector) never fails {
     if (vector != FIRST_VECTOR) { pass false; }
     KernelState->:s = raw kernel_state();
     int64:target = s.timer_goal.load();
+    Scheduler->:q = @s.scheduler;
+    if (target == LEGACY_TICK) {
+        if (q.installed.load() == 0i64 || q.ticking != TICK_PIT) { pass false; }
+        discard(s.timer_ticks.fetch_add(1i64));
+        drop port_out8(PRIMARY, 20hexu8);
+        func NIL() never fails:legacy = q.legacy;
+        drop legacy();
+        pass true;
+    }
     if (target <= 0i64 || s.timer_ticks.load() >= target) { pass false; }
     // Mask before the last EOI. The interrupted code can take as long as it
     // needs to observe the final count without a race against the next tick.
     if (s.timer_ticks.fetch_add(1i64) == target - 1i64) {
-        drop port_out8(PRIMARY + 1i64, MASK_ALL);
+        drop port_out8(PRIMARY + 1i64, raw port_in8(PRIMARY + 1i64) | 1u8);
     }
     drop port_out8(PRIMARY, 20hexu8);
-    Scheduler->:q = @s.scheduler;
     if (q.installed.load() != 0i64) {
         func bool(uint64) never fails:pulse = q.pulse;
         if (raw pulse(q.period_ns)) { drop reschedule(true); }

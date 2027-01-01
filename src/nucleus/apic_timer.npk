@@ -1,7 +1,7 @@
 mod:apic_timer;
 
 use "./door.npk".{
-    KernelState, LocalApic, LocalTimer, kernel_state, interrupts_save, interrupts_restore,
+    LOCAL_TIMER, KernelState, LocalApic, LocalTimer, kernel_state, interrupts_save, interrupts_restore,
     memory_fence, write_msr, panic_stage, relax
 };
 use "./percpu.npk".{cpu_number, in_interrupt};
@@ -23,15 +23,22 @@ fixed uint32:ABSOLUTE = 40000hexu32;
 
 struct:Point = { uint64:ns; uint32:count; };
 
-// The two reads bound the sample even across a VM exit. Reject a long
-// pause instead of letting it dominate the estimate.
+// A VM exit can spoil one bracket while the counter keeps running.
+// Resample that endpoint instead of discarding the entire observation.
+// A stalled counter or a bad clock still ends the attempt immediately.
 func:point = Point?(LocalApic->:a) never fails {
-    Moment:left = raw monotonic();
-    uint32:n = raw reg_get(a, CURRENT);
-    Moment:right = raw monotonic();
-    if (left.status != Health.Ready || right.status != Health.Ready || n == 0u32
-        || right.time.ns < left.time.ns || right.time.ns - left.time.ns > 50000u64) { pass NIL; }
-    pass Point{ ns: left.time.ns + (right.time.ns - left.time.ns) / 2u64, count: n };
+    for (int64:i in 0i64...8i64) {
+        Moment:left = raw monotonic();
+        uint32:n = raw reg_get(a, CURRENT);
+        Moment:right = raw monotonic();
+        if (left.status != Health.Ready || right.status != Health.Ready
+            || n == 0u32 || right.time.ns < left.time.ns) { pass NIL; }
+        uint64:width = right.time.ns - left.time.ns;
+        if (width <= 50000u64) {
+            pass Point{ ns: left.time.ns + width / 2u64, count: n };
+        }
+    }
+    pass NIL;
 };
 
 func:measure = bool(LocalApic->:a, LocalTimer->:t) never fails {
@@ -103,7 +110,7 @@ pub func:timer_start = bool(Processor->:cpu, func NIL(uint64) never fails:expire
         pass false;
     }
     if (t.counts == 0u64) { drop write_msr(DEADLINE, 0i64); }
-    s.timer_goal.store(-3i64);
+    s.timer_goal.store(LOCAL_TIMER);
     pass true;
 };
 
@@ -132,7 +139,7 @@ func:arm = bool(KernelState->:s, Instant:target, uint64:now) never fails {
 
 pub func:timer_set = bool(Instant:target) never fails {
     KernelState->:s = raw kernel_state();
-    if (raw cpu_number() != 0i64 || s.timer_goal.load() != -3i64) { pass false; }
+    if (raw cpu_number() != 0i64 || s.timer_goal.load() != LOCAL_TIMER) { pass false; }
     bool:enabled = raw interrupts_save();
     Moment:m = raw monotonic();
     bool:ok = m.status == Health.Ready && raw arm(s, target, m.time.ns);
@@ -142,7 +149,7 @@ pub func:timer_set = bool(Instant:target) never fails {
 
 pub func:timer_cancel = bool() never fails {
     KernelState->:s = raw kernel_state();
-    if (raw cpu_number() != 0i64 || s.timer_goal.load() != -3i64) { pass false; }
+    if (raw cpu_number() != 0i64 || s.timer_goal.load() != LOCAL_TIMER) { pass false; }
     bool:enabled = raw interrupts_save();
     LocalTimer->:t = @s.timer;
     bool:active = t.armed != 0u64;

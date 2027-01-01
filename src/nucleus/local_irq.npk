@@ -1,7 +1,7 @@
 mod:local_irq;
 
 // The interrupt path imports no allocator.
-use "./door.npk".{LocalApic, KernelState, kernel_state};
+use "./door.npk".{LOCAL_TIMER, LocalApic, KernelState, kernel_state};
 use "./apic_io.npk".{reg_get, reg_put, ESR, ISR_HIGH};
 use "./apic_timer.npk".{timer_interrupt};
 use "./percpu.npk".{cpu_number, in_interrupt};
@@ -20,7 +20,7 @@ pub func:local_handle = bool(int64:vector) never fails {
     Response:r = raw respond(vector, raw reg_get(a, ISR_HIGH));
     if (!r.handled) { pass false; }
     if (vector == TIMER_VECTOR) {
-        if (s.timer_goal.load() != -3i64) { pass false; }
+        if (s.timer_goal.load() != LOCAL_TIMER) { pass false; }
     } else if (r.capture) {
         // Latch pending errors and rearm before acknowledging this request.
         drop reg_put(a, ESR, 0u32);

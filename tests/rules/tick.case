@@ -1,0 +1,4 @@
+// only the switcher and preemption test may run the tick
+// check imports
+// file src/nucleus/switching.npk
+use "./scheduler_tick.npk".{commit_tick, takeover}; // refused

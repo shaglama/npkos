@@ -367,6 +367,8 @@ def main():
         _, (_, case) = item
         return case["kernel"] in ("clock_test", "npkos") or (
             case["kernel"] == "apic_test" and "timer" in case["command"].split()
+        ) or (
+            case["kernel"] == "preempt_test" and "handoff" in case["command"].split()
         )
 
     with ThreadPoolExecutor(max_workers=workers) as pool:

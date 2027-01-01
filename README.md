@@ -111,9 +111,11 @@ The nucleus uses those entries for [spin lock guards](src/nucleus/lock.npk). The
 
 A [sleeping guard](src/nucleus/sleep_lock.npk) lets a worker keep a lock while another worker runs. A worker can try once or wait for ownership. When a guard drops, the oldest waiting worker gets the lock before it becomes runnable. The [tests](src/nucleus/sleep_probe.npk) keep a protected pointer across a yield, an interrupt return and a wait. Twenty workers also take turns incrementing one ordinary counter. The test checks the order of all two million increments.
 
-The [local APIC test](tests/kernel/apic_test.npk) sends the boot processor two interrupts. During each one it triggers a spurious interrupt and checks that the real request stays in service. The [guest results](research/2027-01-01-local-apic.md) cover memory-mapped xAPIC and x2APIC through processor registers. The scheduler still uses the legacy timer.
+The [local APIC test](tests/kernel/apic_test.npk) sends the boot processor two interrupts. During each one it triggers a spurious interrupt and checks that the real request stays in service. The [guest results](research/2027-01-01-local-apic.md) cover memory-mapped xAPIC and x2APIC through processor registers. The [preemption test](tests/kernel/preempt_test.npk) can also start the local controller.
 
 The [local timer](src/nucleus/apic_timer.npk) can interrupt the boot processor at a deadline. The test kernel cancels and replaces requests with an interrupt already pending, then checks 1,000 deadlines. The [KVM measurements](research/2027-01-01-local-timer.md) include deliveries later than the 100 µs target.
+
+In the [handoff test](src/nucleus/preempt_probe.npk), three workers share the boot processor. The scheduler starts on IRQ0, then [moves the current turn](src/nucleus/scheduler_tick.npk) to the local timer. A worker with time left keeps its deadline. A worker that already owes a turn switches when it releases its last pin. Normal boot still stops before starting workers.
 
 The [timer test](tests/kernel/ticks.npk) enables the first hardware interrupt. It counts 4,000 ticks while checking a running sum and the source lines of errors raised in the interrupted code. A separate count checks the interrupt controller on every tick.
 

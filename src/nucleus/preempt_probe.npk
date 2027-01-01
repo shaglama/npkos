@@ -11,7 +11,8 @@ use "./lock_context.npk".{prepare_locks, retire_locks};
 use "./frames.npk".{prepare_reserve};
 use "./testing.npk".{processor_test, test_range};
 use "./door.npk".{
-    KernelState, Deferred, kernel_state, interrupts_save, interrupts_restore, reschedule, requested,
+    KernelState, Deferred, Scheduler, LocalTimer, LOCAL_TIMER, kernel_state,
+    interrupts_save, interrupts_restore, reschedule, requested,
     address_of, port_in8, port_out8, relax
 };
 use "./lock.npk".{Lock, Held, HeldPair, lock_new, lock_take, lock_two, data};
@@ -21,6 +22,8 @@ use "./hold.npk".{Hold};
 use "./tokens.npk".{hold_area};
 use "./deferred.npk".{walk_done};
 use "./pic.npk".{pic_start_timer};
+use "./cpu.npk".{Processor, Feature, has};
+use "./scheduler_tick.npk".{prepare_tick, begin_tick, takeover};
 use "../structures/thread_state.npk".{ThreadKey};
 use "./preempt.npk".{pin_cpu, unpin_cpu, preempt_depth};
 
@@ -316,5 +319,100 @@ pub func:measure_shares = int64[3]() never fails {
     if (!(raw prepare_reserve()) || !(raw prepare_locks()) || !(raw begin_group(3i64))
         || !(raw sample()) || !(raw end_group()) || !(raw retire_locks())
         || raw heap_live() != before) { !!! Unreachable; }
+    pass [raw processor_test(14i64), raw processor_test(15i64), raw processor_test(16i64)];
+};
+
+// Only the first worker changes the controller. No arm is allowed
+// between the expired PIT budget and the deferred switch on unpin.
+func:transfer_tick = NIL(bool:pending) never fails {
+    KernelState->:s = raw kernel_state();
+    Scheduler->:q = @s.scheduler;
+    LocalTimer->:t = @s.timer;
+    drop pin_cpu();
+    if (!(raw interrupts_save())) { !!! Unreachable; }
+    // Unmask the cascade with every secondary line disabled. Neither
+    // starting nor stopping IRQ0 may overwrite that independent mask.
+    uint8:original = raw port_in8(21hexi64);
+    drop port_out8(21hexi64, original & 0FBhexu8);
+    if (!(raw begin_tick()) || raw begin_tick()) { !!! Unreachable; }
+    uint64:target = q.turn_end;
+    uint64:prior = q.charged_until;
+    if (pending) {
+        drop interrupts_restore(true);
+        if (raw takeover()) { !!! Unreachable; }  // IF is set
+        // The runner bounds both waits if the hardware stops.
+        while (!(raw requested())) unbounded { drop relax(); }
+        if (!(raw interrupts_save()) || raw pit_ticks() == 0i64 || q.charged_until < target) {
+            !!! Unreachable;
+        }
+        drop port_out8(20hexi64, 0Ahexu8);
+        while ((raw port_in8(20hexi64) & 1u8) == 0u8) unbounded { drop relax(); }
+    }
+    int64:count = raw pit_ticks();
+    uint8:mask = raw port_in8(21hexi64);
+    if (mask != (original & 0FAhexu8) || !(raw takeover()) || raw takeover()
+        || raw interrupts_save()
+        || s.timer_goal.load() != LOCAL_TIMER || raw port_in8(21hexi64) != (mask | 1u8)
+        || q.charged_until <= prior || q.turn_end != target || t.interrupts.load() != 0u64
+        || (pending && !(raw requested()))) { !!! Unreachable; }
+    if (raw requested()) {
+        if (t.armed != 0u64) { !!! Unreachable; }
+    } else if (t.armed != 1u64 || t.target != target) { !!! Unreachable; }
+    drop port_out8(21hexi64, original | 1u8);
+    drop interrupts_restore(true);
+    if (raw unpin_cpu() != 0i64 || raw pit_ticks() != count
+        || (pending && t.expiries.load() < 2u64)) { !!! Unreachable; }
+    pass NIL;
+};
+
+struct:Runner = { fixed bool:first; fixed bool:pending; fixed uint64:rounds; };
+impl:Runner:Job = {
+    func:run = NIL(Runner->:self) {
+        KernelState->:s = raw kernel_state();
+        LocalTimer->:t = @s.timer;
+        if (self.first) { drop transfer_tick(self.pending); }
+        // Busy until the local interrupts have rotated all three workers.
+        // The measurement runner bounds the wait for a stopped timer.
+        while (t.expiries.load() < self.rounds) unbounded { drop relax(); }
+        pass NIL;
+    };
+};
+
+func:runner = Join(string:name, bool:first, bool:pending, uint64:rounds) never fails {
+    Runner:r = Runner{ first: first, pending: pending, rounds: rounds };
+    pass raw thread_start(name, box_job(move(r)) ?! Unreachable) ??! Unreachable;
+};
+
+func:local_run = bool(Processor->:cpu, bool:pending, bool:measure) never fails {
+    KernelState->:s = raw kernel_state();
+    LocalTimer->:t = @s.timer;
+    uint64:rounds = 12u64;
+    uint64:window = 0u64;
+    uint64:second = 0u64;
+    if (measure) { rounds = 540u64; window = 6400000000u64; }
+    if (pending) { second = 1u64; }
+    if (!(raw prepare_tick(cpu)) || (t.counts == 0u64) != raw has(cpu, Feature.TscDeadline)
+        || raw takeover() || !(raw test_range(18i64, window, second))) { pass false; }
+    Join:a = raw runner("first", true, pending, rounds);
+    Join:b = raw runner("second", false, pending, rounds);
+    Join:c = raw runner("third", false, pending, rounds);
+    pass raw run_next() && !(raw interrupts_save()) && !(raw requested())
+        && raw finished(a) && raw finished(b) && raw finished(c)
+        && t.expiries.load() >= rounds && t.failed.load() == 0u64 && t.armed == 0u64;
+};
+
+func:handoff_test = bool(Processor->:cpu, bool:pending, bool:measure) never fails {
+    uint64:before = raw heap_live();
+    pass raw prepare_reserve() && raw prepare_locks() && raw begin_group(3i64)
+        && raw local_run(cpu, pending, measure) && raw end_group()
+        && raw retire_locks() && raw heap_live() == before;
+};
+
+pub func:exercise_handoff = bool(Processor->:cpu, bool:pending) never fails {
+    pass raw handoff_test(cpu, pending, false);
+};
+
+pub func:local_shares = int64[3](Processor->:cpu) never fails {
+    if (!(raw handoff_test(cpu, true, true))) { !!! Unreachable; }
     pass [raw processor_test(14i64), raw processor_test(15i64), raw processor_test(16i64)];
 };
