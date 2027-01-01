@@ -126,6 +126,15 @@ For a standalone bit set call `bits_extend` when `bits_room` gives zero, even if
 
 [Pass both pointers down](../tests/accept/ids.npk) when inserting from a helper. The optional input stays with the caller on `Full`. Check the returned ID before using it as an index. Retrieve a copy with `ids_get` or take the whole owner with `ids_remove`.
 
+## An ordered map
+
+A [tree](../src/structures/tree.npk) grows in nodes. Use [`tree_required(t, key)`](../tests/accept/ordered.npk) as the minimum total size for `tree_room`. For repeated insertions choose a larger pool to avoid copying all nodes at each split. Keep exclusive access from planning through insertion or repeat the check after a change.
+
+- `tree_insert(t, key, item)` takes a pointer to an optional value. On success the input is empty and the result holds the previous value, if any. On `Full` or `MissingValue` the input is unchanged.
+- `tree_get` copies a value, `tree_remove` moves it out. `at_or_before` and `after` return keys, including for owners that cannot be copied.
+- `tree_range(t, low, high, into)` writes keys in order, including both bounds, and returns the number written. If the slice filled, use `after` on the last key to continue without overflowing at the largest key.
+- [`tree_valid`](../tests/host/tree_depth.npk) needs a scratch byte per node in the pool, including free nodes.
+
 ## Numbers from outside
 
 `+` stops the kernel when a sum doesn't fit. In `tbb64` it becomes the marker `ERR` instead, and stays that through all further steps. Compiled, this is an addition and a few comparisons.

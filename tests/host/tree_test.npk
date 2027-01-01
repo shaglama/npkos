@@ -1,0 +1,226 @@
+mod:tree_test;
+
+use "../../src/structures/tree.npk".{
+    Tree, Full, MissingValue, tree_new, tree_room, tree_grow, tree_required,
+    tree_insert, tree_remove, tree_get, at_or_before, after, tree_range, tree_valid
+};
+
+func:payload = List<int64>(int64:i) never fails {
+    List<int64>:items = raw list_init::<int64>(1i64);
+    drop list_push(@items, i);
+    pass move(items);
+};
+
+// In ascending order each split leaves 16 keys behind. At 528 the root
+// has 32 children, its rightmost leaf is full and only two nodes are free.
+func:owners = bool() never fails {
+    Tree<List<int64>>:t = raw tree_new::<List<int64>>();
+    List<int64>?:item = NIL;
+    uint8[36]:seen = [];
+    if ((raw tree_room(@t, 35i64) ?? -1i64) != 54320i64 || !(raw tree_grow(@t, 35i64))) {
+        pass false;
+    }
+    for (int64:i in 0i64...528i64) {
+        item = raw payload(i);
+        if ((tree_insert(@t, i =>! uint64, @item) ?! Unreachable) != NIL || item != NIL) {
+            pass false;
+        }
+    }
+    if (t.height != 2i64 || t.available != 2i64 || raw tree_required(@t, ~0u64) != 36i64
+        || !(raw tree_valid(@t, seen[0i64...seen.len]))) { pass false; }
+    item = raw payload(528i64);
+    Result<List<int64>?>:r = tree_insert(@t, ~0u64, @item);
+    if (r.is_error) {
+        if (r.err != Full || item == NIL) { pass false; }
+    } else { pass false; }
+    if (t.count != 528i64 || t.height != 2i64 || t.available != 2i64
+        || raw after(@t, 527u64) != NIL
+        || !(raw tree_valid(@t, seen[0i64...seen.len]))) { pass false; }
+    if ((raw tree_room(@t, 36i64) ?? -1i64) != 55872i64 || !(raw tree_grow(@t, 36i64))
+        || (tree_insert(@t, ~0u64, @item) ?! Unreachable) != NIL || item != NIL
+        || t.height != 3i64 || t.available != 0i64
+        || !(raw tree_valid(@t, seen[0i64...seen.len]))) { pass false; }
+
+    // Replacement needs no spare node and hands the old owner back.
+    item = raw payload(901i64);
+    List<int64>:prior = (tree_insert(@t, 16u64, @item) ?! Unreachable) ??! Unreachable;
+    if (item != NIL || prior[0i64] != 16i64 || t.count != 529i64 || raw after(@t, ~0u64) != NIL
+        || (raw after(@t, 527u64) ?? 0u64) != ~0u64) { pass false; }
+    for (int64:i in 0i64...528i64) {
+        List<int64>:v = raw tree_remove(@t, i =>! uint64) ??! Unreachable;
+        int64:want = i;
+        if (i == 16i64) { want = 901i64; }
+        if (v[0i64] != want || !(raw tree_valid(@t, seen[0i64...seen.len]))) { pass false; }
+    }
+    uint64[1]:last = [];
+    if (t.count != 1i64 || t.height != 1i64 || (raw at_or_before(@t, ~0u64) ?? 0u64) != ~0u64
+        || raw tree_range(@t, ~0u64, ~0u64, last[0i64...1i64]) != 1i64 || last[0i64] != ~0u64
+        || raw tree_range(@t, ~0u64, 0u64, last[0i64...1i64]) != 0i64) { pass false; }
+    // Read back the owner retained across Full and leave it for the tree to drop.
+    List<int64>:retry = raw tree_remove(@t, ~0u64) ??! Unreachable;
+    if (retry[0i64] != 528i64 || t.count != 0i64 || t.available != 36i64) { pass false; }
+    item = move(retry);
+    pass (tree_insert(@t, ~0u64, @item) ?! Unreachable) == NIL && item == NIL;
+};
+
+func:cycles = bool() never fails {
+    Tree<int64>:t = raw tree_new::<int64>();
+    int64?:item = 123i64;
+    uint8[79]:seen = [];
+    uint64[1000]:keys = [];
+    if (raw tree_room(@t, -1i64) != NIL || raw tree_room(@t, 9223372036854775807i64) != NIL
+        || (raw tree_room(@t, 0i64) ?? -1i64) != 0i64 || raw tree_grow(@t, 0i64)
+        || raw tree_required(@t, 0u64) != 1i64 || raw tree_get(@t, 0u64) != NIL
+        || raw after(@t, 0u64) != NIL || raw at_or_before(@t, ~0u64) != NIL
+        || raw tree_remove(@t, 0u64) != NIL
+        || raw tree_range(@t, 0u64, ~0u64, keys[0i64...keys.len]) != 0i64
+        || !(raw tree_valid(@t, seen[0i64...seen.len]))) { pass false; }
+    Result<int64?>:r = tree_insert(@t, 0u64, @item);
+    if (r.is_error) {
+        if (r.err != Full || (item ?? -1i64) != 123i64) { pass false; }
+    } else { pass false; }
+    if (!(raw tree_grow(@t, 1i64)) || raw tree_grow(@t, 1i64)) { pass false; }
+    item = NIL;
+    Result<int64?>:empty = tree_insert(@t, 0u64, @item);
+    if (empty.is_error) {
+        if (empty.err != MissingValue || t.count != 0i64) { pass false; }
+    } else { pass false; }
+    for (int64:round in 0i64...3i64) {
+        for (int64:i in 0i64...1000i64) {
+            if (round == 0i64 && i == 32i64) {
+                // Even a completely full path can replace an existing value.
+                item = 31i64;
+                int64?:prior = tree_insert(@t, 31u64, @item) ?! Unreachable;
+                if ((prior ?? -1i64) != 31i64 || item != NIL || t.count != 32i64
+                    || raw tree_required(@t, 31u64) != 1i64) { pass false; }
+                if (raw tree_required(@t, 32u64) != 3i64 || !(raw tree_grow(@t, 79i64))) {
+                    pass false;
+                }
+            }
+            int64:n = i;
+            if (round == 1i64) { n = 999i64 - i; }
+            item = n;
+            if ((tree_insert(@t, n =>! uint64, @item) ?! Unreachable) != NIL || item != NIL) {
+                pass false;
+            }
+            if (round == 0i64 && i == 32i64 && (!(raw tree_valid(@t, seen[0i64...seen.len]))
+                || (raw tree_get(@t, 16u64) ?? -1i64) != 16i64)) { pass false; }
+        }
+        if (t.height != 3i64 || !(raw tree_valid(@t, seen[0i64...seen.len]))
+            || raw tree_valid(@t, seen[0i64...78i64])
+            || raw tree_range(@t, 0u64, ~0u64, keys[0i64...0i64]) != 0i64
+            || raw tree_range(@t, 0u64, ~0u64, keys[0i64...keys.len]) != 1000i64) { pass false; }
+        for (int64:i in 0i64...1000i64) {
+            if (keys[i] != (i =>! uint64)) { pass false; }
+            int64:n = i;
+            if (round == 0i64) { n = 999i64 - i; }
+            if ((raw tree_remove(@t, n =>! uint64) ?? -1i64) != n) { pass false; }
+            if (i % 16i64 == 0i64 && !(raw tree_valid(@t, seen[0i64...seen.len]))) { pass false; }
+        }
+        if (t.height != 0i64 || t.available != 79i64 || t.count != 0i64
+            || !(raw tree_valid(@t, seen[0i64...seen.len]))) { pass false; }
+    }
+    pass true;
+};
+
+// The reference is a packed sorted array. Use even keys for updates
+// and probe the gaps as well as exact matches on the read paths.
+func:model_test = bool() never fails {
+    Tree<int64>:t = raw tree_new::<int64>();
+    int64?:item = NIL;
+    uint64[1537]:keys = [];
+    int64[1537]:values = [];
+    uint64[13]:out = [];
+    uint8[105]:seen = [];
+    int64:count = 0i64;
+    if (!(raw tree_grow(@t, 105i64))) { pass false; }
+    uint64:state = 287u64;
+    bool:deep = false;
+    for (int64:step in 1i64...1000001i64) {
+        state = state *% 6364136223846793005u64 +% 1u64;
+        uint64:op = (state >> 12u64) & 7u64;
+        uint64:key = (state >> 32u64) % 3074u64;
+        if (op < 4u64) { key = key & ~1u64; }
+        int64:i = 0i64;
+        while (i < count && keys[i] < key) decreases count - i { i += 1i64; }
+        bool:found = i < count && keys[i] == key;
+        int64:want = 0i64;
+        if (found) { want = values[i]; }
+
+        if (op < 2u64) {
+            item = step;
+            int64?:prior = tree_insert(@t, key, @item) ?! Unreachable;
+            if (item != NIL || (prior ?? 0i64) != want || (prior != NIL) != found) { pass false; }
+            if (!found) {
+                int64:j = count;
+                while (j > i) decreases j {
+                    keys[j] = keys[j - 1i64];
+                    values[j] = values[j - 1i64];
+                    j -= 1i64;
+                }
+                keys[i] = key;
+                count += 1i64;
+            }
+            values[i] = step;
+        } else if (op < 4u64) {
+            int64?:removed = raw tree_remove(@t, key);
+            if ((removed ?? 0i64) != want || (removed != NIL) != found) { pass false; }
+            if (found) {
+                count -= 1i64;
+                while (i < count) decreases count - i {
+                    keys[i] = keys[i + 1i64];
+                    values[i] = values[i + 1i64];
+                    i += 1i64;
+                }
+            }
+        } else if (op == 4u64) {
+            uint64:high = key + ((state >> 20u64) & 63u64);
+            int64:n = raw tree_range(@t, key, high, out[0i64...out.len]);
+            int64:j = 0i64;
+            while (i < count && keys[i] <= high && j < out.len) decreases out.len - j {
+                if (out[j] != keys[i]) { pass false; }
+                i += 1i64;
+                j += 1i64;
+            }
+            if (n != j) { pass false; }
+        } else {
+            if ((raw tree_get(@t, key) ?? 0i64) != want) { pass false; }
+            if (found) { i += 1i64; }
+            uint64?:left = raw at_or_before(@t, key);
+            uint64?:right = raw after(@t, key);
+            if ((i == 0i64) != (left == NIL) || (i == count) != (right == NIL)
+                || (i > 0i64 && (left ?? ~0u64) != keys[i - 1i64])
+                || (i < count && (right ?? ~0u64) != keys[i])) { pass false; }
+        }
+        if (t.height >= 3i64) { deep = true; }
+        if (t.count != count
+            || (step % 256i64 == 0i64 && !(raw tree_valid(@t, seen[0i64...seen.len])))) {
+            pass false;
+        }
+    }
+    for (int64:i in 0i64...count) {
+        if ((raw tree_get(@t, keys[i]) ?? 0i64) != values[i]) { pass false; }
+    }
+    pass deep && raw tree_valid(@t, seen[0i64...seen.len]);
+};
+
+// Scalar pools of 1, 79 and 105 nodes at 1040 bytes each. Each owner run
+// allocates pools of 35 and 36 nodes at 1552 bytes and 530 one-word lists.
+// Both pools and 529 lists overlap during growth. Repeat to expose leaks.
+// heap: allocated=421264 peak_live=114424 count=1067
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw cycles())) { exit 1i32; }
+    if (!(raw owners()) || !(raw owners())) { exit 2i32; }
+    if (!(raw model_test())) { exit 3i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, DecreasesViolated,
+         Full, MissingValue, ShiftRange, LimitViolated, StackExhausted, MachineFault,
+         Unreachable, HeapOom, HeapBadRequest, WildLeak) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

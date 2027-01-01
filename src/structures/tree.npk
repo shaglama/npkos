@@ -1,0 +1,411 @@
+mod:tree;
+
+pub use "./container_errors.npk".{Full, MissingValue};
+
+// Leaves hold values. Each internal key is the minimum of its child,
+// including the first. Both kinds therefore split and merge the same way.
+// Next links run left to right at each level, or along the free list.
+struct:Node<T> = {
+    int64:used;
+    int64:next;
+    uint64[32]:keys;
+    int64[32]:links;
+    T?[32]:values;
+};
+
+pub struct:Tree<T> = {
+    hidden List<Node<T>>:nodes;
+    hidden int64:root;
+    hidden int64:spare;
+    sealed int64:available;
+    sealed int64:height;
+    sealed int64:count;
+};
+
+pub func:tree_new<T> = Tree<T>() never fails {
+    List<Node<T>>[1]:vacant = [];
+    pass Tree{ nodes: move(vacant[0i64]), root: -1i64, spare: -1i64,
+        available: 0i64, height: 0i64, count: 0i64 };
+};
+
+// The bound is a total number of nodes. Use one exact allocation so
+// callers can reserve it even when doubling the pool would be too much.
+pub func:tree_room<T> = int64?(Tree<T>->:t, int64:size) never fails {
+    int64:width = #size_of<Node<T>>();
+    if (size < 0i64 || size > 140737488355328i64 / width) { pass NIL; }
+    if (size <= t.nodes.count) { pass 0i64; }
+    pass size * width;
+};
+
+pub func:tree_grow<T> = bool(Tree<T>->:t, int64:size) never fails {
+    if ((raw tree_room(t, size) ?? 0i64) == 0i64) { pass false; }
+    List<Node<T>>:pool = raw list_init::<Node<T>>(size);
+    for (int64:i in 0i64...t.nodes.count) { drop list_push(@pool, move(t.nodes[i])); }
+    for (int64:i in t.nodes.count...size) {
+        Node<T>:n = Node{ used: 0i64, next: t.spare, keys: [], links: [], values: [] };
+        drop list_push(@pool, move(n));
+        t.spare = i;
+        t.available += 1i64;
+    }
+    t.nodes = move(pool);
+    pass true;
+};
+
+// A direct read of either field can load all 32 owners in IR (N16).
+func:occupancy<T> = int64(Tree<T>->:t, int64:id) never fails {
+    int64->:n = @t.nodes[id].used;
+    pass <-n;
+};
+
+func:following<T> = int64(Tree<T>->:t, int64:id) never fails {
+    int64->:n = @t.nodes[id].next;
+    pass <-n;
+};
+
+func:take_node<T> = int64(Tree<T>->:t) never fails {
+    int64:id = t.spare;
+    t.spare = raw following(t, id);
+    t.nodes[id].next = -1i64;
+    t.available -= 1i64;
+    pass id;
+};
+
+func:recycle<T> = NIL(Tree<T>->:t, int64:id) never fails {
+    t.nodes[id].used = 0i64;
+    t.nodes[id].next = t.spare;
+    t.spare = id;
+    t.available += 1i64;
+    pass NIL;
+};
+
+// A tree of height 12 needs at least 2 * 16^10 leaves. Even the keys
+// alone would exceed the prelude's 2^47-byte block limit.
+struct:Route = {
+    int64[12]:nodes;
+    int64[12]:places;
+    int64:needed;
+    bool:found;
+};
+
+func:upper<T> = int64(Node<T>->:n, uint64:key) never fails {
+    int64:lo = 0i64;
+    int64->:used = @n.used;
+    int64:hi = <-used;
+    while (lo < hi) decreases hi - lo {
+        int64:mid = (lo + hi) / 2i64;
+        if (n.keys[mid] <= key) { lo = mid + 1i64; }
+        else { hi = mid; }
+    }
+    pass lo;
+};
+
+func:route<T> = Route(Tree<T>->:t, uint64:key) never fails {
+    Route:p = Route{ nodes: [], places: [], needed: 1i64, found: false };
+    int64:id = t.root;
+    for (int64:level in 0i64...t.height) {
+        // Only the uninterrupted run of full nodes up from the leaf
+        // splits. The initial extra node is for a possible new root.
+        if (raw occupancy(t, id) == 32i64) { p.needed += 1i64; }
+        else { p.needed = 0i64; }
+        p.nodes[level] = id;
+        int64:i = raw upper(@t.nodes[id], key);
+        if (level + 1i64 == t.height) {
+            p.found = i > 0i64 && t.nodes[id].keys[i - 1i64] == key;
+            p.places[level] = i;
+        } else {
+            if (i > 0i64) { i -= 1i64; }
+            p.places[level] = i;
+            id = t.nodes[id].links[i];
+        }
+    }
+    if (p.found) { p.needed = 0i64; }
+    pass p;
+};
+
+pub func:tree_required<T> = int64(Tree<T>->:t, uint64:key) never fails {
+    Route:p = raw route(t, key);
+    pass t.nodes.count - t.available + p.needed;
+};
+
+pub func:tree_get<T: Copy> = T?(Tree<T>->:t, uint64:key) never fails {
+    Route:p = raw route(t, key);
+    if (!p.found) { pass NIL; }
+    int64:d = t.height - 1i64;
+    pass t.nodes[p.nodes[d]].values[p.places[d] - 1i64];
+};
+
+pub func:at_or_before<T> = uint64?(Tree<T>->:t, uint64:key) never fails {
+    if (t.height == 0i64) { pass NIL; }
+    Route:p = raw route(t, key);
+    int64:d = t.height - 1i64;
+    if (p.places[d] == 0i64) { pass NIL; }
+    pass t.nodes[p.nodes[d]].keys[p.places[d] - 1i64];
+};
+
+pub func:after<T> = uint64?(Tree<T>->:t, uint64:key) never fails {
+    if (t.height == 0i64) { pass NIL; }
+    Route:p = raw route(t, key);
+    int64:d = t.height - 1i64;
+    int64:id = p.nodes[d];
+    int64:i = p.places[d];
+    if (i < raw occupancy(t, id)) { pass t.nodes[id].keys[i]; }
+    int64:next = raw following(t, id);
+    if (next < 0i64) { pass NIL; }
+    pass t.nodes[next].keys[0i64];
+};
+
+// Inclusive bounds allow the largest key. Stop when the output fills.
+pub func:tree_range<T> = int64(Tree<T>->:t, uint64:low, uint64:high, uint64[]:into) never fails {
+    if (t.height == 0i64 || low > high) { pass 0i64; }
+    Route:p = raw route(t, low);
+    int64:d = t.height - 1i64;
+    int64:id = p.nodes[d];
+    int64:i = p.places[d];
+    if (p.found) { i -= 1i64; }
+    int64:written = 0i64;
+    int64:left = t.nodes.count;
+    while (id >= 0i64 && written < into.len) decreases left {
+        left -= 1i64;
+        int64:n = raw occupancy(t, id);
+        while (i < n && written < into.len) decreases into.len - written {
+            uint64:key = t.nodes[id].keys[i];
+            if (key > high) { pass written; }
+            into[written] = key;
+            written += 1i64;
+            i += 1i64;
+        }
+        i = 0i64;
+        id = raw following(t, id);
+    }
+    pass written;
+};
+
+// The destination is vacant. Use indices even within one node so there
+// are never two live borrows of elements in the same list.
+func:transfer<T> = NIL(Tree<T>->:t, int64:dst, int64:i, int64:src, int64:j) never fails {
+    t.nodes[dst].keys[i] = t.nodes[src].keys[j];
+    t.nodes[dst].links[i] = t.nodes[src].links[j];
+    t.nodes[dst].values[i] = move(t.nodes[src].values[j]);
+    t.nodes[src].values[j] = NIL;
+    t.nodes[src].links[j] = 0i64;
+    t.nodes[src].keys[j] = 0u64;
+    pass NIL;
+};
+
+func:gap<T> = NIL(Tree<T>->:t, int64:id, int64:at) never fails {
+    int64:i = raw occupancy(t, id);
+    while (i > at) decreases i {
+        drop transfer(t, id, i, id, i - 1i64);
+        i -= 1i64;
+    }
+    t.nodes[id].used += 1i64;
+    pass NIL;
+};
+
+// Split before shifting so no node ever needs a 33rd slot.
+func:put_slot<T> = int64(Tree<T>->:t, int64:id, int64:at, uint64:key,
+                        int64:link, move T?:item) never fails {
+    int64:right = -1i64;
+    if (raw occupancy(t, id) == 32i64) {
+        right = raw take_node(t);
+        int64:next = raw following(t, id);
+        t.nodes[right].next = next;
+        t.nodes[id].next = right;
+        for (int64:i in 0i64...16i64) { drop transfer(t, right, i, id, i + 16i64); }
+        t.nodes[right].used = 16i64;
+        t.nodes[id].used = 16i64;
+        if (at >= 16i64) { id = right; at -= 16i64; }
+    }
+    drop gap(t, id, at);
+    t.nodes[id].keys[at] = key;
+    t.nodes[id].links[at] = link;
+    t.nodes[id].values[at] = move(item);
+    pass right;
+};
+
+// A successful insert empties item and returns the previous owner, if any.
+// Both errors leave the caller and tree unchanged.
+pub func:tree_insert<T> = T?(Tree<T>->:t, uint64:key, T?->:item) {
+    if ((<-item) == NIL) { fail MissingValue; }
+    Route:p = raw route(t, key);
+    if (p.needed > t.available) { fail Full; }
+    if (p.found) {
+        int64:d = t.height - 1i64;
+        int64:id = p.nodes[d];
+        int64:i = p.places[d] - 1i64;
+        T?:prior = move(t.nodes[id].values[i]);
+        T?:incoming = move(<-item);
+        t.nodes[id].values[i] = move(incoming);
+        <-item = NIL;
+        pass move(prior);
+    }
+    if (t.height == 0i64) {
+        t.root = raw take_node(t);
+        p.nodes[0i64] = t.root;
+        t.height = 1i64;
+    }
+    int64:level = t.height - 1i64;
+    int64:left = p.nodes[level];
+    int64:right = raw put_slot(t, left, p.places[level], key, 0i64, move(<-item));
+    <-item = NIL;
+    while (level > 0i64) decreases level {
+        level -= 1i64;
+        int64:parent = p.nodes[level];
+        int64:i = p.places[level];
+        t.nodes[parent].keys[i] = t.nodes[left].keys[0i64];
+        if (right >= 0i64) {
+            uint64:boundary = t.nodes[right].keys[0i64];
+            right = raw put_slot(t, parent, i + 1i64, boundary, right, NIL);
+        }
+        left = parent;
+    }
+    if (right >= 0i64) {
+        int64:root = raw take_node(t);
+        t.nodes[root].links[0i64] = left;
+        t.nodes[root].keys[0i64] = t.nodes[left].keys[0i64];
+        t.nodes[root].links[1i64] = right;
+        t.nodes[root].keys[1i64] = t.nodes[right].keys[0i64];
+        t.nodes[root].used = 2i64;
+        t.root = root;
+        t.height += 1i64;
+    }
+    t.count += 1i64;
+    pass NIL;
+};
+
+// Any value at this position has already been moved out.
+func:erase_slot<T> = NIL(Tree<T>->:t, int64:id, int64:at) never fails {
+    t.nodes[id].values[at] = NIL;
+    t.nodes[id].links[at] = 0i64;
+    t.nodes[id].keys[at] = 0u64;
+    t.nodes[id].used -= 1i64;
+    for (int64:i in at...raw occupancy(t, id)) { drop transfer(t, id, i, id, i + 1i64); }
+    pass NIL;
+};
+
+// One child has 15 entries. Merge into the left sibling when they fit.
+// Otherwise the larger sibling can supply the single missing entry.
+func:repair<T> = NIL(Tree<T>->:t, int64:parent, int64:at) never fails {
+    int64:i = 0i64;
+    if (at > 0i64) { i = at - 1i64; }
+    int64:left = t.nodes[parent].links[i];
+    int64:right = t.nodes[parent].links[i + 1i64];
+    int64:a = raw occupancy(t, left);
+    int64:b = raw occupancy(t, right);
+    if (a + b <= 32i64) {
+        for (int64:j in 0i64...b) { drop transfer(t, left, a + j, right, j); }
+        t.nodes[left].used = a + b;
+        int64:next = raw following(t, right);
+        t.nodes[left].next = next;
+        drop erase_slot(t, parent, i + 1i64);
+        drop recycle(t, right);
+    } else {
+        if (a < 16i64) {
+            drop transfer(t, left, a, right, 0i64);
+            t.nodes[left].used += 1i64;
+            drop erase_slot(t, right, 0i64);
+        } else {
+            drop gap(t, right, 0i64);
+            drop transfer(t, right, 0i64, left, a - 1i64);
+            t.nodes[left].used -= 1i64;
+        }
+        t.nodes[parent].keys[i + 1i64] = t.nodes[right].keys[0i64];
+    }
+    t.nodes[parent].keys[i] = t.nodes[left].keys[0i64];
+    pass NIL;
+};
+
+pub func:tree_remove<T> = T?(Tree<T>->:t, uint64:key) never fails {
+    Route:p = raw route(t, key);
+    if (!p.found) { pass NIL; }
+    int64:level = t.height - 1i64;
+    int64:id = p.nodes[level];
+    int64:at = p.places[level] - 1i64;
+    T?:value = move(t.nodes[id].values[at]);
+    drop erase_slot(t, id, at);
+    t.count -= 1i64;
+    while (level > 0i64) decreases level {
+        level -= 1i64;
+        int64:parent = p.nodes[level];
+        at = p.places[level];
+        if (raw occupancy(t, id) < 16i64) { drop repair(t, parent, at); }
+        else { t.nodes[parent].keys[at] = t.nodes[id].keys[0i64]; }
+        id = parent;
+    }
+    if (t.count == 0i64) {
+        t.root = -1i64;
+        t.height = 0i64;
+        drop recycle(t, id);
+    } else if (t.height > 1i64 && raw occupancy(t, id) == 1i64) {
+        t.root = t.nodes[id].links[0i64];
+        t.height -= 1i64;
+        drop erase_slot(t, id, 0i64);
+        drop recycle(t, id);
+    }
+    pass move(value);
+};
+
+// Audit without allocating. Check the horizontal chains against all
+// child links in order, then account for every remaining node as free.
+pub func:tree_valid<T> = bool(Tree<T>->:t, uint8[]:seen) never fails {
+    int64:size = t.nodes.count;
+    if (seen.len < size || t.height < 0i64 || t.height >= 12i64
+        || (t.height == 0i64) != (t.root == -1i64)) { pass false; }
+    for (int64:i in 0i64...size) { seen[i] = 0u8; }
+    int64:first = t.root;
+    int64:entries = 0i64;
+    for (int64:level in 0i64...t.height) {
+        bool:leaf = level + 1i64 == t.height;
+        int64:id = first;
+        int64:child = -1i64;
+        int64:expected = -1i64;
+        uint64:previous = 0u64;
+        if (id < 0i64) { pass false; }
+        int64:left = size;
+        while (id != -1i64) decreases left {
+            if (id < 0i64 || id >= size || seen[id] != 0u8) { pass false; }
+            left -= 1i64;
+            seen[id] = 1u8;
+            int64:n = raw occupancy(t, id);
+            if (n < 1i64 || n > 32i64 || (level > 0i64 && n < 16i64)
+                || (level == 0i64 && (raw following(t, id) != -1i64 || (!leaf && n < 2i64)))) {
+                pass false;
+            }
+            for (int64:i in 0i64...32i64) {
+                int64:link = t.nodes[id].links[i];
+                if ((t.nodes[id].values[i] != NIL) != (leaf && i < n)
+                    || ((leaf || i >= n) && link != 0i64)) { pass false; }
+                if (i < n) {
+                    uint64:key = t.nodes[id].keys[i];
+                    if ((id != first || i != 0i64) && previous >= key) { pass false; }
+                    previous = key;
+                    if (leaf) { entries += 1i64; }
+                    else {
+                        if (link < 0i64 || link >= size || t.nodes[link].keys[0i64] != key
+                            || (child >= 0i64 && link != expected)) { pass false; }
+                        if (child < 0i64) { child = link; }
+                        expected = raw following(t, link);
+                    }
+                }
+            }
+            id = raw following(t, id);
+        }
+        if (expected != -1i64) { pass false; }
+        first = child;
+    }
+    int64:free = t.spare;
+    int64:spares = 0i64;
+    while (free != -1i64) decreases size - spares {
+        if (free < 0i64 || free >= size || seen[free] != 0u8 || raw occupancy(t, free) != 0i64) {
+            pass false;
+        }
+        for (int64:i in 0i64...32i64) {
+            if (t.nodes[free].links[i] != 0i64 || t.nodes[free].values[i] != NIL) { pass false; }
+        }
+        seen[free] = 1u8;
+        spares += 1i64;
+        free = raw following(t, free);
+    }
+    for (int64:i in 0i64...size) { if (seen[i] == 0u8) { pass false; } }
+    pass spares == t.available && entries == t.count;
+};

@@ -58,7 +58,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.25](steps/02-memory.md#m225-bit-sets-and-integer-identifiers) supplies bit sets and lowest-free IDs. Run `scripts/host-test.sh` for both million-step models and their allocation checks.
 
-Start [M2.26](steps/02-memory.md#m226-ordered-mappings) with the [container growth contract](steps/02-memory.md#m215-containers). The [ID table](../src/structures/ids.npk) shows how to transfer owners and keep growth separate from insertion.
+[M2.26](steps/02-memory.md#m226-ordered-mappings) adds a B+ tree. The host tests include the sorted model, a failed root split with owned lists and a four-level tree.
+
+Start [M2.27](steps/02-memory.md#m227-tables-with-colliding-keys) with the [container growth contract](steps/02-memory.md#m215-containers). Reuse [the container errors](../src/structures/container_errors.npk) and check ownership during rehashing.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

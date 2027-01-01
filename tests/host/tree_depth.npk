@@ -1,0 +1,46 @@
+mod:tree_depth;
+
+use "../../src/structures/tree.npk".{
+    Tree, Full, MissingValue, tree_new, tree_grow, tree_required,
+    tree_insert, tree_remove, tree_valid
+};
+
+// Three levels hold at most 32^3 entries. Each odd stride permutes
+// the 15-bit offsets. Use different orders for insertion and removal.
+// heap: allocated=2310880 peak_live=2310880 count=1
+func:main = int32(cstring[]:_~argv) {
+    Tree<int64>:t = raw tree_new::<int64>();
+    int64?:item = 0i64;
+    uint8[2222]:seen = [];
+    if (!(raw tree_grow(@t, seen.len))) { exit 1i32; }
+    if ((tree_insert(@t, 0u64, @item) ?! Unreachable) != NIL) { exit 2i32; }
+    for (int64:i in 0i64...32768i64) {
+        int64:n = (i * 27179i64) % 32768i64;
+        uint64:key = ~0u64 - (n =>! uint64);
+        int64:need = raw tree_required(@t, key);
+        item = n;
+        if ((tree_insert(@t, key, @item) ?! Unreachable) != NIL
+            || need != seen.len - t.available) { exit 3i32; }
+    }
+    if (t.height != 4i64 || !(raw tree_valid(@t, seen[0i64...seen.len]))) { exit 4i32; }
+    for (int64:i in 0i64...32768i64) {
+        int64:n = (i * 8539i64) % 32768i64;
+        uint64:key = ~0u64 - (n =>! uint64);
+        if ((raw tree_remove(@t, key) ?? -1i64) != n) { exit 5i32; }
+        if (i % 1024i64 == 0i64 && !(raw tree_valid(@t, seen[0i64...seen.len]))) { exit 6i32; }
+    }
+    if (t.height != 1i64 || (raw tree_remove(@t, 0u64) ?? -1i64) != 0i64
+        || t.height != 0i64 || t.available != seen.len
+        || !(raw tree_valid(@t, seen[0i64...seen.len]))) { exit 7i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, DecreasesViolated,
+         Full, MissingValue, ShiftRange, LimitViolated, StackExhausted, MachineFault,
+         Unreachable, HeapOom, HeapBadRequest, WildLeak) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

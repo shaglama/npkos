@@ -53,6 +53,8 @@ The kernel keeps [a memory reserve](src/nucleus/reserve.npk) for small compiler 
 
 A [bit set](src/structures/bits.npk) and an [ID table](src/structures/ids.npk) run in the host tests. The table gives out the lowest free number at or above a requested minimum. If there is no room, the caller keeps the value. [The tests](tests/host/ids_test.npk) check that insertion and removal work without allocating.
 
+An [ordered map](src/structures/tree.npk) finds neighboring keys and scans a range in order. Its B+ tree counts how many nodes an insertion needs before it moves a value. The [host tests](tests/host/tree_test.npk) compare a million operations with a sorted array and retry a root split after adding one node.
+
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 
 [A live test](tests/kernel/flush_test.npk) switches to a private root and repeats the 50,000 edits. It reads through the new mappings and checks that a removed page faults and a page made read-only refuses a write. The kernel holds removed pages and empty tables until the processor has invalidated the old translations.
