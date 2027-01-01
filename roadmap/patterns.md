@@ -345,6 +345,16 @@ Here `bytes.len - size` can't overflow, and `at + i` is below `bytes.len`. Write
 
 When the caller owns the input, a parser can return a `fixed uint8[]` view of part of it. [The command line parser](../src/formats/words.npk) returns two such views in a `Word`. Bind the source before taking a view so its lifetime covers the result. `string_slice` copies nonempty text and needs a heap.
 
+## Reading an ELF image
+
+The [ELF reader](../src/formats/elf.npk) asks for at most three pieces of a file. Keep the table and name in separate storage. The header itself is copied. The [host test](../tests/host/elf_test.npk) shows how to supply short reads at EOF.
+
+1. Read `ELF_HEADER_SIZE` bytes from zero. `relay elf_header(first)` gives a `Header` with `offset` and `table_size` for the next read.
+2. Give exactly those bytes to `Image:m = relay elf_image(h, rows);`. Keep them unchanged for the whole life of `m`. Iterate over `0i64...h.count` with `raw elf_segment(@m, i)`. It returns `NIL` for an invalid index. Process `PT_LOAD` entries in order.
+3. For a nonzero `m.path_size` read that many bytes at `m.path_offset`. Use `fixed uint8[]:name = relay elf_path(@m, path);` and keep the source live. A short read gives `EIO`. A complete field must end in zero even when an earlier zero ends the name.
+
+An image with `map_fault` still needs interpreter lookup. Handle errors there while the old program is intact. At mapping time fail the new program if `map_fault` is set. Otherwise check the chosen load bias, final page ranges and permissions before mapping anything.
+
 ## Reading an ACPI table
 
 After `prepare_blocks` on the boot CPU with the kernel root active, pass `(raw boot_info()).rsdp` and caller storage to [read_directory](../src/kernel/firmware.npk). Zero as the address selects the BIOS search. Zero as the returned length means there is no usable copy. Only pass the exact successful prefix to `find_table`, together with a four-byte signature and a separate destination. That call returns the byte count of the first matching table it can copy, or zero. On failure either destination may contain partial data.

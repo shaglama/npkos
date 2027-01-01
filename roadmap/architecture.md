@@ -288,6 +288,12 @@ The [battery clock](../src/nucleus/rtc.npk) seeds an optional UTC offset after t
 
 The [calendar](../src/formats/calendar.npk) keeps signed seconds and a nonnegative fraction below one billion nanoseconds. A conversion first shifts the origin to year one so that division rounds down even before the Unix epoch. Subtracting the monotonic sample from a civil time gives a normalized offset. Reading wall time adds that offset to a fresh healthy sample. Changing the offset cannot change the counter basis, published maximum or deadline conversions.
 
+## Reading executables
+
+The [ELF reader](../src/formats/elf.npk) works with a header, a borrowed program header table of at most 64 KiB and an optional interpreter path of at most 4 KiB. Each read has its own file offset. A segment may extend past the file without requiring that the reader fetch any segment data. The caller keeps the table stable and can inspect each record in file order, including overlapping loads.
+
+File format errors can return to the old program. An impossible mapping sets `map_fault` so that the future loader can still check the interpreter first. That loader will apply the load bias to the entry and program header addresses and check the final ranges. The [host tests](../research/2027-01-01-elf.md) exercise the reader without mapping or executing the programs.
+
 ## Errors and numbers
 
 - [Kernel errors](../src/kernel/errors.npk) carry the names from `errno.h`. Each alias has its own identity. [errno_of](../src/linux/errno.npk) returns the positive Linux number and maps `NoMemory` to `ENOMEM`. The system call boundary negates the number once.

@@ -1,0 +1,128 @@
+mod:elf_test;
+
+use "../../src/formats/elf.npk".{
+    ELF_HEADER_SIZE, Header, Image, Segment, elf_header, elf_image, elf_segment, elf_path
+};
+use "../../src/kernel/errors.npk".{ENOEXEC, EIO, EINVAL, EACCES};
+
+// scripts/make-elf.py sends independent 64-bit fields, including the
+// program headers reported by readelf. A path is a sequence of bytes.
+func:field = uint64(fixed uint8[]:b, int64:n) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...8i64) {
+        v = v | ((b[n * 8i64 + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:matches = bool(Image->:m, fixed uint8[]:name, fixed uint8[]:b) never fails {
+    Header:h = m.header;
+    int64:n = (9i64 + 8i64 * h.count) * 8i64;
+    if (b.len != n + name.len || h.movable != (raw field(b, 0) == 1u64)
+        || h.entry != raw field(b, 1) || (h.offset =>! uint64) != raw field(b, 2)
+        || (h.count =>! uint64) != raw field(b, 3) || m.phdr != raw field(b, 4)
+        || m.executable_stack != (raw field(b, 5) == 1u64)
+        || ((m.property_index + 1i64) =>! uint64) != raw field(b, 6)
+        || (m.path_offset =>! uint64) != raw field(b, 7)
+        || (m.path_size =>! uint64) != raw field(b, 8)) { pass false; }
+    for (int64:i in 0i64...name.len) {
+        if (name[i] != b[n + i]) { pass false; }
+    }
+    if (raw elf_segment(m, -1i64) != NIL || raw elf_segment(m, h.count) != NIL) { pass false; }
+    for (int64:i in 0i64...h.count) {
+        Segment:s = raw elf_segment(m, i) ??! Unreachable;
+        int64:j = 9i64 + 8i64 * i;
+        if ((s.kind => uint64) != raw field(b, j) || (s.flags => uint64) != raw field(b, j + 1)
+            || s.offset != raw field(b, j + 2) || s.address != raw field(b, j + 3)
+            || s.physical != raw field(b, j + 4) || s.file_size != raw field(b, j + 5)
+            || s.size != raw field(b, j + 6) || s.alignment != raw field(b, j + 7)) {
+            pass false;
+        }
+    }
+    pass true;
+};
+
+// Supply just the requested bytes. A read beyond EOF is short.
+func:part = fixed uint8[](fixed uint8[]:b, int64:at, int64:count) never fails {
+    if (at < 0i64 || at > b.len || count < 0i64) { pass b[0i64...0i64]; }
+    if (count > b.len - at) { pass b[at...b.len]; }
+    pass b[at...at + count];
+};
+
+func:inspect = int64(fixed uint8[]:b, fixed uint8[]:want) {
+    Header:h = relay elf_header(raw part(b, 0i64, ELF_HEADER_SIZE));
+    fixed uint8[]:rows = raw part(b, h.offset, h.table_size);
+    Image:m = relay elf_image(h, rows);
+    fixed uint8[]:path = raw part(b, m.path_offset, m.path_size);
+    fixed uint8[]:name = relay elf_path(@m, path);
+    if (want.len != 0i64 && !(raw matches(@m, name, want))) { pass 6i64; }
+    if (m.map_fault) { pass 1i64; }
+    pass 0i64;
+};
+
+func:answer = int64(fixed uint8[]:b, fixed uint8[]:want) never fails {
+    Result<int64>:r = inspect(b, want);
+    if (r.is_error) {
+        if (r.err == ENOEXEC) { pass 2i64; }
+        if (r.err == EIO) { pass 3i64; }
+        if (r.err == EINVAL) { pass 4i64; }
+        if (r.err == EACCES) { pass 5i64; }
+        pass 7i64;
+    }
+    pass r.value;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 1i32; }
+    fixed uint8[]:b = string_bytes(input.value);
+    if (b.len == 0i64) { exit 1i32; }
+    int64:i = 0i64;
+    while (i < b.len) decreases b.len - i {
+        if (b.len - i < 24i64) { exit 1i32; }
+        fixed uint8[]:row = b[i...i + 24i64];
+        int64:n = raw field(row, 0) =>! int64;
+        int64:code = raw field(row, 1) =>! int64;
+        int64:k = raw field(row, 2) =>! int64;
+        i += 24i64;
+        if (n < 0i64 || n > b.len - i) { exit 1i32; }
+        fixed uint8[]:file = b[i...i + n];
+        i += n;
+        if (k < 0i64 || k > b.len - i) { exit 1i32; }
+        fixed uint8[]:want = b[i...i + k];
+        int64:actual = raw answer(file, want);
+        if (actual != code) { exit (10i64 + actual) =>! int32; }
+        i += k;
+        // For a known good image the oracle also tells us exactly
+        // where a cut stops being a short table or a short name.
+        int64:table_stop = 0i64;
+        int64:path_stop = 0i64;
+        if (code == 0i64 && k != 0i64) {
+            table_stop = (raw field(want, 2) + 56u64 * raw field(want, 3)) =>! int64;
+            path_stop = (raw field(want, 7) + raw field(want, 8)) =>! int64;
+        }
+        int64:cuts = n;
+        if (cuts > 1000i64) { cuts = 1000i64; }
+        for (int64:j in 0i64...cuts + 1i64) {
+            int64:v = raw answer(file[0i64...j], file[0i64...0i64]);
+            if (v > 5i64 || (j < 64i64 && v != 2i64) || (j == n && v != code)) { exit 2i32; }
+            if (table_stop > 0i64) {
+                int64:expected = 0i64;
+                if (j < table_stop) { expected = 2i64; }
+                else if (j < path_stop) { expected = 3i64; }
+                if (v != expected) { exit 3i32; }
+            }
+        }
+    }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated, ENOEXEC, EIO, EINVAL, EACCES) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};
