@@ -855,3 +855,45 @@ occurrences of the context type to `C->` gives `NITPICK-BORROW-002`
 and `NITPICK-BORROW-015`. The [reader](../src/kernel/interpreter.npk)
 returns the name. The [caller](../tests/host/script_test.npk) can then
 call a concrete provider and pass its reply to the next step.
+
+## N39 Frame records after jump tables
+
+On 2027-01-01 I used LLVM 20.1.8 on Linux 7.0.0-56-generic, a 16-vCPU
+x86-64 KVM guest on an Intel Xeon Gold 6146 at 3.20 GHz. With the kernel
+sources at `dd016114bf` and the [frame check](../scripts/stack-sizes.py)
+in the build, these commands show the problem.
+
+```sh
+scripts/build.sh -O2 src/npkos.npk
+bin=${LLVM_BIN:-/usr/lib/llvm-20/bin}
+"$bin/llvm-mc" -triple=x86_64-unknown-linux-gnu -filetype=obj \
+    build/O2/npkos.linux.s -o build/O2/unadjusted.o
+"$bin/llvm-readobj" --stack-sizes build/O2/unadjusted.o
+"$bin/llvm-readobj" --stack-sizes build/O2/npkos.stack.o
+```
+
+After the jump table for `main`, `llc` associates the next `.stack_sizes`
+record with `.rodata`. Its address still points to the start of the
+function in `.text`. The first read warns that the relocation symbol
+is in the wrong section. [The build](../scripts/build.sh) corrects that
+one association. Remove the substitution when the unadjusted assembly
+gives every function a record without warnings across both builds.
+
+### A local array after inlining
+
+I ran `scripts/test.sh` and repeated the frame check with a local
+`int64[512]` at the start of both `main` in [npkos](../src/npkos.npk)
+and `binary_text` in the [text probe](../src/nucleus/text_probe.npk).
+I filled slot `i` with `i + 1i64` and checked one slot selected at run
+time, using the command line length or the live heap count modulo 512.
+After rebuilding both images with `scripts/build.sh` at both levels,
+`NPKOS_STACK_BASE=dd016114bf scripts/stack-sizes.py` rejected all four.
+
+| Image | Frame at `-O0` | Frame at `-O2` |
+| :--- | :--- | :--- |
+| npkos | `main` 4,904 bytes | `main` 6,120 bytes |
+| text_test | `npk.text_probe.binary_text` 4,408 bytes | `text_test::main` 4,696 bytes |
+
+The optimized text probe had no separate frame. Ignoring test entry
+points missed the array, so the check includes every compiled function
+and gives each image its own entry point limits.

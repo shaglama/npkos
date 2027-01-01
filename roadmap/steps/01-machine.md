@@ -343,7 +343,11 @@ A function that has a good reason gets a line in `tests/stack-sizes.toml` with t
 
 **Must catch** a local array of 4 KiB.
 
-**State** in work (m1.15/stack-sizes)
+**State** done (#99)
+
+**As built** [The build](../../scripts/build.sh) saves each LLVM object with frame records as `NAME.stack.o` and strips the records and their relocations for linking. [The check](../../scripts/stack-sizes.py) requires coverage of all defined LLVM functions, including test harnesses. It charges inlined work to its caller. [The limits](../../tests/stack-sizes.toml) cover each name at its largest across the images, with separate names for the entry points of each test.
+
+At each level the ten largest frames show the change in bytes against the same image on `main`. Only the images needed for comparison are rebuilt from the base, with the current tools and flags. A missing function or image reads `new`. Both [planted arrays](../../research/findings.md#a-local-array-after-inlining) failed at both levels, including the probe inlined into a test entry point.
 
 ### M1.16 The remaining error lists
 

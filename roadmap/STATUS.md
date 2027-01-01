@@ -6,6 +6,8 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M1.9](steps/01-machine.md#m19-the-list-of-errors-in-failsafe-writes-itself) generates [error arms](patterns.md#a-kernel-for-a-test). With [M1.16](steps/01-machine.md#m116-the-remaining-error-lists) every kernel and host build checks its own list before using the compiler output.
 
+[M1.15](steps/01-machine.md#m115-no-function-with-a-huge-frame) checks [stack frames](../scripts/stack-sizes.py) in every kernel at both optimization levels. The ten largest at each level show the change since `main`.
+
 [M2.16](steps/02-memory.md#m216-the-pvh-handoff) saves the PVH map, command lines and module descriptors before `main`. [M2.17](steps/02-memory.md#m217-memory-the-loader-and-kernel-occupy) uses [M2.1](steps/02-memory.md#m21-the-map-of-memory) to reserve the image and loader data and publish the physical map.
 
 [M2.2](steps/02-memory.md#m22-the-first-frames) supplies zeroed early frames. [M2.18](steps/02-memory.md#m218-build-the-new-root-without-switching) builds the kernel root. [M2.3](steps/02-memory.md#m23-the-final-address-space) activates it and moves table walks and early allocation to the RAM window. A host walker checks the inactive tables. Live boots check faults, high allocations and the high module.
