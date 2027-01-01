@@ -74,7 +74,7 @@ Everything else happens with no spin lock held, because it may wait. The nucleus
 
 **Must catch** a missing check of the upper end: a program could read the kernel through `write`.
 
-**State** open
+**State** in work (m5.3/program-memory)
 
 ### M5.4 Into the program and back
 
