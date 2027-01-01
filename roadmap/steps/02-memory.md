@@ -320,7 +320,7 @@ Call `reserve_check` before user-controlled allocation loops and, once present, 
 
 **Must catch** treating `extra` as the final count. A nonempty list crossing capacity must consume exactly the block reserved for its growth.
 
-**State** open
+**State** in work (m2.12/fallible-storage)
 
 ### M2.13 Text and lists
 
