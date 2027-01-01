@@ -28,7 +28,7 @@ The nucleus will serialize changes and keep the only live table. A key alone con
 
 **Must catch** a delayed wake for the previous occupant of a recycled slot makes its new occupant ready.
 
-**State** open
+**State** in work (m3.1/thread-state)
 
 ### M3.2 Taking turns
 
