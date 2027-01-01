@@ -75,7 +75,7 @@ func:first = NIL() never fails {
 func:second = NIL() never fails {
     drop arrive();
     drop check_here(2u32, 3i64);
-    if (raw word_is("guard")) { discard(raw processor_test(2i64)); }
+    if (raw word_is("guard")) { discard(raw processor_test(4i64)); }
     drop visit(2u32, 0i64, true);
     drop change(1i64, Action.Exit);
     !!! Unreachable;

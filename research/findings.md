@@ -572,3 +572,45 @@ func:remove = string(Slot->:s) never fails {
 `s.name ??! Unreachable` directly gets `NITPICK-TYPE-046` because it would copy an owner.
 [Jobs](../src/nucleus/jobs.npk) use `list_pop` from a one-element list to transfer
 a `Kept` through the borrowed record. Reserve the list before making the job runnable.
+
+## N29 Returning a popped owner through a guard
+
+On 2027-01-01 with `npkc` at `2ab8d2c4` on an Intel Xeon Gold 6146, save
+this as `build/m335/guarded_pop.npk`.
+
+```nitpick
+mod:guarded_pop;
+use "../../src/nucleus/jobs.npk".{Join};
+use "../../src/nucleus/lock.npk".{Lock, Held, lock_take, data};
+func:receive = Join(Lock<List<Join>>->:items) never fails {
+    Held<List<Join>>:h = raw lock_take(items);
+    List<Join>->:l = raw data(@h);
+    pass raw list_pop(l);
+};
+```
+
+```sh
+.tools/npk/npkc build/m335/guarded_pop.npk --extra-picky=no-wildx -o build/m335/test.ll
+```
+
+The compiler reports `NITPICK-BORROW-001` on the return. A local first and
+`pass move(j)` get the same refusal. The handle owns its reference and key,
+yet the compiler treats the value as a borrow through `h`.
+
+The [join test](../src/nucleus/job_probe.npk) stores each handle in a
+counted object and takes a reference under the guard. The guard ends before
+joining. A `fixed Join` field can lend its value but cannot lend its address
+(`NITPICK-TYPE-071`). The [two entry points](../src/nucleus/switching.npk)
+use the same operation and take the result under the same lock.
+
+Try the direct form again when the compiler can distinguish an owning element
+from a value containing a borrow through the guard. It must keep rejecting
+an [escaping pointer](../tests/refuse/return_field.npk).
+
+A related restriction appears on publication. In a scratch copy of
+[jobs.npk](../src/nucleus/jobs.npk), inline `publish` at the end of
+`run_job` and take the lock with `raw lock_take(@c.state)`. The two writes
+to `s.saved` and `s.done` then get `NITPICK-BORROW-015`. The compiler
+traces the pointer back through `@r` to the list even after `list_pop` and
+`ref_from`. Passing the lock address to `publish` keeps the guard and
+both writes in a function that only needs the lock.

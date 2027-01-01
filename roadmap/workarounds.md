@@ -29,6 +29,7 @@ Add a line with each new detour, in the same pull request. The findings have the
 | W21 | Check shared fields, reference assignments and whole stores through pointers and accessor results. Keep an atomic marker on `Ref` | [The reference](../src/nucleus/ref.npk) and [checker](../scripts/sharing.py) | Restricted forms and manual review of indirect aliases | the compiler enforces the same ownership and shared mutation rules, including [N24](../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object) |
 | W22 | Bind a returned pointer before taking a field address | [References](../tests/accept/references.npk) | One local and a repository check | the compiler keeps the borrow through the [inline form](../research/findings.md#n25-an-inline-dereference-can-lose-the-borrow) |
 | W23 | Move a job's `Kept` out of a single-element list. Keep submission private and check for borrowed fields | [Jobs](../src/nucleus/jobs.npk) and [checker](../scripts/sharing.py) | One reserved block per waiting job and manual review of indirect borrows | the compiler supports taking an owner through a borrowed slot and enforces the [job lifetime](../research/findings.md#n28-moving-a-job-between-threads) |
+| W24 | Take a reference to a fixed join handle under the exchange lock | [Peer join test](../src/nucleus/job_probe.npk) | One shared object per transferred handle in this test | a [popped owner](../research/findings.md#n29-returning-a-popped-owner-through-a-guard) can leave the guard's scope safely |
 
 ## Planned
 

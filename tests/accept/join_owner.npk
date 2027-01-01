@@ -1,0 +1,9 @@
+mod:join_owner;
+
+use "../../src/nucleus/jobs.npk".{Join};
+
+struct:Pending = { fixed Join:worker; };
+
+func:hold = Pending(move Join:j) never fails {
+    pass Pending{ worker: move(j) };
+};

@@ -69,6 +69,8 @@ A [test kernel](tests/kernel/threads_test.npk) switches from the boot stack to t
 
 The same kernel can give each worker a [job](src/kernel/job.npk). It checks that a rejected job never runs, that a worker drops its job once and that a returned error keeps both source lines in the log. A bounds check still stops the kernel and names the worker.
 
+A worker can join a peer and take its result once. Dropping the [join handle](roadmap/patterns.md#a-join-handle) lets the worker finish independently. A test keeps the first error across 10,000 starts and reads it after both the stack and the thread slot have been reused. The [host](scripts/frames.py) checks the guest's memory after shutdown.
+
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 
 [A live test](tests/kernel/flush_test.npk) switches to a private root and repeats the 50,000 edits. It reads through the new mappings and checks that a removed page faults and a page made read-only refuses a write. The kernel holds removed pages and empty tables until the processor has invalidated the old translations.

@@ -326,9 +326,9 @@ Call `run` only in the new thread. On a returned error save its code and lines b
 
 **As built** The [switcher](../../src/nucleus/switching.npk) reuses the contexts and guarded stacks from M3.15. The boot thread can start two [jobs](../../src/kernel/job.npk) and dispatch one at a time. A rejected start consumes its input and aborts any reserved key. Only a fully seeded and owned worker can become ready.
 
-[Boxing and assignment](../../src/nucleus/jobs.npk) reserve the concrete box, one list element for the `Kept` and the shared wrapper separately. The shared cell still depends on the emergency reserve. Passing an already boxed job can panic before the call. See [N28](../../research/findings.md#n28-moving-a-job-between-threads) for the list and the restriction on borrows.
+[Boxing and assignment](../../src/nucleus/jobs.npk) reserve the concrete box, one list element for the owners, the result and the shared wrapper separately. The shared cell still depends on the emergency reserve. Passing an already boxed job can panic before the call. See [N28](../../research/findings.md#n28-moving-a-job-between-threads) for the list and the restriction on borrows.
 
-The worker copies the error and trail before dropping the job, logs the result, publishes it and exits to boot. The [probe](../../src/nucleus/job_probe.npk) checks the owners at each step, including denial of the last reservation. The serial test checks the original and relayed lines and a separate panic in a named worker. [M3.35](#m335-joining-and-reclaiming-a-thread) separates the result lifetime from the stack.
+The worker copies the error and trail before dropping the job, logs the result, publishes it and exits to its caller. The [probe](../../src/nucleus/job_probe.npk) checks the owners at each step, including denial of the last reservation. The serial test checks the original and relayed lines and a separate panic in a named worker. [M3.35](#m335-joining-and-reclaiming-a-thread) separates the result lifetime from the stack.
 
 ### M3.18 Preempting on interrupt return
 
@@ -622,4 +622,10 @@ On a different stack collect an ended thread only after observing the busy flag 
 
 **Must catch** releasing the stack from its own exit path. Assert the invariant before touching the mapping.
 
-**State** open
+**State** done (#65)
+
+**As built** A [job](../../src/nucleus/jobs.npk) and its `Join` each hold a reference to the same completion. Its lock protects publication and consumption. Dropping the handle detaches without changing execution. A complete result never needs a lookup by key.
+
+The [switcher](../../src/nucleus/switching.npk) yields to the target without a guard. Only boot can start jobs. A worker can join its peer. Self-joins and attempts to resume a suspended caller fail. The incoming caller acknowledges `Leave`, checks the phase and both stack claims, drains pending work and retires the resources before `Collect`. [Stack release](../../src/nucleus/stacks.npk) checks a local address before reading the header.
+
+The [probe](../../src/nucleus/job_probe.npk) warms the permanent area classes with a peer join. It then runs 10,000 workers with early and late joins and drops, checks stack and slot reuse and compares the drained counts. The [host inventory](../../scripts/frames.py) allows exactly six permanent stack mappings and one descriptor frame per occupied class. The join case gets the memory sweep's time allowance for the mapping and switch work. The [fixed handle](../../research/findings.md#n29-returning-a-popped-owner-through-a-guard) in the peer test uses a by-value loan.

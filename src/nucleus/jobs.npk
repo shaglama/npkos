@@ -7,6 +7,9 @@ use "./ref.npk".{Shared, Ref, Kept, ref_new, ref_from, keep, none};
 use "./reserve.npk".{KeptBlock, heap_keep, arm, spent};
 use "./layout.npk".{CPU_TRAIL_SITES_COUNT};
 use "./storage.npk".{list_try};
+use "./lock.npk".{Lock, Held, lock_new, lock_take, data};
+use "../kernel/levels.npk".{JOIN_RESULT};
+use "../structures/thread_state.npk".{ThreadKey};
 
 struct:Work = { hidden dyn Job:task; };
 impl:Work:Shared = { };
@@ -23,12 +26,23 @@ pub struct:Outcome = {
     sealed int32:depth;
     sealed int32[8]:sites;
 };
+
+// The worker and the caller each own one reference. The last release
+// can occur on either stack. No address here points back into the group.
+struct:State = { bool:done; Outcome?:saved; };
+struct:Completion = { Lock<State>:state; };
+impl:Completion:Shared = { };
+func:completion = Completion->(Ref<Completion>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Completion>(r.place) =>! Completion->;
+};
+
+pub struct:Join = { sealed ThreadKey:key; hidden Kept<Completion>:report; };
+struct:Pending = { Kept<Work>:job; Kept<Completion>:report; };
 pub struct:Assignment = {
     // The compiler permits a pop from a list through a pointer, but
     // refuses moving an owning optional out of a borrowed record.
-    hidden List<Kept<Work>>:owner;
-    hidden Outcome?:answer;
-    hidden atomic<int64>:finished;
+    hidden List<Pending>:owner;
 };
 
 // Reserve the concrete box before the compiler converts it. A caller
@@ -43,22 +57,34 @@ pub func:box_job<T: Job> = dyn Job(move T:item) {
 
 // ref_new also boxes the private wrapper. Its small shared cell still
 // follows the kernel reserve policy and can panic on total exhaustion.
-pub func:assign_job = bool(Assignment->:p, move dyn Job:task) never fails {
+func:new_report = Ref<Completion>() {
+    KeptBlock:k = relay heap_keep(#size_of<Completion>);
+    Completion:c = Completion{
+        state: raw lock_new(JOIN_RESULT, State{ done: false, saved: NIL })
+    };
+    discard(raw arm(@k));
+    Ref<Completion>:r = raw ref_new(move(c));
+    if (!(raw spent(@k))) { !!! Unreachable; }
+    pass move(r);
+};
+
+pub func:assign_job = Join?(Assignment->:p, ThreadKey:key, move dyn Job:task) never fails {
     if (p.owner.count != 0i64) { !!! Unreachable; }
-    Result<List<Kept<Work>>>:room = list_try::<Kept<Work>>(1i64);
-    if (room.is_error) { pass false; }
-    List<Kept<Work>>:items = move(room.value);
+    Result<List<Pending>>:room = list_try::<Pending>(1i64);
+    if (room.is_error) { pass NIL; }
+    List<Pending>:items = move(room.value);
+    Result<Ref<Completion>>:created = new_report();
+    if (created.is_error) { pass NIL; }
+    Ref<Completion>:report = move(created.value);
     Result<KeptBlock>:attempt = heap_keep(#size_of<Work>);
-    if (attempt.is_error) { pass false; }
+    if (attempt.is_error) { pass NIL; }
     KeptBlock:k = move(attempt.value);
     discard(raw arm(@k));
     Ref<Work>:r = raw ref_new(Work{ task: move(task) });
     if (!(raw spent(@k))) { !!! Unreachable; }
-    drop list_push(@items, raw keep(@r));
+    drop list_push(@items, Pending{ job: raw keep(@r), report: raw keep(@report) });
     p.owner = move(items);
-    p.answer = NIL;
-    p.finished.store(0i64);
-    pass true;
+    pass Join{ key: key, report: raw keep(@report) };
 };
 
 func:invoke = Outcome(Ref<Work>->:r, uint8[32]:name) never fails {
@@ -100,22 +126,51 @@ func:announce = NIL(Outcome->:o) never fails {
     pass NIL;
 };
 
+// Drop the job on return, before logging or taking the result lock.
+func:perform = Outcome(move Pending:item, uint8[32]:name) never fails {
+    Ref<Work>:r = raw ref_from(item.job);
+    pass raw invoke(@r, name);
+};
+
 pub func:run_job = NIL(Assignment->:p, uint8[32]:name) never fails {
-    {
-        Kept<Work>:job = raw list_pop(@p.owner);
-        List<Kept<Work>>[1]:empty = [];
-        p.owner = move(empty[0]);
-        Ref<Work>:r = raw ref_from(job);
-        p.answer = raw invoke(@r, name);
-        // Release both owners here on the worker, with no scheduler lock.
-    }
-    Outcome:o = p.answer ??! Unreachable;
+    Pending:item = raw list_pop(@p.owner);
+    List<Pending>[1]:empty = [];
+    p.owner = move(empty[0]);
+    Ref<Completion>:r = raw ref_from(item.report);
+    Outcome:o = raw perform(move(item), name);
     drop announce(@o);
-    p.finished.store(1i64);
+    Completion->:c = raw completion(@r);
+    drop publish(@c.state, o);
     pass NIL;
 };
 
-pub func:answer = Outcome?(Assignment->:p) never fails {
-    if (p.finished.load() == 0i64) { pass NIL; }
-    pass p.answer;
+func:publish = NIL(Lock<State>->:state, Outcome:o) never fails {
+    Held<State>:h = raw lock_take(state);
+    State->:s = raw data(@h);
+    if (s.done) { !!! Unreachable; }
+    s.saved = o;
+    s.done = true;
+    pass NIL;
+};
+
+pub func:finished = bool(Join:j) never fails {
+    Ref<Completion>:r = raw ref_from(j.report);
+    Completion->:c = raw completion(@r);
+    Held<State>:h = raw lock_take(@c.state);
+    State->:s = raw data(@h);
+    pass s.done;
+};
+
+pub func:take_answer = Outcome?(Join:j) never fails {
+    Ref<Completion>:r = raw ref_from(j.report);
+    Completion->:c = raw completion(@r);
+    pass raw consume(@c.state);
+};
+
+func:consume = Outcome?(Lock<State>->:state) never fails {
+    Held<State>:h = raw lock_take(state);
+    State->:s = raw data(@h);
+    Outcome?:o = s.saved;
+    s.saved = NIL;
+    pass o;
 };

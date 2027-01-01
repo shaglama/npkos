@@ -1,0 +1,12 @@
+// NITPICK-MOVE-001
+mod:join_moved;
+
+use "../../src/nucleus/jobs.npk".{Join};
+
+func:detach = NIL(move Join:j) never fails { pass NIL; };
+
+func:twice = NIL(move Join:j) never fails {
+    drop detach(move(j));
+    drop detach(move(j)); // refused
+    pass NIL;
+};

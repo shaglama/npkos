@@ -8,10 +8,11 @@ use "../../src/nucleus/door.npk".{DoorMismatch};
 use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive, NoMemory};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/runtime.npk".{HeapBadHold};
+use "../../src/nucleus/lock_error.npk".{LockOrder, InvalidLockPair};
 use "../../src/nucleus/switch_probe.npk".{round_trip};
 use "../support/guarded.npk".{exercise};
 use "../../src/kernel/words.npk".{word_is};
-use "../../src/nucleus/job_probe.npk".{JobFailed, exercise_jobs};
+use "../../src/nucleus/job_probe.npk".{JobFailed, exercise_jobs, exercise_joins};
 
 func:trial = int32() never fails {
     Uart:u = raw uart_console();
@@ -24,6 +25,9 @@ func:trial = int32() never fails {
     Checks:t = raw checks_on(u);
     if (jobs) {
         drop check(@t, "job ownership, results and cleanup", ok);
+    } else if (raw word_is("joins")) {
+        drop check(@t, "join a peer and refuse self-join", raw exercise_joins(false));
+        drop check(@t, "join or detach 10000 jobs and recover storage", raw exercise_joins(true));
     } else {
         drop check(@t, "boot and two workers exchange guarded stacks", raw round_trip());
     }
@@ -40,7 +44,7 @@ func:failsafe = int32(Error:e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
          NoMemory, WildLeak, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable,
-         HeapBadHold, JobFailed, LimitViolated) { exit 1i32; },
+         HeapBadHold, JobFailed, LimitViolated, LockOrder, InvalidLockPair) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;

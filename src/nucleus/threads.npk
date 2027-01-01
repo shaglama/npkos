@@ -94,7 +94,7 @@ pub func:resources_idle = bool(Threads->:t, Context:c) never fails {
 
 // An unpublished context can be abandoned. After publication only the
 // incoming stack may finish the switch, and only then may an ended
-// context lose its storage. Reap preserves the key for a joiner.
+// context lose its storage. Reap keeps the key valid until Collect.
 pub func:retire_context = bool(Threads->:t, Context:c) never fails {
     if (!(raw boot_context()) || c.slot == raw boot_slot()) { pass false; }
     ThreadSlot?:v = raw thread_view(t, c.key);
