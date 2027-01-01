@@ -343,7 +343,7 @@ A function that has a good reason gets a line in `tests/stack-sizes.toml` with t
 
 **Must catch** a local array of 4 KiB.
 
-**State** open
+**State** in work (m1.15/stack-sizes)
 
 ### M1.16 The remaining error lists
 
