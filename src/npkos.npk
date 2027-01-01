@@ -7,6 +7,9 @@ use "./nucleus/runtime.npk".{HeapBadHold};
 use "./nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
 use "./nucleus/ports.npk".{PortUnavailable};
 use "./kernel/panic.npk".{panic};
+use "./kernel/time.npk".{counter_rate};
+use "./formats/calibration.npk".{Survey};
+use "./nucleus/timekeeper.npk".{install_clock};
 use "./nucleus/stacks.npk".{enter_stacks};
 use "./nucleus/cpu.npk".{Processor};
 use "./kernel/processor.npk".{boot_processor, required_features};
@@ -38,6 +41,11 @@ func:main = int32(cstring[]:_~argv) {
     }
     if (!(raw prepare_locks())) {
         discard(raw log_text(EMERGENCY, "cannot prepare boot and interrupt lock lists"));
+        exit raw reject();
+    }
+    Survey:s = raw counter_rate(@cpu);
+    if (s.rate != NIL && !(raw install_clock(@cpu, s))) {
+        discard(raw log_text(EMERGENCY, "cannot install monotonic clock"));
         exit raw reject();
     }
     drop enter_stacks(start_kernel);

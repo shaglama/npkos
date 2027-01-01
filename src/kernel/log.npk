@@ -32,7 +32,7 @@ func:send_buffer = NIL(Uart->:u, Buffer->:b) never fails {
 
 func:print_message = NIL(Uart->:u, Message->:m) never fails {
     Buffer:b = raw new_buffer();
-    drop put_time(@b, raw pit_micros(m.ticks));
+    drop put_time(@b, m.micros ?? raw pit_micros(m.ticks));
     drop send_buffer(u, @b);
     drop send_buffer(u, @m.text);
     drop uart_byte(u, 10u8);

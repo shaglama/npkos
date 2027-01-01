@@ -1,0 +1,51 @@
+mod:timekeeper;
+
+use "./door.npk".{KernelState, kernel_state, cycles, interrupts_save, interrupts_restore, panic_stage};
+use "./percpu.npk".{cpu_number, in_interrupt};
+use "./cpu.npk".{Processor, Feature, has};
+use "../formats/clock.npk".{Clock, Instant, clock_start, clock_deadline};
+use "../formats/scale.npk".{Scale, clock_scale};
+use "../formats/calibration.npk".{Survey, Frequency};
+use "../formats/monotonic.npk".{Health, Moment, observe};
+
+// Only the boot processor can install a basis. No reader touches it
+// before publication and it stays immutable even if the counter stalls.
+pub func:install_clock = bool(Processor->:cpu, Survey:survey) never fails {
+    if (survey.rate == NIL || !(raw has(cpu, Feature.Tsc)) || !(raw has(cpu, Feature.Sse2))
+        || raw cpu_number() != 0i64 || raw in_interrupt() || raw panic_stage() != 0i64) {
+        pass false;
+    }
+    Frequency:f = survey.rate ??! Unreachable;
+    Scale?:k = raw clock_scale(f.numerator, f.denominator);
+    if (k == NIL) { pass false; }
+    if (raw interrupts_save()) {
+        drop interrupts_restore(true);
+        pass false;
+    }
+    KernelState->:s = raw kernel_state();
+    if (s.timer_goal.load() != 0i64 || s.clock_stage.compare_exchange(0i64, 1i64) != 0i64) {
+        pass false;
+    }
+    s.basis = raw clock_start(k ??! Unreachable, raw cycles());
+    s.clock_stage.store(2i64);
+    pass true;
+};
+
+func:counter = uint64(int64:_~attempt) never fails { pass raw cycles(); };
+
+pub func:monotonic = Moment() never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.clock_stage.load() != 2i64 || raw cpu_number() != 0i64) {
+        pass Moment{ status: Health.Offline, time: Instant{ ns: 0u64 } };
+    }
+    Clock->:basis = @s.basis;
+    pass raw observe(@s.elapsed, <-basis, counter);
+};
+
+// Callers retain the instant and resolve it again when the source changes.
+pub func:deadline_tick = uint64?(Instant:target) never fails {
+    if ((raw monotonic()).status != Health.Ready) { pass NIL; }
+    KernelState->:s = raw kernel_state();
+    Clock->:basis = @s.basis;
+    pass raw clock_deadline(<-basis, target);
+};

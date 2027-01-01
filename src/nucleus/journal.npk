@@ -3,12 +3,14 @@ mod:journal;
 use "./door.npk".{
     DoorMismatch, KernelState, LogSlot, kernel_state, interrupts_save, interrupts_restore
 };
+use "./timekeeper.npk".{monotonic};
+use "../formats/monotonic.npk".{Health, Moment};
 use "../kernel/write.npk".{Buffer, new_buffer, put_byte};
 
-pub struct:Message = { int64:number; int64:ticks; int64:level; Buffer:text; };
+pub struct:Message = { int64:number; int64:ticks; int64?:micros; int64:level; Buffer:text; };
 
 pub func:empty_message = Message() never fails {
-    pass Message{ number: 0i64, ticks: 0i64, level: 0i64, text: raw new_buffer() };
+    pass Message{ number: 0i64, ticks: 0i64, micros: NIL, level: 0i64, text: raw new_buffer() };
 };
 
 pub func:journal_last = int64() never fails {
@@ -34,7 +36,12 @@ pub func:journal_store = int64(int64:level, Buffer->:b) never fails {
         number = last + 1i64;
         LogSlot->:slot = @s.messages[last % s.messages.len];
         slot.number.store(0i64);
-        slot.ticks.store(s.timer_ticks.load());
+        // Early interrupt counts are nonnegative. The complement of
+        // microseconds is negative for every finite uint64 nanosecond.
+        // On a stall keep the last good time instead of changing epochs.
+        Moment:m = raw monotonic();
+        if (m.status == Health.Offline) { slot.stamp.store(s.timer_ticks.load()); }
+        else { slot.stamp.store(~((m.time.ns / 1000u64) =>! int64)); }
         slot.level.store(level);
         slot.used.store(b.used);
         for (int64:i in 0i64...b.used) { slot.bytes[i].store(b.bytes[i]); }
@@ -55,7 +62,9 @@ pub func:journal_read = bool(int64:number, Message->:into) never fails {
     if (slot.number.load() != number) { pass false; }
     Message:copy = raw empty_message();
     copy.number = number;
-    copy.ticks = slot.ticks.load();
+    int64:stamp = slot.stamp.load();
+    if (stamp < 0i64) { copy.micros = ~stamp; }
+    else { copy.ticks = stamp; }
     copy.level = slot.level.load();
     int64:used = slot.used.load();
     for (int64:i in 0i64...used) { drop put_byte(@copy.text, slot.bytes[i].load()); }

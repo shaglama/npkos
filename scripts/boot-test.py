@@ -174,6 +174,45 @@ def expected(case, image, kvm):
     return text.replace("\n", "\r\n").encode()
 
 
+def with_clock(wanted, serial, kvm):
+    """Fill only the rate and time fields. Preserve exact message and CRLF checks."""
+    lines = serial.split(b"\r\n")
+    rows = wanted.split(b"\r\n")
+    if len(lines) != len(rows):
+        raise ValueError("wrong number of timed records")
+    zero = b"[    0.000000] "
+    if not lines[0].startswith(zero + b"TSC "):
+        raise ValueError("missing early calibration record")
+    report = lines[0][len(zero) + 4:]
+    pit = re.fullmatch(rb"8254 ([1-9]\d*)/59659 Hz (?:sampled|invariant) "
+                       rb"batches ([1-9]|10) KVM absent or masked", report)
+    guest = re.fullmatch(rb"KVM ([1-9]\d{0,19})/([1-9]\d{0,19}) Hz (?:sampled|invariant) "
+                         rb"batches 0 KVM verified", report)
+    if pit and len(pit[1]) <= 16:
+        ticks, remainder = divmod(int(pit[1]), 1193182)
+        if remainder or ticks >= 2_000_000_000:
+            raise ValueError("invalid PIT median")
+    elif not (kvm and guest and max(int(guest[1]), int(guest[2])) < 1 << 64):
+        raise ValueError("unexpected calibration source or rate")
+    rows[0] = lines[0]
+    first = previous = 0
+    for i in range(1, len(rows) - 1):
+        stamp = re.match(rb"\[([ \d]{5})\.(\d{6})\] ", lines[i])
+        if not stamp or not stamp[1].strip().isdigit() or not rows[i].startswith(zero):
+            raise ValueError("missing timestamp")
+        seconds = int(stamp[1])
+        now = seconds * 1_000_000 + int(stamp[2])
+        if stamp[1] != b"%5d" % seconds or now < previous or seconds > SECONDS:
+            raise ValueError("invalid or decreasing timestamp")
+        rows[i] = stamp[0] + rows[i][len(zero):]
+        if i == 1:
+            first = now
+        previous = now
+    if previous <= first:
+        raise ValueError("no elapsed time between timed boot records")
+    return b"\r\n".join(rows)
+
+
 def from_frame(wanted, sample):
     """Read the fault probe's debug port independently of the serial report."""
     if len(sample) != FAULT_SAMPLE.size:
@@ -264,6 +303,11 @@ def boot(level, case, kvm, cpu):
             wanted = from_frame(wanted, sample)
         except ValueError as problem:
             problems.append(str(problem))
+    if wanted.startswith(b"{clock}\r\n"):
+        try:
+            wanted = with_clock(wanted, run.stdout, kvm)
+        except ValueError as problem:
+            problems.append(f"clock: {problem}")
     if run.stdout != wanted:
         problems.append(f"it wrote\n{shown(run.stdout)}instead of\n{shown(wanted)}")
     if problems and run.stderr:
@@ -321,7 +365,7 @@ def main():
     # emulator can miss the PIT edge by more than the 0.1% tolerance.
     def measuring(item):
         _, (_, case) = item
-        return case["kernel"] == "clock_test"
+        return case["kernel"] in ("clock_test", "npkos")
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for alone, group in groupby(attempts, measuring):

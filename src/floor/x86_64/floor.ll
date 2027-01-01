@@ -69,7 +69,8 @@ declare i64 @boot_root()
                       i64, [6 x [48 x i8]], i64, [56 x { i32, i32, i64 }], i64, { i64, i64, ptr, i64, i8, i8, i8, ptr },
                       i64, i64, i64, { i64, i64, i8 }, { i64, i64, i64, i8 },
                       i64, [2 x { i64, i64, i64, [32 x i8] }],
-                      { i64, i64, ptr, ptr, ptr, ptr, i64, i64, i64, ptr, ptr, i64 } }
+                      { i64, i64, ptr, ptr, ptr, ptr, i64, i64, i64, ptr, ptr, i64 },
+                      i64, [7 x i64], i64 } ; clock stage, basis and atomic maximum
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
