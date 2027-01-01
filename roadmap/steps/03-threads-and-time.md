@@ -374,7 +374,7 @@ An empty queue selects idle with interrupts disabled. Recheck readiness and pend
 
 **Must catch** switching under a spin guard. A peer needs the same lock. Detect the illegal switch directly and keep a timeout for the deadlock.
 
-**State** open
+**State** in work (m3.19/deferred-idle)
 
 ### M3.20 Several wait lists and interruption
 
