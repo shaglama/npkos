@@ -649,7 +649,7 @@ The [bit set](../../tests/host/bits_test.npk) and [ID](../../tests/host/ids_test
 
 **Must catch** a split at the wrong position. A lookup at the new boundary must disagree with the model or the occupancy check must fail.
 
-**State** open
+**State** in work (m2.26/ordered-mappings)
 
 ### M2.27 Tables with colliding keys
 
