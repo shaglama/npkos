@@ -256,26 +256,17 @@ Only the test kernel creates holds. The boot CPU releases them immediately with 
 
 **After** M1.6, M2.31
 
-**Files** `src/nucleus/lock.npk`, `src/kernel/levels.npk`, `scripts/{test.sh,check-repo.py}`, `tests/refuse/`, `tests/kernel/lock_test.npk`
+**Files** `scripts/{test.sh,check-repo.py}`, `tests/refuse/`, `tests/support/`
 
-**Read** [Locks](../architecture.md#locks); `git show prototype-2:src/nucleus/lock.npk`
+**Read** [The experiment](../../research/2026-12-31-a-kernel-in-nitpick.md#owners-that-give-something-back) and `git show prototype-2:src/nucleus/lock.npk`
 
-**Do** `Lock<T>` has a level, a word and the value. `lock_take(@l)` returns `Held<T>`, and `data(@h)` a pointer to the value that lives as long as the guard. Who holds what is in a list of 512 bytes: a header and 15 entries, 32 bytes each. An entry has the level and the word's address, and the guard's hold points to it. The header has a bitmap of the entries in use, the highest level among them, and the interrupt flag from before the first lock that turned interrupts off. The list is in a slab of kind `locks`, one for each thread and one for the interrupts of each processor. The pointer at `%gs:0x38` says which is in use.
+**Do** Check the lifetimes of the prototype's `Lock<T>`, `Held<T>` and `data(@h)` against the pinned compiler before exposing a guard. Use a compile-only model until M2.33 connects the same tests to the kernel. Refuse reassignment of a local `Held` in `check-repo.py`. M2.23 extends the rule to `Ref`.
 
-- The level must be higher than the highest in the list, or the kernel stops with `LockOrder`, and the report names both levels.
-- While a spin lock is held, the thread isn't switched (the count at `%gs:0x20`). With a level from 5000 on, interrupts are off as well.
-- In an interrupt handler, a level below 5000 stops the kernel.
-- `lock_two(@a, @b)` takes two of the same level, the lower address first. The same lock twice is refused.
-- Guards may end in any order, because they can be moved. The entry becomes free, and the highest level is found again. The interrupt flag comes back when the last lock that needs it ends, whichever that is.
-- A guard ends in the thread that took it, because its entry is in that thread's list. If another thread ends it, the kernel stops. It also stops if a thread ends while it holds a lock, and at the 16th lock.
+**Done when** add a stage to `scripts/test.sh` that compiles `tests/refuse/*.npk` and checks the expected diagnostic from the first line. Cover every guard misuse in the experiment here and the reference-dependent cases in M2.11. Check legal uses too. A compiler refusal and a repository refusal are separate tests.
 
-Use the generated CPU offsets. Keep each 32-byte guard entry distinguishable from its enclosing 512-byte list during hold dispatch. Switch held-lock lists on interrupt entry and restore the interrupted list on return. Keep nesting and non-maskable entries distinct. Provide a boot context before M3.1 supplies real threads. Refuse reassignment of a local `Held` in `check-repo.py` before exposing the guard. [M2.23](#m223-rules-for-owners-and-shared-types) extends the rule to `Ref`. A compiler refusal and a repository refusal are separate tests.
+**Must catch** a second assignment to a local guard split across lines with a comment. A program that starts compiling or fails for a different reason must fail the compiler test.
 
-**Done when** add a stage to `scripts/test.sh` that compiles `tests/refuse/*.npk` and checks the expected diagnostic from the first line. Cover every guard misuse in [the experiment](../../research/2026-12-31-a-kernel-in-nitpick.md#owners-that-give-something-back) here and the reference-dependent cases in M2.11. Wrong order, the same lock twice, a low level in an interrupt and a 16th lock must panic. Release four locks in all 24 orders and check IF after each release. Leave no held locks after 500 failing calls. A take and release cost fewer than 100 cycles at `-O2` under KVM. Record the measurement.
-
-**Must catch** an interrupt handler that takes the lock which the interrupted code holds: with interrupts left on, the test hangs.
-
-**State** open
+**State** in work (m2.10/guard-lifetimes)
 
 ### M2.11 Shared objects
 
@@ -339,7 +330,7 @@ At pin `2ab8d2c4`, extracting `npk_string_concat`, `npk_string_slice` and `npk_i
 
 ### M2.14 Pages with an owner
 
-**After** M2.6, M2.31, M2.10
+**After** M2.6, M2.31, M2.33
 
 **Files** `src/nucleus/page.npk`, `tests/kernel/page_test.npk`
 
@@ -554,7 +545,7 @@ Setting the next bit on return gave allocation 129 an address still held by anot
 
 ### M2.23 Rules for owners and shared types
 
-**After** M2.10
+**After** M2.33
 
 **Files** `scripts/check-repo.py`, `tests/`, `src/nucleus/shared/`
 
@@ -735,3 +726,44 @@ Until there are threads, drain deferred work at the first safe point outside int
 [The tests](../../src/nucleus/hold_probe.npk) cover nested interrupts, nested locks with IF initially clear or set, an interrupt during ordinary removal and during a drain, and an interrupt under both a lock and a private root. Eight releases use a single global flush. [The heap test](../../src/nucleus/heap_probe.npk) repeats the three return paths without a free frame.
 
 In disposable builds, forcing a drain at the inner interrupt return stopped the outer handler at the pending-owner check. Allowing a drain with one lock left failed the IF-clear case. Both faults were caught under KVM and emulation in both guest sizes at both levels.
+
+### M2.32 Held locks on entry and return
+
+**After** M2.10
+
+**Files** `src/floor/x86_64/`, `src/nucleus/`, `tests/kernel/`
+
+**Read** [Locks](../architecture.md#locks), M1.6 and M2.31
+
+**Do** Store held locks in a 512-byte list with a 32-byte header and fifteen 32-byte entries. An entry has the level and the word's address, and the guard's hold points to it. The header has a bitmap of the entries in use, the highest level among them, and the interrupt flag from before the first lock that turned interrupts off. The list is in a slab of kind `locks`, one for each thread and one for the interrupts of each processor. The pointer at `%gs:0x38` says which is in use. Use the generated CPU offsets. Switch held-lock lists on interrupt entry and restore the interrupted list on return. Keep nesting and non-maskable entries distinct. Provide a boot context before M3.1 supplies real threads.
+
+**Done when** a boot test sees separate live lists on the boot CPU and in a handler. A nested device interrupt keeps the handler list. The interrupted list returns intact. Test allocation failure and refuse to end a context with live locks.
+
+**Must catch** restoring the interrupted list after the inner interrupt.
+
+**State** open
+
+### M2.33 Spin lock guards
+
+**After** M2.32
+
+**Files** `src/nucleus/lock.npk`, `src/kernel/levels.npk`, `scripts/{test.sh,check-repo.py}`, `tests/refuse/`, `tests/kernel/lock_test.npk`
+
+**Read** [Locks](../architecture.md#locks); `git show prototype-2:src/nucleus/lock.npk`
+
+**Do** `Lock<T>` has a level, a word and the value. `lock_take(@l)` returns `Held<T>`, and `data(@h)` a pointer to the value that lives as long as the guard. Use the lists from M2.32. Remove the compile-only model from M2.10 and run all guard checks against the kernel types.
+
+- The level must be higher than the highest in the list, or the kernel stops with `LockOrder`, and the report names both levels.
+- While a spin lock is held, the thread isn't switched (the count at `%gs:0x20`). With a level from 5000 on, interrupts are off as well.
+- In an interrupt handler, a level below 5000 stops the kernel.
+- `lock_two(@a, @b)` takes two of the same level, the lower address first. The same lock twice is refused.
+- Guards may end in any order, because they can be moved. The entry becomes free, and the highest level is found again. The interrupt flag comes back when the last lock that needs it ends, whichever that is.
+- A guard ends in the thread that took it, because its entry is in that thread's list. If another thread ends it, the kernel stops. It also stops if a thread ends while it holds a lock, and at the 16th lock.
+
+Use the generated CPU offsets. Keep each 32-byte guard entry distinguishable from its enclosing 512-byte list during hold dispatch. Stop if a context ends with live guards.
+
+**Done when** the M2.10 checks pass against the kernel implementation. Wrong order, the same lock twice, a low level in an interrupt and a 16th lock must panic. Release four locks in all 24 orders and check IF after each release. Leave no held locks after 500 failing calls. A take and release cost fewer than 100 cycles at `-O2` under KVM. Record the measurement.
+
+**Must catch** an interrupt handler that takes the lock which the interrupted code holds: with interrupts left on, the test hangs.
+
+**State** open
