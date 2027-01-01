@@ -1,0 +1,12 @@
+// NITPICK-BORROW-015
+mod:clear_bytes;
+
+use "../../src/nucleus/storage.npk".{Bytes, bytes_new, bytes_view, list_try};
+
+func:attempt = uint8() {
+    List<Bytes>:items = relay list_try::<Bytes>(1i64);
+    drop list_push(@items, relay bytes_new(8i64));
+    uint8[]:view = raw bytes_view(@items[0]);
+    drop list_clear(@items); // refused
+    pass view[0];
+};

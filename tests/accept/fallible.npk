@@ -1,0 +1,25 @@
+mod:fallible;
+
+use "../../src/nucleus/storage.npk".{Bytes, bytes_new, bytes_view, list_try, list_grow_try};
+
+func:append = NIL(List<Bytes>->:items, int64:n) {
+    Bytes:b = relay bytes_new(n);
+    {
+        uint8[]:view = raw bytes_view(@b);
+        if (view.len != 0i64) { view[0] = 42u8; }
+    }
+    relay list_grow_try(items, 1i64);
+    drop list_push(items, move(b));
+    pass NIL;
+};
+
+func:example = List<Bytes>() {
+    List<Bytes>:items = relay list_try::<Bytes>(0i64);
+    relay append(@items, 10i64);
+    relay append(@items, 0i64);
+    {
+        uint8[]:view = raw bytes_view(@items[0]);
+        view[1] = 9u8;
+    }
+    pass move(items);
+};

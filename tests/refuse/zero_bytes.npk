@@ -1,0 +1,9 @@
+// NITPICK-TYPE-118
+mod:zero_bytes;
+
+use "../../src/nucleus/storage.npk".{Bytes, bytes_view};
+
+func:attempt = int64() never fails {
+    Bytes[1]:items = []; // refused
+    pass (raw bytes_view(@items[0])).len;
+};

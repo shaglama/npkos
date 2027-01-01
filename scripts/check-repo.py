@@ -281,7 +281,8 @@ def check_imports(name, module):
                 complain(name, line, "only tokens may bind or return an area ticket")
         if target == ROOT / NUCLEUS / "hold.npk":
             reader = name in ("src/nucleus/hold_probe.npk", "src/nucleus/lock.npk",
-                              "src/nucleus/ref.npk", "src/nucleus/reserve.npk")
+                              "src/nucleus/ref.npk", "src/nucleus/reserve.npk",
+                              "src/nucleus/storage.npk")
             if public or not (name == "src/nucleus/tokens.npk"
                                 or reader and re.match(r"\s*\.\s*\{Hold, hold_slot\};", after)
                                 or name in ("src/nucleus/lock_probe.npk", "src/nucleus/page.npk")
@@ -296,6 +297,7 @@ def check_imports(name, module):
                 "src/nucleus/page.npk": "hold_page",
                 "src/nucleus/ref.npk": "hold_cell",
                 "src/nucleus/reserve.npk": "hold_block",
+                "src/nucleus/storage.npk": "hold_bytes",
                 "src/nucleus/page_probe.npk": "let_go",
                 "src/nucleus/lock_probe.npk": "hold_area, held_address, let_go",
             }

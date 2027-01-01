@@ -114,6 +114,10 @@ func:advance = NIL(FileState->:s, int64:n) never fails {
 };
 ```
 
+## A list that can refuse growth
+
+[An append](../tests/accept/fallible.npk) first obtains the new owner, asks for one extra slot with `relay list_grow_try(items, 1i64);` and only then moves the owner into the list. The old elements survive either refusal. The caller can [borrow a slice](../src/nucleus/storage.npk) from a `Bytes` element until the end of its block. End the borrow before clearing or growing the list.
+
 ## Numbers from outside
 
 `+` stops the kernel when a sum doesn't fit. In `tbb64` it becomes the marker `ERR` instead, and stays that through all further steps. Compiled, this is an addition and a few comparisons.

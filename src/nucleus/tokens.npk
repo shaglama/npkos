@@ -46,6 +46,10 @@ pub func:held_address = uint64(Hold->:h) never fails {
     pass t.item.address;
 };
 
+// The heap block itself is the token. Ordinary and guarded blocks
+// already follow their own return paths through let_go.
+pub func:hold_bytes = Hold(uint64:block) never fails { pass raw hold_new(block); };
+
 pub func:hold_lock = Hold(uint64:slot) never fails { pass raw hold_new(slot); };
 pub func:hold_cell = Hold(uint64:slot) never fails { pass raw hold_new(slot); };
 

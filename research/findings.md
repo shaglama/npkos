@@ -147,7 +147,7 @@ A nonempty `string_slice` also needs heap space for an owned copy. [The command 
 
 In the [pinned runtime](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/runtime/npkrt.ll#L5980-L6276), `npk_alloc` and `npk_alloc_managed` share a size check. The unsigned upper bound also rejects negative inputs. `npk_calloc` rejects either negative operand even when the other is zero, then checks the product for overflow. `npk_ralloc(null, n)` makes a fresh allocation, including for zero. Resizing an existing block to zero and passing null to `npk_dalloc` both trap. The runtime avoids the heap mutex during `failsafe`. Keep the [kernel panic path](../src/kernel/panic.npk) independent of allocation and release.
 
-At `2ab8d2c4`, [the prelude](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/src/prelude/prelude.npk#L2280-L2320) allocates at least one slot for `list_init`. A vacant list can also have capacity zero. `list_reserve` takes a count **in addition** to the length. On a nonempty list of length 6 and capacity 8, requesting 3 more slots allocates space for 16. [M2.12](../roadmap/steps/02-memory.md) must reserve that exact allocation before the call.
+At `2ab8d2c4`, [the prelude](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/src/prelude/prelude.npk#L2280-L2320) allocates at least one slot for `list_init`. A vacant list can also have capacity zero. `list_reserve` takes a count **in addition** to the length. On a nonempty list of length 6 and capacity 8, requesting 3 more slots allocates space for 16. The [fallible wrappers](../src/nucleus/storage.npk) in [M2.12](../roadmap/steps/02-memory.md#m212-when-memory-runs-out) reserve that exact allocation before the call. They reject zero-sized element types because the next growth of a live list would ask `npk_ralloc` for zero bytes.
 
 To check what [M2.13](../roadmap/steps/02-memory.md) needs, run the following from npkos with `runtime` pointing to the pinned compiler's `runtime/npkrt.ll`. With LLVM 20.1.8 the undefined names are `memcpy`, `npk_alloc_internal`, `npk_heap_bad` and `npk_quarantine`. The last one is a variable read by the optional check for poisoned bytes.
 
@@ -258,6 +258,8 @@ The same applies to `HeapBadHold`. Importing [runtime.npk](../src/nucleus/runtim
 ## N18 Zeroed arrays respect sealed fields
 
 The compiler refuses `[]` for an array whose elements have a field sealed by another module. This preserves the module's constructor rules even for an array of one element. [The page table probe](../src/nucleus/table_probe.npk) uses `apply` to obtain a `Batch` directly from the operation it tests.
+
+There is a useful exception at pin `2ab8d2c4`. The prelude's `List` has sealed fields, yet `List<uint64>[1]:box = [];` produces a vacant element with count and capacity zero. An uninitialized local is refused on use with `NITPICK-ASSIGN-001`. [The boot test](../src/nucleus/reserve_probe.npk) checks the array form by asking for zero extra elements and then seven. The first operation leaves the capacity at zero and the second sets it to seven. Run `scripts/boot-test.py 'memory reserve under pressure'`. An [array of byte owners](../tests/refuse/zero_bytes.npk) still gets `NITPICK-TYPE-118`.
 
 Save this in `build/m219/guarded.npk`.
 
