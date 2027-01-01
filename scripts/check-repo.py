@@ -326,6 +326,11 @@ def check_imports(name, module, complain=complain):
         if target == ROOT / NUCLEUS / "page.npk" and re.search(r"\bshared_address\b", after):
             if public or name != "src/nucleus/kvm.npk":
                 complain(name, line, "only the KVM clock may take a shared page address")
+        if target == ROOT / NUCLEUS / "rtc.npk":
+            clock = name == "src/kernel/time.npk" and after.strip() == ".{start_wall, wall_time};"
+            test = name == "tests/kernel/clock_test.npk" and after.strip() == ".{set_wall};"
+            if not (clock and public or test and not public):
+                complain(name, line, "use kernel time, only clock_test may set wall time")
         if target == ROOT / NUCLEUS / "kvm.npk":
             if public or name not in ("src/nucleus/clock.npk", "src/kernel/time.npk",
                                       "src/nucleus/kvm_probe.npk"):

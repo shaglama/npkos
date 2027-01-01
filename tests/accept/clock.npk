@@ -1,9 +1,16 @@
 mod:clock;
 
 use "../../src/nucleus/cpu.npk".{Processor};
-use "../../src/kernel/time.npk".{counter_rate};
+use "../../src/kernel/time.npk".{counter_rate, wall_time};
+use "../../src/formats/calendar.npk".{Stamp, Date, from_unix};
 use "../../src/formats/calibration.npk".{Survey, Frequency};
 use "../../src/formats/scale.npk".{Scale, clock_scale};
+
+func:today = Date?() never fails {
+    Stamp?:now = raw wall_time();
+    if (now == NIL) { pass NIL; }
+    pass raw from_unix((now ??! Unreachable).seconds);
+};
 
 func:boot_scale = Scale?(Processor->:cpu) never fails {
     Survey:s = raw counter_rate(cpu);

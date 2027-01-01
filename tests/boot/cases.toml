@@ -2424,6 +2424,14 @@ status = 0
 checks = ["one clock", "finite deadlines", "million reads with IRQ0"]
 
 [[case]]
+name = "civil time at a fixed RTC base and a backwards wall clock step"
+kernel = "clock_test"
+command = "guest running civil"
+options = ["-rtc", "base=2000-02-29T12:34:00,clock=vm"]
+status = 0
+checks = ["RTC leap day and independent deadline"]
+
+[[case]]
 name = "monotonic time without a reference"
 kernel = "clock_test"
 command = "guest running absent clearcpuid=kvmclock"

@@ -1,0 +1,85 @@
+mod:calendar;
+
+use "./clock.npk".{Instant};
+
+// Civil dates use the Gregorian calendar and UTC. Unix seconds have
+// exactly 86400 values per day. Keep fractions out of the signed count.
+pub struct:Date = {
+    int64:year; int64:month; int64:day;
+    int64:hour; int64:minute; int64:second;
+};
+pub struct:Stamp = { int64:seconds; int64:nanos; };
+pub struct:Offset = { hidden int64:seconds; hidden int64:nanos; };
+fixed int64:BILLION = 1000000000i64;
+fixed int64:FIRST = -11644473600i64; // 1601-01-01
+fixed int64:LAST = 253402300799i64;  // 9999-12-31 23:59:59
+
+func:days = int64(int64:y, int64:m) never fails {
+    if (m == 2i64) {
+        if (y % 4i64 == 0i64 && (y % 100i64 != 0i64 || y % 400i64 == 0i64)) { pass 29i64; }
+        pass 28i64;
+    }
+    if (m == 4i64 || m == 6i64 || m == 9i64 || m == 11i64) { pass 30i64; }
+    pass 31i64;
+};
+
+// Count complete years since 0001-01-01, including each past leap day.
+func:january = int64(int64:year) never fails {
+    int64:y = year - 1i64;
+    pass y * 365i64 + y / 4i64 - y / 100i64 + y / 400i64;
+};
+
+pub func:to_unix = int64?(Date:d) never fails {
+    if (d.year < 1601i64 || d.year > 9999i64 || d.month < 1i64 || d.month > 12i64
+        || d.day < 1i64 || d.day > raw days(d.year, d.month)
+        || d.hour < 0i64 || d.hour > 23i64 || d.minute < 0i64 || d.minute > 59i64
+        || d.second < 0i64 || d.second > 59i64) { pass NIL; }
+    int64:n = raw january(d.year) - raw january(1970i64) + d.day - 1i64;
+    for (int64:m in 1i64...d.month) { n += raw days(d.year, m); }
+    pass n * 86400i64 + d.hour * 3600i64 + d.minute * 60i64 + d.second;
+};
+
+pub func:from_unix = Date?(int64:t) never fails {
+    if (t < FIRST || t > LAST) { pass NIL; }
+    // Shift to a nonnegative origin before dividing. One second before
+    // the epoch belongs to the previous day with 86399 seconds elapsed.
+    int64:positive = t + raw january(1970i64) * 86400i64;
+    int64:n = positive / 86400i64;
+    int64:within = positive % 86400i64;
+    int64:y = 1601i64;
+    int64:upper = 10000i64;
+    while (upper - y > 1i64) decreases upper - y {
+        int64:mid = (upper + y) / 2i64;
+        if (raw january(mid) <= n) { y = mid; } else { upper = mid; }
+    }
+    n -= raw january(y);
+    for (int64:m in 1i64...13i64) {
+        int64:length = raw days(y, m);
+        if (n < length) {
+            pass Date{ year: y, month: m, day: n + 1i64, hour: within / 3600i64,
+                minute: (within / 60i64) % 60i64, second: within % 60i64 };
+        }
+        n -= length;
+    }
+    pass NIL;
+};
+
+// A full uint64 of elapsed nanoseconds contributes at most 18446744073
+// seconds. Neither the offset nor its application approaches int64 bounds.
+pub func:offset_at = Offset?(Stamp:s, Instant:at) never fails {
+    if (s.seconds < FIRST || s.seconds > LAST || s.nanos < 0i64 || s.nanos >= BILLION) {
+        pass NIL;
+    }
+    int64:whole = s.seconds - ((at.ns / 1000000000u64) =>! int64);
+    int64:part = s.nanos - ((at.ns % 1000000000u64) =>! int64);
+    if (part < 0i64) { whole -= 1i64; part += BILLION; }
+    pass Offset{ seconds: whole, nanos: part };
+};
+
+pub func:wall_at = Stamp?(Offset:k, Instant:at) never fails {
+    int64:whole = k.seconds + ((at.ns / 1000000000u64) =>! int64);
+    int64:part = k.nanos + ((at.ns % 1000000000u64) =>! int64);
+    if (part >= BILLION) { whole += 1i64; part -= BILLION; }
+    if (whole < FIRST || whole > LAST) { pass NIL; }
+    pass Stamp{ seconds: whole, nanos: part };
+};

@@ -7,7 +7,7 @@ use "./nucleus/runtime.npk".{HeapBadHold};
 use "./nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
 use "./nucleus/ports.npk".{PortUnavailable};
 use "./kernel/panic.npk".{panic};
-use "./kernel/time.npk".{counter_rate};
+use "./kernel/time.npk".{counter_rate, start_wall};
 use "./formats/calibration.npk".{Survey};
 use "./nucleus/timekeeper.npk".{install_clock};
 use "./nucleus/stacks.npk".{enter_stacks};
@@ -48,6 +48,7 @@ func:main = int32(cstring[]:_~argv) {
         discard(raw log_text(EMERGENCY, "cannot install monotonic clock"));
         exit raw reject();
     }
+    if (s.rate != NIL) { discard(raw start_wall()); }
     drop enter_stacks(start_kernel);
     discard(raw log_text(EMERGENCY, "cannot install guarded stacks"));
     exit raw reject();

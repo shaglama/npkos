@@ -1,0 +1,83 @@
+mod:calendar;
+
+use "../../src/formats/calendar.npk".{Date, Stamp, Offset, to_unix, from_unix, offset_at, wall_at};
+use "../../src/formats/clock.npk".{Instant};
+
+func:bad = bool(int64:y, int64:m, int64:d, int64:h, int64:min, int64:s) never fails {
+    pass raw to_unix(Date{ year: y, month: m, day: d, hour: h, minute: min, second: s }) == NIL;
+};
+
+func:bounds = bool() never fails {
+    int64:large = 7FFFFFFFFFFFFFFFhexi64;
+    pass raw bad(1600, 12, 31, 0, 0, 0) && raw bad(10000, 1, 1, 0, 0, 0)
+        && raw bad(1900, 2, 29, 0, 0, 0) && raw bad(2100, 2, 29, 0, 0, 0)
+        && raw bad(2000, 2, 30, 0, 0, 0) && raw bad(2000, 4, 31, 0, 0, 0)
+        && raw bad(1970, 0, 1, 0, 0, 0) && raw bad(1970, 13, 1, 0, 0, 0)
+        && raw bad(1970, 1, 0, 0, 0, 0) && raw bad(1970, 1, 1, 24, 0, 0)
+        && raw bad(1970, 1, 1, 0, 60, 0) && raw bad(1970, 1, 1, 0, 0, 60)
+        && raw bad(1970, 1, 1, -1, 0, 0) && raw bad(1970, 1, 1, 0, -1, 0)
+        && raw bad(1970, 1, 1, 0, 0, -1) && raw bad(large, large, large, large, large, large)
+        && raw from_unix(-11644473601i64) == NIL && raw from_unix(253402300800i64) == NIL
+        && raw from_unix(large) == NIL && raw from_unix(~large) == NIL;
+};
+
+func:offsets = bool() never fails {
+    Instant:a = Instant{ ns: 1750000000u64 };
+    Stamp:prior = Stamp{ seconds: -1i64, nanos: 250000000i64 };
+    Offset:k = raw offset_at(prior, a) ??! Unreachable;
+    Stamp:b = raw wall_at(k, Instant{ ns: 2500000000u64 }) ??! Unreachable;
+    Instant:top = Instant{ ns: ~0u64 };
+    Stamp:last = Stamp{ seconds: 253402300799i64, nanos: 999999999i64 };
+    Offset:high = raw offset_at(last, a) ??! Unreachable;
+    Offset:low = raw offset_at(Stamp{ seconds: -11644473600i64, nanos: 0i64 }, top) ??! Unreachable;
+    Stamp:first = raw wall_at(low, top) ??! Unreachable;
+    pass b.seconds == 0i64 && b.nanos == 0i64 && first.seconds == -11644473600i64
+        && first.nanos == 0i64 && raw wall_at(low, a) == NIL && raw wall_at(high, top) == NIL
+        && raw offset_at(Stamp{ seconds: 0i64, nanos: -1i64 }, a) == NIL
+        && raw offset_at(Stamp{ seconds: 0i64, nanos: 1000000000i64 }, a) == NIL
+        && raw offset_at(Stamp{ seconds: 253402300800i64, nanos: 0i64 }, a) == NIL;
+};
+
+func:number = int64(fixed uint8[]:bytes, int64:at) never fails {
+    uint64:n = 0u64;
+    for (int64:i in 0i64...8i64) {
+        n = n | ((bytes[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass n =>! int64;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw bounds())) { exit 2i32; }
+    if (!(raw offsets())) { exit 3i32; }
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 1i32; }
+    fixed uint8[]:bytes = string_bytes(input.value);
+    if (bytes.len < 23i64 || (bytes.len - 8i64) % 15i64 != 0i64
+        || raw number(bytes, 0i64) != (bytes.len - 8i64) / 15i64) { exit 1i32; }
+    int64:i = 8i64;
+    while (i < bytes.len) decreases bytes.len - i {
+        Date:d = Date{
+            year: (bytes[i] => int64) + (bytes[i + 1] => int64) * 256i64,
+            month: bytes[i + 2] => int64, day: bytes[i + 3] => int64,
+            hour: bytes[i + 4] => int64, minute: bytes[i + 5] => int64,
+            second: bytes[i + 6] => int64
+        };
+        int64:t = raw number(bytes, i + 7);
+        if ((raw to_unix(d) ??! Unreachable) != t) { exit 4i32; }
+        Date:v = raw from_unix(t) ??! Unreachable;
+        if (d.year != v.year || d.month != v.month || d.day != v.day
+            || d.hour != v.hour || d.minute != v.minute || d.second != v.second) { exit 5i32; }
+        i += 15i64;
+    }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};
