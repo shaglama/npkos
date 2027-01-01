@@ -105,6 +105,8 @@ For the [MADT](src/formats/madt.npk) use only the successful item prefix. Preser
 
 For [platform tables](src/formats/platform.npk) pass the processor's physical width to `read_platform`. Only use the first `windows` ranges. Each address includes the first bus offset. Keep device authorization separate. Run `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI platform' 'ACPI directory' 'guarded areas'` with and without `--kvm` for the boots.
 
+For [locality](roadmap/patterns.md#reading-an-acpi-table) keep the affinity output and SLIT scratch bytes alive for the whole view. Use only enabled APIC IDs. Firmware proximity cannot authorize RAM. Run `scripts/host-test.sh`, `scripts/compile-test.py` and `scripts/boot-test.py 'ACPI' 'guarded areas'` with and without `--kvm` for the boots.
+
 [enter_stacks](src/nucleus/stacks.npk) returns only on failure. Its continuation cannot use pointers or pending cleanup from the old stack. Keep all six owners in kernel state. The panic unwinder must read bounds without taking the area guard.
 
 [Thread stacks](src/nucleus/stacks.npk) keep the area owner and name above the usable top. A name takes 1–32 printable ASCII bytes. With IF clear call `show_context` after dispatch and before moving RSP. Call `leave_context` on the incoming stack before reusing the outgoing one. The [panic reader](src/nucleus/unwind.npk) may inspect only published copies and must never wait for the interrupted writer. Run `scripts/boot-test.py 'thread stacks' 'guarded stack'`.
@@ -187,6 +189,7 @@ Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings
 - Read individual scalar fields of `KernelState` through a field pointer. A whole-structure load can crash LLVM at `-O0` (N16). Passing the address of a function value to a generic can also fail type checking ([N19](research/findings.md#n19-a-pointer-to-a-function-value-in-a-generic-call)).
 - Registers of devices are read and written only by operations of the door. The compiler may drop or join ordinary loads ([N06](research/findings.md#n06-a-read-from-a-device-can-disappear)).
 - An operation of the door that returns a number below zero has failed. A result that can be negative goes through a pointer, except that `address_of` checks and removes the high bit of a kernel pointer and the caller restores it ([N11](research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero)).
+- Use at most one `_` in an enum pattern and never read it as a value ([N33](research/findings.md#n33-underscores-in-an-enum-pattern)).
 - Generic functions can't be called with a dot ([N12](research/findings.md#n12-a-generic-function-cannot-be-called-with-a-dot)), and can't be values ([N05](research/findings.md#n05-a-generic-function-used-as-a-value-has-no-code)).
 - `npkc FILE --reach OUT` lists the errors that `failsafe` has to name.
 - The [cheat sheet](https://github.com/alternative-intelligence-cp/nitpick-docs/blob/main/02_CHEAT_SHEET.md) has an example of almost everything. If it and the compiler disagree, the compiler is right: note it in the findings.

@@ -711,3 +711,21 @@ limits who can supply them. Neither the real callbacks nor the test callbacks
 may retain that address past disable.
 
 The [initialization probe](../src/nucleus/once_probe.npk) also calls a function that takes a callback twice, once on entry and again after an error. With compiler `2ab8d2c4` on 2027-01-01, replacing both occurrences of `raw keep(@r), make_pair` with `self.input, make_pair` and compiling `tests/kernel/once_test.npk` with `--extra-picky=no-wildx` gave `NITPICK-BORROW-015` on the job and `NITPICK-BORROW-002` at its invocation. The checker treats the call as a possible store of a view of the job into the cell. A fresh counted owner for each call compiles. The cell only stores the returned pair of integers.
+
+## N33 Underscores in an enum pattern
+
+On 2027-01-01, `.tools/npk/npkc arms.npk --extra-picky=no-wildx -o arms.ll`
+gave `NITPICK-EMIT-002` at the returned underscore with compiler `2ab8d2c4`.
+
+```nitpick
+mod:arms;
+pub enum:Row = { Cpu(uint32, uint32, uint32); };
+pub func:number = uint32(Row:r) never fails {
+    pick (r) { (Row.Cpu(id, unused, _)) { pass _; } }
+};
+```
+
+Returning `id` compiles. Returning `id` with `Row.Cpu(id, _, _)` gives
+`NITPICK-RESOLVE-001` for a repeated name. [Locality](../src/formats/locality.npk)
+uses distinct names. A discard should be repeatable and the frontend
+should reject reading it as a value.

@@ -2,7 +2,7 @@
 """Read the PVH handoff from a stopped Q35 guest, independently of the kernel.
 
     scripts/build.sh -O2 src/npkos.npk
-    research/pvh.py [--cpu max|qemu64|host] [--acpi]
+    research/pvh.py [--cpu max|qemu64|host] [--acpi | --numa]
 """
 
 import argparse
@@ -85,7 +85,8 @@ def inspect(guest, folder, slot, module, expect_root):
             raise SystemExit("inconsistent directory")
         print(f"  RSDP {pointer.hex()}")
         print(f"  RSDT {directory.hex()}")
-        minimum = {b"APIC": 44, b"HPET": 56, b"MCFG": 60, b"SPCR": 80}
+        minimum = {b"APIC": 44, b"HPET": 56, b"MCFG": 60, b"SPCR": 80,
+                   b"SRAT": 48, b"SLIT": 44}
         found = set()
         for address, in struct.iter_unpack("<I", directory[36:]):
             header = read(address, 36)
@@ -115,7 +116,7 @@ def inspect(guest, folder, slot, module, expect_root):
         print(f"  descriptor {modules:#x}, module {address:#x}, {size} bytes match")
 
 
-def boot(folder, slot, memory, module, cpu, machine="q35", smp="1", expect_root=None):
+def boot(folder, slot, memory, module, cpu, machine="q35", smp="1", expect_root=None, numa=False):
     serial = folder / "serial"
     args = [
         "qemu-system-x86_64", "-nodefaults", "-no-user-config", "-no-reboot", "-display", "none",
@@ -124,6 +125,15 @@ def boot(folder, slot, memory, module, cpu, machine="q35", smp="1", expect_root=
         "-m", memory, "-kernel", IMAGE, "-append", "pvh-test", "-serial", f"file:{serial}",
         "-qmp", "stdio",
     ]
+    if numa:
+        args.extend([
+            "-object", "memory-backend-ram,size=128M,id=ram0",
+            "-object", "memory-backend-ram,size=128M,id=ram1",
+            "-numa", "node,nodeid=0,memdev=ram0,cpus=0-1",
+            "-numa", "node,nodeid=1,memdev=ram1,cpus=2-3",
+            "-numa", "dist,src=0,dst=1,val=23",
+            "-numa", "dist,src=1,dst=0,val=29",
+        ])
     if expect_root is False:
         rom = subprocess.check_output([ROOT / "scripts/acpi-bios.sh"], text=True).strip()
         args.extend(["-bios", rom])
@@ -156,10 +166,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpu", choices=("max", "qemu64", "host"), default="max",
                         help="host uses KVM, the others use TCG")
-    parser.add_argument("--acpi", action="store_true",
+    tables = parser.add_mutually_exclusive_group()
+    tables.add_argument("--acpi", action="store_true",
                         help="capture the directory fixtures and the map with ACPI off")
+    tables.add_argument("--numa", action="store_true", help="capture two proximity domains")
     args = parser.parse_args()
     slot = start_slot()
+    if args.numa:
+        with tempfile.TemporaryDirectory(dir=IMAGE.parent) as folder:
+            boot(Path(folder), slot, "256M", False, args.cpu, smp="4,sockets=2",
+                 expect_root=True, numa=True)
+        return
     if args.acpi:
         for memory, machine, smp in (("128M", "q35", "1"), ("256M", "q35", "4,sockets=2"),
                                      ("128M", "q35,acpi=off", "1")):

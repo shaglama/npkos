@@ -4,6 +4,7 @@ use "./check.npk".{Checks, checks_start, checks_on, check, checks_finish};
 use "../../src/drivers/uart.npk".{Uart, uart_console, uart_byte};
 use "../../src/kernel/write.npk".{Buffer, new_buffer, put_text, put_number, put_hex};
 use "../../src/formats/madt.npk".{Item, Topology, Availability};
+use "../../src/formats/locality.npk".{Affinity, Locality, cpu_domain, memory_domain, distance};
 use "../../src/formats/platform.npk".{Hpet, Ecam, Console};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/kernel/words.npk".{word_is};
@@ -18,7 +19,9 @@ use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
 use "../../src/nucleus/area_probe.npk".{shortage, guards, capacity, delays, stress, recovered};
 use "../../src/nucleus/external_probe.npk".{edges, temporary, display, acpi, firmware_released};
 use "../../src/nucleus/boot.npk".{boot_info};
-use "../../src/kernel/firmware.npk".{read_pointer, read_directory, find_table, read_madt, Platform, read_platform};
+use "../../src/kernel/firmware.npk".{
+    read_pointer, read_directory, find_table, read_madt, Platform, read_platform, read_locality
+};
 use "../../src/formats/reservations.npk".{Plan};
 use "../../src/formats/acpi.npk".{Root, Status, entries, child, table_status, signature};
 
@@ -159,6 +162,45 @@ func:listing = bool(Uart->:u) never fails {
     pass true;
 };
 
+func:nearby = bool(int64:bits, bool:split) never fails {
+    uint8[512]:root = [];
+    uint8[512]:scratch = [];
+    Item[16]:items = [];
+    Affinity[8]:out = [];
+    int64:n = raw read_directory((raw boot_info()).rsdp, root[0i64...512i64]);
+    if (n == 0i64) { pass false; }
+    Topology?:found = raw read_madt(root[0i64...n], scratch[0i64...512i64], items[0i64...16i64]);
+    if (found == NIL) { pass false; }
+    Topology:t = found ??! Unreachable;
+    Locality:l = raw read_locality(root[0i64...n], scratch[0i64...512i64],
+        items[0i64...t.count], bits, out[0i64...8i64]);
+    int64:cpus = 0i64;
+    for (int64:i in 0i64...t.count) {
+        pick (items[i]) {
+            (Item.Cpu(c)) {
+                uint32:want = 0u32;
+                if (split) { want = c.id / 2u32; }
+                if (c.id != (cpus =>! uint32) || (raw cpu_domain(l, c) ?? 9u32) != want) {
+                    pass false;
+                }
+                cpus += 1i64;
+            },
+            (*) { }
+        }
+    }
+    if (cpus != 4i64 || (raw distance(l, 0u32, 0u32) ?? 0u8) != 10u8
+        || (raw memory_domain(l, 7FFFFFFhexu64) ?? 9u32) != 0u32) { pass false; }
+    if (!split) {
+        pass l.side == 1i64 && l.entries.len == 0i64 && raw distance(l, 0u32, 1u32) == NIL
+            && (raw memory_domain(l, 8000000hexu64) ?? 9u32) == 0u32;
+    }
+    pass l.side == 2i64 && l.entries.len == 7i64 && raw memory_domain(l, 0A0000hexu64) == NIL
+        && (raw memory_domain(l, 8000000hexu64) ?? 9u32) == 1u32
+        && (raw distance(l, 0u32, 1u32) ?? 0u8) == 23u8
+        && (raw distance(l, 1u32, 0u32) ?? 0u8) == 29u8
+        && (raw distance(l, 1u32, 1u32) ?? 0u8) == 10u8;
+};
+
 func:devices = bool(int64:bits, bool:serial) never fails {
     uint8[512]:a = [];
     uint8[512]:b = [];
@@ -196,6 +238,12 @@ func:main = int32(cstring[]:_~argv) {
         exit raw checks_finish(@report);
     }
     Checks:t = raw checks_start();
+    if (raw word_is("locality")) {
+        drop check(@t, "processor and memory domains",
+            raw nearby(cpu.physical_bits, raw word_is("split")));
+        drop check(@t, "kernel root and free lists", raw recovered());
+        exit raw checks_finish(@t);
+    }
     if (raw word_is("platform")) {
         drop check(@t, "platform tables", raw devices(cpu.physical_bits, raw word_is("serial")));
         drop check(@t, "kernel root and free lists", raw recovered());
