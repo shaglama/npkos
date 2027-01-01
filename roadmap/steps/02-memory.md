@@ -346,7 +346,7 @@ At pin `2ab8d2c4`, extracting `npk_string_concat`, `npk_string_slice` and `npk_i
 
 **Must catch** removing a required name from `strings.txt`. The text test must fail to link even with a warm cache.
 
-**State** open
+**State** in work (m2.13/runtime-text)
 
 ### M2.14 Pages with an owner
 
