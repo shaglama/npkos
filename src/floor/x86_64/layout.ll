@@ -41,3 +41,7 @@ define ptr addrspace(256) @cpu_number() alwaysinline {
 define ptr addrspace(256) @cpu_interrupt_locks() alwaysinline {
   ret ptr addrspace(256) inttoptr (i64 128 to ptr addrspace(256))
 }
+
+define ptr addrspace(256) @cpu_heap_slot() alwaysinline {
+  ret ptr addrspace(256) inttoptr (i64 136 to ptr addrspace(256))
+}

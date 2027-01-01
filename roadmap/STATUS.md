@@ -66,7 +66,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.1](steps/03-threads-and-time.md#m31-threads) adds the thread state table. Run `scripts/host-test.sh` for a million transitions and attempts, including stack claims and key reuse.
 
-Start [M3.14](steps/03-threads-and-time.md#m314-a-lock-list-and-a-reservation-per-thread) by giving each context its own lock list and heap reservation. Test the selection on the boot stack. The first voluntary switch comes in M3.16. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
+[M3.14](steps/03-threads-and-time.md#m314-a-lock-list-and-a-reservation-per-thread) gives each context its own lock list and heap reservation. Run `scripts/boot-test.py 'memory reserve' 'held lock lists' 'layout'` for selection on the boot stack, pressure and interrupt isolation.
+
+Start [M3.15](steps/03-threads-and-time.md#m315-stacks-and-panic-bounds) with guarded thread stacks and panic bounds. The first voluntary switch comes in M3.16. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

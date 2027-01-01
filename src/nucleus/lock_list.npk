@@ -2,7 +2,7 @@ mod:lock_list;
 
 // Private to the nucleus. Trap return must be able to inspect the
 // outgoing list even in early kernels with no allocator linked.
-use "./door.npk".{DoorMismatch, OP_HELD_LOCKS};
+use "./door.npk".{DoorMismatch, OP_HELD_LOCKS, OP_HEAP_SLOT, HeapSlot};
 
 pub struct:LockEntry = {
     int64:level;
@@ -33,6 +33,21 @@ pub func:interrupt_locks = uint64() never fails {
     Result<int64>:r = sys(OP_HELD_LOCKS, @v, 1i64);
     if (r.is_error) { !!! DoorMismatch; }
     pass v;
+};
+
+// Device entry switches lists and leaves the interrupted slot in place.
+// Its owner can match only when the original thread list is active.
+pub func:active_slot = uint64() never fails {
+    uint64:v = 0u64;
+    Result<int64>:r = sys(OP_HEAP_SLOT, @v);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass v;
+};
+
+// Only for the boot slot or a live reservation slot in a token slab.
+pub func:slot_at = HeapSlot->(uint64:v) never fails {
+    if (v == 0u64 || v % 8u64 != 0u64) { !!! Unreachable; }
+    pass #wild_ptr<HeapSlot>(v =>! int64) =>! HeapSlot->;
 };
 
 // Only for a live list owned by this CPU or the context being retired.

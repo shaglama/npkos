@@ -2,15 +2,15 @@ mod:lock_context;
 
 use "./door.npk".{
     DoorMismatch, KernelState, HeapSlot, kernel_state, interrupts_save, interrupts_restore,
-    OP_INSTALL_LOCKS
+    OP_INSTALL_LOCKS, address_of
 };
 use "./lock_list.npk".{
-    LockList, LockEntry, current_locks, interrupt_locks, list_at, locks_clear
+    LockList, LockEntry, current_locks, interrupt_locks, active_slot, list_at, locks_clear
 };
 use "./slabs.npk".{SlabKind, slab_take, slab_give};
 use "./percpu.npk".{cpu_number, in_interrupt};
 
-func:boot_context = bool() never fails {
+pub func:boot_context = bool() never fails {
     KernelState->:s = raw kernel_state();
     if (raw cpu_number() != 0i64 || raw in_interrupt() || s.buddy_stage.load() != 2i64) {
         pass false;
@@ -19,40 +19,46 @@ func:boot_context = bool() never fails {
     pass true;
 };
 
-func:install = NIL(uint64:boot, uint64:device) never fails {
-    Result<int64>:r = sys(OP_INSTALL_LOCKS, boot, device);
+pub func:install = NIL(uint64:active, uint64:device, uint64:slot) never fails {
+    Result<int64>:r = sys(OP_INSTALL_LOCKS, active, device, slot);
     if (r.is_error) { !!! DoorMismatch; }
     pass NIL;
 };
 
-func:new_list = uint64() never fails {
+pub func:new_list = uint64() never fails {
     uint64:v = raw slab_take(SlabKind.Locks, 512u64);
     if (v != 0u64) { discard(memset(#wild_ptr<int8>(v =>! int64), 0i64, 512i64)); }
     pass v;
 };
 
-func:give_list = NIL(uint64:v) never fails {
+pub func:give_list = NIL(uint64:v) never fails {
     KernelState->:s = raw kernel_state();
     if (!(raw slab_give(SlabKind.Locks, v, s.poison.load() != 0i64))) { !!! Unreachable; }
     pass NIL;
+};
+
+pub func:boot_slot = uint64() never fails {
+    KernelState->:s = raw kernel_state();
+    pass raw address_of(@s.kept) =>! uint64;
 };
 
 // Both addresses belong to the processor from publication to removal.
 // No stack storage survives here when the boot stack is replaced.
 pub func:prepare_locks = bool() never fails {
     if (#size_of<LockEntry> != 32i64 || #size_of<LockList> != 512i64) { !!! Unreachable; }
-    if (!(raw boot_context()) || raw current_locks() != 0u64 || raw interrupt_locks() != 0u64) {
+    if (!(raw boot_context()) || raw current_locks() != 0u64
+        || raw interrupt_locks() != 0u64 || raw active_slot() != 0u64) {
         pass false;
     }
     uint64:boot = raw new_list();
     if (boot == 0u64) { pass false; }
     uint64:device = raw new_list();
     if (device == 0u64) { drop give_list(boot); pass false; }
-    drop install(boot, device);
+    drop install(boot, device, raw boot_slot());
     pass true;
 };
 
-func:idle = bool(uint64:v) never fails {
+pub func:idle = bool(uint64:v) never fails {
     if (v == 0u64 || !(raw locks_clear(v))) { pass false; }
     LockList->:l = raw list_at(v);
     uint64->:dying = @l.dying;
@@ -62,14 +68,14 @@ func:idle = bool(uint64:v) never fails {
 // Only the test kernel retires the boot pair. Validate both before
 // detaching either. The slab allocator can never observe a stale list.
 pub func:retire_locks = bool() never fails {
-    if (!(raw boot_context())) { pass false; }
+    if (!(raw boot_context()) || raw active_slot() != raw boot_slot()) { pass false; }
     KernelState->:s = raw kernel_state();
     HeapSlot->:k = @s.kept;
     if (k.owner != 0u64) { pass false; }
     uint64:boot = raw current_locks();
     uint64:device = raw interrupt_locks();
     if (boot == device || !(raw idle(boot)) || !(raw idle(device))) { pass false; }
-    drop install(0u64, 0u64);
+    drop install(0u64, 0u64, 0u64);
     drop give_list(device);
     drop give_list(boot);
     pass true;

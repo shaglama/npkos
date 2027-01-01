@@ -14,7 +14,7 @@ use "../../src/nucleus/tables.npk".{build_root, activate};
 use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks, prepare_reserve};
 use "../../src/nucleus/reserve_probe.npk".{
     start, pressure, bounds, overhead, cancellation, interrupted, replacement, recovered,
-    list_growth, byte_lengths, storage_pressure, random_requests, containers
+    list_growth, byte_lengths, storage_pressure, random_requests, containers, contexts
 };
 use "../../src/formats/reservations.npk".{Plan};
 use "../../src/structures/container_errors.npk".{Full, MissingValue};
@@ -39,6 +39,7 @@ func:main = int32(cstring[]:_~argv) {
     drop check(@t, "an interrupt cannot take a reserved block", raw interrupted());
     drop check(@t, "resize preserves the source until replacement", raw replacement());
     drop check(@t, "reserved blocks and owner transfers between containers", raw containers());
+    drop check(@t, "per-thread reservations and lock lists", raw contexts());
     drop check(@t, "root and free lists", raw recovered());
     exit raw checks_finish(@t);
 };

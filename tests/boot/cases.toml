@@ -1974,7 +1974,8 @@ checks = [
     "byte exhaustion preserves owners and the reserve", "100000 fallible requests",
     "frame accounting and reserve limits", "cancellation and nested attempts",
     "an interrupt cannot take a reserved block", "resize preserves the source until replacement",
-    "reserved blocks and owner transfers between containers", "root and free lists",
+    "reserved blocks and owner transfers between containers",
+    "per-thread reservations and lock lists", "root and free lists",
 ]
 
 [[case]]
@@ -1987,5 +1988,6 @@ status = 0
 checks = [
     "frame accounting and reserve limits", "cancellation and nested attempts",
     "an interrupt cannot take a reserved block", "resize preserves the source until replacement",
-    "reserved blocks and owner transfers between containers", "root and free lists",
+    "reserved blocks and owner transfers between containers",
+    "per-thread reservations and lock lists", "root and free lists",
 ]

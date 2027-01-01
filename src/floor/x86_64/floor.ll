@@ -23,6 +23,7 @@ declare ptr addrspace(256) @cpu_preempt_count()
 declare ptr addrspace(256) @cpu_current_thread()
 declare ptr addrspace(256) @cpu_held_locks()
 declare ptr addrspace(256) @cpu_interrupt_locks()
+declare ptr addrspace(256) @cpu_heap_slot()
 declare ptr addrspace(256) @cpu_panic_flag()
 declare ptr addrspace(256) @cpu_trail_count()
 declare ptr addrspace(256) @cpu_trail_sites()
@@ -414,6 +415,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 46, label %held_locks
     i64 47, label %install_locks
     i64 48, label %preempt
+    i64 49, label %heap_slot
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -686,8 +688,16 @@ install_locks:
   ; Only the boot CPU, with IF clear. Dedicated entries hide the active list.
   %device_target = call ptr addrspace(256) @cpu_interrupt_locks()
   %active_target = call ptr addrspace(256) @cpu_held_locks()
+  %reservation_target = call ptr addrspace(256) @cpu_heap_slot()
+  store volatile i64 %c, ptr addrspace(256) %reservation_target
   store volatile i64 %b, ptr addrspace(256) %device_target
   store volatile i64 %a, ptr addrspace(256) %active_target
+  ret i64 0
+heap_slot:
+  %reservation_pointer = call ptr addrspace(256) @cpu_heap_slot()
+  %reservation = load volatile i64, ptr addrspace(256) %reservation_pointer
+  %reservation_out = inttoptr i64 %a to ptr
+  store i64 %reservation, ptr %reservation_out
   ret i64 0
 preempt:
   ; Local to this CPU. An interrupt balances its own guards before

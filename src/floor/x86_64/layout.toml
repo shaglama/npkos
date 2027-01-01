@@ -118,10 +118,18 @@ purpose = "Lock list shared by nested device interrupts on this processor"
 ir = true
 
 [[Cpu.fields]]
-name = "before_task_state"
+name = "heap_slot"
 offset = 0x88
+width = 8
+count = 1
+purpose = "Active thread's reservation slot, zero before installation"
+ir = true
+
+[[Cpu.fields]]
+name = "before_task_state"
+offset = 0x90
 width = 1
-count = 888
+count = 880
 purpose = "Space for per-processor state"
 
 [[Cpu.fields]]
