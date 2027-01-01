@@ -680,4 +680,4 @@ Avoid copying whole tables onto a stack ([N16](../../research/findings.md#n16-re
 
 **Must catch** a group that admits a worker beyond the storage reserved for its queue position or wait links. Exercise the highest admitted key through park, wake and collection.
 
-**State** open
+**State** in work (m3.36/larger-groups)
