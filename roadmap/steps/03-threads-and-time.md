@@ -706,4 +706,4 @@ The [boot tests](../../src/nucleus/turns_probe.npk) deny allocation, retry, fill
 
 **Must catch** releasing a contended lock without waking its successor.
 
-**State** open
+**State** in work (m3.37/sleep-handoff)
