@@ -11,7 +11,7 @@ The [Intel SDM 3A, sections 13.5 and
 13.8](https://cdrdv2-public.intel.com/874249/253668-090-sdm-vol-3a.pdf) describes LINT0 ExtINT. The
 PIC supplies the vector and takes the EOI. Only the boot processor receives this input. A local timer
 delivery uses its own vector and APIC EOI. Neither handler switches stacks. The optimized preemption
-image has two direct calls to `floor_switch`, in `trap_entry.outer` and `npk.switching.change`. The
+image has two direct calls to `floor_switch`, in `smap_entry.outer` and `npk.switching.change`. The
 former runs after the interrupt handler and the latter handles voluntary switches.
 
 The first worker pins itself and starts counter zero in mode 2, divisor 1,193. The [PIC
@@ -182,3 +182,30 @@ For all six, the last guest poll was before the target. The gap to the handler s
 from 319,852 to 15,096,901 ns. The timestamps cannot distinguish host scheduling delays from
 interrupt delivery time. The idle KVM check remains open. All three two-second share checks
 passed, with individual shares from 33.160% to 33.659%.
+
+## Keeping the clock survey off the legacy path
+
+On 2027-01-01 on the same Xeon guest I repeated the preemption builds above with LLVM 20.1.8
+and the [frame check](../scripts/stack-sizes.py) from `626b98cc26`. I compared the dispatcher
+from `6d0328b` with separate guarded entry points for the handoff, shares and legacy tests.
+`/usr/lib/llvm-20/bin/llvm-readobj --stack-sizes build/O2/preempt_test.stack.o` showed
+`main` falling from 2,104 to 104 bytes and `trial` from 1,656 to 936. The shared clock setup
+takes 648 bytes. I removed both old exceptions. The common guarded entry still needs space
+for boot reservations.
+
+In a disposable build I cleared the request after the last charge in `takeover`. During a
+concurrent build, emulation also failed to start a control case. With the same images and
+`scripts/boot-test.py --kvm 'scheduler tick'`, both pinned cases reached the pending request
+assertion in `transfer_tick` and both partial turns passed. I removed the fault and ran
+`scripts/test.sh` and the following checks with the CI QEMU and SeaBIOS.
+
+```bash
+cases=('scheduler tick' 'timer preemption' 'deferred switch' 'idle sleep'
+       'timer switch during a program copy' 'local APIC timer')
+scripts/boot-test.py --kvm "${cases[@]}"
+scripts/boot-test.py --kvm --cpu host,-x2apic "${cases[@]}"
+```
+
+Both sets of 20 KVM boots passed. After emulation finished I repeated the three share commands
+above on CPU 9. Worker shares ranged from 33.196% to 33.465%. Before the runs, `mpstat -P ALL 3 1`
+reported 0.08% idle overall and 0.33% idle on CPU 9. The idle KVM timing check remains open.

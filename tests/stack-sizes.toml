@@ -1,0 +1,111 @@
+# Maximum bytes for a single machine frame, including any inlined work.
+# Omitted levels use the ordinary limits. Test entry points carry the name of their image.
+# Initial sizes from scripts/test.sh on the machine in research/findings.md (N39).
+# The page table editor carries space for eight batches so it can invalidate
+# translations before reusing frames, even when the allocator cannot run.
+
+# Boot, diagnostics and firmware
+main = { O2 = 2184, reason = "The initial boot stack holds the processor survey and inlined log buffers before the heap is ready." }
+"npk.exceptions.report" = { O2 = 1384, reason = "Register and backtrace formatting needs private buffers on the fault stack without allocation." }
+"npk.firmware.search" = { O0 = 4312, reason = "Keep the BIOS search page intact while checking a candidate that can straddle pages." }
+"npk.firmware.read_directory" = { O2 = 4280, reason = "Inlining the BIOS search brings its separate 4 KiB scan page into the directory reader." }
+"npk.physical.prepare_memory" = { O2 = 1432, reason = "Boot builds the physical map and decodes the memory limit before it can allocate scratch storage." }
+"npk.stacks.enter_stacks" = { O2 = 1608, reason = "Keep the six stack bases and inlined mapping and rollback state on the old boot stack." }
+
+# Guarded areas and callers with an inlined editor
+"npk.areas.create" = { O0 = 4008, reason = "The optional editor and its working copy must survive a partial map and rollback." }
+"npk.areas.destroy" = { O0 = 3384, O2 = 1368, reason = "Hold the editor and pending invalidations through detach before returning an area slot." }
+"npk.areas.area_for_apic" = { O2 = 1480, reason = "The controller page uses the inlined editor to establish a guarded uncached mapping." }
+"npk.areas.area_free" = { O2 = 1448, reason = "The inlined release path needs its editor while revoking a live mapping." }
+"npk.areas.reserve" = { O2 = 1592, reason = "The inlined mapping transaction keeps the editor beside the proposed descriptor." }
+"npk.areas.restore_areas" = { O2 = 1480, reason = "The deferred drain needs an editor to unmap queued areas after switching roots." }
+"npk.heap.compiler_take" = { O2 = 1432, reason = "The large allocation fallback can enter the guarded area editor inside the allocator." }
+"npk.program_memory.copy_in_text" = { O2 = 1448, reason = "Allocating the bounded byte owner can inline a guarded mapping for a large request." }
+"npk.threads.new_context" = { O2 = 1496, reason = "Stack setup needs a mapping editor and the private copy of the worker name." }
+"npk.threads.retire_context" = { O2 = 1512, reason = "Retiring a worker includes the editor for unmapping its old stack." }
+
+# This specialization moves 32 optional list owners, keys and links per node.
+"npk.tree.tree_grow<List<int64>>" = { O0 = 12200, O2 = 1624, reason = "Pool replacement moves nodes by value. The reserve test instantiates four node temporaries before optimization." }
+"npk.prelude.list_push<Node<List<int64>>>" = { O0 = 6168, reason = "The prelude moves a full owning tree node into its slot with separate unoptimized copies." }
+
+# Nucleus probes exercise real kernel code under constrained resource conditions.
+"npk.apic_probe.conflict" = { O2 = 1464, reason = "The alias refusal test sets up a competing mapping with a local editor." }
+"npk.area_probe.boundaries" = { O0 = 4600, O2 = 3288, reason = "Boundary and rollback tests compare the state of mappings through two local editors." }
+"npk.area_probe.stress" = { O0 = 9992, O2 = 9720, reason = "Keep 200 distinct optional area owners on the boot stack while stressing reuse." }
+"npk.container_probe.transfer" = { O0 = 3416, reason = "Hold the reservations and owning container results through a low-memory transfer." }
+"npk.copy_probe.exercise" = { O2 = 5048, reason = "Inlined cross-page copy tests retain independent record buffers, sentinels and clock samples." }
+"npk.copy_probe.other_roots" = { O2 = 1928, reason = "The program-root comparison keeps private edit state through root switches." }
+"npk.external_probe.acpi" = { O0 = 4424, O2 = 4488, reason = "A page of independent firmware bytes checks the mapped ACPI range." }
+"npk.external_probe.leaf" = { O2 = 1432, reason = "Keep a private editor and walk path for checking external mapping attributes." }
+"npk.flush_probe.exercise" = { O2 = 3816, reason = "Keep two root editors and detached translation state during live invalidation tests." }
+"npk.flush_probe.many" = { O2 = 1896, reason = "The ninth removal exercises a full batch of eight retained invalidations." }
+"npk.frame_probe.exercise" = { O2 = 2616, reason = "The allocator model tracks 512 frame numbers and orders without allocating from the tested pool." }
+"npk.heap_probe.model" = { O2 = 1128, reason = "Two arrays of 64 addresses and sizes track outstanding allocations independently of the heap." }
+"npk.hold_probe.collection" = { O2 = 1720, reason = "Remember 200 original addresses to verify cleanup of the corresponding holds." }
+"npk.hold_probe.context" = { O2 = 2120, reason = "The context trial keeps a private root and test state live through cleanup." }
+"npk.hold_probe.deferred" = { O0 = 3848, O2 = 3128, reason = "Keep two 65-entry address sets and a private editor while testing deferred returns." }
+"npk.hold_probe.rollback" = { O2 = 1944, reason = "Inspect failed area acquisition and rollback with a private editor." }
+"npk.job_probe.exercise_joins" = { O2 = 1528, reason = "The join test retains independent references and result owners across worker reuse." }
+"npk.job_probe.reports" = { O2 = 1192, reason = "Keep both outcomes, their names and report buffers available for comparison." }
+"npk.job_probe.trial" = { O0 = 3880, reason = "Several job submissions retain distinct wrappers, results and join handles through cleanup." }
+"npk.lock_probe.deferred" = { O2 = 1528, reason = "The final spin release must complete area cleanup with a local editor." }
+"npk.lock_probe.fill" = { O0 = 4376, O2 = 1416, reason = "Keep sixteen distinct locks and their optional guards alive for the slot limit test." }
+"npk.lock_probe.misuse" = { O2 = 1032, reason = "The rejection paths retain several distinct locks, guards and paired owners." }
+"npk.slab_probe.exercise" = { O0 = 3736, reason = "Record 384 addresses independently while testing the slab allocator." }
+"npk.slab_probe.failing_class" = { O2 = 3176, reason = "Inlining the slab test carries its 384 address slots into the class check." }
+"npk.sleep_probe.capacity" = { O0 = 3736, reason = "The slot limit trial keeps fourteen locks and thirteen optional sleeping guards live." }
+"npk.sleep_probe.exercise_handoff" = { O2 = 1976, reason = "The handoff trials retain registry guards, shared references and worker handles." }
+"npk.sleep_probe.independent" = { O0 = 3592, reason = "The independent workers keep distinct join handles and registry guard results." }
+"npk.table_probe.policy" = { O2 = 1656, reason = "Keep image bounds and invalid address and frame cases during page table policy checks." }
+"npk.table_probe.random_edits" = { O2 = 2536, reason = "An independent 256-slot mapping model checks the results of random edits." }
+"npk.turns_probe.fill" = { O0 = 3400, O2 = 1064, reason = "Group creation keeps shared crowd state, worker handles and registration results." }
+"npk.turns_probe.register_all" = { O0 = 4184, reason = "Extending a ticket to four lists moves the full registration at each step." }
+"npk.wait_probe.vt.Endpoint.Job.run" = { O2 = 1960, reason = "The channel worker inlines repeated registration and wake paths through its trait entry." }
+"npk.wait_race.Racer:Job.run" = { O0 = 3160, reason = "The race worker moves complete registrations across competing delivery and cancellation paths." }
+"npk.wait_race.exhaust" = { O0 = 7432, reason = "The exhaustion trial needs distinct registration values and failed extension results." }
+"npk.wait_race.vt.Racer.Job.run" = { O2 = 2632, reason = "Inlining puts the race worker's registration and delivery state in its trait entry." }
+
+# Test functions, including the two deliberate interrupt stack loads
+"npk.areas_test.devices" = { O2 = 1256, reason = "Two separate 512-byte copies retain the directory and the platform table." }
+"npk.areas_test.discovery" = { O0 = 3800, O2 = 3224, reason = "Independent directory and table copies test repeated ACPI lookups before device setup." }
+"npk.areas_test.listing" = { O2 = 2440, reason = "The MADT listing needs both firmware buffers and sixteen decoded items." }
+"npk.areas_test.nearby" = { O2 = 1784, reason = "Keep both ACPI buffers, sixteen MADT entries and eight affinity records for the borrowed view." }
+"npk.faults.exercise_body" = { O2 = 1352, reason = "The fault injection paths inline the early memory survey before allocation." }
+"npk.guarded.exercise" = { O2 = 2456, reason = "Inlined guarded boot keeps root editor state on the original stack during setup." }
+"npk.interrupt_stack.forty" = { O0 = 41064, O2 = 40984, reason = "Force stack exhaustion in the interrupt handler with a live 40 KiB array." }
+"npk.interrupt_stack.twenty" = { O0 = 20584, O2 = 20504, reason = "Keep 20 KiB live over a nested interrupt to verify the device stack." }
+"npk.sleep_lock_test.trial" = { O2 = 2488, reason = "The inlined capacity check retains fourteen locks and thirteen optional guards." }
+"npk.threads_test.trial" = { O2 = 1256, reason = "Inlined exchange and join tests retain their shared references and results." }
+
+# Individual test entry points can inline kernel setup
+"apic_test::main" = { O2 = 2072, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"areas_test::main" = { O2 = 2408, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"buddy_test::main" = { O2 = 1720, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"clock_test::main" = { O2 = 2504, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"copy_test::main" = { O2 = 1880, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"early_test::main" = { O0 = 4168, O2 = 4872, reason = "An independent byte per frame checks the 13 MiB early allocation range." }
+"faults::main" = { O2 = 1976, reason = "The guarded fault test inlines root setup with two editor values." }
+"flush_test::main" = { O2 = 1720, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"frames_test::main" = { O2 = 1976, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"heap_test::main" = { O2 = 1928, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"hold_test::main" = { O2 = 1848, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"layout_test::main" = { O0 = 8376, O2 = 8248, reason = "Two full CPU blocks check the size, alignment and stride of per-CPU storage." }
+"lock_lists::main" = { O2 = 1832, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"lock_test::main" = { O2 = 1752, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"log_test::main" = { O2 = 1752, reason = "Keep message copies and formatting buffers independent of the log under test." }
+"memory_test::main" = { O2 = 1592, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"once_test::main" = { O2 = 2024, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"page_test::main" = { O2 = 1768, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"pat_test::main" = { O2 = 1832, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"ref_test::main" = { O2 = 1768, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"reserve_test::main" = { O2 = 1720, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"slabs_test::main" = { O2 = 1768, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"sleep_lock_test::main" = { O2 = 2024, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"space::main" = { O2 = 1928, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"table_test::main" = { O2 = 1720, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"tables_test::main" = { O2 = 2088, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"text_test::main" = { O2 = 1720, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"thread_stacks::main" = { O2 = 2072, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"threads_test::main" = { O2 = 2024, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"turns_test::main" = { O2 = 2024, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"wait_test::main" = { O2 = 2024, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }

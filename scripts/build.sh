@@ -4,14 +4,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/common.sh
+sizes_only=false
+if [[ ${1:-} == --stack-only ]]; then sizes_only=true; shift; fi
 if [[ $# == 0 ]]; then set -- -O2 src/npkos.npk; fi
-[[ $# == 2 && $1 =~ ^-O[02]$ && $2 == *.npk ]] || die "usage: scripts/build.sh -O0|-O2 ROOT.npk"
+[[ $# == 2 && $1 =~ ^-O[02]$ && $2 == *.npk ]] || die "usage: scripts/build.sh [--stack-only] -O0|-O2 ROOT.npk"
 [[ -n ${NPKOS_TOOLS_VERIFIED:-} ]] || scripts/toolchain.sh
 
 source scripts/assemble.sh
 out="build/${1#-}/$(basename "$2" .npk)"
 mkdir -p "$(dirname "$out")"
-rm -f "$out.elf"
+rm -f "$out.stack.o"
+if ! "$sizes_only"; then rm -f "$out.elf"; fi
 
 # What the assembly calls, and what LLVM may call by name. Everything else is private to the
 # image, so that LLVM can drop and inline it.
@@ -59,13 +62,20 @@ scripts/failsafe.py --build "$out.ll" "$2"
 "$LLVM_BIN/opt" -passes="internalize,forceattrs,default<${1#-}>,globaldce,constmerge" \
     -internalize-public-api-list="$entries" "${attributes[@]}" "$out.bc" -o "$out.opt.bc"
 # Keep frames for fault reports. Leave the vector registers to user programs.
-"$LLVM_BIN/llc" "$1" --frame-pointer=all -filetype=asm -relocation-model=static -code-model=kernel \
+"$LLVM_BIN/llc" "$1" --stack-size-section --frame-pointer=all -filetype=asm -relocation-model=static -code-model=kernel \
     -mattr=-mmx,-sse,-sse2,-x87,+soft-float "$out.opt.bc" -o "$out.linux.s"
 # LLVM compares the stack pointer with the limit word at %fs:0x70, where a Linux program
 # has it. The kernel has it in the per-CPU block, at %gs:0x70. No other %fs may be left.
-sed -E 's/^(\tcmpq\t)%fs(:112, %r(sp|11))$/\1%gs\2/' "$out.linux.s" > "$out.s"
+# After a jump table LLVM 20 can associate the frame with .rodata.
+# All function labels here are in .text, including those before a table.
+sed -E -e 's/^(\tcmpq\t)%fs(:112, %r(sp|11))$/\1%gs\2/' \
+       -e 's/^(\s*\.section\s+\.stack_sizes,"o",@progbits,)\.rodata$/\1.text/' \
+       "$out.linux.s" > "$out.s"
 if grep -n '%fs' "$out.s"; then die "the compiler used %fs in a way that build.sh does not know"; fi
-"$LLVM_BIN/llvm-mc" -triple=x86_64-unknown-linux-gnu -filetype=obj "$out.s" -o "$out.o"
+"$LLVM_BIN/llvm-mc" -triple=x86_64-unknown-linux-gnu -filetype=obj "$out.s" -o "$out.stack.o"
+if "$sizes_only"; then exit 0; fi
+# Keep the measurements and their relocations out of both links.
+"$LLVM_BIN/llvm-objcopy" --remove-section=.stack_sizes "$out.stack.o" "$out.o"
 
 assemble_kernel .tools/bin/npkasm "$2" "$out"
 export LLVM_BIN

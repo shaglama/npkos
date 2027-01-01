@@ -173,6 +173,8 @@ The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messag
 
 Each kernel and host build checks the [error list in `failsafe`](roadmap/patterns.md#a-kernel-for-a-test) against the compiler's report for that program. Run `scripts/failsafe.py FILE` to refresh the list after a change.
 
+The [stack check](scripts/stack-sizes.py) compares the ten largest compiled frames at each optimization level with `main`. A frame over 1 KiB at `-O2` or 3 KiB at `-O0` needs a [documented limit](tests/stack-sizes.toml). For a local run, fetch `origin/main` or keep a local `main` branch. Set `NPKOS_STACK_BASE` to compare with a specific commit instead.
+
 The [ABI check](scripts/abi.py) needs a C compiler (`cc` or set `CC`) and Linux userspace headers. On Ubuntu the packages are `gcc` and `linux-libc-dev`.
 
 The ELF test needs GNU `readelf` from `binutils`. After `scripts/host-test.sh`, run these commands in Bash to check the programs and scripts in `/usr/bin` on an x86-64 host. Both tests read the files without executing them.

@@ -43,16 +43,26 @@ func:show_shares = int32(int64[3]:ticks) never fails {
     pass 0i32;
 };
 
+func:start_turn_clock = bool(Processor->:cpu) never fails {
+    pass raw install_clock(cpu, raw counter_rate(cpu));
+};
+
+func:share_handoff = int32() never fails {
+    Processor:cpu = raw boot_processor();
+    if (!(raw start_turn_clock(@cpu))) { pass 2i32; }
+    pass raw show_shares(raw local_shares(@cpu));
+};
+
+func:handoff = int32() never fails {
+    Processor:cpu = raw boot_processor();
+    if (!(raw start_turn_clock(@cpu))) { pass 2i32; }
+    Checks:t = raw checks_start();
+    drop check(@t, "transfer a live scheduler tick", raw exercise_handoff(
+        @cpu, raw word_is("pending")));
+    pass raw checks_finish(@t);
+};
+
 func:trial = int32() never fails {
-    if (raw word_is("handoff")) {
-        Processor:cpu = raw boot_processor();
-        if (!(raw install_clock(@cpu, raw counter_rate(@cpu)))) { pass 2i32; }
-        if (raw word_is("share")) { pass raw show_shares(raw local_shares(@cpu)); }
-        Checks:t = raw checks_start();
-        drop check(@t, "transfer a live scheduler tick", raw exercise_handoff(
-            @cpu, raw word_is("pending")));
-        pass raw checks_finish(@t);
-    }
     if (raw word_is("share")) { pass raw show_shares(raw measure_shares()); }
     Checks:t = raw checks_start();
     if (raw word_is("copy")) {
@@ -68,6 +78,10 @@ func:trial = int32() never fails {
 };
 
 func:main = int32(cstring[]:_~argv) {
+    if (raw word_is("handoff")) {
+        if (raw word_is("share")) { exit raw exercise(share_handoff); }
+        exit raw exercise(handoff);
+    }
     exit raw exercise(trial);
 };
 
