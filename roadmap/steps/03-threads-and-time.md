@@ -698,7 +698,7 @@ The [boot tests](../../src/nucleus/turns_probe.npk) deny allocation, retry, fill
 
 **After** M3.4
 
-**Files** `src/nucleus/{sleep_lock,switching,wait,tokens,unlock}.npk`, `tests/kernel/sleep_lock_test.npk`
+**Files** `src/nucleus/{sleep_lock,switching,door,unlock,sleep_probe}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/sleep_lock_test.npk`, `tests/{accept,refuse}/`, `scripts/`
 
 **Do** Finish the blocking path of [M3.4](#m34-locks-that-can-be-held-while-waiting). Enqueue contenders in order, hand ownership to the first live waiter before making it runnable, and skip cancelled tickets. Keep the lock unavailable to newcomers until that successor drops it. Use the same levels and guard cleanup as nonblocking acquisition. Reject stale releases after handoff. Test failure paths without leaking the reservation for a list entry.
 
@@ -706,4 +706,10 @@ The [boot tests](../../src/nucleus/turns_probe.npk) deny allocation, retry, fill
 
 **Must catch** releasing a contended lock without waking its successor.
 
-**State** in work (m3.37/sleep-handoff)
+**State** done (#73)
+
+**As built** [`sleep_take`](../../src/nucleus/sleep_lock.npk) tries the same claim as `sleep_try`. On contention a worker keeps a ticket and the word's address in its [scheduler record](../../src/nucleus/switching.npk). The ticket serial gives the arrival order. While any worker waits for a lock, release examines at most 100 records for the oldest ticket on this word. The boot processor keeps IF clear from the failed claim to the park and from selection to the atomic transfer.
+
+A stop before selection withdraws the ticket. A later stop leaves the grant intact. Only a grant or cancellation wakes a contender. [Cleanup](../../src/nucleus/unlock.npk) transfers ownership even under a spin guard. In that case the last spin guard drains the list of workers to wake. No list entry stays reserved across a failed acquisition.
+
+The [probe](../../src/nucleus/sleep_probe.npk) queues slot one last, checks every grant against the expected counter and worker, and verifies the final sum. CI runs 2,000 grants at both levels and two million at `-O2`. Run `scripts/boot-test.py --kvm 'sleeping lock handoff'` for both full runs, cancellation, stale returns, simultaneous grants and guard order. Omitting the wake failed the 2,000-grant check at both levels. Selecting the lowest worker slot caused `Unreachable` on the first out-of-order grant at both levels.

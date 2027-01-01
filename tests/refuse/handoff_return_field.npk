@@ -1,0 +1,12 @@
+// NITPICK-BORROW-001
+mod:handoff_return_field;
+
+use "../../src/nucleus/sleep_lock.npk".{SleepLock, SleepHeld, sleep_take, sleep_data};
+
+struct:Counter = { int64:count; };
+
+func:escape = int64->(SleepLock<Counter>->:item) never fails {
+    SleepHeld<Counter>:h = raw sleep_take(item) ??! Unreachable;
+    Counter->:p = raw sleep_data(@h);
+    pass @p.count; // refused
+};

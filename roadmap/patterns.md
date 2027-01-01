@@ -200,6 +200,8 @@ pass true;
 ```
 
 - Keep levels strictly increasing from 1 through 999. Take sleeping locks before spin locks. Leave two list entries for the wait and ready queue guards. A busy attempt consumes no entry. Retrying on the same processor in a tight loop can keep the owner from running.
+- Use `sleep_take(item)` for the same optional guard when a worker can block. On contention it parks in arrival order. Boot, a worker with a pending stop or registration, or a worker that cannot switch gets `NIL` on contention. Only the kernel root permits parking. A free lock can still be taken.
+- A stop before handoff wakes the worker with `NIL`. Once chosen, the worker owns the grant even if a stop arrives before it runs. The next interruptible wait observes that stop. Allow the guard to drop on all return paths.
 - A [worker](../src/nucleus/sleep_probe.npk) can yield or park while it holds the guard. Keep both the guard and its borrowed data in the original thread. The producer that wakes it must be able to run without taking that lock.
 - Compiler cleanup releases the guard on return, including an error. End the guard before thread exit. Boot must drop its own guards before ending the group.
 

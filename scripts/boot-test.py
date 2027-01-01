@@ -53,8 +53,9 @@ def validate(case):
     if type(case.get("replay_guarded", False)) is not bool:
         invalid("replay_guarded must be a boolean")
     if "optimized_or_kvm" in case and (case["optimized_or_kvm"] is not True
-            or case["kernel"] != "wait_test" or case["command"] != "guarded channel"):
-        invalid("only the million-value channel uses optimized_or_kvm")
+            or (case["kernel"], case["command"]) not in {
+                ("wait_test", "guarded channel"), ("sleep_lock_test", "guarded handoff long")}):
+        invalid("only the full channel and sleeping lock runs use optimized_or_kvm")
     if type(case.get("full_sweep", False)) is not bool:
         invalid("full_sweep must be a boolean")
     for key in ("name", "kernel", "command", "serial", "machine", "memory"):
@@ -210,7 +211,9 @@ def boot(level, case, kvm, cpu):
     timer_switches = case["kernel"] == "preempt_test" and "poison" in case["command"].split()
     # The long channel run takes nearly two million context switches.
     channel = case["kernel"] == "wait_test" and "channel" in case["command"].split()
-    timeout = 180 if case.get("full_sweep") or joins or timer_switches or channel else SECONDS
+    handoff = case["kernel"] == "sleep_lock_test" and "long" in case["command"].split()
+    long_run = case.get("full_sweep") or joins or timer_switches or channel or handoff
+    timeout = 180 if long_run else SECONDS
     tables = case["kernel"] == "tables_test" and case.get("memory") == "6G"
     frames = (case["kernel"] in ("frames_test", *BLOCK_KERNELS)
               and case.get("module", False))

@@ -2290,3 +2290,36 @@ panic: LockOrder
   held 13 requested 14
   at ../../src/nucleus/sleep_lock.npk:{at: src/nucleus/sleep_lock.npk#order}
 """
+
+[[case]]
+name = "sleeping lock handoff skips a stopped worker and preserves a grant"
+kernel = "sleep_lock_test"
+command = "guarded poison stops"
+status = 0
+checks = ["stops and deferred wakeups across sleeping locks"]
+
+[[case]]
+name = "sleeping lock handoff in FIFO order across 2000 grants"
+kernel = "sleep_lock_test"
+command = "guarded poison handoff"
+status = 0
+checks = ["twenty workers in grant order"]
+
+[[case]]
+name = "sleeping lock handoff across two million grants"
+kernel = "sleep_lock_test"
+command = "guarded handoff long"
+optimized_or_kvm = true
+status = 0
+checks = ["two million increments in grant order"]
+
+[[case]]
+name = "sleeping lock handoff rejects a spin guard"
+kernel = "sleep_lock_test"
+command = "guarded blocking"
+status = 1
+serial = """
+panic: LockOrder
+  held 1200 requested 10
+  at ../../src/nucleus/sleep_lock.npk:{at: src/nucleus/sleep_lock.npk#order}
+"""
