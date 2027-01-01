@@ -1,0 +1,15 @@
+mod:queued;
+
+use "../../src/structures/ring.npk".{Ring, ring_push, ring_pop, ring_get};
+
+func:enqueue = NIL(Ring<List<int64>>->:q, List<int64>?->:item) {
+    pass relay ring_push(q, item);
+};
+
+func:dequeue = List<int64>?(Ring<List<int64>>->:q) never fails {
+    pass raw ring_pop(q);
+};
+
+func:peek = int64?(Ring<int64>->:q) never fails {
+    pass raw ring_get(q, 0i64);
+};

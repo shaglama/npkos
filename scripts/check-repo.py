@@ -273,6 +273,9 @@ def check_imports(name, module):
             pattern, clients = RESERVE_IMPORTS[target.name]
             if name not in clients and re.search(pattern, after.partition(";")[0]):
                 complain(name, line, "only small compiler blocks and cells may use the reserve")
+        if target == ROOT / NUCLEUS / "container_probe.npk":
+            if public or name != "src/nucleus/reserve_probe.npk":
+                complain(name, line, "only reserve_probe may import the container probes")
         if target == ROOT / NUCLEUS / "reserve_probe.npk":
             if public or name != "tests/kernel/reserve_test.npk":
                 complain(name, line, "only reserve_test may import the reserve probes")

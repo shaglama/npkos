@@ -15,6 +15,7 @@ use "./layout.npk".{Frame};
 use "./testing.npk".{test_range};
 use "./ref.npk".{Kept, Ref, Shared, ref_new, ref_from, owners, keep, none};
 use "./storage.npk".{Bytes, bytes_new, bytes_view, list_try, list_grow_try};
+use "./container_probe.npk".{container_limits, transfer};
 
 pub func:start = bool() never fails { pass raw prepare_locks(); };
 
@@ -376,7 +377,8 @@ func:fill_guest = bool() never fails {
         drop list_push(@pages, move(b));
     }
     if (!denied || pages.count == 0i64 || raw free_count() != 512u64
-        || !(raw bad_count(1i64)) || !(raw bad_length(1i64))) { pass false; }
+        || !(raw bad_count(1i64)) || !(raw bad_length(1i64))
+        || !(raw container_limits()) || !(raw idle())) { pass false; }
     discard(list_grow_try(@items, 2i64) ?! Unreachable);
     Result<NIL>:growth = list_grow_try(@items, 3i64);
     if (growth.is_error) {
@@ -436,4 +438,8 @@ pub func:random_requests = bool() never fails {
         if (!(raw request(state)) || !(raw idle()) || raw heap_live() != 0u64) { pass false; }
     }
     pass true;
+};
+
+pub func:containers = bool() never fails {
+    pass raw transfer() && raw heap_live() == 0u64 && raw idle();
 };

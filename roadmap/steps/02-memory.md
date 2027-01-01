@@ -391,7 +391,13 @@ The four cards share this growth contract.
 
 **Must catch** treating equal read and write indices as empty when the ring is full.
 
-**State** open
+**State** done (#58)
+
+**As built** The [ring](../../src/structures/ring.npk) fixes its capacity at construction. A positive capacity needs one block before the first push. At zero capacity, pushes of a value return `Full` and pops return `NIL`. A count distinguishes full and empty when the positions coincide. Both positions wrap by comparison. `ring_get` copies by offset from the front, and `ring_pop` transfers ownership.
+
+The [host model](../../tests/host/ring_test.npk) shifts a flat array on each removal. It runs one million steps apiece at capacities 0, 1 and 17 at both levels. Treating matching positions as empty failed at capacity one at both levels. Repeated runs with owned lists check cleanup against the runtime’s allocation totals and peak live bytes.
+
+The [reserve test](../../src/nucleus/container_probe.npk) uses the actual block sizes for bit sets, IDs, the ring, the tree and the hash table. It checks refusal at the reserve, a failed second reservation for IDs, and the transfer of one owned list through all four value containers. All seven blocks return to the heap.
 
 ### M2.16 The PVH handoff
 
