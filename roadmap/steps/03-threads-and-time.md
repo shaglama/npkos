@@ -786,4 +786,4 @@ The [host test](../../tests/host/monotonic_test.npk) failed with an unconditiona
 
 **Must catch** clearing the pending reschedule request while switching timer sources. Hold a pin across the last old tick and check the next worker runs on release before the next timer interrupt.
 
-**State** open
+**State** in work (m3.40/scheduler-tick)
