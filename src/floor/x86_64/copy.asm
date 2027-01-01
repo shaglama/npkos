@@ -7,20 +7,29 @@
         bits    64
         global  floor_copy_in, floor_copy_out, floor_copy_fault
 
+        global  smap_in, smap_out
 floor_copy_in:
         mov     rcx, rdx
         cmp     qword [gs:CPU_PROGRAM_ROOT], 1
-        jne     .done
+        jne     smap_in.done
+        align   8
+smap_in:
+        db      0x0f, 0x1f, 0x00
 .read:  rep movsb
-.done:  mov     rax, rcx
+.done:  db      0x0f, 0x1f, 0x00
+        mov     rax, rcx
         ret
 
 floor_copy_out:
         mov     rcx, rdx
         cmp     qword [gs:CPU_PROGRAM_ROOT], 1
-        jne     .done
+        jne     smap_out.done
+        align   8
+smap_out:
+        db      0x0f, 0x1f, 0x00
 .write: rep movsb
-.done:  mov     rax, rcx
+.done:  db      0x0f, 0x1f, 0x00
+        mov     rax, rcx
         ret
 
 ; RDI Frame, RSI captured CR2. A fault on the kernel operand must
@@ -38,24 +47,59 @@ floor_copy_fault:
         jae     .out
         mov     rcx, [rdi + FRAME_NUMBER]
         and     rcx, -2
-        lea     rdx, [rel floor_copy_in.read]
+        lea     rdx, [rel smap_in.read]
         cmp     [rdi + FRAME_RIP], rdx
         jne     .write
         test    rcx, rcx
         jnz     .out
         cmp     [rdi + FRAME_RSI], rsi
         jne     .out
-        lea     rdx, [rel floor_copy_in.done]
+        lea     rdx, [rel smap_in.done]
         jmp     .resume
-.write: lea     rdx, [rel floor_copy_out.write]
+.write: lea     rdx, [rel smap_out.write]
         cmp     [rdi + FRAME_RIP], rdx
         jne     .out
         cmp     rcx, 2
         jne     .out
         cmp     [rdi + FRAME_RDI], rsi
         jne     .out
-        lea     rdx, [rel floor_copy_out.done]
+        lea     rdx, [rel smap_out.done]
 .resume:
         mov     [rdi + FRAME_RIP], rdx
         mov     eax, 1
 .out:   ret
+
+; The boot CPU still has writable bootstrap mappings and IF clear.
+; Each aligned store replaces a whole instruction sequence in one
+; word, including the entry an NMI could reach. Serialize before
+; enabling the protection or executing the new instructions.
+        global  floor_prepare_smap
+floor_prepare_smap:
+        lea     rdi, [rel smap_sites]
+        lea     rsi, [rel smap_end]
+.next:  mov     rax, [rdi]
+        mov     rdx, [rdi + 8]
+        mov     [rax], rdx
+        add     rdi, 16
+        cmp     rdi, rsi
+        jb      .next
+        push    rbx
+        xor     eax, eax
+        cpuid
+        pop     rbx
+        ret
+
+; Each record holds a site address followed by all eight new bytes.
+; STAC, REP MOVSB, CLAC for a copy. CLAC and a five-byte nop replace
+; the trap entry's nop and branch to the portable flag clear.
+        section .rodata progbits alloc noexec nowrite align=8
+        extern  smap_entry
+        global  smap_sites, smap_end
+smap_sites:
+        dq      smap_in
+        db      0x0f, 0x01, 0xcb, 0xf3, 0xa4, 0x0f, 0x01, 0xca
+        dq      smap_out
+        db      0x0f, 0x01, 0xcb, 0xf3, 0xa4, 0x0f, 0x01, 0xca
+        dq      smap_entry
+        db      0x0f, 0x01, 0xca, 0x0f, 0x1f, 0x44, 0x00, 0x00
+smap_end:

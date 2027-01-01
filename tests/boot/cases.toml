@@ -2690,6 +2690,8 @@ command = ""
 memory = "128M"
 status = 0
 checks = [
+    "SMAP selection and trap entry",
+    "direct access follows SMAP",
     "both ends and overflow",
     "no copy through kernel or private roots",
     "user leaves and spin exclusion",
@@ -2700,3 +2702,37 @@ checks = [
     "first fault at each byte",
     "kernel operand faults reach trap dispatch",
 ]
+
+[[case]]
+name = "program copy with SMAP masked"
+kernel = "copy_test"
+command = "clearcpuid=smap"
+memory = "128M"
+status = 0
+checks = [
+    "SMAP selection and trap entry",
+    "direct access follows SMAP",
+    "both ends and overflow",
+    "no copy through kernel or private roots",
+    "user leaves and spin exclusion",
+    "empty and last byte",
+    "two writable pages",
+    "read-only second page",
+    "removed second page",
+    "first fault at each byte",
+    "kernel operand faults reach trap dispatch",
+]
+
+[[case]]
+name = "timer switch during a program copy"
+kernel = "preempt_test"
+command = "guarded copy"
+status = 0
+checks = ["interrupt and resume the copy with its own AC"]
+
+[[case]]
+name = "timer switch during a program copy with SMAP masked"
+kernel = "preempt_test"
+command = "guarded copy clearcpuid=smap"
+status = 0
+checks = ["interrupt and resume the copy with its own AC"]

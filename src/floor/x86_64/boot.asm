@@ -169,6 +169,9 @@ high_start:
         mov     fs, ax
         mov     gs, ax
         mov     rsp, boot_stack_top - STACK_HEADER
+        pushfq
+        and     dword [rsp], ~(1 << 18)         ; start with AC clear even before CPUID selection
+        popfq
 
         mov     rax, percpu
         mov     rdx, rax

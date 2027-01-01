@@ -24,7 +24,7 @@ test_sys6:
         test    eax, 1 << 11
         jz      .bad
         mov     rax, cr4
-        and     eax, 0x100880                   ; SMEP, UMIP, PGE
+        and     eax, 0x300880                   ; SMAP, SMEP, UMIP, PGE
         ret
 .bounds:
         lea     rax, [rel image_end]

@@ -131,6 +131,8 @@ The nucleus offers `space_enter(space, address, page, rights)`, `space_remove(ra
 
 Each table of the lowest level has a spin lock in its frame's record. Whoever looks at an entry or changes it holds this lock. The lock of the space's mappings isn't enough for that: whoever writes back a file or looks for memory starts from a frame, and must not wait for that one ([M7](07-files.md)).
 
+Repeat the [M5.18 timer test](#m518-smap-and-the-access-flag) with a program page and a peer using a different root. Verify that the interrupted copy finishes in its own space, with no access granted to the peer.
+
 When the last owner of a space goes, its tables and frames are given back piece by piece, with a chance to switch threads in between, because it can take a long time.
 
 **Done when** 1,000 spaces with different content at the same address are entered in random order from 4 processors, and each sees its own; all frames are back at the end.
@@ -382,7 +384,11 @@ Keep a table of every site. Before text becomes read-only, arrange for a three-b
 
 **Must catch** a fault return which skips the final `clac`.
 
-**State** in work (m5.18/smap)
+**State** done (#91)
+
+**As built** The [floor](../../src/floor/x86_64/copy.asm) starts with three-byte nops. After checking the processor table and before installing the final root it replaces three aligned eight-byte words on machines with SMAP. Each copy word includes both flag sites. The entry word replaces the jump to a portable AC clear with `clac` and padding. Both fault exits resume at the clear. M5.4 still needs the syscall mask.
+
+[The timer test](../../tests/kernel/copy_turn.inc) waits for a hardware interrupt partway through the real input repeat. The scheduler only switches on the kernel root, so this test uses kernel buffers. The peer changes the last byte and the original worker checks AC immediately on return. The [copy test](../../tests/kernel/copy_test.asm) separately exercises user pages and denied direct accesses. Skipping either fault exit's `clac` failed the short-copy checks at both levels.
 
 ### M5.19 Complete structures and terminated text
 

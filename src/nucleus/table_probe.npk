@@ -177,7 +177,7 @@ func:split = bool(Tree->:t, uint64:p, uint64:kernel, bool:live) never fails {
     if (live) {
         if (!(raw start_private(t)) || !(raw test_range(6i64, 0u64, 0u64))) { pass false; }
         if (!(raw test_range(7i64, WINDOW + directory, 0u64))) { pass false; }
-        drop store64(v =>! int64, 91u64);
+        if (!(raw test_range(9i64, v, 91u64))) { pass false; }
     }
     if ((raw table_change(t, v, a)).ok || raw available() != free
         || raw read_word(directory, 0u64) != large || !(raw audit(t.root, 4i64, kernel))) {
@@ -186,7 +186,7 @@ func:split = bool(Tree->:t, uint64:p, uint64:kernel, bool:live) never fails {
     t.allowance = 3i64;
     b = raw table_change(t, v, a);
     if (live && (!(raw test_range(5i64, v, 0u64)) || !(raw test_range(3i64, ~0u64, 1u64))
-        || raw load64(v =>! int64) != 91u64)) { pass false; }
+        || !(raw test_range(10i64, v, 91u64)))) { pass false; }
     if (!b.ok || b.span != LARGE || b.before != ((p + v) | NX | 67hexu64)) { pass false; }
     for (uint64:i in 0u64...512u64) {
         uint64:expected = (p + i * PAGE) | NX | 67hexu64;
@@ -259,7 +259,7 @@ func:random_edits = bool(Tree->:t, uint64:p, uint64:kernel) never fails {
         if (t.live) {
             drop gather_finish(t);
             if (model[i] != 0u64) {
-                if (raw load64(v =>! int64) != (model[i] & MASK)) { pass false; }
+                if (!(raw test_range(10i64, v, model[i] & MASK))) { pass false; }
                 model[i] = model[i] | 32u64;
             }
         } else { drop inactive_finish(@b); }

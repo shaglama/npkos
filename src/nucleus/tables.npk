@@ -8,7 +8,7 @@ use "./physical.npk".{memory_regions, summary, free_runs};
 use "./boot.npk".{boot_modules};
 use "./door.npk".{
     KernelState, kernel_state, Root, Sections, image_bounds, image_sections, RAM_BASE, ACTIVE,
-    bootstrap_root, install_root, read_cr4, load64, store64, FROZEN
+    bootstrap_root, prepare_smap, install_root, read_cr4, load64, store64, FROZEN
 };
 use "../formats/memory_map.npk".{Span, Region};
 use "../formats/frame_map.npk".{Cursor, whole_pages, RECORDS, CHUNK, chunk_present, note_chunk};
@@ -294,6 +294,12 @@ func:switch_root = bool(Processor->:cpu, Root:r) never fails {
     if (raw has(cpu, Feature.Smep)) { control = control | (1i64 << 20i64); }
     if (raw has(cpu, Feature.Umip)) { control = control | (1i64 << 11i64); }
     if (!(raw configure(cpu))) { pass false; }
+    // Bootstrap has checked IF and the original root. Select the
+    // instructions after the last fallible step, while text is writable.
+    if (raw has(cpu, Feature.Smap)) {
+        drop prepare_smap();
+        control = control | (1i64 << 21i64);
+    }
     drop install_root(r.physical, control, false);
     pass true;
 };

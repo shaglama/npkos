@@ -71,6 +71,7 @@ fixed int64:OP_POLL = 55i64;
 fixed int64:OP_MEMORY_FENCE = 56i64;
 pub fixed int64:OP_COPY_IN_NOW = 57i64;
 pub fixed int64:OP_COPY_OUT_NOW = 58i64;
+fixed int64:OP_PREPARE_SMAP = 59i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 
@@ -191,6 +192,13 @@ pub func:install_root = NIL(uint64:physical, int64:control, bool:program) never 
     if (r.is_error || (raw read_cr3() =>! uint64) != physical || raw read_cr4() != control) {
         !!! DoorMismatch;
     }
+    pass NIL;
+};
+
+// Only before the final root makes the text read-only.
+pub func:prepare_smap = NIL() never fails {
+    Result<int64>:r = sys(OP_PREPARE_SMAP);
+    if (r.is_error) { !!! DoorMismatch; }
     pass NIL;
 };
 

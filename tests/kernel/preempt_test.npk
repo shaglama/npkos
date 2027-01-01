@@ -9,7 +9,7 @@ use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/runtime.npk".{HeapBadHold};
 use "../../src/nucleus/lock_error.npk".{LockOrder, InvalidLockPair};
 use "../../src/nucleus/preempt_probe.npk".{
-    BeforeYield, exercise_preemption, exercise_deferred, exercise_idle, measure_shares
+    BeforeYield, exercise_preemption, exercise_deferred, exercise_idle, exercise_copy, measure_shares
 };
 use "../../src/kernel/words.npk".{word_is};
 use "../../src/drivers/uart.npk".{Uart, uart_console, uart_write_signed, uart_write};
@@ -40,7 +40,9 @@ func:trial = int32() never fails {
         pass 0i32;
     }
     Checks:t = raw checks_start();
-    if (raw word_is("defer")) {
+    if (raw word_is("copy")) {
+        drop check(@t, "interrupt and resume the copy with its own AC", raw exercise_copy());
+    } else if (raw word_is("defer")) {
         drop check(@t, "serve pending turns after the last exclusion", raw exercise_deferred());
     } else if (raw word_is("idle")) {
         drop check(@t, "sleep until a new or pending timer wakes a worker", raw exercise_idle());
