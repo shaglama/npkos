@@ -264,6 +264,8 @@ During a thread handover, the writer fills a spare copy of the incoming bounds a
 
 [The boot processor](../src/nucleus/stacks.npk) moves from the initial image to six areas after the buddy lists are ready. The normal stack is 64 KiB, the interrupt stack 32 KiB and the four IST stacks 16 KiB each. These sizes include an 8 KiB reserve. The nucleus keeps the owners in kernel state and publishes all six before changing the first TSS entry. During the switch the unwinder accepts both sets. The [continuation](../src/npkos.npk) begins with only the new bounds. The original storage stays reserved in the kernel image. The panic stack is independent throughout.
 
+The [build check](../scripts/stack-sizes.py) measures one LLVM frame at a time, including inlined work. Handwritten assembly and the depth of the call chain remain outside this check. Nitpick checks the remaining space at run time against the limit at `%gs:0x70`.
+
 There is no `async` in the kernel. Its frames come from the heap, and a stack per thread is simpler to reason about.
 
 ## Time since boot

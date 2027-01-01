@@ -23,6 +23,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A PR builds a merge with its base as a parent. A push can
+          # advance main by several commits at once.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
       - name: Read the compiler's commit
         id: pins
         run: |
@@ -39,4 +42,6 @@ jobs:
       - name: Set up the tools
         run: .github/ci/setup-tools.sh
       - name: Check npkos
+        env:
+          NPKOS_STACK_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: scripts/test.sh

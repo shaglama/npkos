@@ -38,6 +38,8 @@ done
 failed=0
 for job in "${jobs[@]}"; do wait "$job" || failed=1; done
 [[ $failed == 0 ]] || die "a kernel could not be built"
+scripts/test-stack-sizes.py
+LLVM_BIN="$LLVM_BIN" scripts/stack-sizes.py
 # A variable wide divide can introduce a compiler runtime dependency (N27).
 for object in build/{O0,O2}/scale_test.o; do
     undefined=$("$LLVM_BIN/llvm-nm" --undefined-only --just-symbol-name "$object")
