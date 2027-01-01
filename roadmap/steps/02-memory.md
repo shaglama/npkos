@@ -601,7 +601,7 @@ In a temporary nucleus module the pinned compiler accepted reassigning a referen
 
 **Must catch** setting the reserve to zero leaves too little for the small objects. The test must observe `HeapOom`.
 
-**State** open
+**State** in work (m2.24/memory-reserve)
 
 ### M2.25 Bit sets and integer identifiers
 
