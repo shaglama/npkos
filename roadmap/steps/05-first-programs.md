@@ -44,7 +44,7 @@ From that the script writes Nitpick: `pub fixed` constants, and structures whose
 
 **Must catch** two names with their numbers exchanged.
 
-**State** open
+**State** in work (m5.2/linux-errors)
 
 ### M5.3 Copying to and from a program
 
