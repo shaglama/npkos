@@ -422,7 +422,7 @@ For `copy_in_text(address, most)` check each part with `outside` before access. 
 
 **Must catch** reporting a successful comparison when the page would first have to be copied.
 
-**State** open
+**State** in work (m5.20/atomic-words)
 
 ### M5.21 Copies that can wait for a page
 
