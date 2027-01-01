@@ -40,7 +40,9 @@ pub func:held_address = uint64(Hold->:h) never fails {
 };
 
 pub func:let_go = bool(uint64:v, bool:poison) never fails {
-    if (raw heap_give(v, poison)) { pass true; }
+    // Guarded heap blocks follow the area queue even on the kernel
+    // root. Explicit heap operations keep their own context checks.
+    if (v < AREAS && raw heap_give(v, poison)) { pass true; }
     pass raw return_token(v, poison);
 };
 

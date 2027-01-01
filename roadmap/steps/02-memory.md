@@ -726,4 +726,12 @@ Until there are threads, drain deferred work at the first safe point outside int
 
 **Must catch** draining at an inner return. The outer handler or lock holder must still see all pending mappings.
 
-**State** open
+**State** done (#44)
+
+**As built** [The queue](../../src/nucleus/areas.npk) accepts area token and guarded heap returns with IF clear. The registry publishes and unlinks chain entries with interrupts masked, so an interrupted walk or unmap can accept a return without taking the table guard again. [The drain](../../src/nucleus/deferred.npk) requires the kernel root, no interrupt, no spin lock and no table guard. The issued serial bounds the work, including new returns queued during a drain.
+
+[The outermost device interrupt](../../src/floor/x86_64/entry.asm) finishes on the interrupt stack after decrementing the depth. [Unlock](../../src/nucleus/spin.npk) checks for work before restoring IF. The root switch and table guard release check the same conditions. The queue and spin depth are for the boot CPU. The allocator's own critical sections and non-maskable handlers still cannot drop owners.
+
+[The tests](../../src/nucleus/hold_probe.npk) cover nested interrupts, nested locks with IF initially clear or set, an interrupt during ordinary removal and during a drain, and an interrupt under both a lock and a private root. Eight releases use a single global flush. [The heap test](../../src/nucleus/heap_probe.npk) repeats the three return paths without a free frame.
+
+In disposable builds, forcing a drain at the inner interrupt return stopped the outer handler at the pending-owner check. Allowing a drain with one lock left failed the IF-clear case. Both faults were caught under KVM and emulation in both guest sizes at both levels.

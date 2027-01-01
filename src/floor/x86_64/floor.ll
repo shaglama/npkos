@@ -12,6 +12,7 @@ declare i32 @main({ ptr, i64 })
 declare i32 @npk_failsafe(i32)
 declare { i32 } @"npk.pic.initialize"()
 declare { i8, i32 } @"npk.startup.boot_ready"()
+declare { i32 } @npk.trap.interrupt_return()
 declare { i8, i32 } @"npk.trap.trap_handle"(ptr, i64)
 declare { i32 } @"npk.exceptions.report"(ptr, i64, i64)
 declare void @floor_panic_stack(i32, ptr, i64, i64) noreturn
@@ -53,7 +54,7 @@ declare i64 @boot_root()
                       i64, i64, [2048 x [24 x i8]], i64, i64, i64, i64,
                       i64, [1024 x i64], i64, i64, [22 x i32],
                       i64, [16 x { [7 x i64], [256 x i32], [64 x i64] }], i64,
-                      i64, [6 x [48 x i8]], i64, [56 x { i32, i32, i64 }], i64, { i64, i64, ptr }, i64 }
+                      i64, [6 x [48 x i8]], i64, [56 x { i32, i32, i64 }], i64, { i64, i64, ptr, i64, i8 }, i64 }
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
@@ -105,6 +106,11 @@ halt:
 }
 
 ; ---- traps ------------------------------------------------------------------------
+
+define void @floor_after_interrupt() {
+  call { i32 } @npk.trap.interrupt_return()
+  ret void
+}
 
 ; An interrupt can arrive between any two updates of the error trail, including
 ; another handler's. Save all of it locally, even the slots past the count.

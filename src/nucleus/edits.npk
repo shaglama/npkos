@@ -2,10 +2,11 @@ mod:edits;
 
 // A private root owns its lower half. Keep borrowed data alive until the
 // last mapping and batch are gone. Only the area editor changes upper entries.
+use "./deferred.npk".{finish_pending};
 use "./external.npk".{External};
 use "./pat.npk".{Cache, cache_bits};
 use "./door.npk".{
-    KernelState, kernel_state, Root, PendingAreas, load64, store64, read_cr3, read_cr4, install_root,
+    KernelState, kernel_state, Root, load64, store64, read_cr3, read_cr4, install_root,
     interrupts_save, interrupts_restore, invalidate_page, invalidate_all
 };
 use "./tables.npk".{WINDOW, AREAS, PAGE, PS, WRITE, NX, ADDRESS, OWNED, EXTERNAL, entry_index};
@@ -171,12 +172,7 @@ pub func:stop_private = NIL(Tree->:t) never fails {
     Root->:kernel = @s.root;
     drop install_root(kernel.physical, raw read_cr4());
     // Only shared upper addresses may be touched before the flush.
-    PendingAreas->:q = @s.pending_areas;
-    if (q.count == 0u64) { drop invalidate_all(); }
-    else {
-        func NIL() never fails:drain = q.finish;
-        drop drain();
-    }
+    if (!(raw finish_pending(s, true))) { drop invalidate_all(); }
     t.live = false;
     drop interrupts_restore(t.enabled);
     pass NIL;
