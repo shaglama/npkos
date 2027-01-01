@@ -649,7 +649,13 @@ The [bit set](../../tests/host/bits_test.npk) and [ID](../../tests/host/ids_test
 
 **Must catch** a split at the wrong position. A lookup at the new boundary must disagree with the model or the occupancy check must fail.
 
-**State** in work (m2.26/ordered-mappings)
+**State** done (#56)
+
+**As built** The [B+ tree](../../src/structures/tree.npk) stores up to 32 entries per node. Internal entries pair each child index with the minimum key in that child. Leaves own the values. Nodes at each level form a forward chain. Each non-root node has at least 16 entries. Deletion borrows from a sibling or merges, collapses a one-child root and puts unused nodes back on the free list.
+
+`tree_required` predicts the total nodes needed after insertion, including a new root if every node on the path must split. `tree_grow` allocates one exact pool. An insertion returns the previous owner if present. `Full` leaves both the tree and the input alone. Both neighbor queries return keys. `tree_range` includes both endpoints and fills a caller's slice of keys.
+
+The [sorted model](../../tests/host/tree_test.npk) checks a million operations. The same test forces a refusal one node short of a root split, retries with the original owner and checks cleanup with the runtime's heap counters. Splitting at 15 instead of 16 failed the occupancy check on the first ascending split at both levels. The [four-level case](../../tests/host/tree_depth.npk) checks the predicted pool usage on every permuted insertion and all the removals in another order.
 
 ### M2.27 Tables with colliding keys
 

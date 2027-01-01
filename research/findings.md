@@ -455,3 +455,23 @@ func:add_one = int64(Ids<int64>->:ids) {
 ```
 
 The call gets `NITPICK-BORROW-002`. Declare the optional input in the same scope as the table, or pass both pointers down as in `transfer`. This keeps the possible source alive as long as the table.
+
+Exchanging the two owners through the same pointers can also block a wrapper. Save this as `build/m226/pointer.npk`.
+
+```nitpick
+mod:pointer;
+struct:Pool<T> = { List<T?>:nodes; };
+func:exchange<T> = NIL(Pool<T>->:t, T?->:item) never fails {
+    T?:prior = move(t.nodes[0i64]);
+    T?:incoming = move(<-item);
+    t.nodes[0i64] = move(incoming);
+    <-item = move(prior);
+    pass NIL;
+};
+func:forward = NIL(Pool<List<int64>>->:t, List<int64>?->:item) never fails {
+    drop exchange(t, item);
+    pass NIL;
+};
+```
+
+On the same pin, `.tools/npk/npkc build/m226/pointer.npk --extra-picky=no-wildx -o build/m226/pointer.ll` gives `NITPICK-BORROW-015` at the call in `forward`. The compiler treats the old value in `item` as a live borrow into the list. [Tree insertion](../src/structures/tree.npk) returns the previous owner in the result and clears the input on success. [The wrapper](../tests/accept/ordered.npk) then compiles. [Copying the owner](../tests/refuse/copy_tree.npk) still fails with `NITPICK-TYPE-017`.

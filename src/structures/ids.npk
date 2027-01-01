@@ -2,8 +2,7 @@ mod:ids;
 
 use "./bits.npk".{Bits, bits_new, bits_room, bits_grow, bits_extend, bits_write, first_free, next_set};
 
-pub error:Full;
-pub error:MissingValue;
+pub use "./container_errors.npk".{Full, MissingValue};
 
 pub struct:Ids<T> = {
     hidden Bits:used;

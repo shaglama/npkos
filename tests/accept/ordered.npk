@@ -1,0 +1,16 @@
+mod:ordered;
+
+use "../../src/structures/tree.npk".{Tree, tree_insert, tree_get, tree_required, tree_room};
+
+func:next_block = int64?(Tree<List<int64>>->:t, uint64:key) never fails {
+    int64:size = raw tree_required(t, key);
+    pass raw tree_room(t, size);
+};
+
+func:store_list = List<int64>?(Tree<List<int64>>->:t, uint64:key, List<int64>?->:item) {
+    pass relay tree_insert(t, key, item);
+};
+
+func:lookup = int64?(Tree<int64>->:t, uint64:key) never fails {
+    pass raw tree_get(t, key);
+};

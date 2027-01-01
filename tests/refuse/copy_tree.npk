@@ -1,0 +1,8 @@
+// NITPICK-TYPE-017
+mod:copy_tree;
+
+use "../../src/structures/tree.npk".{Tree, tree_get};
+
+func:duplicate = List<int64>?(Tree<List<int64>>->:t) never fails {
+    pass raw tree_get(t, 0u64); // refused
+};
