@@ -463,4 +463,4 @@ For `#!` skip spaces and tabs before the interpreter. Require its name to end wi
 
 **Must catch** taking the first 256 bytes of a longer interpreter name as a different complete name.
 
-**State** open
+**State** in work (m5.22/interpreters)
