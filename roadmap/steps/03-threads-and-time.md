@@ -490,7 +490,7 @@ Serialize ports `0x70` and `0x71` in the nucleus. Preserve the NMI mask policy. 
 
 **Must catch** treating 12 AM as noon or accepting the mixed fields from a midnight update.
 
-**State** open
+**State** in work (m3.23/civil-time)
 
 ### M3.24 One interrupt at a deadline
 
