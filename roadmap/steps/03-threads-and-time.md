@@ -122,7 +122,7 @@ The pinned toolchain can emit missing helpers for 128-bit division. Use bounded 
 
 **Must catch** multiplying before widening. Set the origin far enough back to overflow a 64-bit product while the result still fits.
 
-**State** open
+**State** in work (m3.5/clock-arithmetic)
 
 ### M3.6 The processor's own interrupt controller and timer
 
