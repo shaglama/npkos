@@ -300,7 +300,7 @@ On the incoming stack finish publishing the new state and release the old busy f
 
 **Must catch** omitting the error trail on a voluntary switch. A test must inspect every site before any fresh error can overwrite it.
 
-**State** open
+**State** in work (m3.16/voluntary-switch)
 
 ### M3.17 Starting and finishing a job
 
