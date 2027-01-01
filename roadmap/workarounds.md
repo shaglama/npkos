@@ -19,6 +19,7 @@ Add a line with each new detour, in the same pull request. The findings have the
 | W15 | LLVM gets the missing `noinline` attributes for token cleanup and two test images | `scripts/build.sh` | eight function names to keep in sync | [N15](../research/findings.md#n15-noinline-is-missing-from-the-llvm-output) is resolved and the optimized heap still calls token cleanup separately and the stack probes, breakpoint and three-caller trace still work at both levels |
 | W16 | The host test supplies slices of lists to a separate function that builds the map | `tests/host/memory_map_test.npk` | buffer setup in the test | [N16](../research/findings.md#n16-reading-a-field-can-load-the-whole-structure-in-llvm-ir) is resolved and large inline arrays compile efficiently at both levels |
 | W17 | The door provides an atomic release store for spin locks | `src/nucleus/spin.npk` and `floor.ll` | one machine operation and a check of the linked IR | a Nitpick intrinsic can express the release store ([N20](../research/findings.md#n20-atomic-stores-and-spin-locks)) |
+| W18 | Bind each local lock and guard once. Keep an atomic field in the guard model to prevent replacement through a pointer | [The checker](../scripts/check-repo.py) and [model](../tests/support/guard.npk) | An extra field and a rule about named bindings | [N21](../research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed) is resolved for direct assignments and aliases |
 
 ## Planned
 

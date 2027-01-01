@@ -256,7 +256,7 @@ Only the test kernel creates holds. The boot CPU releases them immediately with 
 
 **After** M1.6, M2.31
 
-**Files** `scripts/{test.sh,check-repo.py}`, `tests/refuse/`, `tests/support/`
+**Files** `scripts/{test.sh,check-repo.py,compile-test.py}`, `tests/{accept,refuse,rules,support}/`
 
 **Read** [The experiment](../../research/2026-12-31-a-kernel-in-nitpick.md#owners-that-give-something-back) and `git show prototype-2:src/nucleus/lock.npk`
 
@@ -266,7 +266,13 @@ Only the test kernel creates holds. The boot CPU releases them immediately with 
 
 **Must catch** a second assignment to a local guard split across lines with a comment. A program that starts compiling or fails for a different reason must fail the compiler test.
 
-**State** in work (m2.10/guard-lifetimes)
+**State** done (#45)
+
+**As built** [The compiler stage](../../scripts/compile-test.py) checks two legal examples and eleven refusals against [the guard model](../../tests/support/guard.npk). It requires a single diagnostic with the expected code, filename and line. The model adds an atomic member so that writing through a pointer cannot replace a guard. Its empty string has the prototype's ownership rules and takes no lock.
+
+[The repository check](../../scripts/check-repo.py) covers direct assignments to local locks and guards, including parameters. It checks five [examples](../../tests/rules) as data. The compiler accepted all five as modules. See [N21](../../research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed) for the limitation.
+
+In disposable copies, the repository check caught all five examples as real source, including assignments split by line and block comments. The compiler stage failed on unexpected acceptance, an unrelated resolution error, the right error on another line and a guard without its atomic marker.
 
 ### M2.11 Shared objects
 

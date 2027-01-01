@@ -1,0 +1,15 @@
+// assign local Held h only at its declaration
+mod:replace_parameter;
+
+use "../support/guard.npk".{Lock, Held, lock_take, data};
+
+func:replace = int64(
+    move Held<int64>:h, func NIL() never fails:_~resume, Lock<int64>->:second
+) never fails {
+    int64->:p = raw data(@h);
+    {
+        h /* This brace } belongs to the comment.
+             The guard is still in scope. */ = raw lock_take(second); // refused
+    }
+    pass <-p;
+};

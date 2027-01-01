@@ -1,0 +1,12 @@
+// assign local Held h only at its declaration
+mod:replace_guard;
+
+use "../support/guard.npk".{Lock, Held, lock_take, data};
+
+func:replace = int64(Lock<int64>->:first, Lock<int64>->:second) never fails {
+    Held<int64>:h = raw lock_take(first);
+    int64->:p = raw data(@h);
+    h // This ends the first guard before the read.
+        = raw lock_take(second); // refused
+    pass <-p;
+};

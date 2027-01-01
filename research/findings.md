@@ -310,3 +310,22 @@ Nitpick's [atomic methods](https://github.com/alternative-intelligence-cp/nitpic
 To see the original store, run `git show b6323a8:src/nucleus/spin.npk`. With that version, `scripts/build.sh -O2 tests/kernel/heap_test.npk` on 2026-12-31 on an Intel Xeon Gold 6146 gave `seq_cst` for both operations in `build/O2/heap_test.ll` and `xchgq` for the unlock in `build/O2/heap_test.s`.
 
 [The spin lock](../src/nucleus/spin.npk) now uses door operation 45 to store zero atomically with release ordering. The successful compare-and-exchange retains sequential consistency. [The check](../scripts/check-heap.py) inspects both sides in linked IR. The operation can go if a Nitpick intrinsic expresses this ordering directly. Ordinary stores to the lock word cannot substitute for an atomic release.
+
+## N21 Assigning a new guard while its data is borrowed
+
+At pin `2ab8d2c4`, `move(h)` while a pointer from `data(@h)` is live gives `NITPICK-BORROW-013`. But the compiler accepts `h = raw lock_take(second);` at the same point. The old guard's cleanup would release the first lock, leaving the pointer in use without the lock. Replacing the lock itself can overwrite its word and the protected value. This also works with a guard passed as a `move` parameter.
+
+The [model](../tests/support/guard.npk) is only for compiling examples. It uses an empty string for the owner and does no locking. To reproduce the two local cases from this revision, run the following from the repository root.
+
+```sh
+mkdir -p build/m210/{support,cases}
+cp tests/support/guard.npk build/m210/support/
+for name in replace_guard replace_lock; do
+    cp "tests/rules/$name.case" "build/m210/cases/$name.npk"
+    .tools/npk/npkc "build/m210/cases/$name.npk" --extra-picky=no-wildx -o "build/m210/$name.ll"
+done
+```
+
+Both compiled on 2026-12-31 on an Intel Xeon Gold 6146. Making the guard `fixed` blocks `@h` itself (`NITPICK-TYPE-071`). [The repository check](../scripts/check-repo.py) requires a local `Held` or `Lock` to be initialized at its declaration and rejects later assignments, including assignments to parameters. This is a rule about named bindings. It cannot infer the contents of arbitrary structures or generic type arguments.
+
+An [indirect store](../tests/refuse/overwrite_guard.npk) through a pointer to the guard also compiled with the prototype's two fields. A hidden `atomic<int8>` makes the compiler reject the whole store with `NITPICK-BORROW-016`. The lock word already provides that protection for `Lock`. Changing the marker to plain `int8` made the indirect store compile again. A compiler check for replacement of a borrowed owner, including through aliases, would let us drop these workarounds.

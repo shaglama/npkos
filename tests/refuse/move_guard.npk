@@ -1,0 +1,13 @@
+// NITPICK-BORROW-013
+mod:move_guard;
+
+use "../support/guard.npk".{Lock, Held, lock_take, data};
+
+func:finish = NIL(move Held<int64>:_~guard) never fails { pass NIL; };
+
+func:escape = int64(Lock<int64>->:item) never fails {
+    Held<int64>:h = raw lock_take(item);
+    int64->:p = raw data(@h);
+    drop finish(move(h)); // refused
+    pass <-p;
+};

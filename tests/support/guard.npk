@@ -1,0 +1,23 @@
+mod:guard;
+
+// Compile-only model of the prototype. The empty string makes the guard
+// move-only without taking a lock. M2.33 replaces this with the kernel API.
+pub struct:Lock<T> = { hidden int64:level; hidden atomic<int64>:word; hidden T:value; };
+
+// An atomic member makes the compiler reject replacing the entire
+// guard through a pointer, even when the pointer has another name.
+pub struct:Held<T> = {
+    hidden string:hold;
+    hidden atomic<int8>:marker;
+    hidden T->:value;
+};
+
+pub func:lock_new<T> = Lock<T>(int64:level, move T:value) never fails {
+    pass Lock{ level: level, word: 0i64, value: move(value) };
+};
+
+pub func:lock_take<T> = Held<T>(Lock<T>->:item) never fails {
+    pass Held{ hold: "", marker: 0i8, value: @item.value };
+};
+
+pub func:data<T> = T->(Held<T>->:h) never fails { pass h.value; };

@@ -36,7 +36,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.31](steps/02-memory.md#m231-releases-in-interrupts-and-under-locks) keeps pending area returns through nested interrupts, spin locks and reentry into the table guard. The same two tests include the combined case and the checks for a recursive drain.
 
-Start [M2.10](steps/02-memory.md#m210-locks-that-end-by-themselves) with the refusal tests for lock guards. Check the forms in the prototype against the pinned compiler. Keep the slab and frame locks innermost.
+[M2.10](steps/02-memory.md#m210-locks-that-end-by-themselves) checks guard lifetimes with a compile-only model. Run `scripts/compile-test.py` and `scripts/check-repo.py` for the two kinds of refusal. [N21](../research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed) explains why both are needed.
+
+Start [M2.32](steps/02-memory.md#m232-held-locks-on-entry-and-return) with the boot and interrupt lists. [M2.33](steps/02-memory.md#m233-spin-lock-guards) replaces the model with real spin guards. Keep the slab and frame locks innermost.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 
