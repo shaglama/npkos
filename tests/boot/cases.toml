@@ -1476,6 +1476,17 @@ checks = [
 ]
 
 [[case]]
+name = "owned text and lists with poisoning"
+kernel = "text_test"
+command = "poison"
+status = 0
+checks = [
+    "empty strings and bounds", "owned slice and comparison", "borrowed binary prefix",
+    "signed interpolation",
+    "list growth and move", "all text blocks returned",
+]
+
+[[case]]
 name = "compiler heap leaves poison after the separator for init"
 kernel = "heap_test"
 command = "plain -- poison"

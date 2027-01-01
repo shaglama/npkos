@@ -1,0 +1,93 @@
+mod:text_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/nucleus/runtime.npk".{HeapBadHold};
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/nucleus/physical.npk".{prepare_memory};
+use "../../src/nucleus/tables.npk".{build_root, activate};
+use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
+use "../../src/nucleus/text_probe.npk".{text_blocks, binary_text};
+use "../../src/formats/reservations.npk".{Plan};
+
+func:empty = bool(string:blank) never fails {
+    string:joined = blank + blank;
+    string:last = string_slice("abc", 3i64, 3i64) ?| "failed";
+    Result<string>:past = string_slice("abc", 0i64, 4i64);
+    Result<string>:back = string_slice("abc", 2i64, 1i64);
+    Result<string>:negative = string_slice("abc", -1i64, 1i64);
+    pass raw joined.eq("") && raw last.eq("") && past.is_error && back.is_error
+        && negative.is_error && raw text_blocks() == 0u64;
+};
+
+func:owned = bool(string:prefix) never fails {
+    string:word = prefix + "kos";
+    if (!(raw word.eq("npkos")) || raw word.eq("npk") || raw word.eq("npkOS")
+        || raw text_blocks() != 1u64) { pass false; }
+    // A view would now point into the poisoned block.
+    word = string_slice(word, 2i64, 5i64) ?| "";
+    if (!(raw word.eq("kos")) || raw text_blocks() != 1u64) { pass false; }
+    string:copy = word + "";
+    pass raw copy.eq(word) && raw text_blocks() == 2u64;
+};
+
+func:numbers = bool(int64:low, int64:high) never fails {
+    string:zero = int_to_string(0i64);
+    string:line = `&{low} to &{high}`;
+    pass raw zero.eq("0") && raw line.eq("-9223372036854775808 to 9223372036854775807")
+        && raw text_blocks() == 2u64;
+};
+
+func:words = bool() never fails {
+    List<string>:items = raw list_init::<string>(1i64);
+    // Cross the last slab class while the buffer owns live strings.
+    for (int64:i in 0i64...257i64) {
+        string:item = int_to_string(i);
+        drop list_push(@items, move(item));
+    }
+    if (items.count != 257i64 || raw text_blocks() != 258u64) { pass false; }
+    List<string>:moved = move(items);
+    string:last = raw list_pop(@moved);
+    if (!(raw last.eq("256")) || moved.count != 256i64 || raw text_blocks() != 258u64) {
+        pass false;
+    }
+    for (int64:i in 0i64...256i64) {
+        string:expected = int_to_string(i);
+        if (!(raw moved[i].eq(expected))) { pass false; }
+    }
+    pass raw text_blocks() == 258u64;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Processor:cpu = raw boot_processor();
+    if (raw prepare_memory(@cpu) != Plan.Ready || raw build_root(@cpu) == NIL
+        || !(raw activate(@cpu)) || !(raw prepare_frames()) || !(raw prepare_blocks())) {
+        exit 2i32;
+    }
+    Checks:t = raw checks_start();
+    drop check(@t, "empty strings and bounds", raw empty("") && raw text_blocks() == 0u64);
+    drop check(@t, "owned slice and comparison", raw owned("np") && raw text_blocks() == 0u64);
+    drop check(@t, "borrowed binary prefix", raw binary_text() && raw text_blocks() == 0u64);
+    int64:high = 9223372036854775807i64;
+    drop check(@t, "signed interpolation", raw numbers(-high - 1i64, high)
+        && raw text_blocks() == 0u64);
+    drop check(@t, "list growth and move", raw words());
+    drop check(@t, "all text blocks returned", raw text_blocks() == 0u64);
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        // failsafe.py exit 1
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, LimitViolated, MachineFault, OutOfBounds, ShiftRange,
+         StackExhausted, Unreachable, WildLeak, door.DoorMismatch,
+         frame_errors.EarlyClosed, frame_errors.FrameBadGive,
+         frame_errors.HeapBadHold, ports.PortUnavailable) { exit 1i32; },
+        // until here
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

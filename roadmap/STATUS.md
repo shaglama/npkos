@@ -32,6 +32,8 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.29](steps/02-memory.md#m229-the-compiler-heap-interface) connects the five compiler allocation calls and handles `poison`. Run `scripts/boot-test.py heap` to include the trap cases. The KVM timing command is in the card.
 
+[M2.13](steps/02-memory.md#m213-text-and-lists) brings [owned text and lists](../tests/kernel/text_test.npk) to the kernel heap. Keep allocating text out of startup, panic and paths with externally chosen sizes.
+
 [M2.9](steps/02-memory.md#m29-holds) checks the compiler's string layout and releases guarded areas automatically at safe points. Run `scripts/boot-test.py 'area hold'` for all six cleanup paths and the invalid returns.
 
 [M2.30](steps/02-memory.md#m230-deferred-area-release) queues area tokens and guarded heap returns under a private root. Run `scripts/boot-test.py 'area holds' 'heap storage'` for batched invalidation and cleanup without free memory.
@@ -118,7 +120,7 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.24](steps/03-threads-and-time.md#m324-one-interrupt-at-a-deadline) adds local one-shot timers in the APIC test. The [strict timing check](../research/2027-01-01-local-timer.md) found late deliveries under nested KVM. The scheduler still uses IRQ0.
 
-Start [M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-local-timer) with the old timer claim and a pending reschedule across handoff. Keep the 100 µs bound for every request on idle KVM. Preserve the PIC path for serial input and reserve vector 0xfb for deferred switches. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
+Start [M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-local-timer) with the old timer claim and a pending reschedule across handoff. Keep the 100 µs bound for every request on idle KVM. Preserve the PIC path for serial input and reserve vector 0xfb for deferred switches. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers).
 
 [M5.1](steps/05-first-programs.md#m51-linuxs-structures-and-constants) checks the first four Linux layouts against x86-64 headers. Use [the generator](patterns.md#a-linux-structure) for new constants. [M5.2](steps/05-first-programs.md#m52-errors-with-their-names) maps [Linux errors](patterns.md#an-error-becomes-a-number) and `NoMemory`. [M5.3](steps/05-first-programs.md#m53-copying-to-and-from-a-program) checks [program ranges](patterns.md#copying-program-bytes) and stops at the first inaccessible byte. Only the copy test creates these roots. [M5.18](steps/05-first-programs.md#m518-smap-and-the-access-flag) enables SMAP and checks [AC across a timer switch](patterns.md#the-access-flag). M5.4 still needs to mask AC on syscall entry. M5.6 will switch program roots with the thread.
 

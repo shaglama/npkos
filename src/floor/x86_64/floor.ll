@@ -251,6 +251,21 @@ define void @floor_stack_exhausted() noreturn {
 
 ; ---- strings and the heap ---------------------------------------------------------
 
+; The extracted concatenation checks for the host runtime's quarantine
+; pattern only when enabled. The kernel has its own poisoning policy.
+@npk_quarantine = hidden constant i64 0
+
+define hidden void @npk_heap_bad() noreturn {
+  call void @npk_chain_reset(i32 0)
+  call void @npk_trap(i32 -4102) ; Unreachable, as in the pinned runtime
+  unreachable
+}
+
+define hidden ptr @npk_alloc_internal(i64 %bytes) {
+  %p = call ptr @npk_alloc(i64 %bytes)
+  ret ptr %p
+}
+
 ; A string that only looks at bytes which belong to someone else: its capacity is 0.
 define { ptr, i64, i64 } @npk_string_from_bytes(ptr %bytes, i64 %n) alwaysinline {
   %with_bytes = insertvalue { ptr, i64, i64 } zeroinitializer, ptr %bytes, 0
