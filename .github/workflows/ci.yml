@@ -35,7 +35,7 @@ jobs:
             .tools/debs
             .tools/npk
             .tools/bin
-          key: npkos-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
+          key: npkos-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh', 'src/floor/strings.txt') }}
       - name: Set up the tools
         run: .github/ci/setup-tools.sh
       - name: Check npkos

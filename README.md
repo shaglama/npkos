@@ -45,6 +45,8 @@ The [slab allocator](src/nucleus/slabs.npk) divides a frame into equal blocks of
 
 The [kernel heap](src/nucleus/heap.npk) uses slabs for small blocks and accepts requests up to 4 MiB. When a run of consecutive frames is unavailable it maps separate frames into a guarded area. The [compiler interface](src/nucleus/runtime.npk) supports allocation, zeroed allocation, resizing and release, including automatic cleanup of trait objects.
 
+After heap setup, the kernel can join strings, copy slices and format signed integers. The [build](scripts/toolchain.sh) extracts [three functions](src/floor/strings.txt) from the pinned Nitpick runtime and checks their imports and hashes. A [test kernel](tests/kernel/text_test.npk) moves a list of 257 owned strings and checks that all blocks return to the heap.
+
 A [test kernel](tests/kernel/heap_test.npk) runs 200,000 operations twice, once against the allocator and once through the compiler. It also resizes a block to 1 MiB with every other frame held. The `poison` boot flag fills returned heap storage with `0xdd` before reuse.
 
 The kernel keeps [a memory reserve](src/nucleus/reserve.npk) for small compiler allocations and shared objects. A caller can ask for a heap block in advance and get `NoMemory` if the request would use those frames. A [64 MiB guest](tests/kernel/reserve_test.npk) reaches that limit, then keeps 10,000 shared objects alive at once.

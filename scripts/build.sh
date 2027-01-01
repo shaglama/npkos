@@ -51,8 +51,9 @@ case "$2" in
         done ;;
 esac
 
+read_strings
 scripts/failsafe.py --build "$out.ll" "$2"
-"$LLVM_BIN/llvm-link" "$out.ll" "$floor/floor.ll" "$floor/layout.ll" -o "$out.bc"
+"$LLVM_BIN/llvm-link" "$out.ll" "$floor/floor.ll" "$floor/layout.ll" "${text_objects[@]}" -o "$out.bc"
 # Merge identical constants here. At -O0 npkld merges them and LLD keeps them (N14).
 # Interrupts use the stack below the pointer, so no function may keep data there.
 "$LLVM_BIN/opt" -passes="internalize,forceattrs,default<${1#-}>,globaldce,constmerge" \

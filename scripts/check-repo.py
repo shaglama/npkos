@@ -549,6 +549,9 @@ def check_imports(name, module, complain=complain):
         if target == ROOT / NUCLEUS / "heap_probe.npk":
             if public or name != "tests/kernel/heap_test.npk":
                 complain(name, line, "only heap_test may import the heap probes")
+        if target == ROOT / NUCLEUS / "text_probe.npk":
+            if public or name != "tests/kernel/text_test.npk":
+                complain(name, line, "only text_test may count text blocks")
         if target == ROOT / NUCLEUS / "slab_probe.npk":
             if public or name != "tests/kernel/slabs_test.npk":
                 complain(name, line, "only slabs_test may import the slab probes")

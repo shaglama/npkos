@@ -175,11 +175,11 @@ For [interpreters](roadmap/patterns.md#following-an-interpreter) keep the script
 
 ## How Nitpick behaves here
 
-- **There is no system under the program.** Every `npk_*` function that the compiler calls must be in `floor.ll`. If one is missing, npkld names it.
+- **There is no system under the program.** The floor provides the compiler's `npk_*` functions. The [text functions](src/floor/strings.txt) come from the pinned runtime. Check their imports before optimization and pin each extracted file. Run `scripts/toolchain.sh` and `scripts/boot-test.py 'owned text'`.
 - **`failsafe` is the panic handler.** Every failed check goes there, on its own stack. A processor exception gets its report on that stack first, then `failsafe` receives `MachineFault`. Name every error that can reach it. The compiler lists missing names with `NITPICK-REACH-002` but can miss a dynamic `!!! e` ([N35](research/findings.md#n35-raising-an-error-through-a-parameter)). An uncalled function in an imported module can add to that list. Keep shared error declarations separate from the code that raises them when the panic handler needs only their names ([N17](research/findings.md#n17-an-uncalled-function-can-add-an-error-to-failsafe)).
 - **There are no global variables.** A module's bindings are all `fixed`. State lives in `main` or behind a pointer that starts there.
 - **Every function checks its stack** against the limit word at `%gs:0x70`, before it uses any. Code in the floor does not, and has 8 KiB of reserve.
-- **Compiler heap calls need a ready allocator.** Import `HeapBadHold` from [runtime.npk](src/nucleus/runtime.npk) in a kernel using them, name it in `failsafe` and wait for `prepare_blocks`. Keep startup and panic independent of the heap. Backquotes, `+` on strings and nonempty `string_slice` still need M2.13.
+- **Compiler heap calls need a ready allocator.** Import `HeapBadHold` from [runtime.npk](src/nucleus/runtime.npk) in a kernel using them, name it in `failsafe` and wait for `prepare_blocks`. Keep startup and panic independent of the heap. Backquotes, integer conversion, `+` on strings and nonempty `string_slice` can allocate. Use [fallible storage](src/nucleus/storage.npk) for sizes chosen outside the kernel.
 - **The kernel uses no vector or floating-point registers.** They belong to user programs.
 - Ask [the processor table](src/nucleus/cpu.npk) with `raw has(@cpu, Feature.Smap)` before using an optional feature. Extend the table for new features so that `clearcpuid` still works.
 

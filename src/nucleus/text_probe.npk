@@ -1,0 +1,18 @@
+mod:text_probe;
+
+use "./heap.npk".{heap_live};
+
+// Count the list buffer and its text bodies without exposing raw heap operations.
+pub func:text_blocks = uint64() never fails { pass raw heap_live(); };
+
+// The host quarantine would mistake the first two bytes for freed storage.
+// Both borrowed strings stay inside the lifetime of the array.
+pub func:binary_text = bool() never fails {
+    uint8[4]:bytes = [0AAhexu8, 0AAhexu8, 0u8, 120u8];
+    fixed uint8[]:part = bytes[0i64...3i64];
+    fixed uint8[]:all = bytes[0i64...4i64];
+    string:prefix = string_from_bytes(part.ptr, part.len);
+    string:whole = string_from_bytes(all.ptr, all.len);
+    string:copy = prefix + "x";
+    pass raw copy.eq(whole) && raw heap_live() == 1u64;
+};

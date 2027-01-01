@@ -159,7 +159,11 @@ llvm=${LLVM_BIN:-/usr/lib/llvm-20/bin}
 "$llvm/llvm-nm" --undefined-only build/strings.bc
 ```
 
-- **What npkos will do**: sizes that a user chooses go through functions of its own that can refuse. For everything small there is a reserve that is filled again before each system call.
+The [build](../scripts/toolchain.sh) extracts each function separately with the relative path `runtime/npkrt.ll`. LLVM records that path in the bitcode. Passing an absolute path would make the hash depend on the temporary checkout. Only concatenation needs all four symbols. The other two functions have just `npk_alloc_internal` in the output of `llvm-nm`. Slicing also calls LLVM's byte-copy intrinsic.
+
+The pinned runtime returns an empty concatenation or slice with capacity zero. Integer conversion keeps its digits at the base of a 24-byte allocation, including for the smallest signed integer. [The guest](../tests/kernel/text_test.npk) checks the live counts during and after each operation. A [borrowed string](../src/nucleus/text_probe.npk) can use a local slice's `.ptr` and `.len` together. Neither borrowed header outlives its source.
+
+- **What npkos does**: sizes that a user chooses go through [fallible storage](../src/nucleus/storage.npk). Small compiler blocks may use a reserve.
 - **What would help**: `list_try_push` and `list_try_reserve`, a string builder that can fail, and a fallible way to make a trait object.
 
 ## N11: a machine operation cannot return a number below zero
