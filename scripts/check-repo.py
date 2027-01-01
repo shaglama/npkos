@@ -436,9 +436,10 @@ def check_imports(name, module, complain=complain):
             )
             sleeping = name == "src/nucleus/sleep_probe.npk" and re.match(
                 r"\s*\.\s*\{\s*begin_group, thread_start, run_next, yield_turn, end_group,\s*"
-                r"wait_begin, wait_sleep, wake_one\s*\};", after
+                r"wait_begin, wait_sleep, wake_one, request_stop, wake\s*\};", after
             )
-            if public or not (pair or jobs or turns or timer or waits or race or sleeping):
+            lock = name == "src/nucleus/sleep_lock.npk" and after.strip() == ".{wait_for_lock};"
+            if public or not (pair or jobs or turns or timer or waits or race or sleeping or lock):
                 complain(name, line, "only the thread probes may dispatch threads")
         if target == ROOT / NUCLEUS / "jobs.npk":
             probe = name == "src/nucleus/job_probe.npk" and re.match(

@@ -1,6 +1,7 @@
 mod:sleep_lock_test;
 
 use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/words.npk".{word_is};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/nucleus/door.npk".{DoorMismatch};
 use "../../src/nucleus/schedule_error.npk".{InvalidSelection, SleepWithLock};
@@ -8,12 +9,20 @@ use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive, NoMemory};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/runtime.npk".{HeapBadHold};
 use "../../src/nucleus/lock_error.npk".{LockOrder, InvalidLockPair};
-use "../../src/nucleus/sleep_probe.npk".{exercise_sleep, Planned};
+use "../../src/nucleus/sleep_probe.npk".{exercise_sleep, exercise_handoff, Planned};
 use "../support/guarded.npk".{exercise};
 
 func:trial = int32() never fails {
     Checks:t = raw checks_start();
-    drop check(@t, "sleeping guards across switches, waits and cleanup", raw exercise_sleep());
+    if (raw word_is("stops")) {
+        drop check(@t, "stops and deferred wakeups across sleeping locks", raw exercise_handoff(0i64));
+    } else if (raw word_is("long")) {
+        drop check(@t, "two million increments in grant order", raw exercise_handoff(100000i64));
+    } else if (raw word_is("handoff")) {
+        drop check(@t, "twenty workers in grant order", raw exercise_handoff(100i64));
+    } else {
+        drop check(@t, "sleeping guards across switches, waits and cleanup", raw exercise_sleep());
+    }
     pass raw checks_finish(@t);
 };
 

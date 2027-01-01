@@ -650,3 +650,32 @@ initializer. The same write then compiles.
 each entry. The ring offset indexes the key and the worker number indexes
 the position. Revisit separate slices when the checker accepts writes
 through the sole view of each independent array.
+
+## N31 Passing a reconstructed pointer to a callback
+
+Save this compile-only example as `build/borrow.npk`. Run
+`.tools/npk/npkc build/borrow.npk --extra-picky=no-wildx -o build/borrow.ll`.
+
+```nitpick
+mod:borrow;
+
+func:probe = bool(int64:place, func bool(uint64->) never fails:visit) never fails {
+    uint64->:word = #wild_ptr<uint64>(place) =>! uint64->;
+    pass raw visit(word);
+};
+```
+
+Compiler `2ab8d2c4` reports `NITPICK-BORROW-009` at `word` in the call.
+It treats the indirect call as a possible store through a pointer whose
+target it cannot name. Remove the callback parameter and add this function
+above `probe`. The same call then compiles.
+
+```nitpick
+func:visit = bool(uint64->:v) never fails { pass <-v == 0u64; };
+```
+
+For a [sleeping lock](../src/nucleus/unlock.npk), cleanup keeps the
+validated pointer. The [scheduler](../src/nucleus/switching.npk) compares
+the numeric address with queued addresses and returns the next ticket.
+Only cleanup dereferences the word during handoff. Revisit pointer
+parameters if the compiler can express the effects of indirect calls.

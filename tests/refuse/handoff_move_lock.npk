@@ -1,0 +1,13 @@
+// NITPICK-BORROW-013
+mod:handoff_move_lock;
+
+use "../../src/nucleus/sleep_lock.npk".{SleepLock, SleepHeld, sleep_new, sleep_take, sleep_data};
+
+func:finish = NIL(move SleepLock<int64>:_~item) never fails { pass NIL; };
+
+func:escape = int64() never fails {
+    SleepLock<int64>:item = raw sleep_new(10i64, 42i64);
+    SleepHeld<int64>:h = raw sleep_take(@item) ??! Unreachable;
+    drop finish(move(item)); // refused
+    pass <-(raw sleep_data(@h));
+};

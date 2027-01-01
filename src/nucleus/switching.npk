@@ -46,6 +46,11 @@ struct:Live = {
     bool:registered;
     bool:stopping;
     WakeId?:interruptible;
+    // Both set while queued. A grant clears the address first and
+    // resumption consumes the ticket. Cancellation clears both.
+    uint64:lock_word;
+    uint64:lock_ticket;
+    int64:next_grant;
     atomic<int64>:claimed;
 };
 struct:Group = {
@@ -87,6 +92,7 @@ func:bind = NIL(Group->:g, int64:i, Context:c) never fails {
     p.registered = false;
     p.stopping = false;
     p.interruptible = NIL;
+    if (p.lock_word != 0u64 || p.lock_ticket != 0u64 || p.next_grant != 0i64) { !!! Unreachable; }
     p.interrupted = 0u64;
     p.saved.number = i =>! uint32;
     p.saved.locks = c.locks;
@@ -160,6 +166,8 @@ pub func:begin_group = bool(int64:workers) never fails {
     q.prepare = interrupt_switch;
     q.arrived = arrive;
     q.cancel_wait = cancel_wait;
+    q.handoff = handoff;
+    q.wake_grants = wake_grants;
     q.installed.store(1i64);
     pass true;
 };
@@ -314,6 +322,7 @@ pub func:end_group = bool() never fails {
     if (g.scheduled) {
         KernelState->:s = raw kernel_state();
         Scheduler->:q = @s.scheduler;
+        if (q.contenders != 0u64 || q.grants != 0i64) { !!! Unreachable; }
         q.installed.store(0i64);
         drop reschedule(false);
     }
@@ -503,7 +512,13 @@ func:enqueue = bool(Group->:g, ThreadKey:key, Action:a) never fails {
 pub func:wake = bool(ThreadKey:key) never fails {
     bool:enabled = raw interrupts_save();
     Group->:g = raw group(raw current());
-    bool:changed = g.scheduled && raw enqueue(g, key, Action.Wake);
+    // Only the handoff or a stop may wake a lock contender. A queued
+    // grant can already own the word while its stack is still parked.
+    bool:changed = false;
+    if (g.scheduled && raw thread_view(@g.table, key) != NIL) {
+        Live->:p = @g.members[raw thread_index(key)];
+        if (p.lock_ticket == 0u64) { changed = raw enqueue(g, key, Action.Wake); }
+    }
     drop interrupts_restore(enabled);
     pass changed;
 };
@@ -631,6 +646,93 @@ pub func:wake_attempt = bool(WakeId:id, Reason:why) never fails {
     pass raw deliver(r, id, why, wake);
 };
 
+func:withdraw_lock = NIL(Live->:p) never fails {
+    KernelState->:s = raw kernel_state();
+    Scheduler->:q = @s.scheduler;
+    q.contenders -= 1u64;
+    p.lock_word = 0u64;
+    p.lock_ticket = 0u64;
+    pass NIL;
+};
+
+// On the boot CPU the failed claim, ticket publication and park all
+// run with IF clear. A worker has one place in its group's stable
+// storage. It cannot also own a registration or a second lock request.
+pub func:wait_for_lock = bool(uint64:at, uint64:ticket) never fails {
+    if (raw thread_here() == 0u64) { pass false; }
+    Live->:p = raw current();
+    Group->:g = raw group(p);
+    if (!g.scheduled || g.changing || p.saved.number == 0u32 || p.registered || p.stopping) {
+        pass false;
+    }
+    if (p.lock_word != 0u64 || p.lock_ticket != 0u64 || p.next_grant != 0i64) { !!! Unreachable; }
+    KernelState->:s = raw kernel_state();
+    Root->:kernel = @s.root;
+    if ((raw read_cr3() =>! uint64) != kernel.physical) { pass false; }
+    Scheduler->:q = @s.scheduler;
+    p.lock_word = at;
+    p.lock_ticket = ticket;
+    q.contenders += 1u64;
+    if (!(raw change(Action.Park))) {
+        drop withdraw_lock(p);
+        pass false;
+    }
+    // A stop withdraws before enqueuing. A grant keeps the ticket.
+    if (p.lock_word != 0u64 || p.next_grant != 0i64) { !!! Unreachable; }
+    if (p.lock_ticket == 0u64) { pass false; }
+    if (p.lock_ticket != ticket) { !!! Unreachable; }
+    p.lock_ticket = 0u64;
+    pass true;
+};
+
+// The serial above the slot bits increases strictly in arrival order.
+// Inspect at most 100 stable records. The address identifies a lock
+// only while its owner and all contenders still borrow it. IF stays
+// clear until cleanup has installed the returned ticket in the word.
+func:handoff = uint64(uint64:at) never fails {
+    Group->:g = raw group(raw current());
+    uint64:first = 0u64;
+    int64:index = 0i64;
+    for (int64:i in 1i64...g.members.len) {
+        Live->:candidate = @g.members[i];
+        if (candidate.lock_word == at && (first == 0u64 || candidate.lock_ticket < first)) {
+            first = candidate.lock_ticket;
+            index = i;
+        }
+    }
+    if (first == 0u64) { pass 0u64; }
+    Live->:p = @g.members[index];
+    KernelState->:s = raw kernel_state();
+    Scheduler->:q = @s.scheduler;
+    q.contenders -= 1u64;
+    p.lock_word = 0u64;
+    // Keep the ticket until the worker resumes. A later stop cannot
+    // revoke this grant, even before the ready queue becomes available.
+    p.next_grant = q.grants;
+    q.grants = index;
+    pass first;
+};
+
+// An owner can drop several sleeping guards under one spin guard.
+// Detach the chain first, since wake drops the ready queue guard.
+func:wake_grants = NIL() never fails {
+    Group->:g = raw group(raw current());
+    KernelState->:s = raw kernel_state();
+    Scheduler->:q = @s.scheduler;
+    int64:index = q.grants;
+    q.grants = 0i64;
+    for (int64:i in 1i64...g.members.len) {
+        if (index == 0i64) { pass NIL; }
+        Live->:p = @g.members[index];
+        index = p.next_grant;
+        p.next_grant = 0i64;
+        Context:c = p.owner ??! Unreachable;
+        if (!(raw enqueue(g, c.key, Action.Wake))) { !!! InvalidSelection; }
+    }
+    if (index != 0i64) { !!! Unreachable; }
+    pass NIL;
+};
+
 // A stop belongs to the worker. A wake that already won stays the
 // winner and the next interruptible registration observes the stop.
 func:stop_worker = bool(Join:j) never fails {
@@ -644,6 +746,10 @@ func:stop_worker = bool(Join:j) never fails {
     Live->:p = @g.members[raw thread_index(j.key)];
     if (!(raw same_list(p.completion, j.completion)) || p.stopping) { pass false; }
     p.stopping = true;
+    if (p.lock_word != 0u64) {
+        drop withdraw_lock(p);
+        if (!(raw wake(j.key))) { !!! InvalidSelection; }
+    }
     if (p.interruptible != NIL) {
         discard(raw wake_attempt(p.interruptible ??! Unreachable, Reason.Interrupted));
     }

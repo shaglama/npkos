@@ -1,7 +1,8 @@
 mod:unlock;
 
-use "./door.npk".{KernelState, Deferred, kernel_state, interrupts_save, interrupts_restore};
+use "./door.npk".{KernelState, Deferred, Scheduler, kernel_state, interrupts_save, interrupts_restore};
 use "./lock_list.npk".{LockList, LockEntry, list_at, sleep_word};
+use "./percpu.npk".{in_interrupt};
 use "./preempt.npk".{unpin_cpu};
 use "./spin.npk".{spin_give};
 use "./deferred.npk".{finish_pending};
@@ -50,8 +51,15 @@ pub func:give_guard = bool(uint64:base, uint64:v) never fails {
     } else {
         word.store(0i64);
     }
+    KernelState->:s = raw kernel_state();
+    Scheduler->:scheduler = @s.scheduler;
+    if (<-highest < FIRST_SPIN && scheduler.grants != 0i64 && !(raw in_interrupt())) {
+        bool:enabled = raw interrupts_save();
+        func NIL() never fails:wake_grants = scheduler.wake_grants;
+        drop wake_grants();
+        drop interrupts_restore(enabled);
+    }
     if (raw unpin_cpu() == 0i64) {
-        KernelState->:s = raw kernel_state();
         Deferred->:q = @s.deferred;
         if (q.count != 0u64 || q.cells) { discard(raw finish_pending(s, false)); }
     }
@@ -67,17 +75,32 @@ pub func:give_sleep = bool(uint64:base, uint64:token) never fails {
     bool:ok = false;
     if (at != 0u64) {
         atomic<uint64>->:word = #wild_ptr<atomic<uint64>>(at =>! int64) =>! atomic<uint64>->;
-        if (word.compare_exchange(token, 0u64) == token) {
-            LockList->:l = raw list_at(base);
+        LockList->:l = raw list_at(base);
+        int64->:highest = @l.highest;
+        KernelState->:s = raw kernel_state();
+        Scheduler->:q = @s.scheduler;
+        uint64:next = 0u64;
+        if (q.contenders != 0u64 && word.load() == token) {
+            func uint64(uint64) never fails:handoff = q.handoff;
+            next = raw handoff(at);
+        }
+        if (next != 0u64) {
+            // No other writer may run between selection and transfer.
+            if (word.compare_exchange(token, next) != token) { !!! Unreachable; }
+            ok = true;
+        } else { ok = word.compare_exchange(token, 0u64) == token; }
+        if (ok) {
             uint64:i = token & 15u64;
             LockEntry->:entry = @l.entries[i =>! int64];
             uint64->:used = @l.used;
-            int64->:highest = @l.highest;
             <-used = <-used ^ (1u64 << i);
             if (entry.level == <-highest) { <-highest = raw remaining(l, <-used); }
             entry.sleep_token = 0u64;
             entry.word = 0u64;
-            ok = true;
+            if (next != 0u64 && <-highest < FIRST_SPIN) {
+                func NIL() never fails:wake_grants = q.wake_grants;
+                drop wake_grants();
+            }
         }
     }
     drop interrupts_restore(enabled);

@@ -107,7 +107,7 @@ The boot processor keeps separate [lists of held locks](src/nucleus/lock_context
 
 The nucleus uses those entries for [spin lock guards](src/nucleus/lock.npk). The compiler releases a guard when its owner leaves scope, including on error. Each acquisition checks the level. Interrupts stay masked until the last guard that requires it ends. For two locks at one level, `lock_two` acquires the lower address first and gives the caller the values in argument order. A [test kernel](tests/kernel/lock_test.npk) checks both argument orders and releases four single guards in all 24 orders.
 
-A [sleeping guard](src/nucleus/sleep_lock.npk) lets a worker keep a lock while another worker runs. Acquisition currently returns immediately if the lock is busy. In the [test](src/nucleus/sleep_probe.npk) a worker keeps a pointer to a protected counter across a yield, an interrupt return and a wait. Its peer can acquire the lock only after the guard drops.
+A [sleeping guard](src/nucleus/sleep_lock.npk) lets a worker keep a lock while another worker runs. A worker can try once or wait for ownership. When a guard drops, the oldest waiting worker gets the lock before it becomes runnable. The [tests](src/nucleus/sleep_probe.npk) keep a protected pointer across a yield, an interrupt return and a wait. Twenty workers also take turns incrementing one ordinary counter. The test checks the order of all two million increments.
 
 The [timer test](tests/kernel/ticks.npk) enables the first hardware interrupt. It counts 4,000 ticks while checking a running sum and the source lines of errors raised in the interrupted code. A separate count checks the interrupt controller on every tick.
 
