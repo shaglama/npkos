@@ -44,6 +44,25 @@ scripts/compare-cpu.py --kvm build/m113/linux-root/boot/vmlinuz-7.0.0-56-generic
 
 These rates check consistency within a batch. [M3.39](../roadmap/steps/03-threads-and-time.md#m339-monotonic-time-on-the-boot-processor) will compare a guest second against an independent host clock.
 
+## Scheduling gaps during measurement
+
+On 2027-01-01 on the same shared 16-vCPU host, two runs of the following commands
+each stopped after 473 of 474 boots with the `max` CPU. The normal kernel reported
+`TSC unstable batches 10 KVM absent or masked`. The first failure was the long
+command line at `-O0`. The second was `npkos starts` at `-O2`. Between the two runs
+the long command line passed five times with the original image.
+
+```sh
+source build/ci-qemu/env
+scripts/test.sh
+scripts/boot-test.py --cpu max -O0 --repeat 5 'log truncates a long command line'
+scripts/test.sh
+```
+
+The counter 2 survey in those boots grouped consecutive intervals in threes.
+A pause around one edge could spoil the whole batch. The log records the failed
+agreement check but does not identify which instruction was delayed.
+
 ## References
 
 The [Intel SDM, volume 2](https://cdrdv2-public.intel.com/789581/325383-sdm-vol-2abcd.pdf) gives the ratio and crystal frequency in CPUID leaf 15H and describes ordering for RDTSC. The door fences both sides of RDTSC. Calibration adds serializing CPUID instructions around the read so it can run without assuming a particular vendor's LFENCE configuration.
