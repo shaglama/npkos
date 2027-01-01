@@ -442,7 +442,7 @@ The [race probe](../../src/nucleus/wait_race.npk) tests 24 combinations of deliv
 
 **Must catch** publishing readiness before writing the final field, with a forced yield in between.
 
-**State** in work (m3.21/initialize-once)
+**State** done (#81)
 
 **As built** A [cell](../../src/nucleus/once.npk) holds one optional slot and a wait list. A worker claims the empty cell with its stable scheduler identity. A second claim by the same worker gives `RecursiveOnce`. Competitors register, recheck and park without a spin guard. On error only the caller receives the error. The cell becomes empty and all waiters can try again. On success the worker publishes the filled slot and wakes the list. A [read-only view](../patterns.md#initializing-once) contains zero or one elements. The [compiler tests](../../tests/accept/once.npk) cover the owner lifetime, writes, construction and the `OnceValue` bound. [Repository checks](../../scripts/sharing.py) follow shared fields and nested borrows.
 

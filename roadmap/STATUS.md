@@ -112,7 +112,7 @@ The goal is the first preview, [version 0.0.1](README.md#versions), which runs s
 
 ## In work
 
-[M3.21](steps/03-threads-and-time.md#m321-initialize-once) on `m3.21/initialize-once` passes the compiler, host, IR and focused boot checks. Two full runs each failed a normal kernel boot reporting `TSC unstable batches 10` on the shared host. Integrate the independent counter 2 sampling fix from the timer work, rerun `scripts/test.sh` and mark the card done on success.
+Nothing.
 
 ## Good to know
 
