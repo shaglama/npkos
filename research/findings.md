@@ -829,3 +829,25 @@ contain only numbers and arrays of numbers. The [copy probe](../src/nucleus/copy
 takes `func Layout<T>() never fails:form` and calls `raw form()` for
 each transfer. At the call site it gives the type explicitly, as in
 `raw cuts::<Stat>(stat_layout, 144i64, true)`.
+
+## N38 A provider that receives a borrowed name
+
+The pinned compiler `2ab8d2c4` reports `NITPICK-BORROW-009` at the
+indirect call below. Save this as `build/interpreters/lookup.npk` and run
+`.tools/npk/npkc build/interpreters/lookup.npk --extra-picky=no-wildx -o build/interpreters/lookup.ll`.
+
+```nitpick
+mod:lookup;
+
+pub struct:Script = { fixed uint8[]:name; };
+pub struct:FileHead = { fixed uint8[]:bytes; };
+pub func:follow<C> = FileHead(Script:s, C:context, func FileHead(C, fixed uint8[]):lookup) {
+    pass relay lookup(context, s.name);
+};
+```
+
+The callback could store a view through the context. Changing both
+occurrences of the context type to `C->` gives `NITPICK-BORROW-002`
+and `NITPICK-BORROW-015`. The [reader](../src/kernel/interpreter.npk)
+returns the name. The [caller](../tests/host/script_test.npk) can then
+call a concrete provider and pass its reply to the next step.

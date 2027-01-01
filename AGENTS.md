@@ -161,6 +161,8 @@ For [SMAP](roadmap/patterns.md#the-access-flag) keep every flag site in the [pat
 
 For [ELF images](roadmap/patterns.md#reading-an-elf-image) keep the program header table and interpreter bytes alive for their borrowed views. Check the interpreter before acting on `map_fault`. Run `scripts/compile-test.py`, `scripts/host-test.sh` and `scripts/make-elf.py --system build/host/elf_test.O{0,2}`.
 
+For [interpreters](roadmap/patterns.md#following-an-interpreter) keep the script prefix alive until both byte strings have been saved. Relay lookup errors at the caller ([N38](research/findings.md#n38-a-provider-that-receives-a-borrowed-name)). Continue with the returned depth for a script and require ELF for a loader. Run the ELF checks above and `scripts/make-scripts.py --system build/host/script_test.O{0,2}`. Run `tests/fuzz/programs.py` for an hour of generated inputs.
+
 ## Tests
 
 - For a [generated error arm](roadmap/patterns.md#a-kernel-for-a-test), keep special cases and dynamic raises above the marks. Use the module's name for a declared error. Preserve the [runtime import](src/nucleus/runtime.npk) when the kernel needs the heap. Run `scripts/test-failsafe.py` and check the affected roots with `scripts/failsafe.py --check ROOT…`.
