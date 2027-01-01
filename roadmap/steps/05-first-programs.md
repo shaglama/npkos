@@ -382,7 +382,7 @@ Keep a table of every site. Before text becomes read-only, arrange for a three-b
 
 **Must catch** a fault return which skips the final `clac`.
 
-**State** open
+**State** in work (m5.18/smap)
 
 ### M5.19 Complete structures and terminated text
 
