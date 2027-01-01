@@ -336,7 +336,7 @@ At pin `2ab8d2c4`, extracting `npk_string_concat`, `npk_string_slice` and `npk_i
 
 ### M2.14 Pages with an owner
 
-**After** M2.6, M2.31, M2.33
+**After** M2.6, M2.31, M2.35
 
 **Files** `src/nucleus/page.npk`, `tests/kernel/page_test.npk`
 
@@ -551,7 +551,7 @@ Setting the next bit on return gave allocation 129 an address still held by anot
 
 ### M2.23 Rules for owners and shared types
 
-**After** M2.33
+**After** M2.35
 
 **Files** `scripts/check-repo.py`, `tests/`, `src/nucleus/shared/`
 
@@ -770,13 +770,40 @@ In disposable builds, restoring the boot list at the inner return failed both me
 - The level must be higher than the highest in the list, or the kernel stops with `LockOrder`, and the report names both levels.
 - While a spin lock is held, the thread isn't switched (the count at `%gs:0x20`). With a level from 5000 on, interrupts are off as well.
 - In an interrupt handler, a level below 5000 stops the kernel.
-- `lock_two(@a, @b)` takes two of the same level, the lower address first. The same lock twice is refused.
 - Guards may end in any order, because they can be moved. The entry becomes free, and the highest level is found again. The interrupt flag comes back when the last lock that needs it ends, whichever that is.
 - A guard ends in the thread that took it, because its entry is in that thread's list. If another thread ends it, the kernel stops. It also stops if a thread ends while it holds a lock, and at the 16th lock.
 
 Use the generated CPU offsets. Keep each 32-byte guard entry distinguishable from its enclosing 512-byte list during hold dispatch. Stop if a context ends with live guards.
 
-**Done when** the M2.10 checks pass against the kernel implementation. Wrong order, the same lock twice, a low level in an interrupt and a 16th lock must panic. Release four locks in all 24 orders and check IF after each release. Leave no held locks after 500 failing calls. A take and release cost fewer than 100 cycles at `-O2` under KVM. Record the measurement.
+**Done when** the M2.10 checks pass against the kernel implementation. Wrong order, the same lock twice, a low level in an interrupt and a 16th lock must panic. Release four locks in all 24 orders and check IF after each release. Leave no held locks after 500 failing calls.
+
+**Must catch** restoring IF as soon as the first interrupt-masking guard ends while another such guard is still live.
+
+**State** in work (m2.33/spin-guards)
+
+### M2.34 Two locks at the same level
+
+**After** M2.33
+
+**Files** `src/nucleus/lock.npk`, `tests/kernel/lock_test.npk`, `tests/refuse/`
+
+**Do** `lock_two(@a, @b)` takes two of the same level, the lower address first. The same lock twice is refused. Tie both protected pointers to the guard and both locks to its lifetime. Preserve the level, preemption and interrupt checks for single guards.
+
+**Done when** take a pair in both argument orders. Check the order of acquisition, both protected values, automatic cleanup and rejection of equal addresses or different levels. The compiler tests cover both lifetimes.
+
+**Must catch** acquiring the larger address first when it is the first argument.
+
+**State** open
+
+### M2.35 Interrupt contention and the cost of a spin guard
+
+**After** M2.34
+
+**Files** `tests/kernel/lock_test.npk`, `src/nucleus/lock.npk`, `scripts/`, `research/`
+
+**Do** Arrange for a timer interrupt that takes the same lock as the interrupted code. The pending interrupt must run only after the last masking guard ends. Verify progress and the final protected value. Measure an uncontended take and release under KVM.
+
+**Done when** the timer and the interrupted code both make progress and the M2.33 and M2.34 checks still pass. A take and release cost fewer than 100 cycles at `-O2` under KVM. Record the measurement.
 
 **Must catch** an interrupt handler that takes the lock which the interrupted code holds: with interrupts left on, the test hangs.
 
