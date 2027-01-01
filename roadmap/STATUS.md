@@ -64,7 +64,7 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.15](steps/02-memory.md#m215-containers) adds a fixed-capacity ring. Run `scripts/host-test.sh` for the models and `scripts/boot-test.py 'memory reserve'` for the transfers between containers.
 
-Next, review [M3, threads and time](steps/03-threads-and-time.md) against the kernel and compiler before starting [M3.1](steps/03-threads-and-time.md#m31-threads). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
+Start [M3.1](steps/03-threads-and-time.md#m31-threads) with the host model for thread states, stack claims and key reuse. [M3](steps/03-threads-and-time.md) now has 35 cards. The first voluntary switch comes in M3.16. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

@@ -1,104 +1,82 @@
 # M3: Threads and time
 
-Many things go on at once on one processor. Threads wait for each other, for a time, or for an interrupt, and nobody waits forever without being noticed.
+One processor runs several kernel threads. Each can wait for work, an interrupt or a deadline. A stopped clock, a missed wake and a thread that cannot make progress need different tests.
 
-**Ends with**: a kernel in which 100 threads sleep, wake each other, share locks and are interrupted for a minute, while each gets its fair share to within a few percent.
+**Ends with** 100 threads sleeping, waking each other and sharing locks under interrupts for a minute. Compare each thread's service with its share of the time it was runnable.
 
-**Read first**: [Threads, interrupts and waiting](../architecture.md#threads-interrupts-and-waiting) and [Locks](../architecture.md#locks). The prototype: `git show prototype-2:src/nucleus/threads.npk` and `floor_switch` in its `boot.asm`.
+**Read first** [Threads, interrupts and waiting](../architecture.md#threads-interrupts-and-waiting), [Locks](../architecture.md#locks) and [owner checks](../architecture.md#owners). Try `git show prototype-2:src/nucleus/threads.npk` and `floor_switch` in `prototype-2:src/floor/x86_64/boot.asm`. The prototype assumes contiguous frames and has no retirement protocol. Use today's [areas](../../src/nucleus/areas.npk), [entry path](../../src/floor/x86_64/entry.asm) and [trap return](../../src/nucleus/trap.npk).
+
+**Where to start.** Follow M3.1 → M3.14 → M3.15 → M3.16 for the first voluntary switch, then M3.17 → M3.35 → M3.2 → M3.18 → M3.19 for scheduled threads. M3.5 starts the independent clock work. Read **After** for dependencies. The higher numbers divide the original cards. The 10,000 thread lifetimes are in M3.35, the 4,000 timer switches in M3.18 and the sleeping idle processor in M3.19.
+
+**Boundaries.** Keep raw contexts, guards, references and cleanup in the nucleus. Safe policy handles keys and numbers. When adding a token kind, check exact identity and lifetime on every release, test the wrong owner and restrict imports. Follow [the shared object rules](../patterns.md#a-shared-object) for a `hidden dyn` job. Check owner replacement and aliasing explicitly while [N21](../../research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed) and [N24](../../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object) remain open.
+
+**Verification.** Keep both optimization levels and both emulated CPU models. CI checks state, counts and order with controlled inputs. Use [manual tests](../verification.md#rules) for host time, KVM latency and long runs, recording machine, command and date. Retain every seed and report the first mismatch. No time limit may serve as a measurement of fairness.
 
 ### M3.1 Threads
 
-**After** M1.7, M1.11, M2.7, M2.11, M2.24
+**After** M1.7, M1.11, M2.7, M2.11, M2.24, M2.25
 
-**Files** `src/nucleus/threads.npk`, `src/floor/x86_64/entry.asm`, `src/kernel/job.npk`, `tests/kernel/threads_test.npk`
+**Files** `src/structures/thread_state.npk`, `tests/host/thread_state.npk`, `tests/{accept,refuse}/`
 
-**Do** A thread has a stack in an area: 32 KiB, 8 KiB below it for code without a stack check, and the guard page. `floor_switch(save, to, limit)` keeps rbx, rbp and r12 to r15 on the old stack and goes on with the new one. Everything that says who is running changes together, with interrupts off:
+**Do** Write the transition rules before switching a stack. Use caller-owned slots and an opaque key containing an index and generation. Reserve a slot before creation. Publish it ready only after initialization. A failed creation releases its unpublished slot. Reuse changes the generation. Retire a slot if the generation would wrap.
 
-- the running thread, the stack pointer, the limit word and the bounds for the [fault unwinder](../../src/nucleus/unwind.npk),
-- the pointer to the list of held locks and any [reserved allocation](02-memory.md#m224-the-reserve-and-fallible-allocations) belonging to the thread,
-- the top of the thread's stack, for system calls at `%gs:0x08` and for interrupts from a program in the task state,
-- the compiler's error trail, 36 bytes, which belongs to the thread as well.
+One operation checks every transition. Admit the boot thread once as running. Dispatch takes a ready thread, yield returns it to ready, park makes it waiting, wake makes it ready once, and exit makes it ended. Track stack ownership separately. Claim the incoming stack before dispatch. An outgoing stack remains busy until the switch completes. A wake during that interval may mark the thread ready, but nobody may run or reap it yet. An ended thread can retain a join result after its stack is gone.
 
-The last step, on the new stack, clears a word in the old thread that says "my stack is in use". Only after that may the old thread start again, and its stack be freed. With one processor this order is always kept. With several it isn't, and [M4.6](04-all-processors.md) counts on the word.
+The nucleus will serialize changes and keep the only live table. A key alone conveys no memory access. Distinguish a stale key, a repeated wake and an impossible internal transition. Keep every rejected operation side-effect free.
 
-What a thread does is an object:
+**Done when** all state pairs are covered, including abort, duplicate dispatch, double finish, wake during switch, join after exit, full capacity, reuse and generation exhaustion. Compare a million seeded actions against a small independent model at both levels. No transition allocates. Compiler tests reject forging a key and writing its generation.
 
-```nitpick
-pub trait:Job = { func:run = NIL(Self->:self); };
-```
-
-`thread_start(name, move job)` puts it behind a `Kept`, and the first function of every thread calls `run`. An error that `run` returns is logged with its lines. Then the thread ends. The next thread frees its stack, because no thread can free the stack it stands on. `thread_join(@t)` waits for the end.
-
-States: ready, running, waiting, ended. All changes of a state go through one function in the nucleus, which refuses impossible ones.
-
-**Done when** 4,000 switches forced by the timer leave the sums and errors of four threads right; 10,000 threads that start and end leave no memory behind; a thread that uses up its stack stops the kernel with its name in the report.
-
-**Must catch** the error trail left out of the switch.
+**Must catch** a delayed wake for the previous occupant of a recycled slot makes its new occupant ready.
 
 **State** open
 
 ### M3.2 Taking turns
 
-**After** M1.7, M3.1
+**After** M1.7, M2.15, M3.35
 
-**Files** `src/nucleus/schedule.npk`, `src/kernel/turns.npk`
+**Files** `src/kernel/turns.npk`, `src/nucleus/schedule.npk`, `tests/{host/turns,kernel/turns_test}.npk`
 
-**Do** One queue of ready threads, each runs for 4 ms at most. The timer's handler sets "a switch is due" at `%gs:0x28`. The switch happens where it is allowed: at the end of the interrupt if the interrupted thread has no reason not to be switched (the count at `%gs:0x20` is 0), else when the count goes back to 0. The interrupt first goes back to the thread's own stack and only then switches. The interrupt stack belongs to the processor, and the next interrupt writes over whatever a thread left there.
+**Do** Start with a FIFO of ready keys and voluntary yield. Reserve a place per admitted thread before publishing it. The running thread, a blocked thread and the permanent idle thread have no queue entry. Maintain membership explicitly. A repeated wake never enqueues twice.
 
-The idle thread runs when nobody else can: `sti; hlt` in one operation. It is never in the queue.
+Keep `pick_next`, `became_ready` and `tick` in safe code. Pass in charged time and return a decision without pointers. The nucleus checks the decision against M3.1 under exclusion before committing. An invalid selection panics before the floor can observe an address. Give each turn a 4 ms budget. Test expiry with a synthetic clock before wiring the interrupt.
 
-Who runs next is decided by safe code in `src/kernel/`, behind a small trait: `pick_next`, `became_ready`, `tick`. The nucleus asks and does the switch. If the answer is a thread that isn't ready, that is a panic, not a crash.
+**Done when** a reference FIFO agrees through repeated wake, block, exit, yield and expiry at the exact boundary. A boot rotates three jobs and resumes the boot context when they finish. Empty, singleton, full and wrapped queues work. A deliberately stale policy answer stops with a named error.
 
-**Done when** three threads that never wait make progress to within 5% of each other over 2 seconds, and a kernel without work sleeps: `hlt` is reached, seen with `-d exec` or by the host's processor time.
-
-**Must catch** a switch while a spin lock is held: another thread that wants the lock never gets it, and the test hangs.
+**Must catch** adding the currently running thread a second time on yield.
 
 **State** open
 
 ### M3.3 Waiting
 
-**After** M2.35, M3.2
+**After** M2.35, M3.19
 
-**Files** `src/kernel/wait.npk`, `tests/kernel/wait_test.npk`
+**Files** `src/nucleus/{wait,schedule,threads}.npk`, `src/kernel/levels.npk`, `tests/kernel/wait_test.npk`
 
-**Do** The classic mistake is to look at a condition, find it false, and go to sleep just after the wake-up. So waiting has three steps, and the second one is the caller's:
+**Do** Register before testing the condition. Publish a wait generation and a pending wake under a short interrupt-safe guard. Choose level 8,000 for the wait list and 8,500 for the ready queue, with strictly increasing acquisition. [Allocator levels](../../src/kernel/levels.npk) start at 9,000. Never take a lower-level object lock while holding either. Keep registration storage alive through unlink.
 
-```nitpick
-Waiting:w = raw wait_begin(@f.readers);              // from now on a wake-up counts
-while (!(raw has_data(f))) unbounded {               // ends when there is data, or by an error below
-    relay wait_sleep(@w, deadline);
-}
-```
+`wait_begin` returns the registration owner. The caller checks the predicate under its own synchronization. `wait_sleep` must consume an intervening wake or atomically commit the park. A wake between this commit and the physical switch counts. Use the stack claim from M3.1. On resume loop over the predicate. `wake_one` and `wake_all` can run in an interrupt without allocating. Drop the registration on success, error and early return. Use this primitive for joins.
 
-`Waiters` is a list behind a lock of level 9000. `Waiting` takes the thread off the list when it goes away. `wake_one` and `wake_all` can be called in interrupt handlers. `wait_sleep` fails with `TimedOut`, or with `Interrupted` when a signal waits for the thread, or a thread of the kernel is asked to stop.
+Stop with `SleepWithLock` and the offending level before parking with any spin guard. Check the caller before taking internal guards. Sleeping guards in M3.4 are distinct.
 
-Going to sleep while a spin lock is held stops the kernel with `SleepWithLock`, naming the lock's level.
+**Done when** a one-slot channel passes 1,000,000 consecutive numbers. Force a yield before the predicate, after it and after committing the park. Verify wake before sleep, repeated wake, spurious wake, empty wake, registration cleanup and the exact panic. Bound the run and identify the stuck phase.
 
-A thread can wait on several lists at once. `poll` will need that.
-
-**Done when** a queue with one place between two threads passes 1,000,000 numbers without losing one; a thread on two lists wakes from either; a wake-up between the look and the sleep isn't lost (the test puts a yield there); `SleepWithLock` is seen.
-
-**Must catch** the condition checked before `wait_begin`: the test hangs, and the time limit says where.
+**Must catch** testing the condition before registration. Force the only wake into the gap.
 
 **State** open
 
 ### M3.4 Locks that can be held while waiting
 
-**After** M3.3
+**After** M3.20
 
-**Files** `src/kernel/sleep_lock.npk`, `tests/kernel/sleep_lock_test.npk`
+**Files** `src/nucleus/{sleep_lock,lock_list,tokens,unlock}.npk`, `scripts/sharing.py`, `tests/kernel/sleep_lock_test.npk`
 
-**Do** `SleepLock<T>` with the same guard type as `Lock<T>`, levels 1 to 999, and the same check of the order. If the lock is taken, the thread waits its turn: first come, first served. Taking one while a spin lock is held stops the kernel.
+**Do** Implement `SleepLock<T>` at levels 1 through 999. Use the existing order and capacity checks. Give its guard a distinct token path and extend the compiler and repository refusal cases before lending data. Keep these types in the nucleus while N21 remains open. A sleeping guard survives a switch in its owner's list. It neither pins the CPU nor authorizes a spin release. Check the owner on every drop.
 
-`Once<T>` is a value that is made by the first one who needs it, while others wait. After that, reading costs one atomic load.
+Enqueue contenders in order, hand ownership to the first live waiter before making it runnable, and skip cancelled tickets. Refuse recursion, interrupt use and any acquisition while holding a spin guard. Test failure paths without leaking the reservation for a list entry.
 
-There is no lock for many readers. Tables that are read all the time are `Published<T>` ([M4.9](04-all-processors.md)), and M16 measures whether anything else needs one.
+**Done when** 20 threads each increment the same ordinary counter 100,000 times. Verify the sum and a turn for each continuously queued contender in any 20 grants. Check FIFO under contention, cancellation, stale release, level violations, surviving a switch and illegal borrows.
 
-The guard lists are per thread, so they survive a switch.
-
-**Done when** 20 threads increment a plain counter 100,000 times under the lock and the sum is right; each of them gets the lock at least once in any 20 turns; `Once` runs its maker exactly once with 20 threads.
-
-**Must catch** a release that wakes nobody.
+**Must catch** releasing a contended lock without waking its successor.
 
 **State** open
 
@@ -106,174 +84,516 @@ The guard lists are per thread, so they survive a switch.
 
 **After** M1.7, M1.13
 
-**Files** `src/nucleus/clock.npk`, `src/kernel/time.npk`, `src/formats/calendar.npk`
+**Files** `src/formats/{scale,clock}.npk`, `tests/{host/clock,kernel/scale_test}.npk`, `scripts/`
 
-**Read** Intel SDM volume 3B, "Time-Stamp Counter"; for KVM, the [description of its clock](https://docs.kernel.org/virt/kvm/x86/msr.html)
+**Read** [N27](../../research/findings.md#n27-wide-division-needs-runtime-helpers) and the “Time-Stamp Counter” chapter of the [Intel SDM](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
 
-**Do** Time is counted by the processor's cycle counter. Its rate comes from `cpuid` leaf `0x15`, if none of its three numbers is 0, or from a hypervisor's leaf `0x40000010`, or by counting against timer 2 of the 8254 for 50 ms, three times, taking the middle one.
+**Do** Start with pure arithmetic. Use unsigned nanoseconds since the boot sample for `Instant`. Make a checked scale and shift from rational Hz. Convert elapsed cycles with a widened product and a shift, then check the range before narrowing. Handle negative deltas, saturation and a base change explicitly. Round deadlines up and verify the inverse against the forward conversion. A finite wait must neither wrap nor turn into “forever” by accident.
 
-Some machines have no 8254, such as the second generation of Hyper-V ([M12.21](12-native-drivers.md)). So this wait, like every wait for an old device, has a limit, counted in cycles. Then the rate comes from leaf `0x16`, which is less exact. If that is missing, too, stop with a message that says so.
+The pinned toolchain can emit missing helpers for 128-bit division. Use bounded shifts and subtraction where a 64-bit division cannot suffice. Keep a quotient and remainder, define zero and out-of-range failures, and bound the error from fixed-point rounding. No helper may require a host library or floating-point state.
 
-The processor should promise that this rate never changes (leaf `0x80000007`, bit 8 of `edx`). QEMU's own emulation doesn't, neither with `-cpu max` nor with `qemu64`. Without the promise, use the counter if the three measurements agree to 0.1%. If they don't, measure again, up to ten times, and then take the middle one. In both cases the log says so. [M4.8](04-all-processors.md) compares the counter with the HPET later, and changes over if it has to.
+**Done when** a Python integer oracle agrees on at least 100,000 seeded rate, interval and deadline cases, including zero, maximum, awkward divisors, years of elapsed time and rebasing. Feed runtime operands through both kernel builds. Check the actual result and that no unresolved arithmetic helpers remain.
 
-`Instant` is nanoseconds since boot: `(cycles - start) * factor >> shift`, computed with 128 bits so that nothing overflows. A clock never goes backwards, also when two processors compare: whoever reads a smaller value than the last one gets the last one.
-
-The time of day is the time since boot plus an offset. At boot it comes from the battery-backed clock at ports `0x70` and `0x71`. Read it twice until both readings agree, and mind that its numbers can be binary or decimal-coded, and 12 or 24 hours. `calendar.npk` turns dates into seconds and back, for years 1601 to 9999, with host tests.
-
-**Done when** one second by our clock is one second for the host to within 0.1% (compare time stamps on the serial port, by hand); a million readings never go backwards; the calendar agrees with Python's for 100,000 random dates.
-
-**Must catch** a factor that overflows after some hours: the test sets the counter's start far into the past; a wait for the 8254 that never ends (`-machine q35,pit=off`).
+**Must catch** multiplying before widening. Set the origin far enough back to overflow a 64-bit product while the result still fits.
 
 **State** open
 
 ### M3.6 The processor's own interrupt controller and timer
 
-**After** M2.7, M3.2, M3.5
+**After** M2.28, M3.19, M3.22
 
-**Files** `src/nucleus/apic.npk`, `src/kernel/time.npk`
+**Files** `src/nucleus/{apic,cpu,external,door,trap}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/apic_test.npk`
 
-**Read** Intel SDM volume 3A, "Advanced Programmable Interrupt Controller"
+**Read** Intel SDM volume 3, “Advanced Programmable Interrupt Controller”, and [M2.28](02-memory.md#m228-device-mappings-and-firmware-reads).
 
-**Do** Turn on the local APIC: through MSRs from `0x800` on if the processor has `x2apic`, else through its registers at the address in MSR `0x1b`, mapped uncached. Spurious vector `0xff`, error vector `0xfe`, both with handlers that count. "End of interrupt" is register `0x0b0`, or MSR `0x80b`.
+**Do** Bring up the local controller with all new sources masked. Detect APIC support, the live IA32_APIC_BASE mode and the x2APIC feature independently. Respect `clearcpuid` and legal mode transitions. For xAPIC authorize just the actual register page in [external.npk](../../src/nucleus/external.npk), exclude RAM aliases and use uncached, aligned 32-bit door accesses. For x2APIC use the documented MSRs and reserved-bit rules. Keep the interface private.
 
-The timer interrupts once at a given time. With `tsc_deadline_timer`: mode 2 in register `0x320`, then the cycle count in MSR `0x6e0`, with `mfence; lfence` in front of it. Without it: count down from a start value, whose rate is measured against the clock of M3.5.
+Reserve local vectors above the M4.2 device range, avoiding M4.4's messages. Install handlers before enabling delivery. Count `0xff` spurious interrupts without EOI, handle `0xfe` errors and acknowledge real local requests once via offset `0xb0` or MSR `0x80b`. Preserve the existing PIC test path and leave the tick source alone until M3.24.
 
-`timer_set(instant)` sets the one next interrupt. The 8254 is stopped, and the old controller stays masked.
+**Done when** read back mode, ID and masks. Deliver a real local self-interrupt twice, verify in-service transitions and exercise spurious and error paths with a register model. Refuse unavailable modes and a conflicting mapping. Cover both interfaces on capable guests, recording which one actually ran.
 
-**Done when** the tick of M3.2 comes from here, both ways (`clearcpuid=tsc_deadline_timer`), and 1,000 interrupts set to random times between 10 µs and 10 ms come after that time and, on an idle machine with KVM, less than 100 µs late.
-
-**Must catch** a time in the past: the interrupt has to come at once, not never.
+**Must catch** issuing EOI on a spurious interrupt with another vector in service.
 
 **State** open
 
 ### M3.7 Timers
 
-**After** M2.15, M3.3, M3.6
+**After** M2.15, M3.20, M3.24
 
-**Files** `src/kernel/timers.npk`, `tests/kernel/timers_test.npk`
+**Files** `src/structures/timers.npk`, `tests/host/timers.npk`
 
-**Do** Each processor has a `Tree` of timers by time, and sets its one interrupt for the first. Timers for the same moment share one entry of the tree, in the order in which they were started. `thread_sleep(until)` and the deadline of `wait_sleep` are built on it, but wake the thread directly, without a job.
+**Do** Implement the per-CPU deadline index first. Give each distinct instant one tree key and each live timer a stable slot and generation. Chain equal instants in insertion order, including across cancellation and reuse. A stale handle cannot cancel a later use. Check plan and capacity before moving a payload. Reserve storage outside the interrupt and recheck before committing. Interrupt-side removal neither grows nor allocates.
 
-`timer_start(@queue, instant, move job)` returns an owner. When that goes away, the job won't start any more. If it is running just then, it finishes, and it owns everything that it uses. Dropping the owner never waits, because it can happen in the job itself, in an interrupt, or under a lock that the job wants. `timer_stop(move t)` is for those who must know that the job is over. It waits, so it is refused in the job, in an interrupt and under a spin lock.
+Each mutation reports whether the earliest effective time changed, including when the last timer disappears. Coalesce only within an explicit, checked slack interval, never before the requested instant.
 
-A timer can allow some slack. Then timers close to each other go off in one interrupt.
+**Done when** a sorted model agrees for one million seeded operations, including 10,000 live timers, all equal deadlines, arbitrary removals, reused handles, maximum instants and rearm. Include owned payloads, refused reservations and exact heap totals.
 
-When nobody needs it there is no tick: the scheduler asks for an interrupt only if more than one thread is ready.
-
-**Done when** 10,000 timers at random times run in order and none is lost; one that was stopped with `timer_stop` never runs afterwards, also if it was just about to; one that is dropped inside its own job, and one that is dropped under a lock that the job wants, end without a deadlock; an idle kernel gets fewer than 10 interrupts per second.
-
-**Must catch** a new earliest timer that doesn't set the interrupt again.
+**Must catch** removing the first of several equal deadlines drops the rest of the chain.
 
 **State** open
 
 ### M3.8 The fair scheduler
 
-**After** M3.7
+**After** M3.26
 
-**Files** `src/kernel/{fair,schedule}.npk`, `src/structures/tree.npk`, `tests/host/fair.npk`
+**Files** `src/structures/fair.npk`, `tests/host/fair.npk`, `scripts/`
 
-**Read** Stoica and Abdel-Wahab, "Earliest Eligible Virtual Deadline First", 1995. Not Linux's source.
+**Read** Stoica and Abdel-Wahab, “Earliest Eligible Virtual Deadline First”, 1995, [EEVDF overview](https://docs.kernel.org/scheduler/sched-eevdf.html) and [the scheduling probe](../../research/2026-12-31-scheduling.md).
 
-**Do** Each thread has a weight. Virtual time runs slower the more weight is ready. A thread is *eligible* if it got no more than its share so far. Among those the one with the earliest virtual deadline runs, which is its eligible time plus its request divided by its weight. A thread that waited keeps its lag, but not more than one request.
+**Do** Model the policy with a linear scan, no live clocks or threads. Charge elapsed execution before every membership change. Advance virtual time according to total runnable weight. A nonnegative lag means a task is eligible. Pick the earliest virtual deadline among eligible requests, breaking ties by thread number. Account for the current task exactly once. Define zero runnable weight, reentry and a change of weight or request mid-slice.
 
-- Weights: nice 0 is 1,024, and each step of nice is a factor of 1.25. This is documented behaviour that programs rely on. Compute the table; don't copy one.
-- A request is 3 ms unless a program asked for something else (`sched_setattr`).
-- Everything is integer arithmetic in 128 bits, with a base that moves along, so that it is right after years.
-- The ready threads are in a tree by virtual deadline; those with the same deadline are in the order of their numbers. Each node also keeps the earliest eligible time below it. So "the first deadline among the eligible" takes a few steps even with 10,000 threads.
+Use nice 0 weight 1,024. Derive the other integer weights from powers of 1.25 for nice −20 through 19, rounding once. Use a 3 ms default for npkos, with a separate per-thread slice. Bound lag saved across sleep to one request in either direction. Preserve debt on a brief sleep and account for changes in the total weight on return. Use integer arithmetic, checked rebasing and M3.5 for wide ratios. Write the equations, units and rounding rules beside the model.
 
-The algorithm is a pure structure without threads or clocks: "thread 7 became ready at time t", "who is next?". So the host test can simulate hours in a second.
+**Done when** compare with an independent rational service model over long runs, random sleeps, simultaneous wakes and short requests for 2 to 100 threads. Check shares within 1% of service due while runnable, lag bounded by one request plus the largest request, and dispatch within one request for an owed wake with no earlier eligible competitor. Also verify ordering for a burst of owed wakes. A universal one-request latency bound is impossible when several such tasks need a full request at once.
 
-**Done when** the simulation shows shares to within 1% of the weights for 2 to 100 threads that wait and come back at random; no thread ever lags more than one request plus the largest one; a thread that woke up runs within one request if it has lag; and the same mix inside the kernel is within 5%.
-
-**Must catch** lag that is thrown away when a thread waits: a thread that sleeps often gets less than its share.
+**Must catch** discarding saved lag when a thread sleeps. Test both a frequently sleeping thread owed service and one trying to erase debt.
 
 **State** open
 
 ### M3.9 Classes that go first
 
-**After** M3.4, M3.8
+**After** M3.4, M3.28
 
-**Files** `src/kernel/{realtime,schedule}.npk`
+**Files** `src/structures/realtime.npk`, `tests/host/realtime.npk`
 
-**Do** Linux's other classes, in this order before the fair one: deadline (runtime, deadline, period; admitted only if the sum fits, with 95% as the limit), then FIFO and round robin with priorities 99 to 1 and 100 ms per turn. Batch and idle are no classes of their own. They belong to the fair one: a batch thread has its normal weight, but never interrupts another when it wakes up, and an idle one has the weight 3.
+**Read** [sched(7)](https://man7.org/linux/man-pages/man7/sched.7.html), [deadline scheduling](https://docs.kernel.org/scheduler/sched-deadline.html) and [the host defaults](../../research/2026-12-31-scheduling.md).
 
-Real-time threads together get at most 950 ms of each second, so that a runaway doesn't lock up the machine. Threads for interrupts are FIFO with priority 50.
+**Do** Model one CPU. Deadline precedes FIFO and round robin, then fair scheduling. For deadline, normalize a zero period to the relative deadline. Validate 1,024 ns ≤ runtime ≤ deadline ≤ period < 2⁶³ ns. Account for admitted runtime over period with conservative rounding, replacement and release. Cap admitted utilization at 95%. Do not claim a schedulability guarantee for arbitrary constrained deadlines. Track remaining runtime, absolute deadline, throttling and replenishment. Use the published constant bandwidth server rules on wake and yield.
 
-A lock can hold up a more important thread. `SleepLock` lends the waiter's priority to the holder, through a chain of up to 32 of them.
+FIFO and round robin share static priorities 1 through 99, highest first. A FIFO task keeps its place after higher priority preemption. An RR peer rotates after 100 ms of execution and resumes a partial turn. Define a shared high-priority budget of 950 ms per second, charging each interval once. Preserve a chance for normal work even during overload.
 
-**Done when** simulations and kernel tests show each rule: order, round robin, the 95%, admission refused, a batch thread and an ordinary one that share the processor evenly, and the classic three-thread inversion solved.
+**Done when** a simulated timeline checks every ordering, same-priority yield, unexpired RR portion, replenishment and throttle. Test zero period, invalid triples, an exact 95% fit, just above the cap, failed replacement with the old reservation intact and sums near overflow.
 
-**Must catch** lending that isn't taken back.
+**Must catch** rounding utilization down so many small reservations exceed the cap.
 
 **State** open
 
 ### M3.10 Work for later
 
-**After** M3.4, M3.7
+**After** M3.21, M3.26
 
-**Files** `src/kernel/later.npk`, `src/nucleus/ref.npk`
+**Files** `src/kernel/later.npk`, `src/nucleus/work.npk`, `tests/kernel/work_test.npk`
 
-**Do** `later(queue, move job)` gives a job to a thread of the kernel. There are queues for short work, for work that waits for disks, and any part of the kernel can make its own. A queue starts another thread when all of its threads wait, up to 32. `later_at(instant, …)`. `queue_flush` waits until everything that was there is done.
+**Do** Provide `later(queue, move job)` and `later_at(instant, …)` for a named queue. Separate short work and work that can wait for disks. Preallocate submission storage or return failure without consuming the job. A queue grows when all workers wait, up to 32. Run each job outside the queue lock. Reuse M3.17's job boundary.
 
-**Endings.** `Ending` is a token whose job runs when the object that has it dies ([the end of an object](../architecture.md#owners)). If a program's thread was the last owner, the job goes on that thread's own list, which is worked off before it returns to its program. So a closed pipe is really closed when `close` returns. Otherwise a queue takes it.
+Give accepted work sequence numbers. A flush waits for every submission through a captured cutoff, including running work completed out of order. Track gaps. Define the inclusion of delayed jobs, cancellation and shutdown. Reject a worker waiting for its own completion. M3.31 adds final actions and M3.32 handles the pending memory work.
 
-Two things from M2 now get their thread, too: areas that wait to be unmapped ([M2.9](02-memory.md)), and objects whose last owner went away in an interrupt ([M2.11](02-memory.md)).
+**Done when** one worker preserves FIFO, a job submits another, parallel workers finish out of order, a full queue refuses safely, a delayed job can be cancelled and shutdown drains through its cutoff. Exercise the worker cap and a failed worker start.
 
-**Done when** jobs run in the order they were given if the queue has one thread; a job that gives another one works; an object with an ending that dies in an interrupt handler, under a lock, and at the end of a thread has its job run exactly once each time.
-
-**Must catch** `queue_flush` that doesn't wait for a job that is running.
+**Must catch** returning from `queue_flush` while an earlier job is still running.
 
 **State** open
 
 ### M3.11 Interrupts as threads
 
-**After** M3.9, M3.10
+**After** M3.30, M3.32
 
-**Files** `src/kernel/interrupts.npk`
+**Files** `src/nucleus/{pic,trap,interrupts}.npk`, `src/kernel/interrupts.npk`, `tests/kernel/irq_test.npk`
 
-**Do** `interrupt_serve(line, name, move handler)` makes a thread that waits for the line. The short part in the nucleus only tells the controller "seen", masks the line if it stays active until the device is served, and wakes the thread. The handler's `run` serves the device, then the line is unmasked. The owner that comes back ends all that when it goes away. The line is masked at once. The rest has to wait for the handler, so a thread of the kernel does it: the interrupt's thread ends, then the vector is free. `interrupt_stop(move i)` does the same and returns when it is over. A driver calls it before it gives back what the handler uses.
+**Read** Intel 8259A, the local APIC virtual-wire description, the PC16550D data sheet and [the port claim](../../src/nucleus/ports.npk).
 
-Lines can be shared: each handler says whether the interrupt was its device's. If nobody wants an interrupt 100,000 times in a row, the line is masked and the log says so.
+**Do** Start with the legacy PIC and a dedicated QEMU serial boot. Keep the local timer active. Establish and verify the virtual-wire route, masks and EOI rules explicitly. M4.2 adds I/O APIC routing and movable vectors. Preserve the bounded IRQ0 tests and spurious IRQ7 and IRQ15 handling.
 
-**Done when** the serial port receives by interrupt, 100,000 bytes from the host arrive complete at `-O0`; a line that nobody serves is masked; handlers come and go while interrupts arrive.
+Have `interrupt_serve(line, name, move handler)` register a handler and its worker before unmasking. The hard handler identifies the source, masks as required, acknowledges the controller and signals a preallocated wake. No sleeping or allocation there. A FIFO thread at priority 50 services the device, accounts for pending arrivals and unmasks only once the source is quiet. Use a controlled takeover of the existing COM1 claim in the test. Keep panic output independent and avoid a second claimant.
 
-**Must catch** a line that is unmasked before the device was served: the handler runs again and again.
+**Done when** send a numbered stream of 100,000 bytes at `-O0` and `-O2` with explicit host flow control. Verify every byte, forward progress of another job, no overrun, and delivery after rearm. Test an asserted level with a model and inject a second request while the thread runs.
+
+**Must catch** unmasking before the threaded handler has made the level source quiet.
 
 **State** open
 
 ### M3.12 Noticing that something hangs
 
-**After** M1.14, M3.7
+**After** M1.14, M3.26
 
-**Files** `src/kernel/watch.npk`
+**Files** `src/kernel/watch.npk`, `src/nucleus/{threads,unwind}.npk`, `tests/kernel/watch_test.npk`
 
-**Do** Two guards, each with a sentence in the log and the frames of the thread it is about:
+**Do** Measure how long a runnable switch has been due without a switch or idle entry. After 10 seconds the timer reports the processor and running thread. Separately report an uninterruptible wait exceeding 120 seconds. Arm these checks as deadlines even when the ordinary scheduler tick is off. Only independent evidence of progress resets the first watch. Mere timer entry cannot count. M4.4 adds detection of a CPU taking no interrupts.
 
-- A processor that hasn't switched or been idle for 10 seconds although a switch was due. The timer's interrupt notices.
-- A thread that waits for more than 120 seconds in a wait that signals can't end.
+Snapshot names, generations, reasons and bounded frames without the locks a stalled thread might hold. Validate sleeping stacks against live ownership and stop a walk if its bounds cannot be trusted. Rate-limit repeated reports.
 
-A third one is for a processor that doesn't even take interrupts. Another processor has to notice that ([M4.4](04-all-processors.md)).
+**Done when** with controlled time check both thresholds on either side, the right name and frames, and no false alarm under sustained work, extended idle or an interruptible wait. Exercise real timer delivery and both full durations by hand. A sleeping thread that exits during inspection cannot leave a dangling trace.
 
-`panic=N` restarts the machine after a panic: by the keyboard controller (`0xfe` to port `0x64`), or, if that does nothing, by a triple fault. [M4.1](04-all-processors.md) puts ACPI's reset register in front of both.
-
-The key combination on the console and `/proc/sysrq-trigger` come with M7. The functions behind them are written here: list of all threads with their state and frames, memory, timers.
-
-**Done when** each guard fires in a test that provokes it, names the right thread, and doesn't fire in a test with much work.
-
-**Must catch** a watch that is reset by the thread that hangs.
+**Must catch** feeding the watch from the stalled thread or from every tick without checking progress.
 
 **State** open
 
 ### M3.13 All together, for a minute
 
-**After** M2.12, M3.11, M3.12
+**After** M2.12, M3.23, M3.33, M3.34
 
-**Files** `tests/kernel/torture.npk`, `tests/boot/cases.toml`
+**Files** `tests/kernel/torture.npk`, `tests/boot/cases.toml`, `scripts/boot-test.py`, `research/`
 
-**Do** A test that mixes everything at random, from a seed on the command line: 100 threads that take sleeping and spin locks in order, wait with deadlines, start and end threads, allocate and drop shared objects, set timers, give jobs, while interrupts arrive. Each keeps a model of what must be true. It runs 5 seconds in CI and as long as wanted by hand, and prints its seed first. With QEMU's `-icount` a run can be repeated exactly.
+**Do** Start 100 threads from a command-line seed. Print it before the first action. Mix spin and sleeping locks in order, timed waits, creation and exit, allocation, final releases, one-shot jobs, queued work and interrupts. Track the expected owners and wake reasons, allowed transitions, accepted jobs, progress and service due. Quiesce all producers, drain, join and verify the inventory. Print the seed, phase and the last bounded event history on a mismatch.
 
-**Done when** it passes 20 seeds at both levels, for a minute each, by hand.
+Run a five-second case in CI with deterministic assertions. Allow longer runs by hand. Record the image, CPU, QEMU command and external inputs. A seed reproduces the choices of the generator. To reproduce an interleaving use compatible single-thread TCG settings and capture external events with [QEMU record/replay](https://www.qemu.org/docs/master/system/replay.html). Verify replay against an event digest. Do not promise exact replay from `-icount` alone.
 
-**Must catch** each planted fault of this milestone that isn't caught by its own test in every run; note how many runs it takes.
+**Done when** 20 seeds pass at both optimization levels for a minute each by hand. Check per-thread service within the M3.28 bound for the fair workload, all invariants and final counts. Save the commands and results. Replay at least one captured run and compare its event sequence.
+
+**Must catch** each fault from this milestone that a focused test misses on some runs. Record how many seeds expose it and add a deterministic interleaving to the focused test.
+
+**State** open
+
+### M3.14 A lock list and a reservation per thread
+
+**After** M2.12, M2.32, M3.1
+
+**Files** `src/nucleus/{threads,lock_context,reserve,heap,tokens}.npk`, `src/floor/x86_64/layout.toml`, `tests/kernel/reserve_test.npk`
+
+**Do** Give each context a stable, aligned [lock list](../../src/nucleus/lock_list.npk) and a stable `HeapSlot`. Adopt the existing boot pair. Keep the interrupt list per CPU. Activate a context with IF clear. Exercise the selector on the boot stack before any live switch. Limit the test operation to its test kernel.
+
+A [reservation hold](../../src/nucleus/tokens.npk) contains the address of its slot. Switch the active slot pointer. Never copy the contents over the boot slot. Use storage with a stable address and an unambiguous token classification. An interior address in an ordinary heap allocation cannot be accepted as a block return. Check the active slot, list identity and live owner before cancellation. Update every path that reads `s.kept`, including resize, allocation, retirement and probes. Interrupts must neither consume nor disarm a thread's reservation.
+
+Refuse retirement with occupied entries, a dying chain, a live reservation or an active stack. Unwind partial construction in reverse order.
+
+**Done when** two contexts can each arm an equal-sized block, alternate, allocate in an interrupt and finally consume their own addresses. Test unspent cancellation, a spent but live owner, nested refusal, wrong-context cleanup and failure at each allocation. Retain all existing reserve, area and list checks.
+
+**Must catch** the second context overwrites the first context's armed block.
+
+**State** open
+
+### M3.15 Stacks and panic bounds
+
+**After** M1.14, M3.14
+
+**Files** `src/nucleus/{stacks,threads,unwind}.npk`, `src/kernel/panic.npk`, `tests/kernel/thread_stacks.npk`
+
+**Do** Allocate a guarded `Purpose.Stack` area for each new thread. Budget at least 32 KiB of checked space, 8 KiB below the limit for the floor and any header separately. Round up to whole pages. Keep both unmapped guards and the full `Area` owner. Keep the boot stack, four IST stacks, interrupt stack and panic stack independent.
+
+Store a bounded, owned name and usable bounds in stable storage. Keep a lock-free snapshot for the panic path. During handover the unwinder can recognize either live range by saved RSP. It must never spin for an interrupted writer or chase a freed record. Publish the new range before changing RSP and retire the old range only after leaving it. Use a test hook at each publication step.
+
+**Done when** synthetic saved frames near both ends unwind within one range. Reject a link into another stack, either guard, a header or a retired area. Check names and guard addresses, roll back every failed acquisition and compare the final frame inventory. M3.16 exercises actual exhaustion.
+
+**Must catch** retiring the old bounds before moving RSP loses the interrupted trace.
+
+**State** open
+
+### M3.16 Switching stacks voluntarily
+
+**After** M3.15
+
+**Files** `src/floor/x86_64/{entry.asm,floor.ll,layout.toml}`, `src/nucleus/{door,threads}.npk`, `tests/kernel/threads_test.{npk,asm}`
+
+**Read** AMD64 System V ABI, “Function Calling Sequence”, [Intel SDM](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html) volume 3, “Task Management”, and [the prototype experiment](../../research/2026-12-31-a-kernel-in-nitpick.md#threads).
+
+**Do** Add a private switch through the door. Start with boot and two fixed test continuations. Use generated fields. Save RBX, RBP, R12 through R15, return address and RSP. Build the first frame for the same restore path with a valid SysV call alignment, an empty frame chain and a nonreturning entry. Check both assemblers and the optimized call site.
+
+With IF clear and the kernel root active, check the selected key, stack claim and saved range. Save the outgoing 36-byte error trail (count and eight sites). Install identity, active list and reservation, unwind snapshot, kernel top, TSS.RSP0, limit, trail and RSP together. Device depth, device list, ISTs and panic state stay with the CPU. Keep the interval with mismatched RSP and limit entirely in assembly. Protect the handover against a dedicated fault at each step.
+
+On the incoming stack finish publishing the new state and release the old busy flag with release ordering as the last access to the old record. Pair that with acquisition before dispatch or reclamation. Resume each caller with its own IF. No pointers into outgoing frames, guards or scheduler lock may be needed by the incoming thread.
+
+**Done when** voluntary switches preserve register sentinels, active tokens, different partial error trails and IF in both directions. Verify the TSS and limit on first entry and resumption. A checked overflow and a guard fault each identify the right thread. A forced early reclaim is refused.
+
+**Must catch** omitting the error trail on a voluntary switch. A test must inspect every site before any fresh error can overwrite it.
+
+**State** open
+
+### M3.17 Starting and finishing a job
+
+**After** M3.16
+
+**Files** `src/kernel/job.npk`, `src/nucleus/{jobs,threads}.npk`, `tests/kernel/threads_test.npk`, `tests/{accept,refuse}/`
+
+**Do** Declare `pub trait:Job = { func:run = NIL(Self->:self); };`. Use a private shared wrapper with a `hidden dyn` field and a `Kept` in the thread record. Transfer the job once through `thread_start(name, move job)`. Bound its name. Check all capacity and fallible storage before publishing the thread. Follow the [reserve policy](02-memory.md#m224-the-reserve-and-fallible-allocations) for compiler allocations, including the construction of the trait object itself. Do not promise fallible boxing where the compiler can panic.
+
+Call `run` only in the new thread. On a returned error save its code and lines before logging or cleanup can change them. A failed compiler check still reaches `failsafe`. Drop the job on a safe stack with no spin guard. Publish the result before waking a joiner. Transfer control to a live continuation on exit, even when no other job is runnable.
+
+**Done when** success and a relayed error both end once. Check the log, trail, name and exactly one drop, including creation failures. Reject a job borrowing a vanished local and a shared job with an unprotected mutable field. A job that fails a bounds check panics.
+
+**Must catch** publishing a job before the last fallible allocation lets a rejected start execute.
+
+**State** open
+
+### M3.18 Preempting on interrupt return
+
+**After** M2.35, M3.2
+
+**Files** `src/floor/x86_64/{entry.asm,floor.ll}`, `src/nucleus/{pic,trap,schedule}.npk`, `tests/kernel/preempt_test.{npk,asm}`
+
+**Do** Use the bounded 8254 test source first. End the interrupt and set `reschedule` at `%gs:0x28`. Nested interrupts only request a switch. Keep the [outer return hook](../../src/nucleus/trap.npk), including the departing-list check and deferred cleanup, on the interrupt stack. A fresh interrupt from that hook also has depth one. Exclude that path, exceptions and IST returns from switching.
+
+Have the outer hook prepare a validated decision with IF clear and enough stack. Preserve the interrupted error trail around the hook itself. The floor restores it when `floor_trap` returns, before `floor_after_interrupt` runs. Return completely from the shared stack before saving the outgoing continuation. On the thread stack there may be only the floor reserve left. Use an assembly tail and the saved frame for the final handover. Leave no suspended frames on the shared stack. Restore the right trail for an interrupted or voluntary continuation. Do not change the early images that lack a scheduler.
+
+Allow preemption only with zero pin count, no raw lock, no table edit, no active drain, no pending context publication and the expected root and list. Preserve the request if unsafe. M3.19 supplies the deferred path.
+
+**Done when** 4,000 actual timer switches between four busy threads preserve sums, register sentinels, partial error trails and stack limits. Interrupt near the checked limit and interrupt the return hook. Verify that a subsequent interrupt can fill the device stack before the original thread resumes. Retain the M1 and M2 return tests.
+
+**Must catch** leaving the trail out of a timer switch. Use distinct live trails and let the handler raise and handle its own error.
+
+**State** open
+
+### M3.19 Deferred switches and idle
+
+**After** M3.18
+
+**Files** `src/nucleus/{preempt,unlock,spin,deferred,schedule}.npk`, `src/floor/x86_64/entry.asm`, `tests/kernel/preempt_test.npk`
+
+**Do** Service the pending request on the first safe exit. Audit every pin decrement, including failure paths, the ends of raw locks, table walks and drains, and restoration of IF. Finish token cleanup before a handover. Leave requests pending across nested exclusions. Do not yield from an arbitrary destructor with a borrowed subsystem pointer. Use a bounded check at safe boundaries and retain interrupt-return polling.
+
+An empty queue selects idle with interrupts disabled. Recheck readiness and pending work under exclusion, then issue `sti` and `hlt` in one floor operation. Return with a defined IF. Keep idle off the ready queue.
+
+**Done when** a pending tick survives two guards and runs the other thread at the outer release. Exercise a low-level spin guard with IF set, an interrupt-masking pair, reentry during cleanup and a table walk. Three busy threads share two seconds to within 5% by hand. Check idle reaches HLT with a QEMU trace and wakes on the next interrupt, including one pending before STI.
+
+**Must catch** switching under a spin guard. A peer needs the same lock. Detect the illegal switch directly and keep a timeout for the deadlock.
+
+**State** open
+
+### M3.20 Several wait lists and interruption
+
+**After** M3.3
+
+**Files** `src/nucleus/{wait,threads}.npk`, `tests/kernel/wait_test.npk`
+
+**Do** Let a single wait attempt arm several lists. Own each link independently. Use a common generation and elect a single winning reason. Register one list at a time, recheck all conditions, unlink losers before reusing the attempt. A failed registration rolls back its predecessors. An interrupt never follows a sleeping thread's raw stack address.
+
+Supply `Interrupted` for stop requests and a hook for pending signals. M6 wires real signals. Test a synthetic timeout racing the other reasons, and connect live deadlines in M3.26. Specify how a new event is observed after the previous attempt won.
+
+**Done when** a thread on two lists wakes from either and resumes only once for simultaneous events. Interleave interruption, timeout, ordinary wake and cancellation at every boundary. Exhaust link storage, reuse both lists and prove a stale notification cannot wake the next attempt.
+
+**Must catch** leaving the losing registration linked across a new wait.
+
+**State** open
+
+### M3.21 Initialize once
+
+**After** M3.4
+
+**Files** `src/nucleus/once.npk`, `scripts/sharing.py`, `tests/kernel/once_test.npk`, `tests/{accept,refuse}/`
+
+**Do** Publish a complete value with release ordering. A ready reader uses one acquire load and a read-only borrow tied to the owner. Put competing readers to sleep using the same register-before-test rule. Call the maker without a spin guard. Choose and document a retry on a returned error, wake all waiters on each outcome and diagnose recursive initialization. Admit shared payloads only under the shared field rules.
+
+**Done when** 20 simultaneous readers see the same multiword value and the maker runs once on success. Fail the first attempt and observe one retry. Test recursion and an escaping borrow. Inspect the optimized ready path for one load and no wait.
+
+**Must catch** publishing readiness before writing the final field, with a forced yield in between.
+
+**State** open
+
+### M3.22 Measuring the cycle counter
+
+**After** M3.5
+
+**Files** `src/nucleus/{cpu,door,clock}.npk`, `src/floor/x86_64/floor.ll`, `src/kernel/time.npk`, `tests/kernel/clock_test.npk`
+
+**Read** Intel SDM volume 2, CPUID and RDTSC, Intel 8254 data sheet, [KVM clock](https://docs.kernel.org/virt/kvm/x86/msr.html) and [guest feature results](../../research/2026-12-31-processor.md).
+
+**Do** Check TSC support through the processor table, including `clearcpuid`. Read with documented ordering. Check maximum leaves, units and all divisors. A complete leaf `0x15` gives crystal Hz times EBX divided by EAX. Leaf `0x16` reports processor specifications and cannot establish TSC frequency. Use a hypervisor rate only for an identified, advertised interface with known units. For the KVM clock, check its feature bit and follow the page lifetime, version and retry rules.
+
+Provide a fallback with 8254 counter 2. Serialize the shared control port, preserve speaker state and leave counter 0 alone. Observe actual transitions. Take three 50 ms samples and use the median. Bound every poll by iterations as well as cycles, even when the counter is stuck. Without an invariant rate, require consistency within 0.1%, retry at most ten batches and log the outcome. Reject an unverified or unavailable source with a diagnostic. Keep the earlier boot timer tests independent of calibration.
+
+Publish monotonic time with an atomic maximum. A backwards sample must neither wrap nor hide a permanent stall. Log the source, rate and stability. M4.8 compares processors and adds the HPET fallback.
+
+**Done when** one million reads never go backwards. Model absent, stopped, unstable and contradictory sources. Boot both emulated models and Q35 with `pit=off`, forcing each fallback, including a bounded refusal with no usable reference. By hand compare one guest second with host monotonic time at the serial markers to within 0.1% and record all samples.
+
+**Must catch** waiting forever on a missing PIT. A constant input must hit the independent iteration bound.
+
+**State** open
+
+### M3.23 Civil time and the battery clock
+
+**After** M3.22
+
+**Files** `src/formats/calendar.npk`, `src/nucleus/rtc.npk`, `src/kernel/time.npk`, `tests/host/calendar.npk`
+
+**Read** MC146818A data sheet, time and calendar registers and registers A and B.
+
+**Do** Convert Gregorian dates from 1601 through 9999 to signed seconds from the Unix epoch and back. Keep subseconds separate. Validate every component and handle negative timestamps with floor division. Use an explicit century policy until M4.1 supplies firmware information.
+
+Serialize ports `0x70` and `0x71` in the nucleus. Preserve the NMI mask policy. Wait for a stable reading with update-in-progress clear, two matching complete samples and a retry limit. Decode the status bits for BCD or binary, 12 or 24 hours and noon or midnight. Reject invalid digits and a missing clock without blocking monotonic time. Store wall time as an offset from an associated monotonic sample.
+
+**Done when** Python's UTC calendar agrees for 100,000 random dates and boundary years. Test 1900, 2000, 2100, pre-epoch seconds, rollover while reading, a stuck update and all encodings. Boot QEMU with a specified RTC base and move wall time backwards without moving a monotonic deadline.
+
+**Must catch** treating 12 AM as noon or accepting the mixed fields from a midnight update.
+
+**State** open
+
+### M3.24 One interrupt at a deadline
+
+**After** M3.6
+
+**Files** `src/nucleus/apic.npk`, `src/kernel/time.npk`, `tests/kernel/apic_test.npk`, `scripts/`
+
+**Read** Intel SDM volume 3, “APIC Timer” and “TSC-Deadline Mode”.
+
+**Do** Implement `timer_set(instant)` and explicit cancellation. In TSC deadline mode program LVT timer bits 18:17 to binary 10. Order the xAPIC LVT store before writing MSR `0x6e0` as the manual requires. Zero disarms. For a due deadline queue immediate service. Without that feature calibrate the divided countdown against the M3.22 clock with bounded waits. Round up, chain intervals beyond the counter range and recheck actual time on delivery.
+
+Hand the scheduler tick over from the 8254 without losing pending work. Mask and quiesce the old timer line. Test cancellation, a delayed vector for a previous arm and reprogramming in the handler. Keep the PIC available for the M3.11 serial test.
+
+**Done when** exercise countdown with `clearcpuid=tsc_deadline_timer` and deadline mode on a guest exposing it. Check the actual mode. Schedule 1,000 random intervals from 10 µs to 10 ms in each mode. No logical expiry runs early. On idle KVM measure every interrupt against the requested time and require less than 100 µs lateness. Recheck three busy threads and an already overdue target.
+
+**Must catch** encoding a past target as zero so the timer never fires.
+
+**State** open
+
+### M3.25 Dispatch and cancellation
+
+**After** M3.7
+
+**Files** `src/nucleus/{timers,tokens}.npk`, `src/kernel/timers.npk`, `tests/kernel/timers_test.npk`
+
+**Do** Make `timer_start(@queue, instant, move job)` return an owner. Serialize insertion, earliest-time changes and rearming with the local queue. The handler claims due entries, programs the next interrupt and hands jobs to a dedicated kernel thread through preallocated storage. Execute outside the queue lock. Recheck cancellation at the transition to running. A pending cancellation must prevent a new start even if the item has left the tree.
+
+Dropping the owner never waits or takes a possibly held queue lock. Mark cancellation through stable storage and defer unlink if necessary. A running job retains everything it uses. `timer_stop` consumes the owner and waits for completion. Reject synchronous stop from that job, a device handler or a spin guard before blocking.
+
+**Done when** 10,000 random timers fire in order. Force cancellation on both sides of the claim and start transitions. Verify no callback after synchronous stop, self-drop and drop under a lock the job wants. Check the last cancellation disarms and a new earlier timer immediately replaces the old target.
+
+**Must catch** leaving the old interrupt armed after inserting an earlier timer.
+
+**State** open
+
+### M3.26 Timed waits and tickless idle
+
+**After** M3.25
+
+**Files** `src/nucleus/{wait,timers,schedule}.npk`, `tests/kernel/{wait_test,timers_test}.npk`
+
+**Do** Connect `thread_sleep(until)` and `wait_sleep` directly to wake records with no callback allocation. Resolve `TimedOut`, `Interrupted` and ordinary wake once per generation. Make a stopped timer and an obsolete wake harmless after reuse. Recheck a deadline that passes during registration.
+
+Arm the earliest of the queue, a required scheduling event and any watchdog check. Omit a periodic scheduling tick when there is no competitor. A single budget-limited thread still needs an expiry. A transition from one runnable thread to two must restore scheduling.
+
+**Done when** exercise each outcome, ties, cancellation while delivery is pending, a lone sleeper and the first new competitor. Compare exact arm decisions in CI. With no work measure fewer than ten interrupts per second by hand, then prove a new timer wakes the idle CPU.
+
+**Must catch** suppressing the only wake because there is no runnable competitor.
+
+**State** open
+
+### M3.27 Finding the first eligible deadline
+
+**After** M3.8
+
+**Files** `src/structures/{fair,tree}.npk`, `tests/host/fair_index.npk`
+
+**Do** Index ready entities by (deadline, thread number) with the least eligible time in each subtree. The current [tree](../../src/structures/tree.npk) has unique 64-bit keys, replacement on equality and no aggregate. Extend it with tests or use a separate augmented index. Do not truncate times or lose a tie. Maintain minima on insert, split, delete, merge, charge, weight change and rebase. Reserve all storage before a thread becomes visible.
+
+**Done when** compare each winning key with M3.8 for one million operations, including 10,000 runnable threads, tied keys, all but one ineligible and a split that cannot reserve storage. Recompute aggregates independently. Check visited nodes against tree height and fanout. No pick or requeue allocates.
+
+**Must catch** a stale minimum after deleting the earliest eligible leaf hides the next winner.
+
+**State** open
+
+### M3.28 Charging real execution
+
+**After** M3.27
+
+**Files** `src/kernel/{fair,schedule}.npk`, `src/nucleus/schedule.npk`, `tests/kernel/fair_test.npk`
+
+**Do** Install the tested policy behind M3.2. Charge service from monotonic samples at switch, tick and membership changes. Exclude interrupt work and idle. Recheck an earlier eligible deadline on wake. Preserve the unused part of an interrupted request and handle a late tick without charging the next thread. Bound the work with IF clear.
+
+Feed the same scripted arrivals and sleeps into a test clock and the host model. Record actual runnable intervals and service separately for live runs.
+
+**Done when** the kernel selects the reference sequence under controlled time. By hand run the M3.8 mixes with 2 to 100 threads on the live timer and require shares within 5% of service due. Check sleeping, weight change, repeated interruption, counter rebasing and idle restart.
+
+**Must catch** charging a long interrupt to the interrupted thread.
+
+**State** open
+
+### M3.29 Budgets and scheduling policies
+
+**After** M3.9
+
+**Files** `src/kernel/{realtime,schedule}.npk`, `src/nucleus/schedule.npk`, `tests/kernel/realtime_test.npk`
+
+**Do** Integrate the model with charging and one-shot interrupts. Program the next budget boundary even when there is only one runnable task. Replenish an exhausted task before considering idle. Include deadline, FIFO and RR work in the cap. A failed policy change preserves queue position and budget.
+
+Give batch tasks their normal weight without wakeup preemption. Give idle-policy tasks weight 3 and keep them distinct from the idle loop. Preserve the requested policy identity for `SCHED_EXT` with no BPF scheduler and use normal fair scheduling. Keep syscall validation, privileges and limits in M6.16.
+
+**Done when** repeat the M3.9 cases in a boot with controlled time. Check that ordinary work advances against a runaway, interrupt work is accounted for, batch shares evenly with an ordinary peer of the same weight, and idle-policy work runs. Verify policy readback through the internal interface.
+
+**Must catch** letting the only runnable real-time thread run past exhaustion without an armed interrupt.
+
+**State** open
+
+### M3.30 Lending priority
+
+**After** M3.29
+
+**Files** `src/nucleus/sleep_lock.npk`, `src/kernel/schedule.npk`, `tests/kernel/inversion_test.npk`
+
+**Read** [Priority inheritance](https://man7.org/linux/man-pages/man2/futex.2.html) for the later M6.10 interface.
+
+**Do** Separate base and effective priority. Lend through up to 32 ownership edges, detect a cycle or an excessive chain before committing and unwind partial changes. Requeue a boosted runnable owner. Recompute from all remaining donors on cancellation, timeout, handoff, unlock and exit. Respect the lock order and budget accounting. Specify the treatment of a deadline waiter and charge inherited execution without creating free runtime.
+
+**Done when** simulate and boot the low-owner, medium-runner, high-waiter inversion. Exercise two donors, a blocked owner, a change of base priority, timeout, chain lengths 32 and 33 and a cycle. Every surviving thread ends with the expected effective priority and budget.
+
+**Must catch** leaving an inherited priority in place after the final donor withdraws.
+
+**State** open
+
+### M3.31 Final actions
+
+**After** M3.10
+
+**Files** `src/nucleus/{tokens,work,threads}.npk`, `tests/kernel/ending_test.npk`
+
+**Do** An `Ending` owns a preallocated job and link. Final release must not wait, allocate, run the job or take a lock that the interrupted code might hold. Transfer once to the current program thread's return list or to a guaranteed worker path for kernel and device contexts. Keep all referenced resources alive.
+
+Implement the return drain before user mode exists. Use a test continuation and wire the real return in M5.4. Drain new work queued by a final action and hand off anything still pending when a thread exits. Preserve synchronous effects such as closing the last pipe endpoint before returning to the program.
+
+**Done when** an owner dropped under a guard, in an interrupt, in a returning thread and during exit runs its final action exactly once in a sleepable context. Include chained final actions, full ordinary queues, allocation refusal and an interrupted return drain.
+
+**Must catch** an interrupt puts its job on the interrupted thread's private return list, where it can remain forever.
+
+**State** open
+
+### M3.32 Memory cleanup by a worker
+
+**After** M2.31, M3.31
+
+**Files** `src/nucleus/{deferred,cells,threads,work}.npk`, `tests/kernel/{hold_test,ref_test}.npk`
+
+**Do** Hand off eligible pending area and cell chains to a worker once scheduling is available. Preserve the current early boot and scheduler-free drains. Detach links with IF clear, preserve descriptor lifetime and make a new arrival during drain request another pass. The worker must run with the kernel root and no spin or table guard. Keep the frame allocator and token paths independent of worker creation.
+
+Do not park with cleanup visible only through a disappearing lock list. Drain or transfer it before retiring the context. Include nested releases, a sleeping worker and the no-memory path.
+
+**Done when** all M2 cleanup tests still pass. In a scheduled boot drop areas and a 10,000-object chain under guards, private roots and nested interrupts. Force arrivals at the final empty check and retire the originating thread. Verify progress without allocation and the complete inventory after flush.
+
+**Must catch** clearing the worker wake flag after a new chain has arrived.
+
+**State** open
+
+### M3.33 Shared lines and removal
+
+**After** M3.11
+
+**Files** `src/nucleus/{interrupts,tokens}.npk`, `src/kernel/interrupts.npk`, `tests/kernel/irq_test.npk`
+
+**Do** Let several handlers identify their own device. Count consecutive requests nobody claimed. Reset on an acceptance. At 100,000 unclaimed requests keep the line masked and log once. Exercise this with a synthetic controller as well as the serial path.
+
+Dropping the registration prevents new claims immediately. Mask while changing membership, preserve surviving handlers and let a worker finish teardown after outstanding callbacks. Do not reuse the vector or its generation while an old delivery can reach it. `interrupt_stop` also waits for completion before the driver can give up device storage. Reject self-wait, interrupt and spin-held stop.
+
+**Done when** remove and install handlers while interrupts arrive. Test a pending claim, a running callback, self-drop, a remaining peer, the last removal and reuse. Compare counts at 99,999 and 100,000, with a claimed event in between. A synchronous stop leaves no callback or device access in flight.
+
+**Must catch** reusing a vector while the last handler can still unmask it.
+
+**State** open
+
+### M3.34 Panic restart and diagnostic snapshots
+
+**After** M1.12, M3.12
+
+**Files** `src/kernel/{watch,panic,words}.npk`, `src/nucleus/door.npk`, `src/floor/x86_64/entry.asm`, `scripts/boot-test.py`
+
+**Do** Provide bounded snapshots of thread states, frames, memory and timers for the future console and `/proc/sysrq-trigger` handlers. Keep reporting usable on the panic stack without heap allocation or blocking. Test panic with the normal console and scheduler locks occupied.
+
+Parse `panic=N` with overflow checks. Preserve the existing stop behaviour when absent or zero. For a positive delay use bounded polling independent of timer interrupts. After the report try a bounded keyboard-controller reset, then the floor's triple-fault fallback. M4.1 supplies the ACPI reset register for use before those attempts. Only the panic path may request a reset.
+
+**Done when** a dedicated QEMU test sees the complete expected panic marker before a requested reset. Cover a missing controller and a stuck one. An unexpected reset still fails every ordinary boot. Compare snapshots in running, waiting, retired and memory-pressure cases.
+
+**Must catch** accepting a triple fault before the report as evidence of a requested restart.
+
+**State** open
+
+### M3.35 Joining and reclaiming a thread
+
+**After** M3.17
+
+**Files** `src/nucleus/{threads,jobs}.npk`, `tests/kernel/threads_test.npk`, `scripts/frames.py`
+
+**Do** Return an owned join handle. Keep thread execution independent of the handle. Dropping it detaches without waiting. Support `thread_join(@t)` before and after completion, reject self-join and consume a result once. Initially yield cooperatively to a runnable target. M3.3 replaces repeated yields with a registered wait.
+
+On a different stack collect an ended thread only after observing the busy flag clear. Drain pending cleanup, retire the list and reservation storage, and release the area outside scheduler locks. Separate the join result's lifetime from the stack. Ensure the last exit can return to a permanent boot or idle context.
+
+**Done when** start and end 10,000 threads with joins, detaches, immediate exits, returned errors and recycled keys. After draining, compare heap, lock slots, area registry and free frames with a warmed baseline. Test the last runnable thread and a join after its stack was recycled.
+
+**Must catch** releasing the stack from its own exit path. Assert the invariant before touching the mapping.
 
 **State** open

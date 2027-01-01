@@ -77,7 +77,7 @@ Until [M13.3](13-linux-drivers.md) the address is the physical one, and a hostil
 
 **Do** MSI (capability `0x05`) and MSI-X (`0x11`) with a table of up to 2,048 entries in the device's own memory. Only the nucleus writes them, because an entry says where the device writes, and that can be anywhere. Therefore a driver's `Registers` refuse every access that touches this table. Only the table: other registers can lie in the same page, as in QEMU's `e1000e`, and the driver needs them.
 
-`device_interrupt(@device, index, move handler)` as in [M3.11](03-threads-and-time.md). Queues of one device get vectors on different processors. Old devices use the shared lines, whose numbers come from the firmware (complete in [M18.2](18-real-machines.md); for QEMU a fixed table is enough).
+`device_interrupt(@device, index, move handler)` as in [M3.33](03-threads-and-time.md#m333-shared-lines-and-removal). Queues of one device get vectors on different processors. Old devices use the shared lines, whose numbers come from the firmware (complete in [M18.2](18-real-machines.md); for QEMU a fixed table is enough).
 
 Legacy lines stay quiet when messages are used.
 

@@ -271,7 +271,7 @@ Reading ahead: if a file is read in order, get more than was asked, up to 128 Ki
 
 ### M7.11 Pipes
 
-**After** M3.3, M7.5
+**After** M3.26, M7.5
 
 **Files** `src/files/pipe.npk`, `tests/linux/pipe.c`, `tests/speed/pipe.c`
 

@@ -218,7 +218,7 @@ Two buckets are locked with `lock_two`. Two different keys can lead to the same 
 
 ### M6.10 Futexes with an owner, and several at once
 
-**After** M3.9, M6.9
+**After** M3.30, M6.9
 
 **Files** `src/kernel/futex.npk`, `src/linux/calls_futex.npk`, `tests/linux/futex_owner.c`
 
@@ -348,7 +348,7 @@ A thread allows 50 µs of slack (`PR_SET_TIMERSLACK`); real-time threads none.
 
 **Do** `sched_yield`, `sched_setscheduler`, `sched_getscheduler`, `sched_setparam`, `sched_getparam`, `sched_get_priority_max` and `_min`, `sched_rr_get_interval`, `sched_setattr`, `sched_getattr`, `getpriority` (which answers 20 minus the value), `setpriority` for a process, a group and a user, `sched_setaffinity`, `sched_getaffinity` (which returns the number of bytes), `getcpu`, `ioprio_set` and `ioprio_get`, which are kept for [M10](10-storage.md).
 
-Who may do what depends on the user, `CAP_SYS_NICE` and two limits. `SCHED_EXT` answers `EINVAL`.
+Who may do what depends on the user, `CAP_SYS_NICE` and two limits. Compare `sched_setattr` requests and `sched_getattr` results with [the scheduling probe](../../research/2026-12-31-scheduling.md). Preserve `SCHED_EXT` on readback and use normal fair scheduling without a BPF scheduler, as on a Linux kernel built with the class enabled but inactive. Record whether the comparison host supports the class. Check explicit fair slices and the reset to the local default separately.
 
 **Done when** the test agrees with Linux for each call, each class and each kind of user, and a thread tied to one processor never sees another.
 

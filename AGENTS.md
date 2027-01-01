@@ -118,6 +118,7 @@ Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings
 - Every `while` needs `decreases` with a number that shrinks on each trip, or `unbounded` and a comment that says why.
 - `+`, `-` and `*` stop the kernel on overflow. `+%`, `-%` and `*%` wrap. Say which one you mean. Numbers that come from a user program or a device must never reach the ones that stop.
 - Running out of memory stops the kernel too, in `List`, `+` on strings, text in backquotes and trait objects ([N10](research/findings.md#n10-memory-that-runs-out-is-always-the-end)).
+- A variable `int128` or `uint128` division or remainder can call a helper missing from the kernel ([N27](research/findings.md#n27-wide-division-needs-runtime-helpers)). Test with runtime operands at both levels.
 - Hexadecimal is `0FFhex`, and must begin with a digit. There is no `0x`. A literal is at most 2⁶³ − 1.
 - `==` does not compare strings: use `raw a.eq(b)`.
 - `=>` widens, `=>!` cuts off. It binds tighter than `<-`: write `(<-p) =>! int8`.

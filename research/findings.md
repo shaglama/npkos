@@ -479,3 +479,50 @@ On the same pin, `.tools/npk/npkc build/m226/pointer.npk --extra-picky=no-wildx 
 A [table slot](../src/structures/table.npk) with `T?[1]:item` can lend its element as a `fixed T?[]` slice. In [the host test](../tests/host/table_test.npk), `fixed uint8[]:bytes = view[0i64]?.name ??! Unreachable;` reads a name from an entry that also owns a list. The entire lookup uses the existing storage. The slot array matters because the compiler follows the borrow through the slice.
 
 At pin `2ab8d2c4`, run `scripts/compile-test.py` for [the accepted scope](../tests/accept/collisions.npk). [Writing through the view](../tests/refuse/write_table_view.npk) gives `NITPICK-TYPE-086`. [Growth](../tests/refuse/grow_table_view.npk) and [removal](../tests/refuse/remove_table_view.npk) within its lifetime give `NITPICK-BORROW-015`. [Returning a view into a local](../tests/refuse/return_table_view.npk) gives `NITPICK-BORROW-001`.
+
+## N27 Wide division needs runtime helpers
+
+On 2026-12-31 with `npkc` at `2ab8d2c4` and LLVM 20.1.8, both signed and unsigned 128-bit products of widened 64-bit values can use native instructions. A variable 128-bit division can put a call to a library function in the object file. The kernel links without that library.
+
+Use a copy of the [trap test](../tests/kernel/traps.npk) in `build/`. The command length keeps the divisor unknown through optimization. The exit code uses the low bits of the quotient.
+
+```sh
+mkdir -p build/m3-review
+sed -e 's/^mod:traps;/mod:wide_probe;/' \
+    -e 's|pass a / b;|pass (((a => int128) << 80i128) / (b => int128)) =>! int64;|' \
+    -e 's/int64:n = argv.len;.*/fixed uint8[]:bytes = string_bytes(test); int64:n = bytes.len + argv.len;/' \
+    -e 's/    if (raw test.eq("divide")).*/    if (n > 0i64) { exit (raw divide(n + 1i64, n)) =>! int32; }/' \
+    tests/kernel/traps.npk >build/m3-review/wide_probe.npk
+scripts/build.sh -O0 build/m3-review/wide_probe.npk
+scripts/build.sh -O2 build/m3-review/wide_probe.npk
+```
+
+Both links fail with `NPKLD-SYM-002` for `__divti3`. With a constant zero divisor at link time, `-O2` can remove the division and hide the dependency. For the four operations separately, compile this module as `build/m3-review/wide.npk`.
+
+```nitpick
+mod:wide;
+pub func:scale = uint128(uint64:cycles, uint64:factor) never fails {
+    pass (cycles => uint128) * (factor => uint128);
+};
+pub func:signed_scale = int128(int64:x, int64:y) never fails {
+    pass (x => int128) * (y => int128);
+};
+pub func:quotient = uint128(uint128:x, uint128:y) never fails { pass x / y; };
+pub func:signed_quotient = int128(int128:x, int128:y) never fails { pass x / y; };
+pub func:remainder = uint128(uint128:x, uint128:y) never fails { pass x % y; };
+pub func:signed_remainder = int128(int128:x, int128:y) never fails { pass x % y; };
+```
+
+```sh
+source scripts/common.sh
+p=build/m3-review/wide
+.tools/npk/npkc "$p.npk" --extra-picky=no-wildx -o "$p.ll"
+for level in O0 O2; do
+    "$LLVM_BIN/opt" "-$level" "$p.ll" -o "$p.$level.bc"
+    "$LLVM_BIN/llc" "-$level" -filetype=obj -relocation-model=static -code-model=kernel \
+        -mattr=-mmx,-sse,-sse2,-x87,+soft-float "$p.$level.bc" -o "$p.$level.o"
+    "$LLVM_BIN/llvm-nm" -u "$p.$level.o" | grep 'ti3$'
+done
+```
+
+Each object needs `__divti3`, `__modti3`, `__udivti3` and `__umodti3`. No multiply helper appears. [M3.5](../roadmap/steps/03-threads-and-time.md#m35-what-time-it-is) can use a wide product and a shift on each clock read. For the occasional quotient, divide with bounded shifts and subtraction in Nitpick. Keep the test with a runtime divisor until the backend lowers these operations directly or there is a reviewed freestanding implementation of the helpers.

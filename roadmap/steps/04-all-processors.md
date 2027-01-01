@@ -38,7 +38,7 @@ Tests use tables from QEMU with several options and from real machines, stored a
 
 ### M4.2 Interrupt lines and vectors
 
-**After** M3.11, M4.1
+**After** M3.33, M4.1
 
 **Files** `src/nucleus/{ioapic,vectors}.npk`, `src/kernel/interrupts.npk`
 
@@ -60,7 +60,7 @@ A line can move to another processor while it is in use.
 
 ### M4.3 Starting the others
 
-**After** M3.8, M4.2
+**After** M3.28, M4.2
 
 **Files** `src/floor/x86_64/start_other.asm`, `src/nucleus/processors.npk`
 
@@ -84,7 +84,7 @@ Before using any device mapping, apply the [boot processor's PAT policy](02-memo
 
 ### M4.4 Messages between processors
 
-**After** M3.12, M4.3
+**After** M3.34, M4.3
 
 **Files** `src/nucleus/messages.npk`, `src/kernel/panic.npk`
 
@@ -128,7 +128,7 @@ This must not be called with interrupts off or with a spin lock held. The nucleu
 
 ### M4.6 A queue for each processor
 
-**After** M3.9, M4.4
+**After** M3.30, M4.4
 
 **Files** `src/kernel/{balance,schedule}.npk`, `tests/host/balance.npk`
 
@@ -136,7 +136,7 @@ This must not be called with interrupts off or with a spin lock held. The nucleu
 
 A thread can be tied to a set of processors. Interrupt threads follow their line. The order of processors by shared caches comes from `cpuid` leaf 4 and `0x1f`.
 
-A thread that was taken from another processor starts only when that one has left its stack: the word of [M3.1](03-threads-and-time.md) says so.
+Before dispatching a migrated thread, acquire the stack claim released by [M3.16](03-threads-and-time.md#m316-switching-stacks-voluntarily). This ensures the other processor has left the stack.
 
 Decisions are pure functions over a table of numbers, with host tests; only the move itself needs both locks, taken with `lock_two`.
 
@@ -170,7 +170,7 @@ When memory is short, the stocks are given back, by a message to all.
 
 ### M4.8 One clock for all
 
-**After** M3.5, M4.1, M4.3
+**After** M3.22, M4.1, M4.3
 
 **Files** `src/kernel/time.npk`, `src/nucleus/clock.npk`
 
