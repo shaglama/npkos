@@ -1,0 +1,17 @@
+mod:word;
+
+// Each six-bit window of this de Bruijn sequence occurs once. After
+// multiplying by a single set bit the top six bits identify its index.
+fixed uint8[64]:POSITION = [
+    0u8, 1u8, 48u8, 2u8, 57u8, 49u8, 28u8, 3u8, 61u8, 58u8, 50u8, 42u8,
+    38u8, 29u8, 17u8, 4u8, 62u8, 55u8, 59u8, 36u8, 53u8, 51u8, 43u8, 22u8,
+    45u8, 39u8, 33u8, 30u8, 24u8, 18u8, 12u8, 5u8, 63u8, 47u8, 56u8, 27u8,
+    60u8, 41u8, 37u8, 16u8, 54u8, 35u8, 52u8, 21u8, 44u8, 32u8, 23u8, 11u8,
+    46u8, 26u8, 40u8, 15u8, 34u8, 20u8, 31u8, 10u8, 25u8, 14u8, 19u8, 9u8,
+    13u8, 8u8, 7u8, 6u8
+];
+
+// The caller has isolated a single nonzero bit.
+pub func:bit_position = uint64(uint64:bit) never fails {
+    pass POSITION[((bit *% 03F79D71B4CB0A89hexu64) >> 58u64) =>! int64] => uint64;
+};

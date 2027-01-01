@@ -1,0 +1,74 @@
+mod:ids;
+
+use "./bits.npk".{Bits, bits_new, bits_room, bits_grow, bits_extend, bits_write, first_free, next_set};
+
+pub error:Full;
+pub error:MissingValue;
+
+pub struct:Ids<T> = {
+    hidden Bits:used;
+    hidden List<T?>:slots;
+    sealed int64:count;
+};
+
+pub func:ids_new<T> = Ids<T>() never fails {
+    List<T?>[1]:vacant = [];
+    pass Ids{ used: raw bits_new(), slots: move(vacant[0i64]), count: 0i64 };
+};
+
+// Size is the desired exclusive bound. Check both blocks before requesting
+// the first. A caller may stop after either successful reservation.
+pub func:ids_room<T> = int64?(Ids<T>->:ids, int64:size) never fails {
+    int64:width = #size_of<T?>();
+    if (size < 0i64 || width <= 0i64 || size > 140737488355328i64 / width) { pass NIL; }
+    if (size <= ids.slots.count) { pass 0i64; }
+    int64:bytes = raw bits_room(@ids.used, size) ??! Unreachable;
+    if (bytes != 0i64) { pass bytes; }
+    pass size * width;
+};
+
+pub func:ids_grow<T> = bool(Ids<T>->:ids, int64:size) never fails {
+    if ((raw ids_room(ids, size) ?? 0i64) == 0i64) { pass false; }
+    if (raw bits_grow(@ids.used, size)) { pass true; }
+
+    List<T?>:slots = raw list_init::<T?>(size);
+    for (int64:i in 0i64...ids.slots.count) {
+        drop list_push(@slots, move(ids.slots[i]));
+    }
+    for (int64:i in ids.slots.count...size) { drop list_push::<T?>(@slots, NIL); }
+    ids.slots = move(slots);
+    if (!(raw bits_extend(@ids.used, size))) { !!! Unreachable; }
+    pass true;
+};
+
+// A minimum outside the current range has no candidates. On either error
+// the caller still has the value. A move clears an owning
+// slot but can copy a scalar, so explicitly empty the source for both.
+pub func:ids_insert<T> = int64(Ids<T>->:ids, int64:minimum, T?->:item) {
+    if ((<-item) == NIL) { fail MissingValue; }
+    int64:n = raw first_free(@ids.used, minimum) ?? -1i64;
+    if (n < 0i64) { fail Full; }
+    ids.slots[n] = move(<-item);
+    <-item = NIL;
+    if (!(raw bits_write(@ids.used, n, true))) { !!! Unreachable; }
+    ids.count += 1i64;
+    pass n;
+};
+
+pub func:ids_next<T> = int64?(Ids<T>->:ids, int64:from) never fails {
+    pass raw next_set(@ids.used, from);
+};
+
+pub func:ids_get<T: Copy> = T?(Ids<T>->:ids, int64:n) never fails {
+    if (n < 0i64 || n >= ids.slots.count) { pass NIL; }
+    pass ids.slots[n];
+};
+
+pub func:ids_remove<T> = T?(Ids<T>->:ids, int64:n) never fails {
+    if (n < 0i64 || n >= ids.slots.count || ids.slots[n] == NIL) { pass NIL; }
+    T?:item = move(ids.slots[n]);
+    ids.slots[n] = NIL;
+    if (!(raw bits_write(@ids.used, n, false))) { !!! Unreachable; }
+    ids.count -= 1i64;
+    pass move(item);
+};

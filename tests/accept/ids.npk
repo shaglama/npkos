@@ -1,0 +1,12 @@
+mod:ids;
+
+use "../../src/structures/ids.npk".{Ids, ids_insert, ids_get, ids_remove};
+
+func:lookup = int64?(Ids<int64>->:ids, int64:n) never fails {
+    pass raw ids_get(ids, n);
+};
+
+func:transfer = List<int64>?(Ids<List<int64>>->:ids, List<int64>?->:item) {
+    int64:n = relay ids_insert(ids, 0i64, item);
+    pass raw ids_remove(ids, n);
+};

@@ -118,6 +118,14 @@ func:advance = NIL(FileState->:s, int64:n) never fails {
 
 [An append](../tests/accept/fallible.npk) first obtains the new owner, asks for one extra slot with `relay list_grow_try(items, 1i64);` and only then moves the owner into the list. The old elements survive either refusal. The caller can [borrow a slice](../src/nucleus/storage.npk) from a `Bytes` element until the end of its block. End the borrow before clearing or growing the list.
 
+## Growing a container
+
+[Bits](../src/structures/bits.npk) and [Ids](../src/structures/ids.npk) start empty. Give `bits_room` or `ids_room` the desired exclusive upper bound. `NIL` means the request is invalid or too large. Zero means all required storage is present. For each positive byte count the kernel must reserve that block before calling the matching `grow`, then check `spent` and drop the reservation before asking again. The [host test](../tests/host/ids_test.npk) uses the host allocator directly.
+
+For a standalone bit set call `bits_extend` when `bits_room` gives zero, even if the extension fits the last word. The ID table does that itself after it has storage for the new slots. To amortize repeated growth, choose a larger bound in advance.
+
+[Pass both pointers down](../tests/accept/ids.npk) when inserting from a helper. The optional input stays with the caller on `Full`. Check the returned ID before using it as an index. Retrieve a copy with `ids_get` or take the whole owner with `ids_remove`.
+
 ## Numbers from outside
 
 `+` stops the kernel when a sum doesn't fit. In `tbb64` it becomes the marker `ERR` instead, and stays that through all further steps. Compiled, this is an addition and a few comparisons.

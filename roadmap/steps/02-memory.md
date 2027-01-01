@@ -629,7 +629,13 @@ The [64 MiB test](../../src/nucleus/reserve_probe.npk) reaches 512 free frames, 
 
 **Must catch** forgetting to mask an unused bit, which would return a number beyond the last slot.
 
-**State** in work (m2.25/bits-and-ids)
+**State** done (#55)
+
+**As built** [Bits](../../src/structures/bits.npk) reserves whole words with `bits_grow`. Only `bits_extend` exposes new bits. The search masks both ends and shares [the low bit lookup](../../src/structures/word.npk) with the slab allocator.
+
+[Ids](../../src/structures/ids.npk) grows to an exact exclusive bound. The first reservation can leave spare words. Until the slot block arrives, every search still uses the old bound. `ids_insert` takes a pointer to an optional value and clears it only on success. `ids_get` requires `Copy`. `ids_remove` transfers ownership.
+
+The [bit set](../../tests/host/bits_test.npk) and [ID](../../tests/host/ids_test.npk) tests run on the host. Each compares one million operations with an array and checks the runtime's allocation totals. Two runs with owned lists also check peak live storage across scope exits. Removing the last-word mask failed the boundary test at both levels.
 
 ### M2.26 Ordered mappings
 

@@ -56,7 +56,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.12](steps/02-memory.md#m212-when-memory-runs-out) gives kernel code [fallible lists and byte storage](../src/nucleus/storage.npk). The same memory reserve tests cover list growth, 100,000 random requests and 10,000 shared objects after byte storage runs out.
 
-Start [M2.25](steps/02-memory.md#m225-bit-sets-and-integer-identifiers) with the [container growth contract](steps/02-memory.md#m215-containers). Keep the containers independent of the nucleus so the host tests can exercise them.
+[M2.25](steps/02-memory.md#m225-bit-sets-and-integer-identifiers) supplies bit sets and lowest-free IDs. Run `scripts/host-test.sh` for both million-step models and their allocation checks.
+
+Start [M2.26](steps/02-memory.md#m226-ordered-mappings) with the [container growth contract](steps/02-memory.md#m215-containers). The [ID table](../src/structures/ids.npk) shows how to transfer owners and keep growth separate from insertion.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

@@ -1,0 +1,8 @@
+// NITPICK-TYPE-017
+mod:copy_id;
+
+use "../../src/structures/ids.npk".{Ids, ids_get};
+
+func:duplicate = List<int64>?(Ids<List<int64>>->:ids) never fails {
+    pass raw ids_get(ids, 0i64); // refused
+};

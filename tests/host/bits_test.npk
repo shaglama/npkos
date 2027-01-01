@@ -1,0 +1,81 @@
+mod:bits_test;
+
+use "../../src/structures/bits.npk".{
+    Bits, bits_new, bits_room, bits_grow, bits_extend, bits_write, bits_read, first_free, next_set
+};
+
+// The only blocks are one word, then three while the old word is still live.
+// heap: allocated=32 peak_live=32 count=2
+func:edges = bool(Bits->:b) never fails {
+    // The largest representable allocation holds 2^50 bits.
+    if (raw bits_room(b, -1i64) != NIL || raw bits_room(b, 9223372036854775807i64) != NIL
+        || (raw bits_room(b, 1125899906842624i64) ?? 0i64) != 140737488355328i64
+        || raw bits_room(b, 1125899906842625i64) != NIL
+        || (raw bits_room(b, 0i64) ?? -1i64) != 0i64 || raw bits_extend(b, 1i64)
+        || raw first_free(b, 0i64) != NIL || raw next_set(b, 0i64) != NIL) { pass false; }
+
+    if ((raw bits_room(b, 1i64) ?? -1i64) != 8i64 || !(raw bits_grow(b, 1i64))
+        || !(raw bits_extend(b, 1i64)) || !(raw bits_write(b, 0i64, true))
+        || raw first_free(b, 0i64) != NIL || raw bits_write(b, 1i64, true)) { pass false; }
+
+    if ((raw bits_room(b, 64i64) ?? -1i64) != 0i64 || !(raw bits_extend(b, 64i64))
+        || raw bits_extend(b, 63i64) || raw next_set(b, 1i64) != NIL) { pass false; }
+    for (int64:i in 1i64...64i64) {
+        if ((raw first_free(b, 0i64) ?? -1i64) != i || !(raw bits_write(b, i, true))) {
+            pass false;
+        }
+    }
+    if (raw first_free(b, 0i64) != NIL || raw first_free(b, 64i64) != NIL) { pass false; }
+
+    if ((raw bits_room(b, 131i64) ?? -1i64) != 24i64 || !(raw bits_grow(b, 131i64))
+        || raw first_free(b, 0i64) != NIL || !(raw bits_extend(b, 131i64))
+        || raw bits_grow(b, 131i64) || raw bits_write(b, -1i64, true)
+        || raw bits_write(b, 131i64, true) || raw bits_read(b, -1i64) != NIL
+        || raw first_free(b, -1i64) != NIL || raw next_set(b, 131i64) != NIL) { pass false; }
+    for (int64:i in 64i64...131i64) {
+        if ((raw first_free(b, i) ?? -1i64) != i || raw next_set(b, i) != NIL
+            || !(raw bits_write(b, i, true))) { pass false; }
+    }
+    for (int64:i in 0i64...131i64) {
+        if ((raw next_set(b, i) ?? -1i64) != i || raw first_free(b, i) != NIL) { pass false; }
+    }
+    pass true;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Bits:b = raw bits_new();
+    if (!(raw edges(@b))) { exit 1i32; }
+    bool[131]:model = [];
+    for (int64:i in 0i64...model.len) { model[i] = true; }
+    uint64:state = 117u64;
+    for (int64:step in 0i64...1000000i64) {
+        state = state *% 6364136223846793005u64 +% 1u64;
+        int64:i = ((state >> 32u64) % 131u64) =>! int64;
+        uint64:op = (state >> 16u64) & 3u64;
+        if (op < 2u64) {
+            model[i] = op == 1u64;
+            if (!(raw bits_write(@b, i, model[i]))) { exit 2i32; }
+        } else {
+            int64:want = i;
+            while (want < model.len && model[want] != (op == 3u64)) decreases model.len - want {
+                want += 1i64;
+            }
+            int64?:found = NIL;
+            if (op == 3u64) { found = raw next_set(@b, i); }
+            else { found = raw first_free(@b, i); }
+            if ((found ?? model.len) != want || (want == model.len && found != NIL)) { exit 3i32; }
+        }
+        if ((raw bits_read(@b, i) ??! Unreachable) != model[i]) { exit 4i32; }
+    }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, DecreasesViolated,
+         ShiftRange, LimitViolated, StackExhausted, MachineFault, Unreachable,
+         HeapOom, HeapBadRequest, WildLeak) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};
