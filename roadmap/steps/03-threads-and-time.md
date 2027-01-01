@@ -72,7 +72,7 @@ Stop with `SleepWithLock` and the offending level before parking with any spin g
 
 **Must catch** testing the condition before registration. Force the only wake into the gap.
 
-**State** open
+**State** in work (m3.3/waiting)
 
 ### M3.4 Locks that can be held while waiting
 
