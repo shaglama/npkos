@@ -819,4 +819,4 @@ In disposable builds, acquiring in argument order and swapping the protected poi
 
 **Must catch** an interrupt handler that takes the lock which the interrupted code holds: with interrupts left on, the test hangs.
 
-**State** open
+**State** in work (m2.35/guard-timer)
