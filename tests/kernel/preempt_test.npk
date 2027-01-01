@@ -8,7 +8,11 @@ use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive, NoMemory};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/runtime.npk".{HeapBadHold};
 use "../../src/nucleus/lock_error.npk".{LockOrder, InvalidLockPair};
-use "../../src/nucleus/preempt_probe.npk".{BeforeYield, exercise_preemption};
+use "../../src/nucleus/preempt_probe.npk".{
+    BeforeYield, exercise_preemption, exercise_deferred, exercise_idle, measure_shares
+};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/drivers/uart.npk".{Uart, uart_console, uart_write_signed, uart_write};
 use "../support/guarded.npk".{exercise};
 error:InHandler;
 
@@ -26,8 +30,23 @@ pub func:inside = NIL() never fails {
 };
 
 func:trial = int32() never fails {
+    if (raw word_is("share")) {
+        Uart:u = raw uart_console();
+        int64[3]:ticks = raw measure_shares();
+        for (int64:n in ticks) {
+            drop uart_write_signed(@u, n);
+            drop uart_write(@u, "\n");
+        }
+        pass 0i32;
+    }
     Checks:t = raw checks_start();
-    drop check(@t, "4000 timer switches at the stack limit", raw exercise_preemption());
+    if (raw word_is("defer")) {
+        drop check(@t, "serve pending turns after the last exclusion", raw exercise_deferred());
+    } else if (raw word_is("idle")) {
+        drop check(@t, "sleep until a new or pending timer wakes a worker", raw exercise_idle());
+    } else {
+        drop check(@t, "4000 timer switches at the stack limit", raw exercise_preemption());
+    }
     pass raw checks_finish(@t);
 };
 

@@ -1,8 +1,8 @@
 mod:switching;
 
 use "./door.npk".{
-    KernelState, Root, Scheduler, kernel_state, read_cr3, address_of, interrupts_save,
-    interrupts_restore, reschedule,
+    KernelState, Root, Scheduler, Deferred, kernel_state, read_cr3, address_of, interrupts_save,
+    interrupts_restore, reschedule, requested, wait_for_interrupt,
     DoorMismatch, OP_SET_THREAD, OP_SEED_STACK, OP_SWITCH_STACK
 };
 use "./layout.npk".{Switch, SWITCH_SIZE, FRAME_SIZE};
@@ -398,6 +398,24 @@ func:change = bool(Action:a) never fails {
 pub func:run_next = bool() never fails {
     Live->:p = raw current();
     pass p.saved.number == 0u32 && raw change(Action.Yield);
+};
+
+// Only boot can sleep as idle. Call and return with IF clear. An
+// interrupt that makes a worker ready can land as soon as HLT begins.
+pub func:idle_once = bool() never fails {
+    Live->:p = raw current();
+    Group->:g = raw group(p);
+    if (!g.scheduled || g.changing || p.saved.number != 0u32
+        || !(raw can_leave(p.owner ??! Unreachable, Action.Yield))) { pass false; }
+    KernelState->:s = raw kernel_state();
+    Root->:kernel = @s.root;
+    if ((raw read_cr3() =>! uint64) != kernel.physical) { pass false; }
+    discard(raw finish_pending(s, false));
+    Deferred->:q = @s.deferred;
+    if (g.turns.active != NIL || g.turns.count != 0i64 || raw requested()
+        || q.count != 0u64 || q.cells) { pass false; }
+    drop wait_for_interrupt();
+    pass true;
 };
 
 // A false return also covers a renewed turn with nobody else ready.

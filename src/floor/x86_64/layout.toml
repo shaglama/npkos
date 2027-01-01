@@ -135,10 +135,18 @@ purpose = "Stack pointer on entry to the panic path, before changing stacks"
 ir = true
 
 [[Cpu.fields]]
-name = "before_task_state"
+name = "cleanup"
 offset = 0x98
+width = 8
+count = 1
+purpose = "Inside compiler token cleanup, including nested drops"
+ir = true
+
+[[Cpu.fields]]
+name = "before_task_state"
+offset = 0xa0
 width = 1
-count = 872
+count = 864
 purpose = "Space for per-processor state"
 
 [[Cpu.fields]]

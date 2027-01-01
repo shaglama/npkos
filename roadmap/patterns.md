@@ -177,6 +177,14 @@ The [PIC](../src/nucleus/pic.npk) charges the current turn after EOI. With IF cl
 - The [floor](../src/floor/x86_64/entry.asm) aligns the frame address down to 16 and saves 56 bytes below that. Only a matching timer continuation can resume below the checked limit. Never call Nitpick there.
 - On resumption, `R12` still names the interrupted frame and `R13` the old limit. Use a fresh device stack with the thread's list for `arrive`. Leave IF clear through restoration of the frame. Both the return hook and `arrive` need private copies of the error trail, including sites beyond the count.
 
+## Deferred switches and idle
+
+A pending turn can run a peer before the final `unpin_cpu`, `walk_done` or `interrupts_restore(true)` returns. Finish protected updates first. Keep the original IF when leaving a nested exclusion. The last [spin release](../src/nucleus/spin.npk) lets the drain finish before restoring IF.
+
+- The [floor](../src/floor/x86_64/floor.ll) saves the previous cleanup flag and sets it across `npk.runtime.give_back`. A guard can release its pin there. Nested drops and interrupted returns must leave the request pending until the outer call finishes.
+- With a request pending and IF set, [`floor_poll`](../src/floor/x86_64/entry.asm) can enter the outer return path once through `int 0xfb`. Exclude this vector from device, timer and interprocessor assignments. It needs no controller acknowledgement. A real interrupt can consume the request first. Check IF in the saved frame too. A software interrupt can enter with IF clear.
+- On boot with IF clear, call `run_next()` to run ready workers. Call `idle_once()` only if an interrupt can wake the processor. It returns false if sleeping would be unsafe or there is work to do. On wake IF is clear again. Recheck the queue even if the interrupt did no work.
+
 ## A join handle
 
 [Start a job](../src/nucleus/switching.npk) only from boot for now. The call consumes the box even on failure. The [job probe](../src/nucleus/job_probe.npk) tests each reservation and the dropped handle.

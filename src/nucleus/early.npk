@@ -2,6 +2,7 @@ mod:early;
 
 use "./door.npk".{KernelState, kernel_state, ACTIVE, RAM_BASE, FROZEN};
 use "./frame_errors.npk".{EarlyClosed};
+use "./deferred.npk".{walk_done};
 use "./physical.npk".{summary, free_runs};
 use "../formats/pvh.npk".{MAPPED};
 use "../formats/reservations.npk".{Summary};
@@ -52,11 +53,11 @@ pub func:early_grant = Grant?(int64:index) never fails {
     if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass NIL; }
     int64->:count = @s.early_count;
     if (index < 0i64 || index >= <-count) {
-        s.early_busy.store(0i64);
+        drop walk_done(s);
         pass NIL;
     }
     Grant->:g = @s.grants[index];
     Grant:copy = <-g;
-    s.early_busy.store(0i64);
+    drop walk_done(s);
     pass copy;
 };

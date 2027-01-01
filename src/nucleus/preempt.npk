@@ -1,6 +1,6 @@
 mod:preempt;
 
-use "./door.npk".{OP_PREEMPT, DoorMismatch};
+use "./door.npk".{OP_PREEMPT, DoorMismatch, poll_switch};
 
 func:change = int64(int64:delta) never fails {
     Result<int64>:r = sys(OP_PREEMPT, delta);
@@ -15,4 +15,8 @@ pub func:pin_cpu = NIL() never fails {
     pass NIL;
 };
 
-pub func:unpin_cpu = int64() never fails { pass raw change(-1i64); };
+pub func:unpin_cpu = int64() never fails {
+    int64:n = raw change(-1i64);
+    if (n == 0i64) { drop poll_switch(); }
+    pass n;
+};

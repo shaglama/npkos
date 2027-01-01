@@ -374,7 +374,13 @@ An empty queue selects idle with interrupts disabled. Recheck readiness and pend
 
 **Must catch** switching under a spin guard. A peer needs the same lock. Detect the illegal switch directly and keep a timeout for the deadlock.
 
-**State** open
+**State** done (#68)
+
+**As built** The [floor](../../src/floor/x86_64/floor.ll) checks the request after restoring IF, after compiler cleanup and on an explicit poll at the last pin or the end of a walk. [Vector `0xfb`](../../src/floor/x86_64/entry.asm) takes the same outer return path as a device interrupt. Neither path may suspend a compiler drop. The [audit and measurements](../../research/2027-01-01-preemption.md) cover the release paths, three shares of a two-second window and the idle trace.
+
+The [probe](../../src/nucleus/preempt_probe.npk) holds two guards across the seventeenth timer delivery. The peer checks the lock words before taking the same lock. Allowing a pinned caller through `can_leave` failed there at both levels. A software interrupt after the last pin also caught an early switch with IF clear. Entry now requires IF in the saved flags. Other turns cover an interrupt-masking pair, a raw lock, a table walk, two pins and reentry while unmapping both queued and immediately returned areas.
+
+[`idle_once`](../../src/nucleus/switching.npk) runs on boot with IF clear. It drains pending work and rechecks before `sti; hlt; cli`. The [test handler](../../tests/kernel/preempt_test.asm) checks the two instruction bytes before the saved RIP and wakes a parked worker twice. The first request is already pending at the controller before `sti`. Normal boot still has no worker group.
 
 ### M3.20 Several wait lists and interruption
 

@@ -3,7 +3,7 @@ mod:deferred;
 // Only the boot CPU owns these queues. A nonempty queue supplies its
 // callback, so an early image needs no allocator to leave an interrupt.
 use "./door.npk".{
-    KernelState, Deferred, Root, read_cr3, interrupts_save, interrupts_restore
+    KernelState, Deferred, Root, read_cr3, interrupts_save, interrupts_restore, poll_switch
 };
 use "./percpu.npk".{cpu_number, in_interrupt};
 use "./preempt.npk".{preempt_depth};
@@ -41,5 +41,6 @@ pub func:walk_done = NIL(KernelState->:s) never fails {
     s.early_busy.store(0i64);
     Deferred->:q = @s.deferred;
     if (q.count != 0u64 || q.cells) { discard(raw finish_pending(s, false)); }
+    drop poll_switch();
     pass NIL;
 };

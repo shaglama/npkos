@@ -21,6 +21,8 @@ declare ptr addrspace(256) @cpu_number()
 declare ptr addrspace(256) @cpu_interrupt_depth()
 declare ptr addrspace(256) @cpu_preempt_count()
 declare ptr addrspace(256) @cpu_reschedule()
+declare ptr addrspace(256) @cpu_cleanup()
+declare void @floor_poll()
 declare ptr addrspace(256) @cpu_current_thread()
 declare ptr addrspace(256) @cpu_held_locks()
 declare ptr addrspace(256) @cpu_interrupt_locks()
@@ -318,7 +320,26 @@ missing:
   unreachable
 release:
   %v = ptrtoint ptr %block to i64
+  ; A drop can release the last guard or recursively destroy more
+  ; owners. Keep every interrupted return pinned through the outer call.
+  %cleanup = call ptr addrspace(256) @cpu_cleanup()
+  %prior = load volatile i64, ptr addrspace(256) %cleanup
+  store volatile i64 1, ptr addrspace(256) %cleanup
   call { i32 } @npk.runtime.give_back(i64 %v)
+  store volatile i64 %prior, ptr addrspace(256) %cleanup
+  call void @poll_if_due()
+  br label %done
+done:
+  ret void
+}
+
+define internal void @poll_if_due() alwaysinline {
+  %request = call ptr addrspace(256) @cpu_reschedule()
+  %due = load volatile i64, ptr addrspace(256) %request
+  %pending = icmp ne i64 %due, 0
+  br i1 %pending, label %retry, label %done
+retry:
+  call void @floor_poll()
   br label %done
 done:
   ret void
@@ -448,6 +469,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 52, label %switch_stack
     i64 53, label %set_thread
     i64 54, label %reschedule
+    i64 55, label %poll
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -498,6 +520,9 @@ bootstrap_root:
 install_root:
   call void asm sideeffect "mov $0, %cr3", "r,~{memory}"(i64 %a)
   call void asm sideeffect "mov $0, %cr4", "r,~{memory}"(i64 %b)
+  ret i64 0
+poll:
+  call void @poll_if_due()
   ret i64 0
 reschedule:
   %request = call ptr addrspace(256) @cpu_reschedule()
@@ -631,12 +656,13 @@ interrupts_restore:
   br i1 %enable, label %sti, label %cli
 sti:
   call void asm sideeffect "sti", "~{memory},~{flags}"()
+  call void @poll_if_due()
   ret i64 0
 cli:
   call void asm sideeffect "cli", "~{memory},~{flags}"()
   ret i64 0
 wait_for_interrupt:
-  call void asm sideeffect "sti; hlt", "~{memory},~{flags}"()
+  call void asm sideeffect "sti; hlt; cli", "~{memory},~{flags}"()
   ret i64 0
 relax:
   call void asm sideeffect "pause", "~{memory}"()
