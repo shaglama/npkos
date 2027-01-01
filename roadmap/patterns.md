@@ -345,6 +345,15 @@ Here `bytes.len - size` can't overflow, and `at + i` is below `bytes.len`. Write
 
 When the caller owns the input, a parser can return a `fixed uint8[]` view of part of it. [The command line parser](../src/formats/words.npk) returns two such views in a `Word`. Bind the source before taking a view so its lifetime covers the result. `string_slice` copies nonempty text and needs a heap.
 
+## Following an interpreter
+
+Read the first `SCRIPT_WINDOW` bytes or through EOF. Give just the bytes read to `Program:p = relay program_head(prefix);`. See the [test provider](../tests/host/script_test.npk) for both replies.
+
+- `Program.Redirect(s, depth)` borrows the current prefix. Keep that storage until the name and argument are saved. An empty argument slice means the argument is absent. Open the exact bytes of `s.name`, even when they are not UTF-8. Relay any lookup error. Pass the next prefix and the file's permissions in a `FileHead` to `relay follow_script(depth, f)`. Use the new depth on each redirect.
+- `Program.Binary(h)` gives the header for step 2 below. If `elf_path` returns a nonempty name, relay its lookup and give the file's first 64 bytes to `relay follow_loader(f)`. A short read gives `EIO` even for a valid script. The returned header locates the loader's table.
+
+Keep the [lookup outside a generic callback](../research/findings.md#n38-a-provider-that-receives-a-borrowed-name). A directory or a file without execute permission gives `EACCES` before either reader checks its contents.
+
 ## Reading an ELF image
 
 The [ELF reader](../src/formats/elf.npk) asks for at most three pieces of a file. Keep the table and name in separate storage. The header itself is copied. The [host test](../tests/host/elf_test.npk) shows how to supply short reads at EOF.

@@ -1,0 +1,44 @@
+mod:script;
+
+use "../kernel/errors.npk".{ENOEXEC, EACCES};
+
+pub fixed int64:SCRIPT_WINDOW = 256i64;
+
+pub struct:Script = {
+    fixed uint8[]:name;
+    fixed uint8[]:argument;
+};
+
+func:blank = bool(uint8:b) never fails {
+    pass b == 32u8 || b == 9u8;
+};
+
+// Supply the first 256 bytes or everything through EOF. The last
+// byte can prove the name ends, but cannot be part of either string.
+pub func:script_line = Script(fixed uint8[]:b) {
+    if (b.len < 2i64 || b[0] != 35u8 || b[1] != 33u8) { fail ENOEXEC; }
+    int64:last = 2i64;
+    while (last < b.len && last < SCRIPT_WINDOW - 1i64
+        && b[last] != 10u8 && b[last] != 0u8) decreases b.len - last { last += 1i64; }
+    bool:full = last == SCRIPT_WINDOW - 1i64;
+    bool:newline = last < b.len && b[last] == 10u8;
+    int64:first = 2i64;
+    while (first < last && raw blank(b[first])) decreases last - first { first += 1i64; }
+    if (first == last) {
+        if (newline || full) { fail ENOEXEC; }
+        fail EACCES;
+    }
+    int64:stop = first;
+    while (stop < last && !(raw blank(b[stop]))) decreases last - stop { stop += 1i64; }
+    if (stop == last && full && last < b.len && !newline
+        && b[last] != 0u8 && !(raw blank(b[last]))) {
+        fail ENOEXEC;
+    }
+    int64:arg = stop;
+    while (arg < last && raw blank(b[arg])) decreases last - arg { arg += 1i64; }
+    // A short line ending in a zero or EOF keeps trailing blanks.
+    if (newline || full) {
+        while (last > arg && raw blank(b[last - 1i64])) decreases last - arg { last -= 1i64; }
+    }
+    pass Script{ name: b[first...stop], argument: b[arg...last] };
+};

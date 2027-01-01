@@ -290,6 +290,8 @@ The [calendar](../src/formats/calendar.npk) keeps signed seconds and a nonnegati
 
 ## Reading executables
 
+The [interpreter reader](../src/kernel/interpreter.npk) works one file at a time. A [script](../src/formats/script.npk) returns a name and an optional argument borrowed from its first 256 bytes. The caller owns the open files and supplies the next prefix. Up to five scripts can lead to an ELF program. A loader named by an ELF program must itself have an ELF header.
+
 The [ELF reader](../src/formats/elf.npk) works with a header, a borrowed program header table of at most 64 KiB and an optional interpreter path of at most 4 KiB. Each read has its own file offset. A segment may extend past the file without requiring that the reader fetch any segment data. The caller keeps the table stable and can inspect each record in file order, including overlapping loads.
 
 File format errors can return to the old program. An impossible mapping sets `map_fault` so that the future loader can still check the interpreter first. That loader will apply the load bias to the entry and program header addresses and check the final ranges. The [host tests](../research/2027-01-01-elf.md) exercise the reader without mapping or executing the programs.

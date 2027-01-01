@@ -122,7 +122,7 @@ Start [M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-l
 
 [M5.19](steps/05-first-programs.md#m519-complete-structures-and-terminated-text) copies [complete records and bounded names](patterns.md#records-and-names). [M5.20](steps/05-first-programs.md#m520-atomic-words-in-a-program) adds [atomic words](patterns.md#an-atomic-program-word) under a spin lock. M5.21 will let ordinary copies wait for a page and check the retry on shared pages.
 
-[M5.10](steps/05-first-programs.md#m510-reading-a-program) reads [ELF images](patterns.md#reading-an-elf-image) on the host. [M5.22](steps/05-first-programs.md#m522-scripts-and-interpreter-lookup) adds scripts, interpreter lookup and the hour-long test of both readers before program startup.
+[M5.10](steps/05-first-programs.md#m510-reading-a-program) reads [ELF images](patterns.md#reading-an-elf-image) on the host. [M5.22](steps/05-first-programs.md#m522-scripts-and-interpreter-lookup) follows [script and ELF interpreter requests](patterns.md#following-an-interpreter) with a test file provider. M5.12 still needs to map the images and start the program.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 
