@@ -1,0 +1,10 @@
+// NITPICK-TYPE-080
+// note ../../src/structures/thread_state.npk
+mod:write_thread_generation;
+
+use "../../src/structures/thread_state.npk".{ThreadKey};
+
+func:change = NIL(ThreadKey->:k) never fails {
+    k.generation = 1u64; // refused
+    pass NIL;
+};

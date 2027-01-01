@@ -1,0 +1,17 @@
+mod:thread_key;
+
+use "../../src/structures/thread_state.npk".{
+    ThreadSlot, Threads, ThreadKey, Action, Change, thread_table, thread_reserve, thread_change,
+    thread_view, thread_index, same_thread, running_thread
+};
+
+func:example = bool() never fails {
+    ThreadSlot?[1]:slots = [];
+    Threads:t = raw thread_table(slots[0i64...1i64], 1u64);
+    ThreadKey:k = raw thread_reserve(@t) ??! Unreachable;
+    ThreadKey:copy = k;
+    if (raw thread_change(@t, k, Action.Boot, NIL, 0i64) != Change.Applied) { pass false; }
+    ThreadKey:r = raw running_thread(@t) ??! Unreachable;
+    ThreadSlot:s = raw thread_view(@t, copy) ??! Unreachable;
+    pass s.busy && raw same_thread(copy, r) && raw thread_index(r) == 0i64;
+};

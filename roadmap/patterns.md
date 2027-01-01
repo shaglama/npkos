@@ -150,6 +150,15 @@ A [tree](../src/structures/tree.npk) grows in nodes. Use [`tree_required(t, key)
 - Enumerate with `first(t, key)` and `next(t, hit)`. A hit belongs to one table until its next successful mutation. The revision check detects stale positions within that table. It cannot distinguish two tables with the same revision and matching slot.
 - `table_get` copies a copyable value. For an owner, `table_view` lends a read-only slice of one optional value, empty for a rejected position. [End the borrow](../tests/accept/collisions.npk) before `table_remove` transfers the owner or before any other mutation.
 
+## A thread key
+
+[Initialize the table](../tests/accept/thread_key.npk) once over a slice of `ThreadSlot?` with first generation `1u64`. Keep the table and its storage together. Keys only distinguish generations within one table. A second table could issue the same key. Keep the live table in the nucleus and serialize all access.
+
+- `thread_reserve` returns `NIL` at capacity. Use `Boot` for the initial running thread. For other threads use `Publish` after initialization or `Abort` on failure.
+- Check `thread_view` under exclusion before using `thread_index` to look up resources. A copied view describes only that instant. A successful `Wake` makes the thread ready even if its stack is busy. `Repeated` leaves the ready queue alone.
+- Give `thread_change` a destination only for `Yield`, `Park` or `Exit`. Only `Exit` accepts a nonzero status. Call `Leave` with the outgoing key on the incoming stack, after the last use of the old one.
+- `Reap` requires an ended thread with its stack idle. Read the saved status before `Collect` makes the key stale. After the maximum generation the slot retires permanently.
+
 ## Numbers from outside
 
 `+` stops the kernel when a sum doesn't fit. In `tbb64` it becomes the marker `ERR` instead, and stays that through all further steps. Compiled, this is an addition and a few comparisons.

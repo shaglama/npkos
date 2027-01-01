@@ -1,0 +1,286 @@
+mod:thread_state_test;
+
+use "../../src/structures/thread_state.npk".{
+    Threads, ThreadSlot, ThreadKey, Phase, Action, Change, thread_table, thread_reserve,
+    thread_change, thread_view, running_thread, thread_index, same_thread
+};
+
+func:step = Change(Threads->:t, ThreadKey:k, Action:a) never fails {
+    pass raw thread_change(t, k, a, NIL, 0i64);
+};
+
+func:check_slot = bool(Threads->:t, ThreadKey:k, Phase:p, bool:busy, int64:code) never fails {
+    ThreadSlot?:v = raw thread_view(t, k);
+    if (v == NIL) { pass false; }
+    ThreadSlot:s = v ??! Unreachable;
+    pass s.phase == p && s.busy == busy && s.status == code;
+};
+
+func:current = bool(Threads->:t, ThreadKey:k) never fails {
+    ThreadKey:r = raw running_thread(t) ??! Unreachable;
+    pass raw same_thread(r, k);
+};
+
+// Retain a key through a complete reuse, then deliver the old wake
+// while the new occupant is waiting. The slot number alone still matches.
+func:delayed = bool() never fails {
+    ThreadSlot?[2]:slots = [];
+    Threads:t = raw thread_table(slots[0i64...2i64], 1u64);
+    ThreadKey:boot = raw thread_reserve(@t) ??! Unreachable;
+    ThreadKey:prior = raw thread_reserve(@t) ??! Unreachable;
+    if (raw running_thread(@t) != NIL || raw step(@t, boot, Action.Boot) != Change.Applied
+        || raw step(@t, prior, Action.Publish) != Change.Applied
+        || raw thread_change(@t, boot, Action.Yield, prior, 0i64) != Change.Applied
+        || raw step(@t, boot, Action.Leave) != Change.Applied
+        || raw thread_change(@t, prior, Action.Exit, boot, -17i64) != Change.Applied
+        || raw step(@t, prior, Action.Reap) != Change.Busy
+        || raw step(@t, prior, Action.Leave) != Change.Applied
+        || raw step(@t, prior, Action.Reap) != Change.Applied
+        || raw thread_reserve(@t) != NIL
+        || !(raw check_slot(@t, prior, Phase.Reaped, false, -17i64))
+        || raw step(@t, prior, Action.Collect) != Change.Applied
+        || raw step(@t, prior, Action.Collect) != Change.Stale) { pass false; }
+    ThreadKey:newer = raw thread_reserve(@t) ??! Unreachable;
+    if (raw thread_index(prior) != raw thread_index(newer) || raw same_thread(prior, newer)
+        || raw step(@t, newer, Action.Boot) != Change.Invalid
+        || raw step(@t, newer, Action.Publish) != Change.Applied
+        || raw thread_change(@t, boot, Action.Yield, prior, 0i64) != Change.Stale
+        || !(raw current(@t, boot))
+        || raw thread_change(@t, boot, Action.Yield, newer, 0i64) != Change.Applied
+        || raw step(@t, boot, Action.Leave) != Change.Applied
+        || raw thread_change(@t, newer, Action.Park, boot, 0i64) != Change.Applied
+        || raw step(@t, newer, Action.Leave) != Change.Applied) { pass false; }
+    pass raw step(@t, prior, Action.Wake) == Change.Stale
+        && raw thread_view(@t, prior) == NIL
+        && raw check_slot(@t, newer, Phase.Waiting, false, 0i64)
+        && raw step(@t, newer, Action.Wake) == Change.Applied
+        && raw step(@t, newer, Action.Wake) == Change.Repeated;
+};
+
+func:handover = bool() never fails {
+    ThreadSlot?[3]:slots = [];
+    Threads:t = raw thread_table(slots[0i64...3i64], 1u64);
+    ThreadKey:a = raw thread_reserve(@t) ??! Unreachable;
+    ThreadKey:b = raw thread_reserve(@t) ??! Unreachable;
+    ThreadKey:c = raw thread_reserve(@t) ??! Unreachable;
+    if (raw step(@t, a, Action.Boot) != Change.Applied
+        || raw thread_change(@t, a, Action.Exit, b, 8i64) != Change.Invalid
+        || raw step(@t, b, Action.Publish) != Change.Applied
+        || raw step(@t, c, Action.Publish) != Change.Applied
+        || raw thread_change(@t, a, Action.Yield, a, 0i64) != Change.Invalid
+        || raw step(@t, a, Action.Park) != Change.Invalid
+        || raw thread_change(@t, a, Action.Park, b, 1i64) != Change.Invalid
+        || raw thread_change(@t, a, Action.Wake, b, 0i64) != Change.Invalid
+        || !(raw current(@t, a))) { pass false; }
+    if (raw thread_change(@t, a, Action.Park, b, 0i64) != Change.Applied
+        || !(raw check_slot(@t, a, Phase.Waiting, true, 0i64))
+        || raw step(@t, a, Action.Wake) != Change.Applied
+        || raw step(@t, a, Action.Wake) != Change.Repeated
+        || !(raw check_slot(@t, a, Phase.Ready, true, 0i64))
+        || raw thread_change(@t, b, Action.Yield, a, 0i64) != Change.Busy
+        || raw thread_change(@t, b, Action.Park, c, 0i64) != Change.Busy
+        || raw step(@t, b, Action.Leave) != Change.Invalid
+        || !(raw current(@t, b)) || raw step(@t, a, Action.Leave) != Change.Applied
+        || raw step(@t, a, Action.Leave) != Change.Invalid) { pass false; }
+    pass raw thread_change(@t, b, Action.Yield, a, 0i64) == Change.Applied
+        && raw current(@t, a) && raw step(@t, b, Action.Leave) == Change.Applied;
+};
+
+func:exhaustion = bool() never fails {
+    ThreadSlot?[2]:slots = [];
+    Threads:t = raw thread_table(slots[0i64...2i64], ~0u64 - 1u64);
+    ThreadKey:a = raw thread_reserve(@t) ??! Unreachable;
+    if (raw step(@t, a, Action.Abort) != Change.Applied
+        || raw step(@t, a, Action.Publish) != Change.Stale) { pass false; }
+    ThreadKey:b = raw thread_reserve(@t) ??! Unreachable;
+    if (raw thread_index(b) != 0i64 || raw same_thread(a, b)
+        || raw step(@t, b, Action.Abort) != Change.Applied) { pass false; }
+    ThreadKey:c = raw thread_reserve(@t) ??! Unreachable;
+    if (raw thread_index(c) != 1i64 || raw step(@t, c, Action.Abort) != Change.Applied) {
+        pass false;
+    }
+    ThreadKey:d = raw thread_reserve(@t) ??! Unreachable;
+    if (raw thread_index(d) != 1i64 || raw step(@t, d, Action.Abort) != Change.Applied
+        || raw thread_reserve(@t) != NIL || raw thread_view(@t, d) != NIL) { pass false; }
+    ThreadSlot?[1]:empty = [];
+    Threads:none = raw thread_table(empty[0i64...0i64], 1u64);
+    pass raw thread_reserve(@none) == NIL && raw running_thread(@none) == NIL
+        && raw step(@none, a, Action.Wake) == Change.Stale;
+};
+
+// Exiting the original boot thread cannot reopen boot admission. Exercise
+// retirement on collection too, including the last usable exit status.
+func:last_join = bool() never fails {
+    ThreadSlot?[3]:slots = [];
+    Threads:t = raw thread_table(slots[0i64...3i64], ~0u64);
+    ThreadKey:a = raw thread_reserve(@t) ??! Unreachable;
+    ThreadKey:b = raw thread_reserve(@t) ??! Unreachable;
+    int64:code = -9223372036854775807i64 - 1i64;
+    if (raw step(@t, a, Action.Boot) != Change.Applied
+        || raw step(@t, b, Action.Publish) != Change.Applied
+        || raw thread_change(@t, a, Action.Exit, b, code) != Change.Applied
+        || raw step(@t, a, Action.Leave) != Change.Applied
+        || raw step(@t, a, Action.Reap) != Change.Applied
+        || !(raw check_slot(@t, a, Phase.Reaped, false, code))
+        || raw step(@t, a, Action.Collect) != Change.Applied) { pass false; }
+    ThreadKey:c = raw thread_reserve(@t) ??! Unreachable;
+    pass raw thread_index(c) == 2i64 && raw thread_reserve(@t) == NIL
+        && raw step(@t, c, Action.Boot) == Change.Invalid && raw current(@t, b)
+        && raw step(@t, a, Action.Wake) == Change.Stale;
+};
+
+// The oracle gives each possible combination of phase and stack use a
+// number, including three distinct states for the stack being left.
+fixed Phase[10]:PHASES = [
+    Phase.Vacant, Phase.Reserved, Phase.Ready, Phase.Running, Phase.Waiting,
+    Phase.Ended, Phase.Reaped, Phase.Ready, Phase.Waiting, Phase.Ended
+];
+fixed Action[10]:ACTIONS = [
+    Action.Boot, Action.Publish, Action.Abort, Action.Yield, Action.Park,
+    Action.Exit, Action.Wake, Action.Leave, Action.Reap, Action.Collect
+];
+
+// Already booted. A nonnegative cell is the successor. For dispatch
+// the destination and any unfinished switch supply extra conditions.
+// -1 invalid, -2 stale, -3 repeated wake, -4 busy.
+fixed int64[100]:SUCCESSORS = [
+    // Boot Publish Abort Yield Park Exit Wake Leave Reap Collect
+    -2i64, -2i64, -2i64, -2i64, -2i64, -2i64, -2i64, -2i64, -2i64, -2i64, // vacant
+    -1i64,  2i64,  0i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, // reserved
+    -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -3i64, -1i64, -1i64, -1i64, // ready
+    -1i64, -1i64, -1i64,  7i64,  8i64,  9i64, -1i64, -1i64, -1i64, -1i64, // running
+    -1i64, -1i64, -1i64, -1i64, -1i64, -1i64,  2i64, -1i64, -1i64, -1i64, // waiting
+    -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64,  6i64, -1i64, // ended
+    -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64,  0i64, // reaped
+    -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -3i64,  2i64, -1i64, -1i64, // yielding
+    -1i64, -1i64, -1i64, -1i64, -1i64, -1i64,  7i64,  4i64, -1i64, -1i64, // parking
+    -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64,  5i64, -4i64, -1i64  // exiting
+];
+
+func:expected = Change(int64:n) never fails {
+    if (n == -1i64) { pass Change.Invalid; }
+    if (n == -2i64) { pass Change.Stale; }
+    if (n == -3i64) { pass Change.Repeated; }
+    if (n == -4i64) { pass Change.Busy; }
+    pass Change.Applied;
+};
+
+func:dispatch = int64(int64[]:states, int64:target, int64:successor) never fails {
+    if (states[target] == 0i64) { pass -2i64; }
+    if (states[target] != 2i64 && states[target] != 7i64) { pass -1i64; }
+    for (int64:i in 0i64...states.len) {
+        if (states[i] >= 7i64) { pass -4i64; }
+    }
+    states[target] = 3i64;
+    pass successor;
+};
+
+fixed uint64:SEED = 314159u64;
+
+func:mismatch = bool(int64:i, int64:x, int64:y, int64:op) never fails {
+    string:msg = `thread seed &{SEED}, step &{i}, slot &{x}, target &{y}, action &{op}` + "\n";
+    discard(write(2i32 =>! fd, msg.ptr, msg.len) ?| 0i64);
+    pass false;
+};
+
+func:model_test = bool() never fails {
+    ThreadSlot?[4]:slots = [];
+    Threads:t = raw thread_table(slots[0i64...4i64], 1u64);
+    ThreadKey?[4]:keys = [];
+    ThreadKey?[4]:previous = [];
+    int64[4]:states = [];
+    int64[4]:codes = [];
+    bool[100]:seen = [];
+    bool[30]:targets = [];
+    for (int64:j in 0i64...4i64) {
+        keys[j] = raw thread_reserve(@t);
+        states[j] = 1i64;
+    }
+    ThreadKey:boot = keys[0i64] ??! Unreachable;
+    if (raw step(@t, boot, Action.Boot) != Change.Applied) { pass false; }
+    states[0i64] = 3i64;
+    uint64:seed = SEED;
+    int64:switches = 0i64;
+    for (int64:i in 0i64...1000000i64) {
+        seed = seed *% 6364136223846793005u64 +% 1u64;
+        int64:x = ((seed >> 32u64) % 4u64) =>! int64;
+        int64:y = ((seed >> 48u64) % 4u64) =>! int64;
+        int64:op = ((seed >> 16u64) % 11u64) =>! int64;
+        if (op == 10i64) {
+            int64:free = 4i64;
+            for (int64:j in 0i64...4i64) {
+                if (states[j] == 0i64 && j < free) { free = j; }
+            }
+            ThreadKey?:k = raw thread_reserve(@t);
+            if ((free == 4i64) != (k == NIL)) { pass raw mismatch(i, x, y, op); }
+            if (k != NIL) {
+                if (raw thread_index(k ??! Unreachable) != free) { pass raw mismatch(i, x, y, op); }
+                previous[free] = keys[free];
+                keys[free] = k;
+                states[free] = 1i64;
+                codes[free] = 0i64;
+            }
+        } else {
+            int64:cell = states[x] * 10i64 + op;
+            seen[cell] = true;
+            int64:n = SUCCESSORS[cell];
+            ThreadKey?:destination = NIL;
+            if (op >= 3i64 && op <= 5i64) {
+                destination = keys[y];
+                if (n >= 0i64) {
+                    targets[(op - 3i64) * 10i64 + states[y]] = true;
+                    n = raw dispatch(states[0i64...4i64], y, n);
+                    if (n >= 0i64) { switches += 1i64; }
+                }
+            }
+            int64:code = 0i64;
+            if (op == 5i64) { code = seed =>! int64; }
+            ThreadKey:actor = keys[x] ??! Unreachable;
+            Change:c = raw thread_change(@t, actor, ACTIONS[op], destination, code);
+            if (c != raw expected(n)) { pass raw mismatch(i, x, y, op); }
+            if (n >= 0i64) {
+                states[x] = n;
+                if (n == 9i64) { codes[x] = code; }
+            }
+        }
+        for (int64:j in 0i64...4i64) {
+            ThreadKey:key = keys[j] ??! Unreachable;
+            int64:p = states[j];
+            if (p == 0i64) {
+                if (raw thread_view(@t, key) != NIL) { pass raw mismatch(i, x, y, op); }
+            } else {
+                bool:busy = p == 3i64 || p >= 7i64;
+                if (!(raw check_slot(@t, key, PHASES[p], busy, codes[j]))
+                    || (p == 3i64 && !(raw current(@t, key)))) {
+                    pass raw mismatch(i, x, y, op);
+                }
+            }
+            if (previous[j] != NIL && raw thread_view(@t, previous[j] ??! Unreachable) != NIL) {
+                pass raw mismatch(i, x, y, op);
+            }
+        }
+    }
+    for (int64:i in 0i64...seen.len) { if (!seen[i]) { pass false; } }
+    for (int64:i in 0i64...targets.len) { if (!targets[i]) { pass false; } }
+    pass switches > 1000i64;
+};
+
+// heap: allocated=0 peak_live=0 count=0
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw delayed())) { exit 1i32; }
+    if (!(raw handover())) { exit 2i32; }
+    if (!(raw exhaustion())) { exit 3i32; }
+    if (!(raw model_test())) { exit 4i32; }
+    if (!(raw last_join())) { exit 5i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

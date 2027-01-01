@@ -1,0 +1,9 @@
+// NITPICK-TYPE-118
+mod:zero_thread_key;
+
+use "../../src/structures/thread_state.npk".{ThreadKey};
+
+func:forge = ThreadKey() never fails {
+    ThreadKey[1]:keys = []; // refused
+    pass keys[0i64];
+};
