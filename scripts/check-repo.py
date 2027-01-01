@@ -494,6 +494,21 @@ def check_imports(name, module, complain=complain):
             )
             if public or not (boot or contexts or minimum):
                 complain(name, line, "only boot and thread code may manage stacks")
+        if target == ROOT / NUCLEUS / "apic.npk":
+            if public or name != "src/nucleus/apic_probe.npk":
+                complain(name, line, "only the APIC probe may start the local controller")
+        if target == ROOT / NUCLEUS / "apic_probe.npk":
+            if public or name != "tests/kernel/apic_test.npk":
+                complain(name, line, "only apic_test may import the APIC probe")
+        if target == ROOT / NUCLEUS / "local_irq.npk":
+            handler = name == "src/nucleus/trap.npk" and re.match(
+                r"\s*\.\s*\{local_handle\};", after
+            )
+            if public or not (handler or name in ("src/nucleus/apic.npk", "src/nucleus/apic_probe.npk")):
+                complain(name, line, "local registers belong to the APIC and its interrupt handler")
+        if target == ROOT / NUCLEUS / "areas.npk" and re.search(r"\barea_for_apic\b", after):
+            if name not in ("src/nucleus/apic.npk", "src/nucleus/apic_probe.npk"):
+                complain(name, line, "only the APIC may reserve its register page")
         if target == ROOT / NUCLEUS / "external.npk":
             if public or name not in (
                 "src/nucleus/areas.npk", "src/nucleus/edits.npk", "src/nucleus/external_probe.npk",

@@ -1,0 +1,4 @@
+// local registers belong to the APIC and its interrupt handler
+// check imports
+// file src/nucleus/trap.npk
+use "./local_irq.npk".{local_handle, reg_put}; // refused

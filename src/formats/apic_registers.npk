@@ -1,0 +1,66 @@
+mod:apic_registers;
+
+// Intel SDM 3A, 13.4 and 13.12.5. Preserve BSP and the relocated page.
+// Treat disabled and malformed states as unavailable during boot.
+pub enum:Mode = { Off; Xapic; X2apic; };
+pub fixed int64:APIC_BASE = 1Bhexi64;
+pub fixed int64:SELF_VECTOR = 0FAhexi64;
+pub fixed int64:ERROR_VECTOR = 0FEhexi64;
+pub fixed int64:SPURIOUS = 0FFhexi64;
+
+pub func:live_mode = Mode(uint64:base, int64:bits) never fails {
+    if (bits < 32i64 || bits > 52i64 || (base >> (bits =>! uint64)) != 0u64
+        || (base & 0AFFhexu64) != 800hexu64 || base < 4096u64) { pass Mode.Off; }
+    if ((base & 400hexu64) != 0u64) { pass Mode.X2apic; }
+    pass Mode.Xapic;
+};
+
+// Never disable the controller to force a downgrade. The only change
+// allowed here is xAPIC to x2APIC with both enable bits set.
+pub func:select_mode = uint64?(uint64:base, int64:bits, bool:capable, bool:extended) never fails {
+    Mode:m = raw live_mode(base, bits);
+    if (m == Mode.Off || (extended && !capable)) { pass NIL; }
+    if (extended) { pass base | 400hexu64; }
+    if (m != Mode.Xapic) { pass NIL; }
+    pass base;
+};
+
+// SDM 3A, figure 13-7. Refuse unknown layouts before indexing the LVT.
+pub func:last_slot = int64(uint32:version) never fails {
+    uint32:number = version & 0FFhexu32;
+    int64:last = ((version >> 16u32) & 0FFhexu32) => int64;
+    if (number < 10hexu32 || number > 15hexu32 || last < 3i64 || last > 6i64) { pass -1i64; }
+    pass last;
+};
+
+pub func:apic_id = uint32(uint32:value, Mode:mode) never fails {
+    if (mode == Mode.X2apic) { pass value; }
+    pass value >> 24u32;
+};
+
+// Version register bits 23:16 give the last index. Mask error first,
+// then timer, LINT0, LINT1, performance, thermal and CMCI as present.
+pub func:lvt_offset = int64(int64:index) never fails {
+    int64[7]:offsets = [370hexi64, 320hexi64, 350hexi64, 360hexi64,
+                        340hexi64, 330hexi64, 2F0hexi64];
+    pass offsets[index];
+};
+
+pub func:masked = uint32(int64:index) never fails {
+    // Even a masked entry needs a legal vector distinct from spurious.
+    if (index == 0i64) { pass 100FEhexu32; }
+    pass 100F0hexu32 | (index =>! uint32);
+};
+
+pub struct:Response = { bool:handled; bool:capture; bool:eoi; };
+
+pub func:respond = Response(int64:vector, uint32:service) never fails {
+    if (vector == SPURIOUS) {
+        pass Response{ handled: true, capture: false, eoi: false };
+    }
+    // Only acknowledge a real request at the top of ISR bank seven.
+    bool:is_error = vector == ERROR_VECTOR;
+    bool:ours = (is_error && (service >> 30u32) == 1u32)
+        || (vector == SELF_VECTOR && (service >> 26u32) == 1u32);
+    pass Response{ handled: ours, capture: ours && is_error, eoi: ours };
+};

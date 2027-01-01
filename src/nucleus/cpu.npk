@@ -8,15 +8,15 @@ use "./door.npk".{CpuId, boot_leaves, cpuid};
 pub enum:Feature = {
     Nx; Syscall; Fxsr; Sse2; Cx8; Pge;
     Pcid; Invpcid; Smep; Smap; Umip; Fsgsbase; Xsave; Xsaveopt; Xsavec;
-    Erms; Fsrm; Pdpe1gb; X2apic; TscDeadline; ConstantTsc; NonstopTsc; Rdrand; Rdseed; Pat; Tsc;
+    Erms; Fsrm; Pdpe1gb; X2apic; TscDeadline; ConstantTsc; NonstopTsc; Rdrand; Rdseed; Pat; Tsc; Apic;
     KvmClock; // A guest interface, outside the CPU flag names.
 };
 pub fixed int64:REQUIRED_COUNT = 6i64;
-pub fixed string[26]:FEATURE_NAMES = [
+pub fixed string[27]:FEATURE_NAMES = [
     "nx", "syscall", "fxsr", "sse2", "cx8", "pge",
     "pcid", "invpcid", "smep", "smap", "umip", "fsgsbase", "xsave", "xsaveopt", "xsavec",
     "erms", "fsrm", "pdpe1gb", "x2apic", "tsc_deadline_timer", "constant_tsc", "nonstop_tsc",
-    "rdrand", "rdseed", "pat", "tsc"
+    "rdrand", "rdseed", "pat", "tsc", "apic"
 ];
 
 pub struct:Processor = {
@@ -97,11 +97,10 @@ func:basic_features = NIL(Processor->:p, CpuId:basic, CpuId:extended) never fail
     drop record(p, Feature.Pdpe1gb, extended.edx, 26u32);
     drop record(p, Feature.Pcid, basic.ecx, 17u32);
     drop record(p, Feature.Rdrand, basic.ecx, 30u32);
-    if ((basic.edx & (1u32 << 9u32)) != 0u32) {       // local APIC
-        drop record(p, Feature.X2apic, basic.ecx, 21u32);
-        if ((basic.edx & (1u32 << 4u32)) != 0u32) {
-            drop record(p, Feature.TscDeadline, basic.ecx, 24u32);
-        }
+    drop record(p, Feature.Apic, basic.edx, 9u32);
+    drop record(p, Feature.X2apic, basic.ecx, 21u32);
+    if (raw has(p, Feature.Apic) && raw has(p, Feature.Tsc)) {
+        drop record(p, Feature.TscDeadline, basic.ecx, 24u32);
     }
     pass NIL;
 };
@@ -166,6 +165,9 @@ pub func:identify = Processor(fixed uint8[]:disabled) never fails {
     if ((remove & raw mask(Feature.Tsc)) != 0u32) {
         remove = remove | raw mask(Feature.TscDeadline) | raw mask(Feature.ConstantTsc)
                  | raw mask(Feature.NonstopTsc);
+    }
+    if ((remove & raw mask(Feature.Apic)) != 0u32) {
+        remove = remove | raw mask(Feature.X2apic) | raw mask(Feature.TscDeadline);
     }
     p.features = p.features & (~remove);
     if (raw has(@p, Feature.Tsc) && (remove & raw mask(Feature.KvmClock)) == 0u32

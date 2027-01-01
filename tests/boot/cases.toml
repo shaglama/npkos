@@ -727,7 +727,7 @@ model: 107
 model name: QEMU Virtual CPU version 2.5+
 stepping: 1
 address sizes: 40 bits physical, 48 bits virtual
-flags: nx syscall fxsr sse2 cx8 pge pat tsc
+flags: nx syscall fxsr sse2 cx8 pge pat tsc apic
 """
 
 [[case]]
@@ -2462,3 +2462,38 @@ serial = """
 [    0.000000] command line: "clearcpuid=tsc"
 {memory}
 """
+
+[[case]]
+name = "local APIC absent from CPUID"
+kernel = "apic_test"
+options = ["-cpu", "qemu64,-apic"]
+command = "absent"
+status = 0
+checks = ["APIC unavailable"]
+
+[[case]]
+name = "local APIC absent by request"
+kernel = "apic_test"
+command = "absent masked clearcpuid=apic"
+status = 0
+checks = ["x2APIC masked", "APIC unavailable"]
+
+[[case]]
+name = "local APIC register page"
+kernel = "apic_test"
+command = "classic clearcpuid=x2apic"
+status = 0
+checks = [
+    "x2APIC masked", "exclusive register page", "mode ID and masked sources",
+    "first self interrupt and nested spurious", "second self interrupt and nested spurious",
+]
+
+[[case]]
+name = "local APIC prefer x2APIC"
+kernel = "apic_test"
+command = ""
+status = 0
+checks = [
+    "mode ID and masked sources", "first self interrupt and nested spurious",
+    "second self interrupt and nested spurious",
+]

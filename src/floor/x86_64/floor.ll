@@ -70,7 +70,8 @@ declare i64 @boot_root()
                       i64, i64, i64, { i64, i64, i8 }, { i64, i64, i64, i8 },
                       i64, [2 x { i64, i64, i64, [32 x i8] }],
                       { i64, i64, ptr, ptr, ptr, ptr, i64, i64, i64, ptr, ptr, i64 },
-                      i64, [7 x i64], i64 } ; clock stage, basis and atomic maximum
+                      i64, [7 x i64], i64, ; clock stage, basis and atomic maximum
+                      [48 x i8], [5 x i64] } ; local APIC page owner, state and counters
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------

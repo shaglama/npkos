@@ -1,0 +1,4 @@
+// only apic_test may import the APIC probe
+// check imports
+// file src/kernel/start.npk
+use "../nucleus/apic_probe.npk".{ready}; // refused

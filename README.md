@@ -93,7 +93,7 @@ A [test kernel](tests/kernel/hold_test.npk) gives each area a Nitpick owner. Whe
 
 [The area registry](src/nucleus/areas.npk) queues the work until the last interrupt and spin lock have ended and the kernel page table is active. Eight single-page areas can share the flush that the switch already needs. A test checks the frame records immediately after invalidation, before the allocator can reclaim them.
 
-The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and [26 named features](research/2027-01-01-calibration.md#what-the-tests-establish).
+The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and [27 named features](research/2027-01-01-local-apic.md#guest-checks).
 
 If the processor supports a [page attribute table](src/nucleus/pat.npk), the kernel sets up write-back, write-combining and uncached selectors before switching page tables. With `clearcpuid=pat` it skips the register and refuses write-combining. All current RAM mappings use the same write-back selector.
 
@@ -110,6 +110,8 @@ The boot processor keeps separate [lists of held locks](src/nucleus/lock_context
 The nucleus uses those entries for [spin lock guards](src/nucleus/lock.npk). The compiler releases a guard when its owner leaves scope, including on error. Each acquisition checks the level. Interrupts stay masked until the last guard that requires it ends. For two locks at one level, `lock_two` acquires the lower address first and gives the caller the values in argument order. A [test kernel](tests/kernel/lock_test.npk) checks both argument orders and releases four single guards in all 24 orders.
 
 A [sleeping guard](src/nucleus/sleep_lock.npk) lets a worker keep a lock while another worker runs. A worker can try once or wait for ownership. When a guard drops, the oldest waiting worker gets the lock before it becomes runnable. The [tests](src/nucleus/sleep_probe.npk) keep a protected pointer across a yield, an interrupt return and a wait. Twenty workers also take turns incrementing one ordinary counter. The test checks the order of all two million increments.
+
+The [local APIC test](tests/kernel/apic_test.npk) sends the boot processor two interrupts. During each one it triggers a spurious interrupt and checks that the real request stays in service. The [guest results](research/2027-01-01-local-apic.md) cover memory-mapped xAPIC and x2APIC through processor registers. The scheduler still uses the legacy timer.
 
 The [timer test](tests/kernel/ticks.npk) enables the first hardware interrupt. It counts 4,000 ticks while checking a running sum and the source lines of errors raised in the interrupted code. A separate count checks the interrupt controller on every tick.
 

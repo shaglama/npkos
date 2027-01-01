@@ -2,7 +2,7 @@ mod:area_owner;
 
 // Shared with the permanent boot stack storage. Only the area allocator
 // imports the constructor and checks the serial number on release.
-pub enum:Purpose = { Stack; Heap; Table; Device; Firmware; Large; Held; };
+pub enum:Purpose = { Stack; Heap; Table; Device; Firmware; Large; Held; Controller; };
 pub struct:Area = {
     uint64:address; uint64:pages; uint64:length; Purpose:what; hidden uint64:serial;
 };
