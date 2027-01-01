@@ -442,7 +442,7 @@ The [race probe](../../src/nucleus/wait_race.npk) tests 24 combinations of deliv
 
 **Must catch** publishing readiness before writing the final field, with a forced yield in between.
 
-**State** open
+**State** in work (m3.21/initialize-once)
 
 ### M3.22 Measuring the cycle counter
 
