@@ -126,6 +126,12 @@ For a standalone bit set call `bits_extend` when `bits_room` gives zero, even if
 
 [Pass both pointers down](../tests/accept/ids.npk) when inserting from a helper. The optional input stays with the caller on `Full`. Check the returned ID before using it as an index. Retrieve a copy with `ids_get` or take the whole owner with `ids_remove`.
 
+## A fixed-capacity queue
+
+Choose the capacity with [`ring_new::<T>(size)`](../src/structures/ring.npk). `ring_room(@q)` returns `NIL` for an invalid size. For a positive byte count, [reserve the block and call `ring_grow(@q)`](../src/nucleus/container_probe.npk) once. Capacity zero needs no allocation and always rejects a value with `Full`. A queue still waiting for its block behaves the same way.
+
+[`ring_push(@q, @item)`](../tests/accept/queued.npk) empties the optional input on success. `ring_pop(@q)` returns the oldest owner or `NIL`. For a copyable type, use `ring_get(@q, offset)` for offsets in `0i64...q.count`. Each offset is relative to the current front of the queue.
+
 ## An ordered map
 
 A [tree](../src/structures/tree.npk) grows in nodes. Use [`tree_required(t, key)`](../tests/accept/ordered.npk) as the minimum total size for `tree_room`. For repeated insertions choose a larger pool to avoid copying all nodes at each split. Keep exclusive access from planning through insertion or repeat the check after a change.

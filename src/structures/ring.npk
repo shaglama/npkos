@@ -1,0 +1,69 @@
+mod:ring;
+
+pub use "./container_errors.npk".{Full, MissingValue};
+
+pub struct:Ring<T> = {
+    hidden List<T?>:slots;
+    hidden int64:capacity;
+    hidden int64:head;
+    hidden int64:tail;
+    sealed int64:count;
+};
+
+// Choose the capacity once. Until the caller reserves the block and
+// calls ring_grow, a push sees the same full queue as at capacity zero.
+pub func:ring_new<T> = Ring<T>(int64:capacity) never fails {
+    List<T?>[1]:vacant = [];
+    pass Ring{ slots: move(vacant[0i64]), capacity: capacity, head: 0i64, tail: 0i64, count: 0i64 };
+};
+
+pub func:ring_room<T> = int64?(Ring<T>->:q) never fails {
+    int64:width = #size_of<T?>();
+    int64:size = q.capacity;
+    if (size < 0i64 || width <= 0i64 || size > 140737488355328i64 / width) { pass NIL; }
+    if (size == q.slots.count) { pass 0i64; }
+    pass size * width;
+};
+
+pub func:ring_grow<T> = bool(Ring<T>->:q) never fails {
+    if ((raw ring_room(q) ?? 0i64) == 0i64) { pass false; }
+    List<T?>:slots = raw list_init::<T?>(q.capacity);
+    for (int64:i in 0i64...q.capacity) { drop list_push::<T?>(@slots, NIL); }
+    q.slots = move(slots);
+    pass true;
+};
+
+// Both positions coincide at full and empty. Only count distinguishes
+// them. Every caller of advance already has a slot in a nonempty block.
+func:advance = int64(int64:i, int64:size) never fails {
+    if (i + 1i64 == size) { pass 0i64; }
+    pass i + 1i64;
+};
+
+pub func:ring_push<T> = NIL(Ring<T>->:q, T?->:item) {
+    if ((<-item) == NIL) { fail MissingValue; }
+    if (q.count == q.slots.count) { fail Full; }
+    q.slots[q.tail] = move(<-item);
+    <-item = NIL;
+    q.tail = raw advance(q.tail, q.slots.count);
+    q.count += 1i64;
+    pass NIL;
+};
+
+pub func:ring_pop<T> = T?(Ring<T>->:q) never fails {
+    if (q.count == 0i64) { pass NIL; }
+    T?:item = move(q.slots[q.head]);
+    q.slots[q.head] = NIL;
+    q.head = raw advance(q.head, q.slots.count);
+    q.count -= 1i64;
+    pass move(item);
+};
+
+// Offset zero is the oldest item. The checked offset and head are
+// each smaller than the capacity, so a single subtraction suffices.
+pub func:ring_get<T: Copy> = T?(Ring<T>->:q, int64:offset) never fails {
+    if (offset < 0i64 || offset >= q.count) { pass NIL; }
+    int64:i = q.head + offset;
+    if (i >= q.slots.count) { i -= q.slots.count; }
+    pass q.slots[i];
+};

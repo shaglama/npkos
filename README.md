@@ -57,6 +57,8 @@ An [ordered map](src/structures/tree.npk) finds neighboring keys and scans a ran
 
 A [hash table](src/structures/table.npk) lets callers check every name with the same hash. A [host test](tests/host/table_test.npk) keeps eight such names and their owned lists through a resize. The [name hash](src/structures/siphash.npk) uses SipHash-2-4 with a key supplied by the caller.
 
+A [fixed-capacity ring](src/structures/ring.npk) returns values in the order they arrived. A full ring leaves the value with its caller. A [kernel test](src/nucleus/container_probe.npk) moves one owned list through the ID table, ring, ordered map and hash table, reserving each block before the container grows.
+
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 
 [A live test](tests/kernel/flush_test.npk) switches to a private root and repeats the 50,000 edits. It reads through the new mappings and checks that a removed page faults and a page made read-only refuses a write. The kernel holds removed pages and empty tables until the processor has invalidated the old translations.

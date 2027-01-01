@@ -1,0 +1,108 @@
+mod:container_probe;
+
+use "./reserve.npk".{KeptBlock, NoMemory, heap_keep, arm, spent};
+use "./heap.npk".{heap_live};
+use "./storage.npk".{list_try};
+use "../structures/container_errors.npk".{Full};
+use "../structures/bits.npk".{Bits, bits_new, bits_room, bits_grow, bits_extend, bits_write};
+use "../structures/ids.npk".{Ids, ids_new, ids_room, ids_grow, ids_insert, ids_remove};
+use "../structures/ring.npk".{Ring, ring_new, ring_room, ring_grow, ring_push, ring_pop};
+use "../structures/tree.npk".{
+    Tree, tree_new, tree_required, tree_room, tree_grow, tree_insert, tree_remove
+};
+use "../structures/table.npk".{
+    Table, Hit, table_new, table_room, table_grow, table_insert, table_remove
+};
+
+func:denied = bool(int64?:request) never fails {
+    int64:bytes = request ?? 0i64;
+    if (bytes <= 0i64) { pass false; }
+    Result<KeptBlock>:r = heap_keep(bytes);
+    if (r.is_error) { pass r.err == NoMemory; }
+    pass false;
+};
+
+// Try each first block with only the protected frames left. Even a
+// one-slot queue must leave the value in the caller after refusal.
+pub func:container_limits = bool() never fails {
+    uint64:before = raw heap_live();
+    Bits:b = raw bits_new();
+    Ids<int64>:ids = raw ids_new::<int64>();
+    Ring<int64>:q = raw ring_new::<int64>(1i64);
+    Tree<int64>:tree = raw tree_new::<int64>();
+    Table<int64>:table = raw table_new::<int64>();
+    int64?:item = 27i64;
+    if (!(raw denied(raw bits_room(@b, 65i64)))
+        || !(raw denied(raw ids_room(@ids, 1i64)))
+        || !(raw denied(raw ring_room(@q)))
+        || !(raw denied(raw tree_room(@tree, 1i64)))
+        || !(raw denied(raw table_room(@table, 1i64)))) { pass false; }
+    Result<NIL>:r = ring_push(@q, @item);
+    if (r.is_error) {
+        pass r.err == Full && (item ?? -1i64) == 27i64 && q.count == 0i64
+            && raw heap_live() == before;
+    }
+    pass false;
+};
+
+// Every positive room result must predict exactly the next allocation.
+// Keep all the blocks live as one payload moves between their owners.
+pub func:transfer = bool() never fails {
+    Bits:b = raw bits_new();
+    Ids<List<int64>>:ids = raw ids_new::<List<int64>>();
+    Ring<List<int64>>:q = raw ring_new::<List<int64>>(3i64);
+    Tree<List<int64>>:tree = raw tree_new::<List<int64>>();
+    Table<List<int64>>:table = raw table_new::<List<int64>>();
+    List<int64>:payload = list_try::<int64>(1i64) ?! Unreachable;
+    drop list_push(@payload, 93i64);
+    List<int64>?:item = move(payload);
+    if (raw heap_live() != 1u64) { pass false; }
+    {
+        KeptBlock:k = heap_keep(raw bits_room(@b, 65i64) ??! Unreachable) ?! Unreachable;
+        discard(raw arm(@k));
+        if (!(raw bits_grow(@b, 65i64)) || !(raw spent(@k))) { pass false; }
+    }
+    if (!(raw bits_extend(@b, 65i64)) || !(raw bits_write(@b, 64i64, true))) { pass false; }
+    for (int64:i in 0i64...2i64) {
+        KeptBlock:k = heap_keep(raw ids_room(@ids, 65i64) ??! Unreachable) ?! Unreachable;
+        discard(raw arm(@k));
+        if (!(raw ids_grow(@ids, 65i64)) || !(raw spent(@k))) { pass false; }
+        if (i == 0i64) {
+            // The first reservation still owns the only slot. The second
+            // block must wait, and the new IDs must remain unavailable.
+            if (!(raw denied(raw ids_room(@ids, 65i64)))) { pass false; }
+            Result<int64>:r = ids_insert(@ids, 64i64, @item);
+            if (r.is_error) {
+                if (r.err != Full || item == NIL || ids.count != 0i64) { pass false; }
+            } else { pass false; }
+        }
+    }
+    if ((ids_insert(@ids, 64i64, @item) ?! Unreachable) != 64i64 || item != NIL) { pass false; }
+    item = raw ids_remove(@ids, 64i64);
+    {
+        KeptBlock:k = heap_keep(raw ring_room(@q) ??! Unreachable) ?! Unreachable;
+        discard(raw arm(@k));
+        if (!(raw ring_grow(@q)) || !(raw spent(@k))) { pass false; }
+    }
+    discard(ring_push(@q, @item) ?! Unreachable);
+    if (item != NIL || raw ring_grow(@q)) { pass false; }
+    item = raw ring_pop(@q);
+    {
+        int64:n = raw tree_required(@tree, 5u64);
+        KeptBlock:k = heap_keep(raw tree_room(@tree, n) ??! Unreachable) ?! Unreachable;
+        discard(raw arm(@k));
+        if (!(raw tree_grow(@tree, n)) || !(raw spent(@k))) { pass false; }
+    }
+    if ((tree_insert(@tree, 5u64, @item) ?! Unreachable) != NIL || item != NIL) { pass false; }
+    item = raw tree_remove(@tree, 5u64);
+    {
+        KeptBlock:k = heap_keep(raw table_room(@table, 3i64) ??! Unreachable) ?! Unreachable;
+        discard(raw arm(@k));
+        if (!(raw table_grow(@table, 3i64)) || !(raw spent(@k))) { pass false; }
+    }
+    Hit:h = table_insert(@table, 5u64, @item) ?! Unreachable;
+    if (item != NIL) { pass false; }
+    List<int64>:back = raw table_remove(@table, h) ??! Unreachable;
+    pass back.count == 1i64 && back[0i64] == 93i64 && raw heap_live() == 7u64
+        && ids.count == 0i64 && q.count == 0i64 && tree.count == 0i64 && table.count == 0i64;
+};

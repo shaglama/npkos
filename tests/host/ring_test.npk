@@ -1,0 +1,134 @@
+mod:ring_test;
+
+use "../../src/structures/ring.npk".{
+    Ring, Full, MissingValue, ring_new, ring_room, ring_grow, ring_push, ring_pop, ring_get
+};
+
+func:bounds = bool() never fails {
+    Ring<int64>:negative = raw ring_new::<int64>(-1i64);
+    Ring<int64>:largest = raw ring_new::<int64>(8796093022208i64);
+    Ring<int64>:over = raw ring_new::<int64>(8796093022209i64);
+    Ring<int64>:huge = raw ring_new::<int64>(9223372036854775807i64);
+    pass raw ring_room(@negative) == NIL && !(raw ring_grow(@negative))
+        && (raw ring_room(@largest) ?? -1i64) == 140737488355328i64
+        && raw ring_room(@over) == NIL && !(raw ring_grow(@over))
+        && raw ring_room(@huge) == NIL && !(raw ring_grow(@huge));
+};
+
+// Shift the whole reference queue on removal. It never wraps.
+func:model_test = bool(int64:size) never fails {
+    Ring<int64>:q = raw ring_new::<int64>(size);
+    int64?:item = 42i64;
+    Result<NIL>:early = ring_push(@q, @item);
+    if (early.is_error) {
+        if (early.err != Full || (item ?? -1i64) != 42i64) { pass false; }
+    } else { pass false; }
+    if (q.count != 0i64 || raw ring_pop(@q) != NIL || raw ring_get(@q, 0i64) != NIL
+        || (raw ring_room(@q) ?? -1i64) != size * 16i64
+        || raw ring_grow(@q) != (size > 0i64) || raw ring_grow(@q)
+        || (raw ring_room(@q) ?? -1i64) != 0i64) { pass false; }
+    item = NIL;
+    Result<NIL>:missing = ring_push(@q, @item);
+    if (missing.is_error) {
+        if (missing.err != MissingValue) { pass false; }
+    } else { pass false; }
+
+    int64[17]:model = [];
+    int64:count = 0i64;
+    int64:filled = 0i64;
+    int64:emptied = 0i64;
+    uint64:state = 1701u64;
+    for (int64:step in 0i64...1000000i64) {
+        state = state *% 6364136223846793005u64 +% 1u64;
+        if ((state >> 63u64) == 0u64) {
+            item = step;
+            Result<NIL>:r = ring_push(@q, @item);
+            if (r.is_error) {
+                if (r.err != Full || count != size || (item ?? -1i64) != step) { pass false; }
+            } else {
+                if (item != NIL || count == size) { pass false; }
+                model[count] = step;
+                count += 1i64;
+                if (count == size) { filled += 1i64; }
+            }
+        } else {
+            int64?:value = raw ring_pop(@q);
+            if (count == 0i64) {
+                if (value != NIL) { pass false; }
+            } else {
+                if ((value ?? -1i64) != model[0i64]) { pass false; }
+                count -= 1i64;
+                for (int64:i in 0i64...count) { model[i] = model[i + 1i64]; }
+                if (count == 0i64) { emptied += 1i64; }
+            }
+        }
+        if (q.count != count || raw ring_get(@q, count) != NIL || raw ring_grow(@q)) {
+            pass false;
+        }
+        for (int64:i in 0i64...count) {
+            if ((raw ring_get(@q, i) ?? -1i64) != model[i]) { pass false; }
+        }
+    }
+    if (raw ring_get(@q, -1i64) != NIL || raw ring_get(@q, 9223372036854775807i64) != NIL) {
+        pass false;
+    }
+    for (int64:i in 0i64...count) {
+        if ((raw ring_pop(@q) ?? -1i64) != model[i]) { pass false; }
+    }
+    pass q.count == 0i64 && raw ring_pop(@q) == NIL
+        && (size == 0i64 || (filled > 1000i64 && emptied > 1000i64));
+};
+
+func:owners = bool() never fails {
+    Ring<List<int64>>:q = raw ring_new::<List<int64>>(3i64);
+    List<int64>?:item = NIL;
+    if ((raw ring_room(@q) ?? -1i64) != 96i64 || !(raw ring_grow(@q))) { pass false; }
+    for (int64:i in 0i64...4i64) {
+        List<int64>:payload = raw list_init::<int64>(1i64);
+        drop list_push(@payload, i);
+        item = move(payload);
+        if (i == 3i64) {
+            Result<NIL>:refused = ring_push(@q, @item);
+            if (refused.is_error) {
+                if (refused.err != Full || item == NIL || q.count != 3i64) { pass false; }
+            } else { pass false; }
+            List<int64>:first = raw ring_pop(@q) ??! Unreachable;
+            if (first[0i64] != 0i64) { pass false; }
+        }
+        discard(ring_push(@q, @item) ?! Unreachable);
+        if (item != NIL) { pass false; }
+    }
+    // Rotate through the same slots, leaving one owner for queue cleanup.
+    for (int64:i in 0i64...1000i64) {
+        item = raw ring_pop(@q);
+        discard(ring_push(@q, @item) ?! Unreachable);
+        if (item != NIL || q.count != 3i64) { pass false; }
+    }
+    List<int64>:second = raw ring_pop(@q) ??! Unreachable;
+    List<int64>:third = raw ring_pop(@q) ??! Unreachable;
+    List<int64>:remaining = raw ring_pop(@q) ??! Unreachable;
+    if (second[0i64] != 2i64 || third[0i64] != 3i64 || remaining[0i64] != 1i64) { pass false; }
+    item = move(remaining);
+    discard(ring_push(@q, @item) ?! Unreachable);
+    pass q.count == 1i64 && item == NIL;
+};
+
+// The models allocate 16 + 272 bytes. Each owner run in between needs a
+// 96-byte block and four 8-byte payloads. Leaked owners raise the last peak.
+// heap: allocated=672 peak_live=272 count=17
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw bounds()) || !(raw model_test(0i64)) || !(raw model_test(1i64))) { exit 1i32; }
+    for (int64:i in 0i64...3i64) { if (!(raw owners())) { exit 2i32; } }
+    if (!(raw model_test(17i64))) { exit 1i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, DecreasesViolated,
+         Full, MissingValue, ShiftRange, LimitViolated, StackExhausted, MachineFault,
+         Unreachable, HeapOom, HeapBadRequest, WildLeak) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

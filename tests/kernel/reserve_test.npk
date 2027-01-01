@@ -14,9 +14,10 @@ use "../../src/nucleus/tables.npk".{build_root, activate};
 use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks, prepare_reserve};
 use "../../src/nucleus/reserve_probe.npk".{
     start, pressure, bounds, overhead, cancellation, interrupted, replacement, recovered,
-    list_growth, byte_lengths, storage_pressure, random_requests
+    list_growth, byte_lengths, storage_pressure, random_requests, containers
 };
 use "../../src/formats/reservations.npk".{Plan};
+use "../../src/structures/container_errors.npk".{Full, MissingValue};
 
 func:main = int32(cstring[]:_~argv) {
     Processor:cpu = raw boot_processor();
@@ -37,6 +38,7 @@ func:main = int32(cstring[]:_~argv) {
     drop check(@t, "cancellation and nested attempts", raw cancellation());
     drop check(@t, "an interrupt cannot take a reserved block", raw interrupted());
     drop check(@t, "resize preserves the source until replacement", raw replacement());
+    drop check(@t, "reserved blocks and owner transfers between containers", raw containers());
     drop check(@t, "root and free lists", raw recovered());
     exit raw checks_finish(@t);
 };
@@ -47,7 +49,7 @@ func:failsafe = int32(Error:e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
          HeapBadHold, NoMemory, WildLeak, LimitViolated, EarlyClosed, FrameBadGive,
-         DoorMismatch, PortUnavailable) { exit 1i32; },
+         Full, MissingValue, DoorMismatch, PortUnavailable) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;

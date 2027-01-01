@@ -62,7 +62,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.27](steps/02-memory.md#m227-tables-with-colliding-keys) adds open addressing and caller-keyed SipHash-2-4. Host tests cover two million operations per level, equal hashes and the published vectors.
 
-Start [M2.15](steps/02-memory.md#m215-containers) with the fixed-capacity ring and check ownership and allocation across the four containers. Reuse [the container errors](../src/structures/container_errors.npk).
+[M2.15](steps/02-memory.md#m215-containers) adds a fixed-capacity ring. Run `scripts/host-test.sh` for the models and `scripts/boot-test.py 'memory reserve'` for the transfers between containers.
+
+Next, review [M3, threads and time](steps/03-threads-and-time.md) against the kernel and compiler before starting [M3.1](steps/03-threads-and-time.md#m31-threads). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

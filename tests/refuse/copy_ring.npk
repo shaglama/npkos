@@ -1,0 +1,8 @@
+// NITPICK-TYPE-017
+mod:copy_ring;
+
+use "../../src/structures/ring.npk".{Ring, ring_get};
+
+func:duplicate = List<int64>?(Ring<List<int64>>->:q) never fails {
+    pass raw ring_get(q, 0i64); // refused
+};

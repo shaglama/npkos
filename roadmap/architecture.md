@@ -30,7 +30,7 @@ npkos is one program in one address space, like Linux. What is different is how 
 The rule for the nucleus: **whatever safe code does with it, memory stays intact.** Safe code may call its functions in any order, with any numbers, from any thread. A function that needs a promise from its caller does not belong in its public part.
 
 - `src/formats/` has everything that takes bytes from outside apart: executables, file systems, packets, tables of the firmware, descriptors of devices. These are the classic places for holes. Here they are ordinary functions from a slice to a value, so they run in tests on the host, millions of times per minute.
-- `src/structures/` has containers: trees, tables, bitmaps. They hold their parts in lists and point with numbers, so they need no raw memory either.
+- `src/structures/` holds bit sets, ID tables, trees, hash tables and queues. They use lists and indices, so they need no raw memory either.
 - `src/kernel/` has what is npkos's own: threads, time, processes, the log. `src/linux/` translates: system calls, structures, `/proc`, `ioctl` numbers. Code in `src/kernel/` doesn't know how Linux numbers things.
 
 ## Address space
@@ -123,6 +123,8 @@ The [compiler interface](../src/nucleus/runtime.npk) uses the same heap for manu
 [reserve_check](../src/nucleus/reserve.npk) returns `NoMemory` at or below the threshold. A successful check promises nothing about the next grant. To secure a particular allocation, `heap_keep` takes the actual block up front. Only the boot context can do this today. A second attempt fails while the first owner lives. Arming the owner lets the next compiler allocation in the same context take the block if its byte count matches. A mismatch ends the attempt. An interrupt cannot consume or disarm it. Cleanup returns any unused block, including on an error exit.
 
 [Fallible lists](../src/nucleus/storage.npk) reserve the exact allocation the prelude will make, including its initial slot and its repeated doubling on growth. After `list_grow_try(@items, extra)` succeeds, `extra` further appends fit. A refusal leaves the count, capacity and elements alone. The list hides its address, so growing a block larger than one page requires the kernel root and a free table guard in case the source is a guarded area.
+
+[Containers](patterns.md#growing-a-container) report the byte count for one block at a time. The [kernel test](../src/nucleus/container_probe.npk) reserves each block and checks that growth consumed it. The ID table waits for both the bit set and the slots before offering a new ID. A [ring](../src/structures/ring.npk) uses at most one block throughout its life. Insertions never grow these containers. If one needs more space it returns `Full` and leaves the owner with its caller.
 
 `bytes_new` gives one owner a zeroed heap block of up to 4 MiB. The owner lends a mutable slice of exactly the requested length. A zero-length owner still holds a distinct block. The heap handles this request directly and checks the reserve before allocating.
 
