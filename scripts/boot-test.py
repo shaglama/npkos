@@ -365,7 +365,9 @@ def main():
     # emulator can miss the PIT edge by more than the 0.1% tolerance.
     def measuring(item):
         _, (_, case) = item
-        return case["kernel"] in ("clock_test", "npkos")
+        return case["kernel"] in ("clock_test", "npkos") or (
+            case["kernel"] == "apic_test" and "timer" in case["command"].split()
+        )
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for alone, group in groupby(attempts, measuring):

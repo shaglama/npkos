@@ -7,7 +7,7 @@ use "./door.npk".{
 use "./cpu.npk".{Processor, Feature, has};
 use "./percpu.npk".{cpu_number, in_interrupt};
 use "./areas.npk".{area_for_apic};
-use "./local_irq.npk".{reg_get, reg_put, ESR};
+use "./apic_io.npk".{reg_get, reg_put, ESR};
 use "../formats/apic_registers.npk".{
     Mode, APIC_BASE, select_mode, last_slot, apic_id, lvt_offset, masked
 };

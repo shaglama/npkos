@@ -113,6 +113,8 @@ A [sleeping guard](src/nucleus/sleep_lock.npk) lets a worker keep a lock while a
 
 The [local APIC test](tests/kernel/apic_test.npk) sends the boot processor two interrupts. During each one it triggers a spurious interrupt and checks that the real request stays in service. The [guest results](research/2027-01-01-local-apic.md) cover memory-mapped xAPIC and x2APIC through processor registers. The scheduler still uses the legacy timer.
 
+The [local timer](src/nucleus/apic_timer.npk) can interrupt the boot processor at a deadline. The test kernel cancels and replaces requests with an interrupt already pending, then checks 1,000 deadlines. The [KVM measurements](research/2027-01-01-local-timer.md) include deliveries later than the 100 µs target.
+
 The [timer test](tests/kernel/ticks.npk) enables the first hardware interrupt. It counts 4,000 ticks while checking a running sum and the source lines of errors raised in the interrupted code. A separate count checks the interrupt controller on every tick.
 
 In the [lock test](src/nucleus/lock_probe.npk), the main loop and timer handler share a counter. The loop waits until the interrupt controller has a request pending, releases one guard and checks that the request still has to wait. The handler takes the counter lock after the last guard ends. A [separate KVM measurement](research/2026-12-31-spin-guards.md) covers both kinds of uncontended spin guard.

@@ -1,0 +1,23 @@
+mod:one_shot;
+
+use "./scale.npk".{Division, divide_wide};
+
+// Both interfaces reserve zero for disarm. One means the next count
+// or an absolute TSC value already reached. Future targets need conversion.
+pub func:due_value = uint64(uint64:now, uint64:target) never fails {
+    if (now >= target) { pass 1u64; }
+    pass 0u64;
+};
+
+// Ceiling of delta * measured counts / elapsed ns. Take one full
+// countdown at a time, retaining the absolute deadline through each IRQ.
+pub func:count_for = uint32(uint64:delta, uint64:counts, uint64:elapsed) never fails {
+    if (counts == 0u64 || elapsed == 0u64) { pass 0u32; }
+    uint128:amount = (delta => uint128) * (counts => uint128);
+    uint128:span = elapsed => uint128;
+    if (amount >= ((~0u32) => uint128) * span) { pass ~0u32; }
+    Division:d = (raw divide_wide(amount, span)) ??! Unreachable;
+    uint32:n = d.quotient =>! uint32;
+    if (d.remainder != 0u128) { pass n + 1u32; }
+    pass n;
+};

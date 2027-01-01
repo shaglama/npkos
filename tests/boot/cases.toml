@@ -2497,3 +2497,30 @@ checks = [
     "mode ID and masked sources", "first self interrupt and nested spurious",
     "second self interrupt and nested spurious",
 ]
+
+[[case]]
+name = "local APIC timer without reference"
+kernel = "apic_test"
+command = "timer offline clearcpuid=tsc"
+status = 0
+checks = ["timer needs clock"]
+
+[[case]]
+name = "local APIC timer countdown"
+kernel = "apic_test"
+command = "timer countdown clearcpuid=tsc_deadline_timer"
+status = 0
+checks = [
+    "verified timer mode", "overdue and rearm in handler",
+    "cancel pending vector", "replace pending vector", "1000 deadlines",
+]
+
+[[case]]
+name = "local APIC timer prefer deadline"
+kernel = "apic_test"
+command = "timer"
+status = 0
+checks = [
+    "verified timer mode", "overdue and rearm in handler",
+    "cancel pending vector", "replace pending vector", "1000 deadlines",
+]

@@ -2,14 +2,20 @@ mod:apic_probe;
 
 use "./door.npk".{
     KernelState, LocalApic, kernel_state, interrupts_save, interrupts_restore, write_msr,
-    panic_stage, relax, cpuid
+    panic_stage, relax, cpuid, LocalTimer, read_msr
 };
 use "./percpu.npk".{cpu_number, in_interrupt};
 use "./cpu.npk".{Processor};
 use "./areas.npk".{Area, area_for_apic, area_free};
 use "./apic.npk".{Controller, start_apic};
-use "./local_irq.npk".{reg_get, reg_put, ISR_HIGH};
+use "./apic_io.npk".{reg_get, reg_put, ISR_HIGH};
 use "../formats/apic_registers.npk".{Mode, SELF_VECTOR};
+
+use "./apic_timer.npk".{timer_start, timer_set, timer_cancel};
+use "./timekeeper.npk".{monotonic};
+use "../formats/clock.npk".{Instant, after_ns};
+use "../formats/monotonic.npk".{Moment, Health};
+use "../drivers/uart.npk".{Uart, uart_write, uart_write_signed};
 
 fixed int64:ICR = 300hexi64;
 
@@ -79,4 +85,136 @@ pub func:self_request = bool() never fails {
     pass enabled && a.delivered.load() == before +% 1u64
         && a.spurious.load() == spurious +% 1u64 && a.errors.load() == 0u64
         && raw reg_get(a, ISR_HIGH) == 0u32;
+};
+
+// The first expiry must be able to install its successor before IRET.
+func:expired = NIL(uint64:now) never fails {
+    KernelState->:s = raw kernel_state();
+    LocalTimer->:t = @s.timer;
+    if (t.expiries.load() == 1u64) {
+        Instant?:next = raw after_ns(Instant{ ns: now }, 1000000u64);
+        if (next == NIL || !(raw timer_set(next ??! Unreachable))) { t.failed.store(1u64); }
+    }
+    pass NIL;
+};
+
+pub func:timer_ready = bool(Processor->:cpu, bool:absolute) never fails {
+    if (raw timer_cancel() || raw timer_set(Instant{ ns: 0u64 })
+        || !(raw timer_start(cpu, expired)) || raw timer_start(cpu, expired)) { pass false; }
+    KernelState->:s = raw kernel_state();
+    uint32:entry = raw reg_get(@s.apic, 320hexi64) & 700FFhexu32;
+    if (absolute) { pass entry == 400F1hexu32; }
+    pass entry == 0F1hexu32;
+};
+
+pub func:no_reference = bool(Processor->:cpu) never fails {
+    pass !(raw timer_start(cpu, expired)) && !(raw timer_set(Instant{ ns: 0u64 }));
+};
+
+// The atomic counters change only in the handler. Wait for the requested
+// count with IF set and check the exact result with IF clear again.
+func:receive = uint64?(LocalTimer->:t, uint64:wanted, bool:logical) never fails {
+    uint64:last = 0u64;
+    drop interrupts_restore(true);
+    for (int64:i in 0i64...5000000i64) {
+        if (t.failed.load() != 0u64) { break; }
+        // Record the last sample definitely before the interrupt. This
+        // bounds how long guest polling could have stopped on a late arm.
+        Moment:m = raw monotonic();
+        if (logical) {
+            if (t.expiries.load() >= wanted) { break; }
+        } else if (t.interrupts.load() >= wanted) { break; }
+        if (m.status != Health.Ready) { break; }
+        last = m.time.ns;
+    }
+    if (!(raw interrupts_save()) || t.failed.load() != 0u64) { pass NIL; }
+    if (logical && t.expiries.load() == wanted) { pass last; }
+    if (!logical && t.interrupts.load() == wanted) { pass last; }
+    pass NIL;
+};
+
+pub func:overdue = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    LocalTimer->:t = @s.timer;
+    pass raw timer_set(Instant{ ns: 0u64 }) && raw receive(t, 2u64, true) != NIL
+        && t.target >= 1000000u64 && t.latest.load() >= t.target && !(raw timer_cancel());
+};
+
+// Observe a real IRR bit with IF clear. Withdraw or replace its arm
+// before letting the processor deliver the old vector.
+pub func:delayed = bool(bool:replace) never fails {
+    KernelState->:s = raw kernel_state();
+    LocalTimer->:t = @s.timer;
+    LocalApic->:a = @s.apic;
+    uint64:before = t.interrupts.load();
+    uint64:fired = t.expiries.load();
+    if (!(raw timer_set(Instant{ ns: 0u64 }))) { pass false; }
+    bool:pending = false;
+    for (int64:i in 0i64...100000i64) {
+        if ((raw reg_get(a, 270hexi64) & 20000hexu32) != 0u32) {
+            pending = true;
+            break;
+        }
+        drop relax();
+    }
+    if (!pending) { pass false; }
+    if (replace) {
+        Moment:m = raw monotonic();
+        Instant?:far = raw after_ns(m.time, 3600000000000u64);
+        if (m.status != Health.Ready || far == NIL
+            || !(raw timer_set(far ??! Unreachable))) { pass false; }
+        // Leave only the old IRR bit and the new logical arm. Simulate
+        // the counter reaching zero without waiting an hour. Readback
+        // after delivery must see a fresh arm, not the original one.
+        if (t.counts == 0u64) { drop write_msr(6E0hexi64, 0i64); }
+        else { drop reg_put(a, 380hexi64, 0u32); }
+    } else if (!(raw timer_cancel())) { pass false; }
+    if (raw receive(t, before +% 1u64, false) == NIL || t.expiries.load() != fired) { pass false; }
+    if (replace) {
+        if (t.counts == 0u64) {
+            if (raw read_msr(6E0hexi64) == 0i64) { pass false; }
+        } else if (raw reg_get(a, 380hexi64) != ~0u32) { pass false; }
+        if (!(raw timer_cancel())) { pass false; }
+    }
+    if (raw timer_cancel()) { pass false; }
+    if (t.counts == 0u64) { pass raw read_msr(6E0hexi64) == 0i64; }
+    pass raw reg_get(a, 390hexi64) == 0u32;
+};
+
+pub func:intervals = bool(Uart->:u, bool:samples) never fails {
+    KernelState->:s = raw kernel_state();
+    LocalTimer->:t = @s.timer;
+    uint64:seed = 324u64;
+    for (int64:i in 0i64...1000i64) {
+        seed = seed *% 6364136223846793005u64 +% 1u64;
+        uint64:delay = 10000u64 + (seed >> 16u64) % 9990001u64;
+        uint64:vectors = t.interrupts.load();
+        uint64:before = t.expiries.load();
+        Moment:m = raw monotonic();
+        Instant?:target = raw after_ns(m.time, delay);
+        uint64?:last = NIL;
+        if (m.status == Health.Ready && target != NIL && raw timer_set(target ??! Unreachable)) {
+            last = raw receive(t, before +% 1u64, true);
+        }
+        if (last == NIL || t.latest.load() < (target ??! Unreachable).ns || t.armed != 0u64) {
+            drop uart_write(u, "seed 324 request ");
+            drop uart_write_signed(u, i);
+            drop uart_write(u, "\n");
+            pass false;
+        }
+        if (samples) {
+            Instant:goal = target ??! Unreachable;
+            drop uart_write_signed(u, delay =>! int64);
+            drop uart_write(u, " ");
+            drop uart_write_signed(u, goal.ns =>! int64);
+            drop uart_write(u, " ");
+            drop uart_write_signed(u, t.latest.load() =>! int64);
+            drop uart_write(u, " ");
+            drop uart_write_signed(u, (t.interrupts.load() -% vectors) =>! int64);
+            drop uart_write(u, " ");
+            drop uart_write_signed(u, (last ??! Unreachable) =>! int64);
+            drop uart_write(u, "\n");
+        }
+    }
+    pass true;
 };

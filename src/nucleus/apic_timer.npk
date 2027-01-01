@@ -1,0 +1,177 @@
+mod:apic_timer;
+
+use "./door.npk".{
+    KernelState, LocalApic, LocalTimer, kernel_state, interrupts_save, interrupts_restore,
+    memory_fence, write_msr, panic_stage, relax
+};
+use "./percpu.npk".{cpu_number, in_interrupt};
+use "./cpu.npk".{Processor, Feature, has};
+use "./apic_io.npk".{reg_get, reg_put};
+use "./timekeeper.npk".{monotonic, deadline_tick};
+use "../formats/apic_registers.npk".{TIMER_VECTOR};
+use "../formats/clock.npk".{Instant};
+use "../formats/monotonic.npk".{Moment, Health};
+use "../formats/one_shot.npk".{due_value, count_for};
+
+fixed int64:LVT = 320hexi64;
+fixed int64:INITIAL = 380hexi64;
+fixed int64:CURRENT = 390hexi64;
+fixed int64:DIVIDE = 3E0hexi64;
+fixed int64:DEADLINE = 6E0hexi64;
+fixed uint32:MASK = 10000hexu32;
+fixed uint32:ABSOLUTE = 40000hexu32;
+
+struct:Point = { uint64:ns; uint32:count; };
+
+// The two reads bound the sample even across a VM exit. Reject a long
+// pause instead of letting it dominate the estimate.
+func:point = Point?(LocalApic->:a) never fails {
+    Moment:left = raw monotonic();
+    uint32:n = raw reg_get(a, CURRENT);
+    Moment:right = raw monotonic();
+    if (left.status != Health.Ready || right.status != Health.Ready || n == 0u32
+        || right.time.ns < left.time.ns || right.time.ns - left.time.ns > 50000u64) { pass NIL; }
+    pass Point{ ns: left.time.ns + (right.time.ns - left.time.ns) / 2u64, count: n };
+};
+
+func:measure = bool(LocalApic->:a, LocalTimer->:t) never fails {
+    Point?:first = raw point(a);
+    if (first == NIL) { pass false; }
+    Point:start = first ??! Unreachable;
+    for (int64:i in 0i64...2000000i64) {
+        Moment:m = raw monotonic();
+        if (m.status != Health.Ready || m.time.ns < start.ns) { pass false; }
+        if (m.time.ns - start.ns >= 10000000u64) {
+            Point?:last = raw point(a);
+            if (last == NIL) { pass false; }
+            Point:stop = last ??! Unreachable;
+            if (stop.count >= start.count || stop.ns <= start.ns
+                || stop.ns - start.ns > 50000000u64) { pass false; }
+            t.counts = (start.count - stop.count) => uint64;
+            t.elapsed = stop.ns - start.ns;
+            pass true;
+        }
+        drop relax();
+    }
+    pass false;
+};
+
+// Called after APIC setup with IF clear. Reserve the shared timer slot
+// through setup. Keep the LVT masked and the count stopped on refusal.
+pub func:timer_start = bool(Processor->:cpu, func NIL(uint64) never fails:expire) never fails {
+    if (raw cpu_number() != 0i64 || raw in_interrupt() || raw panic_stage() != 0i64) {
+        pass false;
+    }
+    if (raw interrupts_save()) {
+        drop interrupts_restore(true);
+        pass false;
+    }
+    KernelState->:s = raw kernel_state();
+    LocalApic->:a = @s.apic;
+    LocalTimer->:t = @s.timer;
+    if (a.stage.load() != 2i64 || (raw monotonic()).status != Health.Ready
+        || s.timer_goal.compare_exchange(0i64, -2i64) != 0i64) { pass false; }
+    uint32:entry = TIMER_VECTOR =>! uint32;
+    drop reg_put(a, INITIAL, 0u32);
+    if (raw has(cpu, Feature.TscDeadline)) {
+        entry = entry | ABSOLUTE;
+        t.counts = 0u64;
+        t.elapsed = 0u64;
+    } else {
+        // Divide by 16, one-shot mode, still masked from APIC setup.
+        drop reg_put(a, DIVIDE, 3u32);
+        bool:ok = false;
+        for (int64:i in 0i64...3i64) {
+            drop reg_put(a, INITIAL, ~0u32);
+            ok = raw measure(a, t);
+            drop reg_put(a, INITIAL, 0u32);
+            if (ok) { break; }
+        }
+        if (!ok || (raw reg_get(a, DIVIDE) & 0Bhexu32) != 3u32) {
+            s.timer_goal.store(0i64);
+            pass false;
+        }
+    }
+    t.expire = expire;
+    drop reg_put(a, LVT, entry);
+    // SDM 3A 13.5.4.1. Order the xAPIC store before the first
+    // IA32_TSC_DEADLINE write. x2APIC register writes are ordered.
+    if (a.page != NIL && t.counts == 0u64) { drop memory_fence(); }
+    if ((raw reg_get(a, LVT) & 700FFhexu32) != entry) {
+        drop reg_put(a, LVT, MASK | (TIMER_VECTOR =>! uint32));
+        s.timer_goal.store(0i64);
+        pass false;
+    }
+    if (t.counts == 0u64) { drop write_msr(DEADLINE, 0i64); }
+    s.timer_goal.store(-3i64);
+    pass true;
+};
+
+func:program = NIL(KernelState->:s, uint64:value) never fails {
+    LocalTimer->:t = @s.timer;
+    if (t.counts == 0u64) { drop write_msr(DEADLINE, value =>! int64); }
+    else { drop reg_put(@s.apic, INITIAL, value =>! uint32); }
+    pass NIL;
+};
+
+// Retain the absolute target even when a countdown needs several arms.
+// Conversion failure leaves the caller's previous arm in place.
+func:arm = bool(KernelState->:s, Instant:target, uint64:now) never fails {
+    LocalTimer->:t = @s.timer;
+    uint64:value = raw due_value(now, target.ns);
+    if (target.ns > now) {
+        if (t.counts == 0u64) { value = raw deadline_tick(target) ?? 0u64; }
+        else { value = raw count_for(target.ns - now, t.counts, t.elapsed) => uint64; }
+    }
+    if (value == 0u64) { pass false; }
+    t.target = target.ns;
+    t.armed = 1u64;
+    drop program(s, value);
+    pass true;
+};
+
+pub func:timer_set = bool(Instant:target) never fails {
+    KernelState->:s = raw kernel_state();
+    if (raw cpu_number() != 0i64 || s.timer_goal.load() != -3i64) { pass false; }
+    bool:enabled = raw interrupts_save();
+    Moment:m = raw monotonic();
+    bool:ok = m.status == Health.Ready && raw arm(s, target, m.time.ns);
+    drop interrupts_restore(enabled);
+    pass ok;
+};
+
+pub func:timer_cancel = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    if (raw cpu_number() != 0i64 || s.timer_goal.load() != -3i64) { pass false; }
+    bool:enabled = raw interrupts_save();
+    LocalTimer->:t = @s.timer;
+    bool:active = t.armed != 0u64;
+    t.armed = 0u64;
+    drop program(s, 0u64);
+    drop interrupts_restore(enabled);
+    pass active;
+};
+
+// The controller already received EOI. A delayed vector can belong to
+// a cancelled or replaced request. Only the current target can expire.
+pub func:timer_interrupt = bool(KernelState->:s) never fails {
+    LocalTimer->:t = @s.timer;
+    discard(t.interrupts.fetch_add(1u64));
+    if (t.armed == 0u64) { pass true; }
+    Moment:m = raw monotonic();
+    if (m.status == Health.Ready) {
+        if (m.time.ns >= t.target) {
+            t.armed = 0u64;
+            t.latest.store(m.time.ns);
+            discard(t.expiries.fetch_add(1u64));
+            func NIL(uint64) never fails:expire = t.expire;
+            drop expire(m.time.ns);
+            pass true;
+        }
+        if (raw arm(s, Instant{ ns: t.target }, m.time.ns)) { pass true; }
+    }
+    t.armed = 0u64;
+    drop program(s, 0u64);
+    t.failed.store(1u64);
+    pass true;
+};

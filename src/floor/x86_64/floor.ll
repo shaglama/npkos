@@ -71,7 +71,8 @@ declare i64 @boot_root()
                       i64, [2 x { i64, i64, i64, [32 x i8] }],
                       { i64, i64, ptr, ptr, ptr, ptr, i64, i64, i64, ptr, ptr, i64 },
                       i64, [7 x i64], i64, ; clock stage, basis and atomic maximum
-                      [48 x i8], [5 x i64] } ; local APIC page owner, state and counters
+                      [48 x i8], [5 x i64], ; local APIC page owner, state and counters
+                      [8 x i64], ptr } ; one-shot timer and expiry callback
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------
@@ -473,6 +474,7 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 53, label %set_thread
     i64 54, label %reschedule
     i64 55, label %poll
+    i64 56, label %memory_fence
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -666,6 +668,9 @@ cli:
   ret i64 0
 wait_for_interrupt:
   call void asm sideeffect "sti; hlt; cli", "~{memory},~{flags}"()
+  ret i64 0
+memory_fence:
+  call void asm sideeffect "mfence", "~{memory}"()
   ret i64 0
 relax:
   call void asm sideeffect "pause", "~{memory}"()

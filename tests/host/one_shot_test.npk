@@ -1,0 +1,36 @@
+mod:one_shot_test;
+
+use "../../src/formats/one_shot.npk".{count_for, due_value};
+use "../../src/formats/apic_registers.npk".{Response, respond};
+
+func:main = int32(cstring[]:_~argv) {
+    // Whole, fractional and sub-tick waits at three counts per ten ns.
+    if (raw count_for(10u64, 3u64, 10u64) != 3u32
+        || raw count_for(11u64, 3u64, 10u64) != 4u32
+        || raw count_for(1u64, 3u64, 10u64) != 1u32) { exit 1i32; }
+    if (raw count_for(5u64, 0u64, 3u64) != 0u32
+        || raw count_for(5u64, 3u64, 0u64) != 0u32) { exit 2i32; }
+    // The largest representable interval, then the first two arms of
+    // a longer interval. Even the product of two maxima must be safe.
+    uint64:full = (~0u32) => uint64;
+    if (raw count_for(full, 1u64, 1u64) != ~0u32
+        || raw count_for(full + 1u64, 1u64, 1u64) != ~0u32
+        || raw count_for(~0u64, ~0u64, 1u64) != ~0u32
+        || raw count_for(~0u64, 2u64, ~0u64) != 2u32) { exit 3i32; }
+    if (raw due_value(1u64, 0u64) != 1u64 || raw due_value(0u64, 0u64) != 1u64
+        || raw due_value(0u64, 1u64) != 0u64) { exit 4i32; }
+    Response:r = raw respond(0F1hexi64, 20002hexu32);
+    if (!r.handled || !r.eoi || r.capture || (raw respond(0F1hexi64, 60000hexu32)).eoi
+        || (raw respond(0F1hexi64, 0u32)).eoi) { exit 5i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

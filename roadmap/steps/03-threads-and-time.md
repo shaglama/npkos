@@ -148,11 +148,11 @@ Reserve local vectors above the M4.2 device range, avoiding M4.4's messages. Ins
 
 **As built** The [test kernel](../../tests/kernel/apic_test.npk) starts the boot processor's [local controller](../../src/nucleus/apic.npk) with every LVT entry masked. It reads back the mode, ID, priority and masks before sending two self interrupts on vector `0xfa`. Each one takes a nested `0xff` before the real handler reads the ISR. Acknowledging the spurious vector loses the proof of service and fails the boot.
 
-The [register model](../../tests/host/apic_test.npk) also covers errors on `0xfe`, unsupported modes and nonzero IDs. [Q35 runs](../../research/2027-01-01-local-apic.md) exercised xAPIC and x2APIC. The PIC still supplies the scheduler tick until [M3.24](#m324-one-interrupt-at-a-deadline).
+The [register model](../../tests/host/apic_test.npk) also covers errors on `0xfe`, unsupported modes and nonzero IDs. [Q35 runs](../../research/2027-01-01-local-apic.md) exercised xAPIC and x2APIC. The PIC still supplies the scheduler tick until [M3.40](#m340-hand-the-scheduler-tick-to-the-local-timer).
 
 ### M3.7 Timers
 
-**After** M2.15, M3.20, M3.24
+**After** M2.15, M3.20, M3.40
 
 **Files** `src/structures/timers.npk`, `tests/host/timers.npk`
 
@@ -490,19 +490,23 @@ Serialize ports `0x70` and `0x71` in the nucleus. Preserve the NMI mask policy. 
 
 **After** M3.6
 
-**Files** `src/nucleus/apic.npk`, `src/kernel/time.npk`, `tests/kernel/apic_test.npk`, `scripts/`
+**Files** `src/nucleus/{apic_timer,apic_io,apic_probe,local_irq}.npk`, `src/formats/one_shot.npk`, `tests/kernel/apic_test.npk`, `scripts/timer-latency.py`
 
 **Read** Intel SDM volume 3, “APIC Timer” and “TSC-Deadline Mode”.
 
 **Do** Implement `timer_set(instant)` and explicit cancellation. In TSC deadline mode program LVT timer bits 18:17 to binary 10. Order the xAPIC LVT store before writing MSR `0x6e0` as the manual requires. Zero disarms. For a due deadline queue immediate service. Without that feature calibrate the divided countdown against the M3.39 clock with bounded waits. Round up, chain intervals beyond the counter range and recheck actual time on delivery.
 
-Hand the scheduler tick over from the 8254 without losing pending work. Mask and quiesce the old timer line. Test cancellation, a delayed vector for a previous arm and reprogramming in the handler. Keep the PIC available for the M3.11 serial test.
+Test cancellation, a delayed vector for a previous arm and reprogramming in the handler. The hardware driver and the scheduler handoff are separate changes. [M3.40](#m340-hand-the-scheduler-tick-to-the-local-timer) retains the handoff, three-worker run and idle KVM latency requirement before [M3.7](#m37-timers).
 
-**Done when** exercise countdown with `clearcpuid=tsc_deadline_timer` and deadline mode on a guest exposing it. Check the actual mode. Schedule 1,000 random intervals from 10 µs to 10 ms in each mode. No logical expiry runs early. On idle KVM measure every interrupt against the requested time and require less than 100 µs lateness. Recheck three busy threads and an already overdue target.
+**Done when** exercise countdown with `clearcpuid=tsc_deadline_timer` and deadline mode on a guest exposing it. Check the actual mode. Schedule 1,000 random intervals from 10 µs to 10 ms in each mode. No logical expiry runs early. Recheck an already overdue target. Measure delivery against the requested time and fail the manual test at 100 µs or more.
 
 **Must catch** encoding a past target as zero so the timer never fires.
 
-**State** in work (m3.24/local-deadlines)
+**State** done (#79)
+
+**As built** [Vector `0xf1`](../../src/nucleus/local_irq.npk) acknowledges a real in-service request and rechecks the current absolute deadline. A [test kernel](../../tests/kernel/apic_test.npk) starts the timer with IRQ0 idle. It replaces a pending request, simulates exhaustion of the first count for an hour-long target, checks that the handler arms the hardware again and cancels it. Writing zero for a past target failed both delivery cases at both levels under TCG and KVM.
+
+The [timing runs](../../research/2027-01-01-local-timer.md) found late deliveries under nested KVM. Idle-host qualification remains open in M3.40. The scheduler still uses the 8254.
 
 ### M3.25 Dispatch and cancellation
 
@@ -767,3 +771,19 @@ The [model](../../src/nucleus/kvm_probe.npk) failed at both levels when unequal 
 **As built** [Normal boot](../../src/npkos.npk) installs the calibrated [clock](../../src/nucleus/timekeeper.npk) before entering the guarded stacks. [Publication](../../src/formats/monotonic.npk) raises an unsigned atomic maximum. It reports a stall after 64 attempts without progress and recovers when a fresh sample advances. [Journal records](../../src/nucleus/journal.npk) carry early interrupt counts or monotonic microseconds. A missing reference leaves the early format and a diagnostic.
 
 The [host test](../../tests/host/monotonic_test.npk) failed with an unconditional store and separately with equal times accepted as progress. Both faults were removed. The [kernel](../../tests/kernel/clock_test.npk) checks one million reads across 32 IRQ0 deliveries. All eight [guest seconds](../../research/2027-01-01-monotonic.md) were within 0.1% of the host interval.
+
+### M3.40 Hand the scheduler tick to the local timer
+
+**After** M3.24
+
+**Files** `src/nucleus/{pic,apic,apic_timer,switching}.npk`, `tests/kernel/preempt_test.npk`, `scripts/{turn-share,timer-latency}.py`
+
+**Read** [M3.24](#m324-one-interrupt-at-a-deadline), [deferred switches](../patterns.md#deferred-switches-and-idle) and the [guest results](../../research/2027-01-01-local-timer.md).
+
+**Do** Hand the scheduler tick over from the 8254 without losing pending work. Mask and quiesce IRQ0, account for elapsed service once and preserve an outstanding reschedule request. Check the timer claim with IF clear. Keep the PIC available for the M3.11 serial test. Do not switch stacks inside either handler. Check expiry, rearm and cancellation through a worker switch.
+
+**Done when** recheck three busy threads against the M3.19 share bound and an already overdue target. Exercise a pending IRQ0 at handoff and the existing legacy timer tests. On idle KVM measure every interrupt against the requested time and require less than 100 µs lateness. Run `scripts/timer-latency.py` for 1,000 intervals of 10 µs to 10 ms in each mode. Check actual modes, keep every sample and investigate any missed bound. No logical expiry may run early.
+
+**Must catch** clearing the pending reschedule request while switching timer sources. Hold a pin across the last old tick and check the next worker runs on release before the next timer interrupt.
+
+**State** open

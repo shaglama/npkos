@@ -1,0 +1,4 @@
+// the local timer belongs to the APIC and its interrupt handler
+// check imports
+// file src/nucleus/local_irq.npk
+use "./apic_timer.npk".{timer_interrupt, timer_cancel}; // refused

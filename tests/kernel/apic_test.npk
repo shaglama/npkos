@@ -1,17 +1,23 @@
 mod:apic_test;
 
-use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "./check.npk".{Checks, checks_on, check, checks_finish};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/kernel/words.npk".{word_is};
 use "../../src/kernel/processor.npk".{boot_processor};
 use "../../src/nucleus/door.npk".{DoorMismatch};
 use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
+use "../../src/nucleus/runtime.npk".{HeapBadHold};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/cpu.npk".{Processor, Feature, has};
 use "../../src/nucleus/physical.npk".{prepare_memory};
 use "../../src/nucleus/tables.npk".{build_root, activate};
 use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
-use "../../src/nucleus/apic_probe.npk".{refuses, conflict, ready, self_request};
+use "../../src/nucleus/apic_probe.npk".{
+    refuses, conflict, ready, self_request, timer_ready, no_reference, overdue, delayed, intervals
+};
+use "../../src/kernel/time.npk".{counter_rate};
+use "../../src/nucleus/timekeeper.npk".{install_clock};
+use "../../src/drivers/uart.npk".{Uart, uart_console};
 use "../../src/formats/reservations.npk".{Plan};
 
 func:main = int32(cstring[]:_~argv) {
@@ -19,8 +25,34 @@ func:main = int32(cstring[]:_~argv) {
     if (raw prepare_blocks() || raw prepare_memory(@cpu) != Plan.Ready
         || raw build_root(@cpu) == NIL || !(raw activate(@cpu)) || !(raw prepare_frames())
         || !(raw prepare_blocks())) { exit 2i32; }
-    Checks:t = raw checks_start();
+    Uart:u = raw uart_console();
+    Checks:t = raw checks_on(u);
     bool:extended = raw has(@cpu, Feature.X2apic);
+    if (raw word_is("timer")) {
+        bool:clock = raw install_clock(@cpu, raw counter_rate(@cpu));
+        bool:controller = raw ready(@cpu, extended);
+        if (raw word_is("offline")) {
+            drop check(@t, "timer needs clock", controller && !clock && raw no_reference(@cpu));
+            exit raw checks_finish(@t);
+        }
+        bool:absolute = raw has(@cpu, Feature.TscDeadline);
+        bool:started = clock && controller && raw timer_ready(@cpu, absolute);
+        if (raw word_is("countdown")) { started = started && !absolute; }
+        drop check(@t, "verified timer mode", started);
+        if (!started) { exit 2i32; }
+        bool:samples = raw word_is("samples");
+        if (samples) {
+            if (absolute) { drop check(@t, "TSC deadline", true); }
+            else { drop check(@t, "countdown", true); }
+            if (extended) { drop check(@t, "x2APIC", true); }
+            else { drop check(@t, "xAPIC", true); }
+        }
+        drop check(@t, "overdue and rearm in handler", raw overdue());
+        drop check(@t, "cancel pending vector", raw delayed(false));
+        drop check(@t, "replace pending vector", raw delayed(true));
+        drop check(@t, "1000 deadlines", raw intervals(@u, samples));
+        exit raw checks_finish(@t);
+    }
     if (raw word_is("absent")) {
         // KVM can advertise x2APIC even with CPUID.1:EDX.APIC clear.
         // An explicit mask must also hide both dependent capabilities.
@@ -52,7 +84,7 @@ func:failsafe = int32(Error:e) {
     pick (e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
-         WildLeak, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable) { exit 1i32; },
+         WildLeak, HeapBadHold, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;
