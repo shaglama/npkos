@@ -1,10 +1,11 @@
 mod:turns;
 
 use "../../src/kernel/turns.npk".{
-    Turns, turns_new, became_ready, pick_next, commit_turn, ready_at, queued, tick
+    Turns, Place, turns_new, became_ready, pick_next, commit_turn, ready_at, queued, tick
 };
 use "../../src/structures/thread_state.npk".{
-    ThreadSlot, Threads, ThreadKey, thread_table, thread_reserve, same_thread, Action
+    ThreadSlot, Threads, ThreadKey, thread_table, thread_reserve, same_thread, Action,
+    thread_change, Change
 };
 
 func:matches = bool(ThreadKey?:actual, ThreadKey?:expected) never fails {
@@ -15,18 +16,36 @@ func:matches = bool(ThreadKey?:actual, ThreadKey?:expected) never fails {
 // The reference shifts on every removal and searches for duplicates
 // by walking the queue. Slot zero represents idle throughout.
 func:compare = bool(int64:size) never fails {
-    ThreadSlot?[6]:slots = [];
-    Threads:t = raw thread_table(slots[0i64...6i64], 1u64);
-    ThreadKey?[6]:keys = [];
-    Turns:q = raw turns_new(size);
-    ThreadKey?[4]:line = [];
+    int64:width = 4i64;
+    if (size > width) { width = size; }
+    int64:extent = width + 2i64;
+    ThreadSlot?[102]:slots = [];
+    Threads:t = raw thread_table(slots[0i64...extent], 1u64);
+    ThreadKey?[102]:keys = [];
+    Place[100]:ring = [];
+    Turns:q = raw turns_new(ring[0i64...size]);
+    ThreadKey?[100]:line = [];
     int64:count = 0i64;
-    for (int64:i in 0i64...6i64) {
+    for (int64:i in 0i64...extent) {
         ThreadKey:k = raw thread_reserve(@t) ??! Unreachable;
+        ThreadKey?:stale = NIL;
+        if (size > 4i64 && i == size) {
+            stale = k;
+            if (raw thread_change(@t, k, Action.Abort, NIL, 0i64) != Change.Applied) {
+                pass false;
+            }
+            k = raw thread_reserve(@t) ??! Unreachable;
+        }
         keys[i] = k;
         bool:valid = i > 0i64 && i <= size;
         if (raw became_ready(@q, k) != valid || raw became_ready(@q, k)) { pass false; }
         if (valid) { line[count] = k; count += 1i64; }
+        if (stale != NIL) {
+            ThreadKey:prior = stale ??! Unreachable;
+            if (raw same_thread(k, prior) || raw queued(@q, prior) || raw became_ready(@q, prior)) {
+                pass false;
+            }
+        }
     }
     if (raw tick(@q, ~0u64) || q.count != size) { pass false; }
     ThreadKey?:active = NIL;
@@ -37,7 +56,7 @@ func:compare = bool(int64:size) never fails {
         seed = seed *% 6364136223846793005u64 +% 1u64;
         uint64:op = seed >> 61u64;
         if (op < 3u64) {
-            int64:i = ((seed >> 48u64) % 4u64) =>! int64 + 1i64;
+            int64:i = ((seed >> 48u64) % (width =>! uint64)) =>! int64 + 1i64;
             ThreadKey:k = keys[i] ??! Unreachable;
             bool:add = i <= size && !(raw matches(active, k));
             for (int64:j in 0i64...count) {
@@ -91,7 +110,8 @@ func:boundary = bool() never fails {
     discard(raw thread_reserve(@t));
     ThreadKey:a = raw thread_reserve(@t) ??! Unreachable;
     ThreadKey:b = raw thread_reserve(@t) ??! Unreachable;
-    Turns:q = raw turns_new(2i64);
+    Place[2]:ring = [];
+    Turns:q = raw turns_new(ring[0i64...2i64]);
     if (!(raw became_ready(@q, a))) { pass false; }
     drop commit_turn(@q, Action.Yield);
     if (raw tick(@q, 3999999u64) || raw tick(@q, 0u64) || !(raw tick(@q, 1u64))
@@ -111,6 +131,8 @@ func:main = int32(cstring[]:_~argv) {
     for (int64:i in 0i64...5i64) {
         if (!(raw compare(i))) { exit 2i32 + (i =>! int32); }
     }
+    if (!(raw compare(20i64))) { exit 7i32; }
+    if (!(raw compare(100i64))) { exit 8i32; }
     exit 0i32;
 };
 

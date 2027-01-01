@@ -372,7 +372,7 @@ def check_imports(name, module, complain=complain):
             if public or name != "src/nucleus/switching.npk":
                 complain(name, line, "only the switcher may commit a ready thread")
         if target == ROOT / NUCLEUS / "wait.npk":
-            probe = name == "src/nucleus/wait_probe.npk" and re.match(
+            probe = name in ("src/nucleus/wait_probe.npk", "src/nucleus/turns_probe.npk") and re.match(
                 r"\s*\.\s*\{WaitList, Registration, wait_list\};", after
             )
             jobs = name == "src/nucleus/jobs.npk" and re.match(r"\s*\.\s*\{WaitList\};", after)
@@ -409,7 +409,9 @@ def check_imports(name, module, complain=complain):
             )
             turns = name == "src/nucleus/turns_probe.npk" and re.match(
                 r"\s*\.\s*\{\s*begin_group, thread_start, run_next, yield_turn, charge, "
-                r"park, wake, stale_choice, end_group\s*\};", after
+                r"park, wake, stale_choice, end_group,\s*"
+                r"wait_begin, wait_add, wait_sleep, wake_one, wake_all, link_count, thread_join\s*\};",
+                after
             )
             timer = name == "src/nucleus/preempt_probe.npk" and re.match(
                 r"\s*\.\s*\{\s*begin_group, thread_start, run_next, yield_turn, idle_once, "

@@ -15,7 +15,8 @@ pub struct:WaitList = { hidden uint64:number; };
 pub struct:WakeId = { hidden uint64:generation; };
 pub enum:Reason = { Notified; Interrupted; TimedOut; Cancelled; };
 pub struct:Registration = { hidden Hold?[4]:tokens; hidden WakeId:id; };
-struct:Link = { uint64:list; uint64:serial; };
+fixed int64:LINKS = 4i64;
+struct:Link = { uint64:list; uint64:serial; int64:previous; int64:next; };
 struct:Attempt = {
     uint64:generation;
     ThreadKey?:key;
@@ -24,7 +25,66 @@ struct:Attempt = {
     int64:count;
     Link[4]:links;
 };
-pub struct:Registry = { hidden Attempt[5]:attempts; };
+pub struct:Registry = {
+    hidden Attempt[]:attempts;
+    hidden int64:first;
+    hidden int64:last;
+};
+
+// The switcher owns the entire zeroed block, including this final slice.
+pub func:registry_bytes = int64(int64:count) never fails {
+    pass count * #size_of<Attempt>;
+};
+
+pub func:registry_init = NIL(Lock<Registry>->:gate, int64:base, int64:count) never fails {
+    Held<Registry>:h = raw lock_take(gate);
+    Registry->:r = raw data(@h);
+    wild Attempt[]:items = #wild_slice<Attempt>(#wild_ptr<Attempt>(base), count);
+    r.attempts = items =>! Attempt[];
+    pass NIL;
+};
+
+pub func:registry_empty = bool(Lock<Registry>->:gate) never fails {
+    Held<Registry>:h = raw lock_take(gate);
+    Registry->:r = raw data(@h);
+    pass r.first == 0i64 && r.last == 0i64;
+};
+
+// Link numbers start at one. Insertion order across the whole group
+// preserves each list's own order even for a late second registration.
+func:link_at = Link->(Registry->:r, int64:n) never fails {
+    int64:i = n - 1i64;
+    pass @r.attempts[i / LINKS].links[i % LINKS];
+};
+
+func:append = NIL(Registry->:r, int64:index, int64:slot, WaitList:list, uint64:n) never fails {
+    int64:at = index * LINKS + slot + 1i64;
+    Link->:item = raw link_at(r, at);
+    if (item.serial != 0u64) { !!! Unreachable; }
+    <-item = Link{ list: list.number, serial: n, previous: r.last, next: 0i64 };
+    if (r.last == 0i64) { r.first = at; }
+    else {
+        Link->:prior = raw link_at(r, r.last);
+        prior.next = at;
+    }
+    r.last = at;
+    pass NIL;
+};
+
+func:remove = NIL(Registry->:r, Link->:item) never fails {
+    if (item.previous == 0i64) { r.first = item.next; }
+    else {
+        Link->:prior = raw link_at(r, item.previous);
+        prior.next = item.next;
+    }
+    if (item.next == 0i64) { r.last = item.previous; }
+    else {
+        Link->:following = raw link_at(r, item.next);
+        following.previous = item.previous;
+    }
+    <-item = Link{ list: 0u64, serial: 0u64, previous: 0i64, next: 0i64 };
+    pass NIL;
+};
 
 pub func:wait_id = WakeId(Registration->:t) never fails { pass t.id; };
 pub func:same_list = bool(WaitList:a, WaitList:b) never fails { pass a.number == b.number; };
@@ -64,12 +124,12 @@ pub func:enroll = Registration(Lock<Registry>->:gate, WaitList:list, ThreadKey:k
     Attempt->:p = @r.attempts[raw thread_index(key)];
     Hold?[4]:items = [];
     if (list.number == 0u64 || p.generation != 0u64 || p.count != 0i64
-        || items.len != p.links.len) { !!! Unreachable; }
+        || items.len != LINKS || p.links.len != LINKS) { !!! Unreachable; }
     uint64:n = raw issue();
     p.generation = n;
     p.key = key;
     p.winner = NIL;
-    p.links[0] = Link{ list: list.number, serial: n };
+    drop append(r, raw thread_index(key), 0i64, list, n);
     p.count = 1i64;
     items[0] = raw hold_wait(n);
     pass Registration{ tokens: move(items), id: WakeId{ generation: n } };
@@ -101,7 +161,7 @@ pub func:attach = bool(Lock<Registry>->:gate, ThreadKey:key, Registration->:t,
     }
     uint64:n = raw issue();
     t.tokens[i] = raw hold_wait(n);
-    p.links[i] = Link{ list: list.number, serial: n };
+    drop append(r, raw thread_index(key), i, list, n);
     <-count = i + 1i64;
     pass true;
 };
@@ -118,7 +178,7 @@ pub func:unlink = bool?(Lock<Registry>->:gate, ThreadKey:key, uint64:n) never fa
         Link->:link = @p.links[i];
         if (link.serial != n) { continue; }
         if (p.winner == NIL) { p.winner = Reason.Cancelled; }
-        <-link = Link{ list: 0u64, serial: 0u64 };
+        drop remove(r, link);
         p.count -= 1i64;
         if (p.count != 0i64) { pass false; }
         p.generation = 0u64;
@@ -167,32 +227,23 @@ pub func:deliver = bool(Registry->:r, WakeId:id, Reason:why,
     pass false;
 };
 
-// Order by the time the link joined this list. An older attempt may
-// have added the same list after a younger attempt.
+// Election only enqueues. No winner can resume and unlink until
+// the caller releases the registry, so a single forward pass suffices.
 pub func:notify = int64(Registry->:r, WaitList:list, bool:all,
     func bool(ThreadKey) never fails:make_ready) never fails {
     int64:count = 0i64;
-    for (int64:attempt in 0i64...r.attempts.len) {
-        int64:best = -1i64;
-        uint64:first = ~0u64;
-        for (int64:i in 0i64...r.attempts.len) {
-            Attempt->:p = @r.attempts[i];
-            Reason?->:winner = @p.winner;
-            if (<-winner != NIL) { continue; }
-            int64->:size = @p.count;
-            for (int64:j in 0i64...(<-size)) {
-                Link->:link = @p.links[j];
-                if (link.list == list.number && link.serial < first) {
-                    first = link.serial;
-                    best = i;
-                }
-            }
+    int64:cursor = r.first;
+    for (int64:step in 0i64...(r.attempts.len * LINKS)) {
+        if (cursor == 0i64) { pass count; }
+        int64:i = (cursor - 1i64) / LINKS;
+        Link->:item = raw link_at(r, cursor);
+        cursor = item.next;
+        if (item.list == list.number && raw elect(@r.attempts[i], Reason.Notified, make_ready)) {
+            count += 1i64;
+            if (!all) { pass count; }
         }
-        if (best < 0i64) { break; }
-        if (!(raw elect(@r.attempts[best], Reason.Notified, make_ready))) { !!! Unreachable; }
-        count += 1i64;
-        if (!all) { break; }
     }
+    if (cursor != 0i64) { !!! Unreachable; }
     pass count;
 };
 

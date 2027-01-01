@@ -30,6 +30,7 @@ Add a line with each new detour, in the same pull request. The findings have the
 | W22 | Bind a returned pointer before taking a field address | [References](../tests/accept/references.npk) | One local and a repository check | the compiler keeps the borrow through the [inline form](../research/findings.md#n25-an-inline-dereference-can-lose-the-borrow) |
 | W23 | Move a job's `Kept` out of a single-element list. Keep submission private and check for borrowed fields | [Jobs](../src/nucleus/jobs.npk) and [checker](../scripts/sharing.py) | One reserved block per waiting job and manual review of indirect borrows | the compiler supports taking an owner through a borrowed slot and enforces the [job lifetime](../research/findings.md#n28-moving-a-job-between-threads) |
 | W24 | Take a reference to a fixed join handle under the exchange lock | [Peer join test](../src/nucleus/job_probe.npk) | One shared object per transferred handle in this test | a [popped owner](../research/findings.md#n29-returning-a-popped-owner-through-a-guard) can leave the guard's scope safely |
+| W25 | Store the key and position in one slice of entries | [Ready queue](../src/kernel/turns.npk) | Two indices into the same slice | the compiler accepts [independent mutable slices](../research/findings.md#n30-writing-through-one-of-two-slices) in one returned structure |
 
 ## Planned
 

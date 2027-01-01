@@ -8,13 +8,19 @@ use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive, NoMemory};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/runtime.npk".{HeapBadHold};
 use "../../src/nucleus/lock_error.npk".{LockOrder, InvalidLockPair};
-use "../../src/nucleus/turns_probe.npk".{exercise_turns};
+use "../../src/nucleus/turns_probe.npk".{exercise_turns, exercise_group};
 use "../support/guarded.npk".{exercise};
 use "../../src/kernel/words.npk".{word_is};
 
 func:trial = int32() never fails {
     Checks:t = raw checks_start();
-    drop check(@t, "rotate, park and wake three workers", raw exercise_turns(raw word_is("stale")));
+    if (raw word_is("large")) {
+        int64:n = 20i64;
+        if (raw word_is("hundred")) { n = 100i64; }
+        drop check(@t, "reserve, fill, broadcast, recycle and drain", raw exercise_group(n));
+    } else {
+        drop check(@t, "rotate, park and wake three workers", raw exercise_turns(raw word_is("stale")));
+    }
     pass raw checks_finish(@t);
 };
 

@@ -73,6 +73,8 @@ A worker can join a peer and take its result once. Dropping the [join handle](ro
 
 A [ready queue](src/kernel/turns.npk) lets workers take turns on the boot processor. A [test kernel](tests/kernel/turns_test.npk) rotates three workers, parks them and wakes them in reverse order. The test supplies time in nanoseconds to check the 4 ms boundary. A [timer test](tests/kernel/preempt_test.npk) switches between four busy workers 4,000 times on hardware interrupts. Each worker runs at the checked stack limit and verifies its sum, registers and error trail when it resumes.
 
+A [thread group](src/nucleus/switching.npk) can reserve space for up to 100 workers on the boot processor. [Tests with 20 and 100 workers](src/nucleus/turns_probe.npk) fill the queue, park every worker on two lists and wake them in registration order. They reuse the last slot, fill all four wait links per context and check that the group returns its memory.
+
 When a timer expires while a worker holds two guards, the other worker gets its turn as soon as the last guard releases its lock. With no ready worker, boot can sleep until an interrupt wakes one. The [measurement and trace](research/2027-01-01-preemption.md) cover three busy workers sharing one processor and two timer wakeups from `HLT`. These paths run in the test kernel.
 
 A worker waiting for a peer to finish can sleep until the result is ready. It [registers](roadmap/patterns.md#a-registered-wait) before checking the result, so a wake just before sleep still counts. A [test kernel](tests/kernel/wait_test.npk) forces an interrupt while the outgoing stack is still in use. It also sends one million consecutive numbers through a channel that holds just one.

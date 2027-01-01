@@ -3,7 +3,8 @@ mod:turns_probe;
 use "../kernel/job.npk".{Job};
 use "../structures/thread_state.npk".{thread_index, same_thread};
 use "./switching.npk".{
-    begin_group, thread_start, run_next, yield_turn, charge, park, wake, stale_choice, end_group
+    begin_group, thread_start, run_next, yield_turn, charge, park, wake, stale_choice, end_group,
+    wait_begin, wait_add, wait_sleep, wake_one, wake_all, link_count, thread_join
 };
 use "./jobs.npk".{Join, box_job, finished};
 use "./ref.npk".{Ref, Kept, Shared, none, keep, ref_new, ref_from};
@@ -11,7 +12,13 @@ use "./heap.npk".{heap_live};
 use "./lock_context.npk".{prepare_locks, retire_locks};
 use "./frames.npk".{prepare_reserve};
 use "./percpu.npk".{thread_here};
-use "./door.npk".{interrupts_save, interrupts_restore};
+use "./door.npk".{
+    KernelState, FrameBudget, Scheduler, AreaPool, kernel_state, interrupts_save, interrupts_restore
+};
+use "./wait.npk".{WaitList, Registration, wait_list};
+use "./slabs.npk".{slab_drain};
+use "./areas.npk".{area_drain};
+use "./buddy.npk".{free_count};
 
 struct:Trace = { atomic<int64>:steps; };
 impl:Trace:Shared = { };
@@ -83,4 +90,135 @@ pub func:exercise_turns = bool(bool:stale) never fails {
     uint64:before = raw heap_live();
     pass raw prepare_reserve() && raw prepare_locks() && raw begin_group(3i64)
         && raw trial(stale) && raw end_group() && raw retire_locks() && raw heap_live() == before;
+};
+
+struct:Crowd = {
+    fixed int64:size;
+    fixed WaitList:a;
+    fixed WaitList:b;
+    fixed WaitList:c;
+    fixed WaitList:d;
+    atomic<int64>:steps;
+};
+impl:Crowd:Shared = { };
+func:crowd = Crowd->(Ref<Crowd>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Crowd>(r.place) =>! Crowd->;
+};
+
+func:register_all = Registration(Crowd->:p) never fails {
+    Registration:first = raw wait_begin(p.a);
+    Registration:both = raw wait_add(move(first), p.b) ??! Unreachable;
+    Registration:three = raw wait_add(move(both), p.c) ??! Unreachable;
+    pass raw wait_add(move(three), p.d) ??! Unreachable;
+};
+
+struct:Sleeper = { fixed Kept<Crowd>:record; fixed int64:number; };
+impl:Sleeper:Job = {
+    func:run = NIL(Sleeper->:self) {
+        Ref<Crowd>:r = raw ref_from(self.record);
+        Crowd->:p = raw crowd(@r);
+        int64:n = p.size;
+        int64:i = self.number;
+        // The replacement only joins the second wait. Worker one yields
+        // to put itself last on both lists, after the highest key.
+        if (i <= n) {
+            if (p.steps.fetch_add(1i64) != i - 1i64) { !!! Unreachable; }
+            if (i == 1i64 && !(raw yield_turn())) { !!! Unreachable; }
+            Registration:first = raw wait_begin(p.a);
+            Registration:both = raw wait_add(move(first), p.b) ??! Unreachable;
+            if (!(raw wait_sleep(move(both)))) { !!! Unreachable; }
+            if (p.steps.fetch_add(1i64) != n + (i + n - 2i64) % n) { !!! Unreachable; }
+            if (i == n) { pass NIL; }
+        }
+        if (!(raw wait_sleep(raw register_all(p)))) { !!! Unreachable; }
+        // The second broadcast resumes 2 through n-1, then 1, then
+        // the replacement in the recycled highest slot.
+        int64:position = i - 2i64;
+        if (i == 1i64) { position = n - 2i64; }
+        if (p.steps.fetch_add(1i64) != 2i64 * n + position) { !!! Unreachable; }
+        pass NIL;
+    };
+};
+
+func:sleeper = dyn Job(Ref<Crowd>->:r, int64:number) never fails {
+    Sleeper:w = Sleeper{ record: raw keep(r), number: number };
+    pass box_job(move(w)) ?! Unreachable;
+};
+
+func:links = bool(Crowd->:p, int64:n) never fails {
+    pass raw link_count(p.a) == n && raw link_count(p.b) == n;
+};
+
+func:fill = bool(int64:n) never fails {
+    Ref<Crowd>:r = raw ref_new(Crowd{
+        size: n, a: raw wait_list(), b: raw wait_list(),
+        c: raw wait_list(), d: raw wait_list(), steps: 0i64
+    });
+    Crowd->:p = raw crowd(@r);
+    for (int64:i in 1i64...n) {
+        Join:j = raw thread_start("sleeper", raw sleeper(@r, i)) ??! Unreachable;
+        if (raw thread_index(j.key) != i) { pass false; }
+    }
+    Join:last = raw thread_start("last", raw sleeper(@r, n)) ??! Unreachable;
+    if (raw thread_index(last.key) != n || raw thread_start("extra", raw sleeper(@r, 0i64)) != NIL
+        || !(raw run_next()) || raw run_next() || p.steps.load() != n || !(raw links(p, n))
+        || raw end_group() || raw finished(last)
+        || raw thread_start("extra", raw sleeper(@r, 0i64)) != NIL) { pass false; }
+    if (raw wake_all(p.b) != n || raw wake_all(p.a) != 0i64 || !(raw run_next())
+        || p.steps.load() != 2i64 * n || !(raw links(p, n - 1i64))
+        || !(raw finished(last)) || raw thread_join(@last) == NIL) { pass false; }
+    Join:again = raw thread_start("replacement", raw sleeper(@r, n + 1i64)) ??! Unreachable;
+    if (raw thread_index(again.key) != n || raw same_thread(last.key, again.key)
+        || !(raw run_next()) || !(raw links(p, n)) || raw wake(last.key)) { pass false; }
+    // Fill all four links in every context, including boot. Its last
+    // link is the last possible visit in a bounded traversal.
+    Registration:boot = raw register_all(p);
+    if (!(raw links(p, n + 1i64)) || raw link_count(p.c) != n + 1i64
+        || raw link_count(p.d) != n + 1i64 || raw wake_all(p.d) != n + 1i64
+        || raw wake_one(p.b) || !(raw wait_sleep(move(boot)))) { pass false; }
+    pass raw run_next() && !(raw run_next()) && raw links(p, 0i64)
+        && raw link_count(p.c) == 0i64 && raw link_count(p.d) == 0i64
+        && p.steps.load() == 3i64 * n && raw finished(again) && raw thread_join(@again) != NIL;
+};
+
+func:round = bool(KernelState->:s, int64:n) never fails {
+    if (!(raw prepare_locks()) || raw begin_group(0i64) || raw begin_group(101i64)) { pass false; }
+    // IF is clear. Deny both the contiguous run and the guarded fallback.
+    FrameBudget->:b = @s.budget;
+    Scheduler->:q = @s.scheduler;
+    uint64:minimum = b.minimum;
+    uint64:frames = raw free_count();
+    uint64:live = raw heap_live();
+    b.minimum = b.free;
+    bool:denied = !(raw begin_group(n));
+    b.minimum = minimum;
+    if (!denied || q.installed.load() != 0i64 || raw thread_here() != 0u64
+        || raw free_count() != frames || raw heap_live() != live) { pass false; }
+    if (!(raw begin_group(n)) || !(raw fill(n)) || !(raw end_group())
+        || q.installed.load() != 0i64 || raw thread_here() != 0u64
+        || !(raw retire_locks()) || raw heap_live() != 0u64 || !(raw slab_drain())
+        || raw area_drain() || s.stack_mask.load() != 0i64) { pass false; }
+    // The six permanent stacks keep three descriptor pools live.
+    for (int64:i in 0i64...16i64) {
+        AreaPool->:pool = @s.areas[i].pool;
+        uint64:expected = 0u64;
+        if (i == 1i64) { expected = 4u64; }
+        if (i == 2i64 || i == 3i64) { expected = 1u64; }
+        if (pool.live != expected) { pass false; }
+    }
+    pass true;
+};
+
+pub func:exercise_group = bool(int64:n) never fails {
+    KernelState->:s = raw kernel_state();
+    // Without the boot lock lists, even a successful allocation must
+    // roll back before publishing a thread identity or scheduler hooks.
+    uint64:cold = raw free_count();
+    Scheduler->:q = @s.scheduler;
+    if (!(raw prepare_reserve()) || raw begin_group(n) || q.installed.load() != 0i64
+        || raw thread_here() != 0u64 || raw free_count() != cold || raw heap_live() != 0u64
+        || !(raw round(s, n))) { pass false; }
+    uint64:warm = raw free_count();
+    pass raw round(s, n) && raw free_count() == warm;
 };

@@ -163,8 +163,9 @@ For a [live switch](../src/nucleus/switching.npk), keep the table, its slice and
 
 ## A ready queue
 
-[Reserve the group](../src/nucleus/switching.npk) with `begin_group(workers)` before starting any job. Slot zero belongs to boot. Give [the queue](../src/kernel/turns.npk) one place per worker, including workers that will block. Only a successful `Publish` or `Wake` adds a new runnable key.
+After `prepare_locks`, [reserve the group](../src/nucleus/switching.npk) on the boot CPU with IF clear. `begin_group(workers)` takes 1 through 100. A failed reservation leaves the scheduler inactive and can be retried. Slot zero belongs to boot. Give [the queue](../src/kernel/turns.npk) one place per worker, including workers that will block. Only a successful `Publish` or `Wake` adds a new runnable key.
 
+- Keep the queue slice alive until `end_group()` succeeds. Each `Place` has two independent fields. Read the key at its FIFO offset. For worker slot `i` read the position at `i - 1`. Zero means absent and every other value is one plus the FIFO offset.
 - Keep IF clear from `pick_next` through [validation](../src/nucleus/schedule.npk) and the switch. Use the validated key to find the record. Commit the queue only after `thread_change` succeeds.
 - `yield_turn()` returns whether a switch took place. When a worker runs alone, a yield renews the budget and returns false. `charge(ns)` is for synthetic time. Expiry stays pending until a turn starts.
 - `run_next()` lets boot run the queue until it empties. Workers can still be parked. `end_group()` refuses to free their storage.
@@ -204,6 +205,7 @@ while (true) unbounded {
 
 - Keep the registration in its original context. Returning on success or error unlinks it. `wait_sleep` consumes it even on failure. A true return means to register and check again.
 - Publish the change before calling `wake_one` or `wake_all`. The first selects the oldest unnotified registration. The second returns the number newly notified. Both work in a device interrupt without allocation. An empty list keeps no credit for a future registration.
+- Append each link separately to the [registry](../src/nucleus/wait.npk). Its number is one plus four times the context index plus the link index. Zero ends the chain. Keep the registry guard until the broadcast finishes. Winners can only unlink after the traversal.
 - A pending wake skips the park. With IF clear on the boot processor the [switcher](../src/nucleus/switching.npk) can commit a park, release both guards and still receive a wake before saving RSP. Leave the stack claimed until `arrive`. A spin guard at registration or sleep causes `SleepWithLock`.
 
 ## Several wait lists
