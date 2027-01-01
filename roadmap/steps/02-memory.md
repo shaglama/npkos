@@ -391,7 +391,7 @@ The four cards share this growth contract.
 
 **Must catch** treating equal read and write indices as empty when the ring is full.
 
-**State** open
+**State** in work (m2.15/fixed-ring)
 
 ### M2.16 The PVH handoff
 
