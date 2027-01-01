@@ -287,4 +287,4 @@ The [host tests](../../tests/host/platform_test.npk) check every shorter prefix 
 
 **Must catch** accepting a wrapped matrix size or joining a disabled processor to an active domain.
 
-**State** open
+**State** in work (m4.14/numa-locality)
