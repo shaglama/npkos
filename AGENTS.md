@@ -29,6 +29,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/boot-test.py --kvm --repeat 5 stack` | run each matching boot five times with the host CPU |
 | `scripts/boot-test.py --kvm --full-sweep` | check every free frame on a host with room for a 6 GiB guest |
 | `scripts/heap-cost.py` | time the built `-O2` heap test on KVM, with one million allocation and release pairs per sample |
+| `scripts/guard-cost.py` | time the built `-O2` lock test on KVM, with one million guarded increments per sample at each level |
 | `scripts/host-test.sh` | build and run the host tests at both levels |
 | `scripts/compile-test.py` | check the pinned compiler's acceptances and refusals |
 | `scripts/toolchain.sh` | build or verify the pinned compiler, assembler and linker in `.tools/` |
@@ -46,6 +47,8 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 [Raw frame operations](src/nucleus/buddy.npk), [spin locks](src/nucleus/spin.npk), [page table edits](src/nucleus/edits.npk) and [guarded areas](src/nucleus/areas.npk) are private to the nucleus. The repository check rejects imports from outside and public re-exports. A frame number alone cannot authorize a public release. Keep the frame lock innermost and never call an allocator or another subsystem while holding it.
 
 [Spin guards](src/nucleus/lock.npk) stay in the nucleus while N21 is open. Take strictly increasing [levels](src/kernel/levels.npk) after `prepare_locks`. For two distinct locks at one level use `lock_two(@a, @b)`. It takes two slots. `left_data(@h)` refers to `a` and `right_data(@h)` to `b` regardless of address order. Only levels 5000 through 8999 may run in a device interrupt. Dedicated fault stacks have no list. Keep the guard for the full use of every pointer from `raw data(@h)`. Never sleep or change contexts with a live guard. Only [token cleanup](src/nucleus/tokens.npk) may release one. Run `scripts/boot-test.py 'spin guard'`.
+
+The [timer probe](src/nucleus/lock_probe.npk) lends its local lock to the interrupt handler. Publish and clear the pointer with IF clear. Keep it live until the last interrupt returns. Only the test kernel masks IRQ0 between deliveries. Run `scripts/boot-test.py 'pending timer'` for this case.
 
 [Slabs](src/nucleus/slabs.npk) are also private. Only the current owner may return a block. `slab_size` gives the block capacity. Refill and reclamation take the slab lock before the frame lock. Neither lock may be taken in a non-maskable handler.
 

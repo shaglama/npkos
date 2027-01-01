@@ -1134,6 +1134,17 @@ serial = """
 """
 
 [[case]]
+name = "spin guards with a pending timer interrupt"
+kernel = "lock_test"
+command = "timer"
+memory = "128M"
+module = true
+status = 0
+checks = [
+    "64 timer requests wait for the last guard", "root and free lists",
+]
+
+[[case]]
 name = "spin guards in low memory"
 kernel = "lock_test"
 command = "poison"
@@ -1145,7 +1156,7 @@ checks = [
     "fifteen guards and slot reuse", "paired locks in both orders",
     "only live entries release guards",
     "interrupt and interrupted guards",
-    "drain after the last guard", "root and free lists",
+    "drain after the last guard", "guarded increments at both levels", "root and free lists",
 ]
 
 [[case]]
@@ -1160,7 +1171,7 @@ checks = [
     "fifteen guards and slot reuse", "paired locks in both orders",
     "only live entries release guards",
     "interrupt and interrupted guards",
-    "drain after the last guard", "root and free lists",
+    "drain after the last guard", "guarded increments at both levels", "root and free lists",
 ]
 
 [[case]]

@@ -819,4 +819,10 @@ In disposable builds, acquiring in argument order and swapping the protected poi
 
 **Must catch** an interrupt handler that takes the lock which the interrupted code holds: with interrupts left on, the test hangs.
 
-**State** in work (m2.35/guard-timer)
+**State** done (#49)
+
+**As built** [The test](../../src/nucleus/lock_probe.npk) publishes a level 5010 lock to [the interrupt handler](../../tests/kernel/lock_test.asm) while IF is clear. The first delivery starts the counter at one. The handler masks IRQ0 between turns and leaves accounting and acknowledgement to the PIC code. Each of 64 turns unmasks the line under two guards, observes a pending request, drops the lower guard and checks the pending bit and IF again. The last release lets the handler take the same lock. The 64 main-loop increments and 65 interrupt increments must alternate and end at 129. The lock stays live until the timer stops and the pointer is cleared.
+
+In disposable builds, leaving interrupts enabled on acquisition and restoring IF on the first release each hung the timer boot until the 30-second timeout at both optimization levels on KVM and in emulation. The ordinary guard boots also run short batches through both benchmark paths.
+
+On 2026-12-31 on an Intel Xeon Gold 6146, `scripts/build.sh -O2 tests/kernel/lock_test.npk` then `taskset -c 12 scripts/guard-cost.py` measured median costs of 72.548 TSC ticks at level 1000 and 77.846 at level 5010 under KVM. [The measurement](../../research/2026-12-31-spin-guards.md) includes the protected increment and compiler cleanup, with all eleven batches for each level.

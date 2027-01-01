@@ -73,6 +73,8 @@ The nucleus uses those entries for [spin lock guards](src/nucleus/lock.npk). The
 
 The [timer test](tests/kernel/ticks.npk) enables the first hardware interrupt. It counts 4,000 ticks while checking a running sum and the source lines of errors raised in the interrupted code. A separate count checks the interrupt controller on every tick.
 
+In the [lock test](src/nucleus/lock_probe.npk), the main loop and timer handler share a counter. The loop waits until the interrupt controller has a request pending, releases one guard and checks that the request still has to wait. The handler takes the counter lock after the last guard ends. A [separate KVM measurement](research/2026-12-31-spin-guards.md) covers both kinds of uncontended spin guard.
+
 The [kernel log](src/kernel/log.npk) holds the last 1,024 messages. A [test](tests/kernel/log_test.npk) checks every byte of 20,000 messages from the main loop and the timer interrupt handler. The clock counts delivered timer interrupts, so it reads zero during early boot.
 
 The serial driver uses a [range of eight ports](src/nucleus/ports.npk) granted once by the kernel. The panic handler can take over the console even if the driver failed during setup.

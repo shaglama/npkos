@@ -351,3 +351,28 @@ func:view = View(Item->:a) never fails {
 On 2026-12-31 on an Intel Xeon Gold 6146, `.tools/npk/npkc build/m234/field.npk --extra-picky=no-wildx -o build/m234/field.ll` gave `NITPICK-BORROW-001` on the return. Writing `uint64:n = s.number;` before it and returning `View{ number: n, p: @a.value }` compiled.
 
 [Paired guards](../src/nucleus/lock.npk) copy both slot addresses into scalar locals for this reason. The workaround can go when the compiler accepts the direct reads and still refuses to return a pair with a local lock on the [left](../tests/refuse/escape_left.npk) or [right](../tests/refuse/escape_right.npk).
+
+## N23 Tying a raw slice to its owner
+
+A compile-only experiment for [M2.14](../roadmap/steps/02-memory.md#m214-pages-with-an-owner) uses the same lifetime branch as the [shared object accessor](../roadmap/patterns.md#a-shared-object). The compiler cannot infer ownership from a number used as an address. Passing the owner by pointer does not by itself tie the returned slice to that owner.
+
+Save this as `build/m235/lifetime.npk`. The address stands for storage that the caller would have to validate and keep alive. This example checks types only.
+
+```nitpick
+mod:lifetime;
+
+struct:Owner = { int64:address; uint8[1]:anchor; };
+
+func:view = uint8[](Owner->:p) never fails {
+    if (p.address == 0i64) { !!! Unreachable; }
+    wild uint8[]:s = #wild_slice<uint8>(#wild_ptr<uint8>(p.address), 4096i64);
+    pass s =>! uint8[];
+};
+
+func:escape = uint8[](int64:address) never fails {
+    Owner:item = Owner{ address: address, anchor: [] };
+    pass raw view(@item);
+};
+```
+
+`.tools/npk/npkc build/m235/lifetime.npk --extra-picky=no-wildx -o build/m235/lifetime.ll` accepts the return from `escape`. Replace `!!! Unreachable;` with `pass p.anchor[0i64...0i64];` and it gives `NITPICK-BORROW-001` on that return. The branch makes the borrow visible even if a constructor rules out zero. It can go when the language can express that lifetime directly. The nucleus still has to establish the address, length and exclusive ownership.
