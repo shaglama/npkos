@@ -629,7 +629,7 @@ The [64 MiB test](../../src/nucleus/reserve_probe.npk) reaches 512 free frames, 
 
 **Must catch** forgetting to mask an unused bit, which would return a number beyond the last slot.
 
-**State** open
+**State** in work (m2.25/bits-and-ids)
 
 ### M2.26 Ordered mappings
 
