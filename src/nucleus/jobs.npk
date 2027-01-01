@@ -7,6 +7,7 @@ use "./ref.npk".{Shared, Ref, Kept, ref_new, ref_from, keep, none};
 use "./reserve.npk".{KeptBlock, heap_keep, arm, spent};
 use "./layout.npk".{CPU_TRAIL_SITES_COUNT};
 use "./storage.npk".{list_try};
+use "./wait.npk".{WaitList};
 use "./lock.npk".{Lock, Held, lock_new, lock_take, data};
 use "../kernel/levels.npk".{JOIN_RESULT};
 use "../structures/thread_state.npk".{ThreadKey};
@@ -37,7 +38,11 @@ func:completion = Completion->(Ref<Completion>->:r) never fails {
     pass #wild_ptr<Completion>(r.place) =>! Completion->;
 };
 
-pub struct:Join = { sealed ThreadKey:key; hidden Kept<Completion>:report; };
+pub struct:Join = {
+    sealed ThreadKey:key;
+    sealed WaitList:completion;
+    hidden Kept<Completion>:report;
+};
 struct:Pending = { Kept<Work>:job; Kept<Completion>:report; };
 pub struct:Assignment = {
     // The compiler permits a pop from a list through a pointer, but
@@ -68,7 +73,8 @@ func:new_report = Ref<Completion>() {
     pass move(r);
 };
 
-pub func:assign_job = Join?(Assignment->:p, ThreadKey:key, move dyn Job:task) never fails {
+pub func:assign_job = Join?(Assignment->:p, ThreadKey:key, WaitList:list,
+    move dyn Job:task) never fails {
     if (p.owner.count != 0i64) { !!! Unreachable; }
     Result<List<Pending>>:room = list_try::<Pending>(1i64);
     if (room.is_error) { pass NIL; }
@@ -84,7 +90,7 @@ pub func:assign_job = Join?(Assignment->:p, ThreadKey:key, move dyn Job:task) ne
     if (!(raw spent(@k))) { !!! Unreachable; }
     drop list_push(@items, Pending{ job: raw keep(@r), report: raw keep(@report) });
     p.owner = move(items);
-    pass Join{ key: key, report: raw keep(@report) };
+    pass Join{ key: key, completion: list, report: raw keep(@report) };
 };
 
 func:invoke = Outcome(Ref<Work>->:r, uint8[32]:name) never fails {

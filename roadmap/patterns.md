@@ -185,6 +185,27 @@ A pending turn can run a peer before the final `unpin_cpu`, `walk_done` or `inte
 - With a request pending and IF set, [`floor_poll`](../src/floor/x86_64/entry.asm) can enter the outer return path once through `int 0xfb`. Exclude this vector from device, timer and interprocessor assignments. It needs no controller acknowledgement. A real interrupt can consume the request first. Check IF in the saved frame too. A software interrupt can enter with IF clear.
 - On boot with IF clear, call `run_next()` to run ready workers. Call `idle_once()` only if an interrupt can wake the processor. It returns false if sleeping would be unsafe or there is work to do. On wake IF is clear again. Recheck the queue even if the interrupt did no work.
 
+## A registered wait
+
+Create a [wait list](../src/nucleus/wait.npk) with `wait_list()` once per condition. A copy names the same list. The group reserves one link per context. In a worker, register first, check the condition under its own synchronization, then release any guard before sleeping. Here the [one-slot channel](../src/nucleus/wait_probe.npk) has a single reader and a single writer.
+
+```nitpick
+// A notification can arrive with the slot still full.
+while (true) unbounded {
+    Registration:t = raw wait_begin(p.writable);
+    if (p.value.load() == 0i64) {
+        p.value.store(n);
+        discard(raw wake_one(p.readable));
+        pass NIL;
+    }
+    if (!(raw wait_sleep(move(t)))) { !!! Unreachable; }
+}
+```
+
+- Keep the registration in its original context. Returning on success or error unlinks it. `wait_sleep` consumes it even on failure. A true return means to register and check again.
+- Publish the change before calling `wake_one` or `wake_all`. The first selects the oldest unnotified registration. The second returns the number newly notified. Both work in a device interrupt without allocation. An empty list keeps no credit for a future registration.
+- A pending wake skips the park. With IF clear on the boot processor the [switcher](../src/nucleus/switching.npk) can commit a park, release both guards and still receive a wake before saving RSP. Leave the stack claimed until `arrive`. A spin guard at registration or sleep causes `SleepWithLock`.
+
 ## A join handle
 
 [Start a job](../src/nucleus/switching.npk) only from boot for now. The call consumes the box even on failure. The [job probe](../src/nucleus/job_probe.npk) tests each reservation and the dropped handle.
@@ -196,7 +217,7 @@ Join:worker = move(ticket) ??! Unreachable;
 pass raw thread_join(@worker);
 ```
 
-A successful join returns one `Outcome`, including when the worker returned an error. A repeated join, a cycle (including a self-join), a blocked target or a caller that cannot switch gives `NIL`. To detach, let the handle go out of scope. Never hold a guard across a join. For a `fixed` handle in a shared object, keep the reference alive and call `join_shared` by value ([N29](../research/findings.md#n29-returning-a-popped-owner-through-a-guard)).
+A successful join returns one `Outcome`, including when the worker returned an error. A worker can wait for a parked peer. Boot runs the ready queue and returns `NIL` if the result still needs an outside event. It can retry with the same handle. A repeated join, a cycle (including a self-join) or a caller that cannot switch also gives `NIL`. To detach, let the handle go out of scope. Never hold a guard across a join. For a `fixed` handle in a shared object, keep the reference alive and call `join_shared` by value ([N29](../research/findings.md#n29-returning-a-popped-owner-through-a-guard)).
 
 ## Numbers from outside
 

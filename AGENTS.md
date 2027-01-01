@@ -109,6 +109,8 @@ For [timer switches](roadmap/patterns.md#an-interrupted-thread), keep IF clear a
 
 For [deferred switches](roadmap/patterns.md#deferred-switches-and-idle), release the final pin, walk or interrupt mask only when shared state is consistent. A pending turn can run a peer before the call returns. Keep `%gs:0x98` set throughout `give_back` and restore its prior value on return. Reserve vector `0xfb` for the local retry. Only boot may call `idle_once()` with IF clear. Run `scripts/boot-test.py 'deferred switch' 'idle sleep' 'timer preemption'`.
 
+For a [registered wait](roadmap/patterns.md#a-registered-wait), call `wait_begin` before checking the condition. End the predicate guard before `wait_sleep(move(ticket))` or dropping the ticket. A worker needs a fresh registration after each wake. Keep the wait list at 8000 and the ready queue at 8500. Release both guards before moving RSP. Only the incoming stack may clear the outgoing claim. Run `scripts/boot-test.py 'registered waits' 'thread joins'` and `scripts/compile-test.py`. Add `--kvm` to the boot command for the million-value channel at both levels.
+
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
 
 ## Tests

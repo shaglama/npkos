@@ -1,0 +1,115 @@
+mod:wait;
+
+use "./door.npk".{KernelState, Scheduler, kernel_state, interrupts_save, interrupts_restore};
+use "./lock.npk".{Lock, Held, lock_take, data};
+use "./lock_list.npk".{LockList, current_locks, list_at};
+use "./schedule_error.npk".{SleepWithLock};
+use "./hold.npk".{Hold};
+use "./tokens.npk".{hold_wait};
+use "../structures/thread_state.npk".{ThreadKey, thread_index, same_thread};
+
+// A list has a stable identity even when its owner moves. One link per
+// admitted thread suffices until a single attempt can arm several lists.
+// No interrupt follows a pointer into a sleeping thread's stack.
+pub struct:WaitList = { hidden uint64:number; };
+pub struct:Registration = { hidden Hold:token; hidden uint64:serial; };
+struct:Link = {
+    uint64:list;
+    uint64:serial;
+    ThreadKey?:key;
+    bool:pending;
+    bool:parked;
+};
+pub struct:Registry = { hidden Link[5]:links; };
+
+// Boot CPU only, IF clear. Never reuse a serial, even across groups.
+// The compiler's owner token has 62 bits available for this number.
+func:issue = uint64() never fails {
+    KernelState->:s = raw kernel_state();
+    Scheduler->:q = @s.scheduler;
+    if (q.wait_serial >= (1u64 << 62u64) - 1u64) { !!! Unreachable; }
+    q.wait_serial += 1u64;
+    pass q.wait_serial;
+};
+
+pub func:wait_list = WaitList() never fails {
+    bool:enabled = raw interrupts_save();
+    uint64:n = raw issue();
+    drop interrupts_restore(enabled);
+    pass WaitList{ number: n };
+};
+
+// Check the caller before taking either of the scheduler's own locks.
+pub func:check_sleep = NIL() never fails {
+    LockList->:l = raw list_at(raw current_locks());
+    int64->:highest = @l.highest;
+    if (<-highest != 0i64) {
+        KernelState->:s = raw kernel_state();
+        s.order_held = <-highest;
+        !!! SleepWithLock; // at: held
+    }
+    pass NIL;
+};
+
+pub func:enroll = Registration(Lock<Registry>->:gate, WaitList:list, ThreadKey:key) never fails {
+    Held<Registry>:h = raw lock_take(gate);
+    Registry->:r = raw data(@h);
+    Link->:p = @r.links[raw thread_index(key)];
+    if (list.number == 0u64 || p.serial != 0u64) { !!! Unreachable; }
+    uint64:n = raw issue();
+    <-p = Link{ list: list.number, serial: n, key: key, pending: false, parked: false };
+    pass Registration{ token: raw hold_wait(n), serial: n };
+};
+
+pub func:unlink = bool(Lock<Registry>->:gate, ThreadKey:key, uint64:n) never fails {
+    Held<Registry>:h = raw lock_take(gate);
+    Registry->:r = raw data(@h);
+    Link->:p = @r.links[raw thread_index(key)];
+    if (n == 0u64 || p.serial != n || p.parked || !(raw same_thread(p.key ??! Unreachable, key))) {
+        pass false;
+    }
+    p.serial = 0u64;
+    p.key = NIL;
+    pass true;
+};
+
+// The caller keeps IF clear from this decision through dispatch. Boot
+// stays idle even when it is waiting for a join. It can run the queue.
+pub func:arm_wait = bool(Lock<Registry>->:gate, ThreadKey:key, Registration->:ticket) never fails {
+    Held<Registry>:h = raw lock_take(gate);
+    Registry->:r = raw data(@h);
+    int64:i = raw thread_index(key);
+    Link->:p = @r.links[i];
+    if (p.serial == 0u64 || p.serial != ticket.serial || p.parked
+        || !(raw same_thread(p.key ??! Unreachable, key))) { !!! Unreachable; }
+    if (p.pending) { pass false; }
+    p.parked = i != 0i64;
+    pass true;
+};
+
+// The lowest serial is the oldest unnotified registration. Waking a
+// runnable owner leaves a credit for its predicate-to-sleep gap.
+pub func:notify = int64(Registry->:r, WaitList:list, bool:all,
+    func bool(ThreadKey) never fails:make_ready) never fails {
+    int64:count = 0i64;
+    for (int64:attempt in 0i64...r.links.len) {
+        int64:best = -1i64;
+        uint64:first = ~0u64;
+        for (int64:i in 0i64...r.links.len) {
+            Link->:link = @r.links[i];
+            if (link.list == list.number && link.serial != 0u64 && !link.pending
+                && link.serial < first) {
+                first = link.serial;
+                best = i;
+            }
+        }
+        if (best < 0i64) { break; }
+        Link->:p = @r.links[best];
+        p.pending = true;
+        if (p.parked && !(raw make_ready(p.key ??! Unreachable))) { !!! Unreachable; }
+        p.parked = false;
+        count += 1i64;
+        if (!all) { break; }
+    }
+    pass count;
+};

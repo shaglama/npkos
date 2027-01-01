@@ -1,0 +1,10 @@
+mod:wait_owner;
+
+use "../../src/nucleus/wait.npk".{Registration};
+
+func:take = NIL(move Registration:t) never fails { pass NIL; };
+
+func:cancel = NIL(move Registration:t) never fails {
+    drop take(move(t));
+    pass NIL;
+};
