@@ -669,7 +669,13 @@ The [sorted model](../../tests/host/tree_test.npk) checks a million operations. 
 
 **Must catch** clearing a slot in the middle of a collision chain makes a later element disappear.
 
-**State** open
+**State** done (#57)
+
+**As built** The [table](../../src/structures/table.npk) probes consecutive slots, wrapping once. Each `Hit` records how many slots are left. Deletion moves an entry back only if its search passed through the gap. Growth moves owners into a single new block. The caller supplies the two little-endian key words to [SipHash-2-4](../../src/structures/siphash.npk). Directory code will get them from [M5.11](05-first-programs.md#m511-random-numbers).
+
+The [model](../../tests/host/table_test.npk) checks one million operations with distinct keys and another million with four keys at both levels. It checks every match against a set of labels. A separate case distinguishes eight names sharing one synthetic key and checks ownership through refusal, growth and removal. Leaving a gap at slot six hid the entry at slot zero and failed the test at both levels.
+
+The [hash tests](../../tests/host/siphash_test.npk) cover all 64 published vectors and four longer messages with another key. No kernel caller uses a fixed test key.
 
 ### M2.28 Device mappings and firmware reads
 

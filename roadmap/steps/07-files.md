@@ -72,6 +72,8 @@ A time is a number of seconds since 1970, signed 64 bits, and nanoseconds from 0
 
 **Do** Directories are a `Table` from name to node, plus a `Tree` by a number that only rises. That number is the position when somebody lists the directory, so that files that come and go in between are seen at most once.
 
+Use [SipHash-2-4](02-memory.md#m227-tables-with-colliding-keys) on the name bytes with a key from [M5.11](05-first-programs.md#m511-random-numbers). Keep the key for the lifetime of that table. Check the full name at each matching hash before treating it as the same entry.
+
 A file's contents are frames in a sparse tree by page number. They are its file cache at the same time, so there is only one copy. Holes read as zeros.
 
 Options: `size`, `nr_inodes`, `mode`, `uid`, `gid`; the default is half of memory. Beyond it: `ENOSPC`. Extended attributes of all four kinds, `O_TMPFILE`, and moving within the file system.

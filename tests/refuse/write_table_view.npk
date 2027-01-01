@@ -1,0 +1,10 @@
+// NITPICK-TYPE-086
+mod:write_table_view;
+
+use "../../src/structures/table.npk".{Table, Hit, table_view};
+
+func:overwrite = NIL(Table<int64>->:t, Hit:h) never fails {
+    fixed int64?[]:view = raw table_view(t, h);
+    view[0i64] = NIL; // refused
+    pass NIL;
+};

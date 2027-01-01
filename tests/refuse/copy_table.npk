@@ -1,0 +1,8 @@
+// NITPICK-TYPE-017
+mod:copy_table;
+
+use "../../src/structures/table.npk".{Table, Hit, table_get};
+
+func:duplicate = List<int64>?(Table<List<int64>>->:t, Hit:h) never fails {
+    pass raw table_get(t, h); // refused
+};

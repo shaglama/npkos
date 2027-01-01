@@ -1,0 +1,10 @@
+// NITPICK-BORROW-015
+mod:remove_table_view;
+
+use "../../src/structures/table.npk".{Table, Hit, table_view, table_remove};
+
+func:remove = int64?(Table<int64>->:t, Hit:h) never fails {
+    fixed int64?[]:view = raw table_view(t, h);
+    discard(raw table_remove(t, h)); // refused
+    pass view[0i64];
+};

@@ -475,3 +475,7 @@ func:forward = NIL(Pool<List<int64>>->:t, List<int64>?->:item) never fails {
 ```
 
 On the same pin, `.tools/npk/npkc build/m226/pointer.npk --extra-picky=no-wildx -o build/m226/pointer.ll` gives `NITPICK-BORROW-015` at the call in `forward`. The compiler treats the old value in `item` as a live borrow into the list. [Tree insertion](../src/structures/tree.npk) returns the previous owner in the result and clears the input on success. [The wrapper](../tests/accept/ordered.npk) then compiles. [Copying the owner](../tests/refuse/copy_tree.npk) still fails with `NITPICK-TYPE-017`.
+
+A [table slot](../src/structures/table.npk) with `T?[1]:item` can lend its element as a `fixed T?[]` slice. In [the host test](../tests/host/table_test.npk), `fixed uint8[]:bytes = view[0i64]?.name ??! Unreachable;` reads a name from an entry that also owns a list. The entire lookup uses the existing storage. The slot array matters because the compiler follows the borrow through the slice.
+
+At pin `2ab8d2c4`, run `scripts/compile-test.py` for [the accepted scope](../tests/accept/collisions.npk). [Writing through the view](../tests/refuse/write_table_view.npk) gives `NITPICK-TYPE-086`. [Growth](../tests/refuse/grow_table_view.npk) and [removal](../tests/refuse/remove_table_view.npk) within its lifetime give `NITPICK-BORROW-015`. [Returning a view into a local](../tests/refuse/return_table_view.npk) gives `NITPICK-BORROW-001`.

@@ -1,0 +1,10 @@
+// NITPICK-BORROW-015
+mod:grow_table_view;
+
+use "../../src/structures/table.npk".{Table, Hit, table_view, table_grow};
+
+func:grow = int64?(Table<int64>->:t, Hit:h) never fails {
+    fixed int64?[]:view = raw table_view(t, h);
+    discard(raw table_grow(t, 50i64)); // refused
+    pass view[0i64];
+};

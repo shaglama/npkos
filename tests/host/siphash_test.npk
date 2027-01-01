@@ -1,0 +1,77 @@
+mod:siphash_test;
+
+use "../../src/structures/siphash.npk".{SipKey, siphash24};
+
+// Low then high halves of each result from libsodium crypto_shorthash_siphash24.
+// The first 64 match vectors_sip64 in https://github.com/veorq/SipHash/blob/master/vectors.h
+// The final four use key bytes 16..31 and exercise the length byte wrapping.
+fixed uint32[136]:ANSWERS = [
+    0DD0E0E31hexu32, 0726FDB47hexu32, 093DC67FDhexu32, 074F839C5hexu32,
+    0D9A94F5Ahexu32, 00D6C8009hexu32, 0D7FB7E2Dhexu32, 085676696hexu32,
+    0277187B7hexu32, 0CF2794E0hexu32, 0CD99A68Dhexu32, 018765564hexu32,
+    058FEE3CEhexu32, 0CBC9466Ehexu32, 08B01D137hexu32, 0AB0200F5hexu32,
+    09A932462hexu32, 093F5F579hexu32, 00BA9E4B0hexu32, 09E0082DFhexu32,
+    094DDB9F3hexu32, 07A5DBBC5hexu32, 0226BADA7hexu32, 0F4B32F46hexu32,
+    0860EE5FBhexu32, 0751E8FBChexu32, 0C0843D90hexu32, 014EA5627hexu32,
+    08E7AF2EEhexu32, 0F723CA90hexu32, 049BE45E5hexu32, 0A129CA61hexu32,
+    057C29BDBhexu32, 03F2ACC7Fhexu32, 02CBE4794hexu32, 0699AE9F5hexu32,
+    0968DD39Chexu32, 04BC1B3F0hexu32, 0A77961BDhexu32, 0BB6DC91Dhexu32,
+    01AA2EE98hexu32, 0BED65CF2hexu32, 02E3B67C7hexu32, 0D0F2CBB0hexu32,
+    0E3A33E88hexu32, 093536795hexu32, 0CD5CCEC8hexu32, 0A80C038Chexu32,
+    0F649AF94hexu32, 0B8AD50C6hexu32, 08A85B8EAhexu32, 0BCE192DEhexu32,
+    05BBB15F3hexu32, 017D835B8hexu32, 0076BCFADhexu32, 02F2E6163hexu32,
+    0A71DC9A5hexu32, 0DE4DAAAChexu32, 087956571hexu32, 0A6A25066hexu32,
+    05C49EF28hexu32, 0AD87A353hexu32, 0D841C342hexu32, 032D892FAhexu32,
+    072F27CCEhexu32, 07127512Fhexu32, 0F95978E3hexu32, 0A7F32346hexu32,
+    0BB051238hexu32, 012E0B01Ahexu32, 00FA197AEhexu32, 015E034D4hexu32,
+    00815A3B4hexu32, 0314DFFBEhexu32, 029623981hexu32, 0027990F0hexu32,
+    09EF40C4Dhexu32, 0CADCD4E5hexu32, 06A33735Chexu32, 09ABFD876hexu32,
+    05304A7D0hexu32, 00E3EA96Bhexu32, 0FC585992hexu32, 0AD0C42D6hexu32,
+    09BC215A9hexu32, 0187306C8hexu32, 0F3792B95hexu32, 0D4A60ABChexu32,
+    0E4F21DF2hexu32, 0F935451Dhexu32, 019755787hexu32, 0A9538F04hexu32,
+    0F56CA510hexu32, 0DB9ACDDFhexu32, 05C0975EBhexu32, 0D06C98CDhexu32,
+    09ECBA951hexu32, 0E612A3CBhexu32, 0FCADAF96hexu32, 0C766E62Chexu32,
+    09752FE72hexu32, 0EE64435Ahexu32, 0B245165Ahexu32, 0A192D576hexu32,
+    08ECB74B2hexu32, 00A8787BFhexu32, 020B49B6Fhexu32, 081B3E73Dhexu32,
+    0A3B2ECEAhexu32, 07FA8220Bhexu32, 03CA42499hexu32, 0245731C1hexu32,
+    03A8D83BDhexu32, 0B78DBFAFhexu32, 0322A1A0Bhexu32, 0EA1AD565hexu32,
+    0A3795013hexu32, 060E61C23hexu32, 046282B93hexu32, 06606D7E4hexu32,
+    05C5F91E1hexu32, 06CA4ECB1hexu32, 05C9625F3hexu32, 09F626DA1hexu32,
+    08EF25F57hexu32, 0E51B3860hexu32, 0EB064572hexu32, 0958A324Chexu32,
+    0235EC9D4hexu32, 09D0BDC16hexu32, 0284090B1hexu32, 0DFD1ED1Chexu32,
+    02CF04ED9hexu32, 0BA2A8494hexu32, 02B4C5746hexu32, 0D8671EB6hexu32
+];
+
+func:answer = uint64(int64:i) never fails {
+    uint64:low = ANSWERS[2i64 * i] => uint64;
+    uint64:high = ANSWERS[2i64 * i + 1i64] => uint64;
+    pass low | (high << 32u64);
+};
+
+// heap: allocated=0 peak_live=0 count=0
+func:main = int32(cstring[]:_~argv) {
+    uint8[512]:message = [];
+    for (int64:i in 0i64...message.len) { message[i] = i =>! uint8; }
+    SipKey:key = SipKey{ k0: 0706050403020100hexu64, k1: 0F0E0D0C0B0A0908hexu64 };
+    for (int64:i in 0i64...64i64) {
+        if (raw siphash24(key, message[0i64...i]) != raw answer(i)) { exit 1i32; }
+    }
+    SipKey:other = SipKey{ k0: 1716151413121110hexu64, k1: 1F1E1D1C1B1A1918hexu64 };
+    int64[4]:lengths = [255i64, 256i64, 257i64, 511i64];
+    for (int64:i in 0i64...lengths.len) {
+        if (raw siphash24(other, message[0i64...lengths[i]]) != raw answer(64i64 + i)) {
+            exit 2i32;
+        }
+    }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, DecreasesViolated,
+         ShiftRange, LimitViolated, StackExhausted, MachineFault, Unreachable,
+         HeapOom, HeapBadRequest, WildLeak) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};
