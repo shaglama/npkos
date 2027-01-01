@@ -56,7 +56,7 @@ pub func:lock_two<T> = HeldPair<T>(Lock<T>->:a, Lock<T>->:b) never fails {
 };
 
 func:check_owner = NIL(Hold->:item) never fails {
-    if ((raw hold_slot(item) & ~511u64) != raw current_locks()) { !!! Unreachable; }
+    if ((raw hold_slot(<-item) & ~511u64) != raw current_locks()) { !!! Unreachable; }
     pass NIL;
 };
 

@@ -1,17 +1,25 @@
 mod:deferred;
 
-// Only the boot CPU owns the queue. A nonempty queue supplies its
+// Only the boot CPU owns these queues. A nonempty queue supplies its
 // callback, so an early image needs no allocator to leave an interrupt.
 use "./door.npk".{
-    KernelState, PendingAreas, Root, read_cr3, interrupts_save, interrupts_restore
+    KernelState, Deferred, Root, read_cr3, interrupts_save, interrupts_restore
 };
 use "./percpu.npk".{cpu_number, in_interrupt};
 use "./preempt.npk".{preempt_depth};
 
-// True means we drained. After a root switch that includes a global flush.
+// True means we drained areas. After a root switch that includes a global flush.
 // Recheck after masking in case an interrupt just drained the list.
 pub func:finish_pending = bool(KernelState->:s, bool:switched) never fails {
-    PendingAreas->:q = @s.pending_areas;
+    Deferred->:q = @s.deferred;
+    // An outstanding root switch still owes a global flush. Cells can
+    // run after the walk, without changing the flush result below.
+    if (!switched && q.cells && !q.dropping && q.depth == 0u64
+        && raw preempt_depth() == 0i64 && s.early_busy.load() == 0i64
+        && !(raw in_interrupt()) && raw cpu_number() == 0i64) {
+        func NIL() never fails:destroy = q.finish_cells;
+        drop destroy();
+    }
     if (q.count == 0u64) { pass false; }
     bool:enabled = raw interrupts_save();
     Root->:kernel = @s.root;
@@ -31,7 +39,7 @@ pub func:finish_pending = bool(KernelState->:s, bool:switched) never fails {
 
 pub func:walk_done = NIL(KernelState->:s) never fails {
     s.early_busy.store(0i64);
-    PendingAreas->:q = @s.pending_areas;
-    if (q.count != 0u64) { discard(raw finish_pending(s, false)); }
+    Deferred->:q = @s.deferred;
+    if (q.count != 0u64 || q.cells) { discard(raw finish_pending(s, false)); }
     pass NIL;
 };

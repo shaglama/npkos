@@ -1,0 +1,8 @@
+// NITPICK-TYPE-032
+mod:forge_reference;
+
+use "../../src/nucleus/ref.npk".{Ref};
+
+func:bad = Ref<int64>() never fails {
+    pass 1i64 =>! Ref<int64>; // refused
+};

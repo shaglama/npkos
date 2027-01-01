@@ -1,6 +1,7 @@
 mod:tokens;
 
 use "./hold.npk".{Hold, hold_new, hold_slot};
+use "./cells.npk".{return_cell};
 use "./lock_list.npk".{current_locks};
 use "./unlock.npk".{give_guard};
 use "./tables.npk".{WINDOW, PAGE, AREAS};
@@ -37,7 +38,7 @@ pub func:hold_area = Hold?(uint64:pages) never fails {
 };
 
 pub func:held_address = uint64(Hold->:h) never fails {
-    uint64:slot = raw hold_slot(h);
+    uint64:slot = raw hold_slot(<-h);
     if (raw slab_size(SlabKind.Tokens, slot) != WIDTH) { !!! Unreachable; }
     Token->:t = raw token(slot);
     if (t.kind != AREA) { !!! Unreachable; }
@@ -45,6 +46,7 @@ pub func:held_address = uint64(Hold->:h) never fails {
 };
 
 pub func:hold_lock = Hold(uint64:slot) never fails { pass raw hold_new(slot); };
+pub func:hold_cell = Hold(uint64:slot) never fails { pass raw hold_new(slot); };
 
 // The head record doubles as the token, even when the last frame
 // available went into this page. Its order and tails stay intact.
@@ -89,6 +91,7 @@ pub func:let_go = bool(uint64:v, bool:poison) never fails {
 noinline func:return_token = bool(uint64:v, bool:poison) never fails {
     if (v >= RECORDS) { pass raw return_page(v, poison); }
     if (v >= AREAS) { pass raw release_held(v, NIL, 0u64, poison); }
+    if (raw slab_size(SlabKind.Cells, v) == 32u64) { pass raw return_cell(v); }
     if (raw slab_size(SlabKind.Tokens, v) != WIDTH) { pass false; }
     Token->:t = raw token(v);
     if (t.kind != AREA || t.link != 0u64) { pass false; }

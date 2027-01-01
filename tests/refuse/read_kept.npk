@@ -1,0 +1,10 @@
+// NITPICK-TYPE-080
+// note ../../src/nucleus/ref.npk
+mod:read_kept;
+
+use "../../src/nucleus/ref.npk".{Kept};
+
+func:bad = NIL(Kept<int64>:k) never fails {
+    discard(k.token); // refused
+    pass NIL;
+};

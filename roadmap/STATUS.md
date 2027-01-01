@@ -50,7 +50,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.23](steps/02-memory.md#m223-rules-for-owners-and-shared-types) checks reference assignment, shared fields and typed accessors. Run `scripts/check-repo.py` and `scripts/compile-test.py` for both sets of cases.
 
-Start [M2.11](steps/02-memory.md#m211-shared-objects) with the [reference model](../src/nucleus/shared/rule_probe.npk) and [N24](../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object). Replace the model with the real types. Keep the lifetime branch and the atomic marker.
+[M2.11](steps/02-memory.md#m211-shared-objects) supplies counted references and drains shared objects outside guards and interrupts. Use `scripts/boot-test.py 'shared objects'` for the lookup, chain and overflow tests.
+
+Start [M2.24](steps/02-memory.md#m224-the-reserve-and-fallible-allocations) with the frame lock and the [small object tests](../src/nucleus/shared/ref_probe.npk). The boot and device contexts have separate lock lists.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

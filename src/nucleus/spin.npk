@@ -2,7 +2,7 @@ mod:spin;
 
 use "./door.npk".{
     interrupts_save, interrupts_restore, relax, OP_SPIN_UNLOCK, DoorMismatch,
-    KernelState, PendingAreas, kernel_state
+    KernelState, Deferred, kernel_state
 };
 use "./deferred.npk".{finish_pending};
 
@@ -15,7 +15,7 @@ pub func:spin_take = bool(atomic<int64>->:word) never fails {
         drop relax();
     }
     KernelState->:s = raw kernel_state();
-    PendingAreas->:q = @s.pending_areas;
+    Deferred->:q = @s.deferred;
     q.depth += 1u64;
     pass enabled;
 };
@@ -28,9 +28,9 @@ pub func:spin_give = NIL(atomic<int64>->:word, bool:enabled) never fails {
     // The final release can complete drops made under any inner
     // lock. Restore IF only after the queue has had its chance.
     KernelState->:s = raw kernel_state();
-    PendingAreas->:q = @s.pending_areas;
+    Deferred->:q = @s.deferred;
     q.depth -= 1u64;
-    if (q.depth == 0u64 && q.count != 0u64) { discard(raw finish_pending(s, false)); }
+    if (q.depth == 0u64 && (q.count != 0u64 || q.cells)) { discard(raw finish_pending(s, false)); }
     if (enabled) { drop interrupts_restore(true); }
     pass NIL;
 };

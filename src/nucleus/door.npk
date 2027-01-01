@@ -272,15 +272,18 @@ pub struct:SlabClass = {
     uint64:live;                               // blocks across all frames of this class
 };
 
-// The area allocator owns the list. Its callback is valid only while
-// count is nonzero. This lets a root switch finish work without making
-// the table editor depend on the allocator that uses it.
-pub struct:PendingAreas = {
+// Only pending work supplies a callback. Early images can leave a
+// trap or a table walk without linking either allocator. The area
+// queue starts here. Dying cells use the two lock lists.
+pub struct:Deferred = {
     uint64:head;
     uint64:count;
     func NIL(bool) never fails:finish;
     uint64:depth;                               // spin locks on the boot CPU, with IF clear
     bool:running;
+    bool:cells;                                 // either lock list has dying cells
+    bool:dropping;
+    func NIL() never fails:finish_cells;
 };
 
 // The floor checks the compiled size against its storage before returning
@@ -320,7 +323,7 @@ pub struct:KernelState = {
     atomic<int64>:slab_lock;
     SlabClass[56]:slabs;                        // four kinds with fourteen sizes each
     atomic<int64>:poison;                       // mark storage before reuse
-    PendingAreas:pending_areas;
+    Deferred:deferred;
     int64:order_held;
     int64:order_wanted;
     atomic<int64>:large_live;                   // frame runs and guarded heap areas

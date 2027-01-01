@@ -2,7 +2,7 @@ mod:areas;
 
 // Only the nucleus owns areas. Inspection never produces a release key.
 use "./door.npk".{
-    KernelState, kernel_state, AreaClass, AreaPool, PendingAreas, interrupts_save, interrupts_restore
+    KernelState, kernel_state, AreaClass, AreaPool, Deferred, interrupts_save, interrupts_restore
 };
 use "./deferred.npk".{finish_pending, walk_done};
 use "./slabs.npk".{SlabKind, slab_give};
@@ -400,7 +400,7 @@ func:drain_batch = NIL(KernelState->:s, uint64:head, uint64:count, bool:switched
 func:restore_areas = NIL(bool:switched) never fails {
     KernelState->:s = raw kernel_state();
     if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { !!! Unreachable; }
-    PendingAreas->:q = @s.pending_areas;
+    Deferred->:q = @s.deferred;
     uint64->:serial = @s.area_serial;
     uint64:left = <-serial;
     while (q.count != 0u64) decreases left {
@@ -431,7 +431,7 @@ func:enqueue = bool(KernelState->:s, uint64:v, Ticket?:ticket, uint64:slot,
     } else if (slot == 0u64 || !(raw ticket_matches(ticket ??! Unreachable, e.item))) {
         pass false;
     }
-    PendingAreas->:q = @s.pending_areas;
+    Deferred->:q = @s.deferred;
     e.queued = true;
     e.poison = poison;
     e.pending = q.head;

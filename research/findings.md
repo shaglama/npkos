@@ -389,13 +389,13 @@ done
 
 ## N24 Replacing a reference or a whole shared object
 
-At pin `2ab8d2c4`, the [guard assignment problem](#n21-assigning-a-new-guard-while-its-data-is-borrowed) also occurs with `Ref<T>`. The [model](../src/nucleus/shared/rule_probe.npk) has no constructor. This test compiles a function that takes its owners as arguments and never runs it.
+At pin `2ab8d2c4`, the [guard assignment problem](#n21-assigning-a-new-guard-while-its-data-is-borrowed) also occurs with `Ref<T>`. The [model at #51](https://github.com/shaglama/npkos/blob/0e5edd8de8b5013f1cd0a866954f1be68ae27fcf/src/nucleus/shared/rule_probe.npk) had no constructor. This test compiles a function that takes its owners as arguments and never runs it.
 
 ```sh
 mkdir -p build/m223
 {
     echo 'mod:replacement;'
-    sed -n '/^trait:Shared/,/^func:none/p' src/nucleus/shared/rule_probe.npk
+    git show 0e5edd8:src/nucleus/shared/rule_probe.npk | sed -n '/^trait:Shared/,/^func:none/p'
     sed -n '/^struct:Info/,$p' tests/rules/replace_reference.case
 } >build/m223/replacement.npk
 .tools/npk/npkc build/m223/replacement.npk --extra-picky=no-wildx -o build/m223/replacement.ll
@@ -421,3 +421,18 @@ func:replace = NIL(Info->:target, Info:next) never fails {
 The model calls its trait `SampleSource` because `Reader` is already declared by the prelude (`NITPICK-RESOLVE-001`).
 
 The compiler also accepts `# /* comment */ wild_ptr<int64>(address)`. The [boundary test](../tests/rules/split_pointer.case) uses a newline after the comment. Scan the two tokens together when looking for raw memory operations outside the nucleus.
+
+## N25 An inline dereference can lose the borrow
+
+On 2026-12-31 on an Intel Xeon Gold 6146, pin `2ab8d2c4` accepted a move of the owner while a guard into its payload was live. This example is compiled only.
+
+```sh
+mkdir -p build/m211
+tail -n +2 tests/rules/inline_borrow.case >build/m211/drop_reference.npk
+.tools/npk/npkc build/m211/drop_reference.npk --extra-picky=no-wildx -o build/m211/unchecked.ll
+scripts/compile-test.py
+```
+
+The generated `bad` calls `lock_take`, then `lose`, then `data`. Naming the pointer first in [the compiler case](../tests/refuse/drop_reference.npk) makes the move fail with `NITPICK-BORROW-013`. [The repository case](../tests/rules/inline_borrow.case) checks the inline form. Bind a returned pointer to a local before taking the address of a field through it.
+
+Two other limits affect the [reference API](../src/nucleus/ref.npk). Taking `@k.token` from a plain `Kept<T>:k` parameter gives `NITPICK-TYPE-085` because the parameter is lent. Pass the hold by value to `hold_slot` to read its length. Returning a guard taken through a local pointer to a shared object can give `NITPICK-BORROW-001`. Keep both pointer and guard with the [operation on the object](../src/nucleus/shared/ref_probe.npk).

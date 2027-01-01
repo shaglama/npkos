@@ -40,3 +40,14 @@ for path in map(Path, sys.argv[1:]):
         if not give or not re.search(r"store atomic i64 0, ptr %\w+ seq_cst, align 8", give[0]):
             sys.exit(f"{path}: expected an atomic guard release")
         print(f"{path}: low-level guard atomics checked")
+
+    if path.stem == "ref_test":
+        # cell_place reads the first word following the optional tag.
+        if '%"npk.cells.Cell" = type { i64, { i8, { ptr, ptr } } }' not in ir:
+            sys.exit(f"{path}: expected a count followed by an optional trait object")
+        for name in ("add_owner", "return_cell"):
+            function = re.search(r'^define [^\n]*@"npk\.cells\.' + name + r'"\(.*?^}', ir, re.M | re.S)
+            if not function or not re.search(
+                    r"cmpxchg ptr %\w+, i64 %\w+, i64 %\w+ seq_cst seq_cst", function[0]):
+                sys.exit(f"{path}: expected a strong atomic count change in {name}")
+        print(f"{path}: cell layout and owner atomics checked")

@@ -1924,3 +1924,39 @@ checks = [
     "PAT feature", "PAT selectors by leaf size", "PAT access and control registers",
     "active cache policies",
 ]
+
+[[case]]
+name = "shared objects in low memory"
+kernel = "ref_test"
+command = "poison low"
+memory = "128M"
+module = true
+status = 0
+checks = [
+    "counted copies and retained owners", "3000 lookups across two locks",
+    "both kinds of guard defer destruction",
+    "nested interrupt cleanup", "100000 objects without recursion", "root and free lists",
+]
+
+[[case]]
+name = "shared objects in high memory"
+kernel = "ref_test"
+command = "poison high"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "counted copies and retained owners", "3000 lookups across two locks",
+    "both kinds of guard defer destruction",
+    "nested interrupt cleanup", "100000 objects without recursion", "root and free lists",
+]
+
+[[case]]
+name = "shared objects reject owner count overflow"
+kernel = "ref_test"
+command = "overflow"
+status = 1
+serial = """
+panic: IntOverflow
+  at ../../src/nucleus/cells.npk:{at: src/nucleus/cells.npk#overflow}
+"""

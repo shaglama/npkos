@@ -22,6 +22,7 @@ entries=floor_start,floor_resume,floor_trap,floor_after_interrupt,floor_panic,fl
 attributes=(-force-attribute=noredzone -force-attribute=npk.tokens.return_token:noinline)
 case "$2" in
     */lock_test.npk) entries+=,npk.lock_probe.inside,npk.lock_probe.tick,npk_dalloc ;;
+    */ref_test.npk) entries+=,npk.ref_probe.inspect ;;
     */lock_lists.npk) entries+=,npk.list_probe.inspect ;;
     */hold_test.npk) entries+=,npk.hold_probe.interrupted ;;
     */heap_test.npk) entries+=,npk_dalloc ;;

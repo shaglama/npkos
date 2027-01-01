@@ -1,0 +1,10 @@
+// NITPICK-TYPE-079
+// note ../../src/nucleus/ref.npk
+mod:change_reference;
+
+use "../../src/nucleus/ref.npk".{Ref};
+
+func:bad = NIL(Ref<int64>->:r) never fails {
+    r.place = 1i64; // refused
+    pass NIL;
+};

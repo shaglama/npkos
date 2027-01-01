@@ -15,7 +15,7 @@ pub struct:LockList = {
     uint64:used;
     int64:highest;
     uint64:saved_if;
-    uint64:dying;                  // head of the pending owners in M2.11
+    uint64:dying;                  // head of the list of dying cells
     LockEntry[15]:entries;
 };
 

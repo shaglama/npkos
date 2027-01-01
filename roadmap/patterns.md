@@ -72,7 +72,7 @@ This form is newer than the tag, where the field is still open to everybody. It 
 
 ## Look up, let go, then work
 
-A table's lock is held only while something is looked up. The reference that comes out keeps the object alive.
+A table's lock is held only while something is looked up. The reference that comes out keeps the object alive. [The lookup test](../src/nucleus/shared/ref_probe.npk) uses the same lock level for the table and the file. Always name the borrowed pointer before taking a field address ([N25](../research/findings.md#n25-an-inline-dereference-can-lose-the-borrow)).
 
 ```nitpick
 struct:Table = { List<Kept<OpenFile>>:files; };

@@ -288,13 +288,19 @@ When the last owner goes, the cell joins the thread's list of dying objects, who
 
 Use a counter wide enough to represent 2³¹. A count that would exceed 2³¹ stops the kernel before it could wrap.
 
-Use [M2.23](#m223-rules-for-owners-and-shared-types) for the real accessors. Keep the zero-length member that ties the returned pointer to its owner. Give `Ref<T>` its own atomic marker even for a payload with no atomics ([N24](../../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object)). Replace [the model](../../src/nucleus/shared/rule_probe.npk) with examples using the real types and retire its import exception. Before M3.10, drain the interrupt list at a safe point after the outermost interrupt. Guard the drain against recursive entry from destructors.
+Use [M2.23](#m223-rules-for-owners-and-shared-types) for the real accessors. Keep the zero-length member that ties the returned pointer to its owner. Give `Ref<T>` its own atomic marker even for a payload with no atomics ([N24](../../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object)). Replace the compile-only reference model with examples using the real types and retire its import exception. Before M3.10, drain the interrupt list at a safe point after the outermost interrupt. Guard the drain against recursive entry from destructors.
 
 **Done when** the prototype's 3,000 random lookups and 100,000-object chain return all blocks. An object losing its last owner under a lock lives until the last lock ends. Verify delayed destruction after an interrupt, count overflow and every reference misuse from the experiment, including dropping a reference with a live guard. Run the type checks on valid and invalid accessors.
 
 **Must catch** the loop replaced by a recursion: the chain ends in `StackExhausted`.
 
-**State** open
+**State** done (#52)
+
+**As built** [References](../../src/nucleus/ref.npk) share a [32-byte cell](../../src/nucleus/cells.npk) from `SlabKind.Cells`. The compiler puts the concrete object in its own heap block. The only field in `Kept<T>` is a hold. Reading its slot by value also works for a lent list element. `Ref<T>` adds the sealed payload address, a lifetime member and a marker. Keep both behind the nucleus boundary while [N24](../../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object) and [N25](../../research/findings.md#n25-an-inline-dereference-can-lose-the-borrow) are open.
+
+The last release reuses the count word for a link. [Deferred cleanup](../../src/nucleus/deferred.npk) drains both lists outside guards, interrupts, raw spin locks and table walks. The boot processor owns the drain flag. The queues must follow their contexts when threads and other processors arrive. [The IR check](../../scripts/check-holds.py) checks the optional trait layout and both atomic updates.
+
+[The test kernel](../../tests/kernel/ref_test.npk) checks 3,000 lookups, delayed drops, a 100,000-object chain and the count limit. The host checks the free lists. Substituting recursive descent at `-O0` on KVM produced `StackExhausted` during the chain. Restoring the loop passed the same boot.
 
 ### M2.12 When memory runs out
 
@@ -575,7 +581,7 @@ Keep typed accessors inside the nucleus. Put the type and its accessor together 
 
 **As built** [The repository check](../../scripts/check-repo.py) recognizes `Ref` alongside `Lock`, `Held` and `HeldPair`. [The shared type check](../../scripts/sharing.py) follows named imports and re-exports, including trait implementations in other modules. It checks the complete field type, permits method calls on a hidden trait field and rejects whole stores through named shared pointers or direct accessor results. The [accessor form](../patterns.md#a-shared-object) is private to the type's module in the nucleus. Comments and line breaks can separate the tokens.
 
-[The model](../../src/nucleus/shared/rule_probe.npk) has no constructor. The compiler checks a [legal use](../../tests/accept/references.npk) and [replacement through an alias](../../tests/refuse/overwrite_reference.npk). The [repository cases](../../tests/rules) supply invalid sources as data, including multiple modules in one case. There is no `Job` exception yet. [The design](../architecture.md#owners) records the proposed handoff and its proof obligation.
+The original model had no constructor. [M2.11](#m211-shared-objects) moved the [examples](../../src/nucleus/shared/samples.npk) to the real owners. The compiler checks a [legal use](../../tests/accept/references.npk) and [replacement through an alias](../../tests/refuse/overwrite_reference.npk). The [repository cases](../../tests/rules) supply invalid sources as data, including multiple modules in one case. There is no `Job` exception yet. [The design](../architecture.md#owners) records the proposed handoff and its proof obligation.
 
 In a temporary nucleus module the pinned compiler accepted reassigning a reference with a live pointer. Splitting the assignment across a comment and a newline still produced the intended repository diagnostic at the equals sign. Removing the assignment restored a clean check. [N24](../../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object) records the compiler experiments.
 
