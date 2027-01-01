@@ -88,7 +88,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.36](steps/03-threads-and-time.md#m336-larger-thread-groups) reserves space for up to 100 workers plus boot. Run `scripts/boot-test.py 'larger group'` for failed reservations, FIFO broadcast, full groups, slot reuse and recovery of storage.
 
-Start [M3.4](steps/03-threads-and-time.md#m34-locks-that-can-be-held-while-waiting) with a distinct sleeping guard and cleanup path. Extend the borrow and repository checks before exposing data. [M3.5](steps/03-threads-and-time.md#m35-what-time-it-is) can proceed independently. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
+[M3.4](steps/03-threads-and-time.md#m34-locks-that-can-be-held-while-waiting) adds ordered sleeping guards with nonblocking acquisition. Run `scripts/boot-test.py 'sleeping guards'` for switches, a registered wait, stale and foreign releases and order violations.
+
+Start [M3.37](steps/03-threads-and-time.md#m337-sleeping-lock-handoff) with FIFO handoff on contention. Preserve the token checks and automatic cleanup in `sleep_try`. The full fairness run uses twenty workers. [M3.5](steps/03-threads-and-time.md#m35-what-time-it-is) can proceed independently. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

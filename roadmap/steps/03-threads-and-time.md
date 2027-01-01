@@ -88,17 +88,23 @@ Run `scripts/boot-test.py 'registered waits'` for the race cases and 10,000 cons
 
 **After** M3.36
 
-**Files** `src/nucleus/{sleep_lock,lock_list,tokens,unlock}.npk`, `scripts/sharing.py`, `tests/kernel/sleep_lock_test.npk`
+**Files** `src/nucleus/{sleep_lock,lock_list,tokens,unlock,threads,wait,sleep_probe}.npk`, `scripts/{check-repo,check-holds}.py`, `tests/kernel/sleep_lock_test.npk`
 
 **Do** Implement `SleepLock<T>` at levels 1 through 999. Use the existing order and capacity checks. Give its guard a distinct token path and extend the compiler and repository refusal cases before lending data. Keep these types in the nucleus while N21 remains open. A sleeping guard survives a switch in its owner's list. It neither pins the CPU nor authorizes a spin release. Check the owner on every drop.
 
-Enqueue contenders in order, hand ownership to the first live waiter before making it runnable, and skip cancelled tickets. Refuse recursion, interrupt use and any acquisition while holding a spin guard. Test failure paths without leaking the reservation for a list entry.
+Start with a nonblocking acquisition. Refuse recursion, interrupt use and any acquisition while holding a spin guard. Test failure paths without leaking the reservation for a list entry. [M3.37](#m337-sleeping-lock-handoff) adds blocking acquisition and the original contention and fairness checks.
 
-**Done when** 20 threads each increment the same ordinary counter 100,000 times. Verify the sum and a turn for each continuously queued contender in any 20 grants. Check FIFO under contention, cancellation, stale release, level violations, surviving a switch and illegal borrows.
+**Done when** a worker can hold a guard and its data through a switch and a registered wait. A peer must see the lock busy until cleanup. Check stale and foreign release, level violations, error cleanup, capacity and illegal borrows.
 
-**Must catch** releasing a contended lock without waking its successor.
+**Must catch** a stale token that releases the next owner of the same lock in the same list slot.
 
-**State** open
+**State** done (#72)
+
+**As built** [`sleep_try`](../../src/nucleus/sleep_lock.npk) claims an atomic word with a fresh serial and list index. A busy word leaves the serial and list untouched. The [guard](../patterns.md#a-sleeping-guard) borrows the lock. Both data access and [cleanup](../../src/nucleus/unlock.npk) require the current list's matching token. The spin path refuses sleeping levels. The list retains room for the two scheduler guards. Only yield and park can preserve sleeping guards. Exit, list retirement and group teardown still require empty lists.
+
+The [probe](../../src/nucleus/sleep_probe.npk) keeps a pointer to an ordinary counter across a yield, a requested switch on interrupt return and a registered wait. The peer tests busy acquisition and a foreign return in the same slot. The other boots check levels, recursion, capacity and interrupt use. [Compiler checks](../../tests/accept/sleeping.npk) cover the lifetime of the lock, guard and pointer. The repository rejects direct reassignment under [N21](../../research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed). Using the current slot's token in place of a stale one released the replacement guard and caused `HeapBadHold` at both levels.
+
+The original contention and two-million-increment tests move with the blocking path to [M3.37](#m337-sleeping-lock-handoff). Both dependent cards wait for it.
 
 ### M3.5 What time it is
 
@@ -172,7 +178,7 @@ Use nice 0 weight 1,024. Derive the other integer weights from powers of 1.25 fo
 
 ### M3.9 Classes that go first
 
-**After** M3.4, M3.28
+**After** M3.37, M3.28
 
 **Files** `src/structures/realtime.npk`, `tests/host/realtime.npk`
 
@@ -418,7 +424,7 @@ The [race probe](../../src/nucleus/wait_race.npk) tests 24 combinations of deliv
 
 ### M3.21 Initialize once
 
-**After** M3.4
+**After** M3.37
 
 **Files** `src/nucleus/once.npk`, `scripts/sharing.py`, `tests/kernel/once_test.npk`, `tests/{accept,refuse}/`
 
@@ -687,3 +693,17 @@ Avoid copying whole tables onto a stack ([N16](../../research/findings.md#n16-re
 The [registry](../../src/nucleus/wait.npk) links entries in insertion order. A broadcast makes one pass under the registry guard. A winning link stays in place until token cleanup. The [host model](../../tests/host/turns.npk) exercises sizes zero through four, 20 and 100 using a [single slice](../../research/findings.md#n30-writing-through-one-of-two-slices) for the FIFO and position index.
 
 The [boot tests](../../src/nucleus/turns_probe.npk) deny allocation, retry, fill the group and reject another job both before dispatch and while all workers are waiting. Worker one yields to put the links out of slot order. After the first broadcast only the highest slot is free. Its replacement joins a second broadcast with all four links in use, including boot's. The second run must match the first run's free frame count after draining. Shortening the queue by one caused `InvalidSelection`. Shortening the wait slice by one caused `OutOfBounds` in the last worker. Both faults failed at both sizes and optimization levels.
+
+### M3.37 Sleeping lock handoff
+
+**After** M3.4
+
+**Files** `src/nucleus/{sleep_lock,switching,wait,tokens,unlock}.npk`, `tests/kernel/sleep_lock_test.npk`
+
+**Do** Finish the blocking path of [M3.4](#m34-locks-that-can-be-held-while-waiting). Enqueue contenders in order, hand ownership to the first live waiter before making it runnable, and skip cancelled tickets. Keep the lock unavailable to newcomers until that successor drops it. Use the same levels and guard cleanup as nonblocking acquisition. Reject stale releases after handoff. Test failure paths without leaking the reservation for a list entry.
+
+**Done when** 20 threads each increment the same ordinary counter 100,000 times. Verify the sum and a turn for each continuously queued contender in any 20 grants. Check FIFO under contention, cancellation, stale release, level violations, surviving a switch and illegal borrows. Include a stop before a grant and one after a grant. Verify the complete run on KVM and keep a bounded contention case in CI.
+
+**Must catch** releasing a contended lock without waking its successor.
+
+**State** open

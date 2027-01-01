@@ -3,11 +3,12 @@ mod:lock_list;
 // Private to the nucleus. Trap return must be able to inspect the
 // outgoing list even in early kernels with no allocator linked.
 use "./door.npk".{DoorMismatch, OP_HELD_LOCKS, OP_HEAP_SLOT, HeapSlot};
+use "../kernel/levels.npk".{FIRST_SPIN};
 
 pub struct:LockEntry = {
     int64:level;
     uint64:word;
-    uint64:second;
+    uint64:sleep_token;
     uint64:reserved;
 };
 
@@ -62,4 +63,32 @@ pub func:locks_clear = bool(uint64:v) never fails {
     int64->:highest = @l.highest;
     uint64->:saved = @l.saved_if;
     pass <-used == 0u64 && <-highest == 0i64 && <-saved == 0u64;
+};
+
+// The low four bits select one of fifteen entries. Never follow an
+// address until the current list confirms both kind and generation.
+pub func:sleep_word = uint64(uint64:base, uint64:token) never fails {
+    uint64:i = token & 15u64;
+    if (base == 0u64 || i == 15u64 || (token >> 61u64) != 6u64) { pass 0u64; }
+    LockList->:l = raw list_at(base);
+    uint64->:used = @l.used;
+    if ((<-used & (1u64 << i)) == 0u64) { pass 0u64; }
+    LockEntry->:entry = @l.entries[i =>! int64];
+    if (entry.level < 1i64 || entry.level >= FIRST_SPIN || entry.sleep_token != token) {
+        pass 0u64;
+    }
+    pass entry.word;
+};
+
+// Only a sleeping guard can occupy a level below FIRST_SPIN. Exit,
+// retirement and interrupt return still require a completely empty list.
+pub func:can_pause = bool(uint64:v) never fails {
+    if (v == 0u64) { pass false; }
+    LockList->:l = raw list_at(v);
+    int64->:highest = @l.highest;
+    uint64->:used = @l.used;
+    uint64->:saved = @l.saved_if;
+    uint64->:dying = @l.dying;
+    pass <-saved == 0u64 && <-dying == 0u64 && <-highest >= 0i64 && <-highest < FIRST_SPIN
+        && ((<-highest == 0i64) == (<-used == 0u64));
 };

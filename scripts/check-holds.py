@@ -41,6 +41,16 @@ for path in map(Path, sys.argv[1:]):
             sys.exit(f"{path}: expected an atomic guard release")
         print(f"{path}: low-level guard atomics checked")
 
+    if path.stem == "sleep_lock_test":
+        # A failed acquisition must leave the owner intact. A release
+        # may change the word only while its own token still matches.
+        for name, operands in ((r"sleep_lock\.claim", r"i64 0, i64 %\w+"),
+                               (r"unlock\.give_sleep", r"i64 %\w+, i64 0")):
+            body = re.search(rf'^define [^\n]*@"npk\.{name}"\(.*?^}}', ir, re.M | re.S)
+            if not body or not re.search(rf"cmpxchg ptr %\w+, {operands} seq_cst seq_cst", body[0]):
+                sys.exit(f"{path}: expected an atomic sleeping guard transition in {name}")
+        print(f"{path}: sleeping guard atomics checked")
+
     if path.stem == "ref_test":
         # cell_place reads the first word following the optional tag.
         if '%"npk.cells.Cell" = type { i64, { i8, { ptr, ptr } } }' not in ir:

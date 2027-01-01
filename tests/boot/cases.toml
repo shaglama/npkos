@@ -2206,3 +2206,87 @@ kernel = "wait_test"
 command = "guarded poison several"
 status = 0
 checks = ["one winner across wait lists and generations"]
+
+[[case]]
+name = "sleeping guards preserve ownership across switches and waits"
+kernel = "sleep_lock_test"
+command = "guarded poison"
+status = 0
+checks = ["sleeping guards across switches, waits and cleanup"]
+
+[[case]]
+name = "sleeping guards reject recursion"
+kernel = "sleep_lock_test"
+command = "guarded repeated"
+status = 1
+serial = """
+panic: LockOrder
+  held 10 requested 10
+  at ../../src/nucleus/sleep_lock.npk:{at: src/nucleus/sleep_lock.npk#order}
+"""
+
+[[case]]
+name = "sleeping guards reject descending levels"
+kernel = "sleep_lock_test"
+command = "guarded lower"
+status = 1
+serial = """
+panic: LockOrder
+  held 10 requested 9
+  at ../../src/nucleus/sleep_lock.npk:{at: src/nucleus/sleep_lock.npk#order}
+"""
+
+[[case]]
+name = "sleeping guards reject level zero"
+kernel = "sleep_lock_test"
+command = "guarded zero"
+status = 1
+serial = """
+panic: LockOrder
+  held 0 requested 0
+  at ../../src/nucleus/sleep_lock.npk:{at: src/nucleus/sleep_lock.npk#order}
+"""
+
+[[case]]
+name = "sleeping guards reject a spin level"
+kernel = "sleep_lock_test"
+command = "guarded high"
+status = 1
+serial = """
+panic: LockOrder
+  held 0 requested 1000
+  at ../../src/nucleus/sleep_lock.npk:{at: src/nucleus/sleep_lock.npk#order}
+"""
+
+[[case]]
+name = "sleeping guards reject a held spin guard"
+kernel = "sleep_lock_test"
+command = "guarded spin"
+status = 1
+serial = """
+panic: LockOrder
+  held 1200 requested 10
+  at ../../src/nucleus/sleep_lock.npk:{at: src/nucleus/sleep_lock.npk#order}
+"""
+
+[[case]]
+name = "sleeping guards reject a device interrupt"
+kernel = "sleep_lock_test"
+command = "guarded handler"
+status = 1
+serial = """
+panic: LockOrder
+  held 0 requested 10
+  at ../../src/nucleus/sleep_lock.npk:{at: src/nucleus/sleep_lock.npk#order}
+"""
+
+[[case]]
+name = "sleeping guards reject using the scheduler slots"
+kernel = "sleep_lock_test"
+command = "guarded full"
+status = 1
+serial = """
+panic: LockOrder
+  held 13 requested 14
+  at ../../src/nucleus/sleep_lock.npk:{at: src/nucleus/sleep_lock.npk#order}
+"""

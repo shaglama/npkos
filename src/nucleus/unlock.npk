@@ -1,11 +1,11 @@
 mod:unlock;
 
-use "./door.npk".{KernelState, Deferred, kernel_state, interrupts_restore};
-use "./lock_list.npk".{LockList, LockEntry, list_at};
+use "./door.npk".{KernelState, Deferred, kernel_state, interrupts_save, interrupts_restore};
+use "./lock_list.npk".{LockList, LockEntry, list_at, sleep_word};
 use "./preempt.npk".{unpin_cpu};
 use "./spin.npk".{spin_give};
 use "./deferred.npk".{finish_pending};
-use "../kernel/levels.npk".{FIRST_INTERRUPT};
+use "../kernel/levels.npk".{FIRST_SPIN, FIRST_INTERRUPT};
 
 // Slot order need not match acquisition order after a hole is reused.
 func:remaining = int64(LockList->:l, uint64:bits) never fails {
@@ -34,6 +34,7 @@ pub func:give_guard = bool(uint64:base, uint64:v) never fails {
     if ((<-used & bit) == 0u64) { pass false; }
     LockEntry->:entry = @l.entries[i =>! int64];
     int64:level = entry.level;
+    if (level < FIRST_SPIN) { pass false; }
     atomic<int64>->:word = #wild_ptr<atomic<int64>>(entry.word =>! int64) =>! atomic<int64>->;
     int64->:highest = @l.highest;
     <-used = <-used ^ bit;
@@ -56,4 +57,29 @@ pub func:give_guard = bool(uint64:base, uint64:v) never fails {
     }
     if (enable) { drop interrupts_restore(true); }
     pass true;
+};
+
+// The caller is compiler cleanup. A sleeping guard never took a CPU
+// pin or saved IF. Exclude a switch until the list agrees with the word.
+pub func:give_sleep = bool(uint64:base, uint64:token) never fails {
+    bool:enabled = raw interrupts_save();
+    uint64:at = raw sleep_word(base, token);
+    bool:ok = false;
+    if (at != 0u64) {
+        atomic<uint64>->:word = #wild_ptr<atomic<uint64>>(at =>! int64) =>! atomic<uint64>->;
+        if (word.compare_exchange(token, 0u64) == token) {
+            LockList->:l = raw list_at(base);
+            uint64:i = token & 15u64;
+            LockEntry->:entry = @l.entries[i =>! int64];
+            uint64->:used = @l.used;
+            int64->:highest = @l.highest;
+            <-used = <-used ^ (1u64 << i);
+            if (entry.level == <-highest) { <-highest = raw remaining(l, <-used); }
+            entry.sleep_token = 0u64;
+            entry.word = 0u64;
+            ok = true;
+        }
+    }
+    drop interrupts_restore(enabled);
+    pass ok;
 };

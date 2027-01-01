@@ -14,6 +14,7 @@ use "./wait.npk".{
     attach, arm_wait, unlink, notify, deliver, outcome, linked, check_sleep,
     registry_bytes, registry_init, registry_empty
 };
+use "./lock_list.npk".{locks_clear};
 use "./lock.npk".{Lock, Held, seed_gate, lock_take, data};
 use "../kernel/levels.npk".{WAIT_LIST, READY_QUEUE};
 use "./schedule_error.npk".{InvalidSelection};
@@ -303,7 +304,7 @@ pub func:end_group = bool() never fails {
     if (g.changing || p.saved.number != 0u32 || p.claimed.load() != 1i64 || p.registered
         || g.turns.count != 0i64 || g.turns.active != NIL
         || !(raw can_leave(p.owner ??! Unreachable, Action.Yield))
-        || !(raw registry_empty(@g.waiters))) { pass false; }
+        || !(raw locks_clear(p.saved.locks)) || !(raw registry_empty(@g.waiters))) { pass false; }
     for (int64:i in 1i64...g.members.len) {
         Live->:q = @g.members[i];
         if (q.registered || q.claimed.load() != 0i64
