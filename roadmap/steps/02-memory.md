@@ -799,7 +799,7 @@ In disposable builds, restoring IF on the first masking release failed the 24 or
 
 **Must catch** acquiring the larger address first when it is the first argument.
 
-**State** open
+**State** in work (m2.34/paired-locks)
 
 ### M2.35 Interrupt contention and the cost of a spin guard
 
