@@ -1,0 +1,9 @@
+// NITPICK-TYPE-118
+mod:zero_wake_id;
+
+use "../../src/nucleus/wait.npk".{WakeId};
+
+func:forge = WakeId() never fails {
+    WakeId[1]:ids = []; // refused
+    pass ids[0i64];
+};

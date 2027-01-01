@@ -376,10 +376,20 @@ def check_imports(name, module, complain=complain):
                 r"\s*\.\s*\{WaitList, Registration, wait_list\};", after
             )
             jobs = name == "src/nucleus/jobs.npk" and re.match(r"\s*\.\s*\{WaitList\};", after)
-            example = name in ("tests/accept/wait_owner.npk", "tests/refuse/wait_moved.npk")
-            example = example and re.match(r"\s*\.\s*\{Registration\};", after)
-            if public or not (probe or jobs or example or name == "src/nucleus/switching.npk"):
+            examples = {
+                "tests/accept/wait_owner.npk": "Registration, WakeId, wait_id",
+                "tests/refuse/wait_moved.npk": "Registration",
+                "tests/refuse/zero_wake_id.npk": "WakeId",
+            }
+            example = name in examples and after.strip() == ".{" + examples[name] + "};"
+            race = name == "src/nucleus/wait_race.npk" and re.match(
+                r"\s*\.\s*\{WaitList, Registration, WakeId, Reason, wait_list, wait_id\};", after
+            )
+            if public or not (probe or race or jobs or example or name == "src/nucleus/switching.npk"):
                 complain(name, line, "only the scheduler and wait tests may use waits")
+        if target == ROOT / NUCLEUS / "wait_race.npk":
+            if public or name != "src/nucleus/wait_probe.npk":
+                complain(name, line, "only the wait probe may run wait races")
         if target == ROOT / NUCLEUS / "wait_probe.npk":
             if public or name != "tests/kernel/wait_test.npk":
                 complain(name, line, "only wait_test may import the wait probe")
@@ -407,17 +417,22 @@ def check_imports(name, module, complain=complain):
             )
             waits = name == "src/nucleus/wait_probe.npk" and re.match(
                 r"\s*\.\s*\{\s*begin_group, thread_start, run_next, yield_turn, end_group,\s*"
-                r"wait_begin, wait_sleep, wait_with_hook, wake_one, wake_all, join_shared, "
+                r"wait_begin, wait_add, wait_sleep, wait_with_hook, wake_one, wake_all, join_shared, "
                 r"thread_join\s*\};", after
             )
-            if public or not (pair or jobs or turns or timer or waits):
+            race = name == "src/nucleus/wait_race.npk" and re.match(
+                r"\s*\.\s*\{\s*thread_start, run_next, thread_join, wait_interruptible, wait_add, "
+                r"wait_event,\s*wait_event_hook, wake_attempt, request_stop, wake_one, wake_all, "
+                r"link_count\s*\};", after
+            )
+            if public or not (pair or jobs or turns or timer or waits or race):
                 complain(name, line, "only the thread probes may dispatch threads")
         if target == ROOT / NUCLEUS / "jobs.npk":
             probe = name == "src/nucleus/job_probe.npk" and re.match(
                 r"\s*\.\s*\{Outcome, Join, box_job, finished\};", after
             )
             turns = name in ("src/nucleus/turns_probe.npk", "src/nucleus/preempt_probe.npk",
-                             "src/nucleus/wait_probe.npk")
+                             "src/nucleus/wait_probe.npk", "src/nucleus/wait_race.npk")
             turns = turns and re.match(
                 r"\s*\.\s*\{Join, box_job, finished\};", after
             )

@@ -10,7 +10,8 @@ use "../kernel/job.npk".{Job};
 use "../kernel/turns.npk".{Turns, WORKERS, turns_new, pick_next, commit_turn, tick};
 use "./schedule.npk".{ready, check_choice};
 use "./wait.npk".{
-    WaitList, Registration, Registry, wait_list, enroll, arm_wait, unlink, notify, check_sleep
+    WaitList, Registration, Registry, WakeId, Reason, wait_list, wait_id, same_list, enroll,
+    attach, arm_wait, unlink, notify, deliver, outcome, linked, check_sleep
 };
 use "./lock.npk".{Lock, Held, seed_gate, lock_take, data};
 use "../kernel/levels.npk".{WAIT_LIST, READY_QUEUE};
@@ -41,6 +42,8 @@ struct:Live = {
     ThreadKey?:joining;
     WaitList:completion;
     bool:registered;
+    bool:stopping;
+    WakeId?:interruptible;
     atomic<int64>:claimed;
 };
 struct:Group = {
@@ -82,6 +85,8 @@ func:bind = NIL(Group->:g, int64:i, Context:c) never fails {
     p.joining = NIL;
     p.completion = raw wait_list();
     p.registered = false;
+    p.stopping = false;
+    p.interruptible = NIL;
     p.interrupted = 0u64;
     p.saved.number = i =>! uint32;
     p.saved.locks = c.locks;
@@ -542,7 +547,7 @@ pub func:thread_join = Outcome?(Join->:j) never fails {
 
 // One registration per context. The compiler drops its owner on every
 // return, including a predicate error. The group outlives the last link.
-pub func:wait_begin = Registration(WaitList:list) never fails {
+func:begin_wait = Registration(WaitList:list, bool:interruptible) never fails {
     bool:enabled = raw interrupts_save();
     Live->:p = raw current();
     Group->:g = raw group(p);
@@ -551,8 +556,33 @@ pub func:wait_begin = Registration(WaitList:list) never fails {
     Context:c = p.owner ??! Unreachable;
     Registration:ticket = raw enroll(@g.waiters, list, c.key);
     p.registered = true;
+    if (interruptible) {
+        WakeId:id = raw wait_id(@ticket);
+        p.interruptible = id;
+        if (p.stopping) { discard(raw wake_attempt(id, Reason.Interrupted)); }
+    }
     drop interrupts_restore(enabled);
     pass move(ticket);
+};
+
+pub func:wait_begin = Registration(WaitList:list) never fails {
+    pass raw begin_wait(list, false);
+};
+
+pub func:wait_interruptible = Registration(WaitList:list) never fails {
+    pass raw begin_wait(list, true);
+};
+
+// Consume the previous owner even if the additional link cannot fit.
+// The caller receives either the entire set or no registration.
+pub func:wait_add = Registration?(move Registration:t, WaitList:list) never fails {
+    Live->:p = raw current();
+    Group->:g = raw group(p);
+    if (raw in_interrupt() || !p.registered || g.changing) { !!! Unreachable; }
+    drop check_sleep();
+    Context:c = p.owner ??! Unreachable;
+    if (!(raw attach(@g.waiters, c.key, @t, list))) { pass NIL; }
+    pass move(t);
 };
 
 func:cancel_wait = bool(uint64:n) never fails {
@@ -560,10 +590,57 @@ func:cancel_wait = bool(uint64:n) never fails {
     Live->:p = raw current();
     Group->:g = raw group(p);
     Context:c = p.owner ??! Unreachable;
-    bool:ok = p.registered && raw unlink(@g.waiters, c.key, n);
-    if (ok) { p.registered = false; }
+    bool?:last = NIL;
+    if (p.registered) { last = raw unlink(@g.waiters, c.key, n); }
+    if (last ?? false) {
+        p.interruptible = NIL;
+        p.registered = false;
+    }
+    drop interrupts_restore(enabled);
+    pass last != NIL;
+};
+
+// A delayed notification names one attempt, even across group teardown.
+pub func:wake_attempt = bool(WakeId:id, Reason:why) never fails {
+    if (raw thread_here() == 0u64) { pass false; }
+    Group->:g = raw group(raw current());
+    if (!g.scheduled) { pass false; }
+    Held<Registry>:h = raw lock_take(@g.waiters);
+    Registry->:r = raw data(@h);
+    pass raw deliver(r, id, why, wake);
+};
+
+// A stop belongs to the worker. A wake that already won stays the
+// winner and the next interruptible registration observes the stop.
+func:stop_worker = bool(Join:j) never fails {
+    if (raw thread_here() == 0u64) { pass false; }
+    Group->:g = raw group(raw current());
+    if (!g.scheduled) { pass false; }
+    ThreadSlot?:slot = raw thread_view(@g.table, j.key);
+    if (slot == NIL) { pass false; }
+    Phase:phase = (slot ??! Unreachable).phase;
+    if (phase != Phase.Running && phase != Phase.Ready && phase != Phase.Waiting) { pass false; }
+    Live->:p = @g.members[raw thread_index(j.key)];
+    if (!(raw same_list(p.completion, j.completion)) || p.stopping) { pass false; }
+    p.stopping = true;
+    if (p.interruptible != NIL) {
+        discard(raw wake_attempt(p.interruptible ??! Unreachable, Reason.Interrupted));
+    }
+    pass true;
+};
+
+pub func:request_stop = bool(Join:j) never fails {
+    bool:enabled = raw interrupts_save();
+    bool:ok = raw stop_worker(j);
     drop interrupts_restore(enabled);
     pass ok;
+};
+
+pub func:link_count = int64(WaitList:list) never fails {
+    Group->:g = raw group(raw current());
+    Held<Registry>:h = raw lock_take(@g.waiters);
+    Registry->:r = raw data(@h);
+    pass raw linked(r, list);
 };
 
 func:signal = int64(WaitList:list, bool:all) never fails {
@@ -610,4 +687,27 @@ pub func:wait_with_hook = bool(move Registration:ticket, func NIL() never fails:
 
 pub func:wait_sleep = bool(move Registration:ticket) never fails {
     pass raw wait_with_hook(move(ticket), resume);
+};
+
+// Poll the signal source with IF clear and no scheduler guards. A signal
+// posted afterwards competes for the same generation through wake_attempt.
+pub func:wait_event_hook = Reason?(move Registration:t, func bool() never fails:pending,
+    func NIL() never fails:between) never fails {
+    bool:enabled = raw interrupts_save();
+    Live->:p = raw current();
+    Group->:g = raw group(p);
+    drop check_sleep();
+    WakeId:id = raw wait_id(@t);
+    if (raw pending()) { discard(raw wake_attempt(id, Reason.Interrupted)); }
+    Reason?:won = NIL;
+    if (raw suspend(@t, between)) {
+        Context:c = p.owner ??! Unreachable;
+        won = raw outcome(@g.waiters, c.key, id);
+    }
+    drop interrupts_restore(enabled);
+    pass won;
+};
+
+pub func:wait_event = Reason?(move Registration:t, func bool() never fails:pending) never fails {
+    pass raw wait_event_hook(move(t), pending, resume);
 };

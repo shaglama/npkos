@@ -77,6 +77,8 @@ When a timer expires while a worker holds two guards, the other worker gets its 
 
 A worker waiting for a peer to finish can sleep until the result is ready. It [registers](roadmap/patterns.md#a-registered-wait) before checking the result, so a wake just before sleep still counts. A [test kernel](tests/kernel/wait_test.npk) forces an interrupt while the outgoing stack is still in use. It also sends one million consecutive numbers through a channel that holds just one.
 
+A worker can [wait on up to four lists](roadmap/patterns.md#several-wait-lists). A wake, interruption, timeout or cancellation can win the wait once. The [test](src/nucleus/wait_race.npk) delivers the competing events from an interrupt and retries old notifications against new waits. Timeout and pending signal inputs are synthetic.
+
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 
 [A live test](tests/kernel/flush_test.npk) switches to a private root and repeats the 50,000 edits. It reads through the new mappings and checks that a removed page faults and a page made read-only refuses a write. The kernel holds removed pages and empty tables until the processor has invalidated the old translations.

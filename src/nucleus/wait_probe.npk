@@ -6,7 +6,7 @@ use "../drivers/uart.npk".{Uart, uart_write, uart_write_signed};
 use "./wait.npk".{WaitList, Registration, wait_list};
 use "./switching.npk".{
     begin_group, thread_start, run_next, yield_turn, end_group,
-    wait_begin, wait_sleep, wait_with_hook, wake_one, wake_all, join_shared, thread_join
+    wait_begin, wait_add, wait_sleep, wait_with_hook, wake_one, wake_all, join_shared, thread_join
 };
 use "./jobs.npk".{Join, box_job, finished};
 use "./lock.npk".{Lock, Held, lock_new, lock_take};
@@ -17,6 +17,7 @@ use "./heap.npk".{heap_live};
 use "./testing.npk".{processor_test, test_range};
 use "./door.npk".{address_of, interrupts_save, interrupts_restore};
 use "./percpu.npk".{in_interrupt};
+use "./wait_race.npk".{exercise_races};
 
 pub error:PredicateFailed;
 struct:Mailbox = {
@@ -147,7 +148,37 @@ func:misuse = NIL(WaitList:list) never fails {
     !!! Unreachable;
 };
 
-enum:Test = { ChannelRun; Boundary; Broadcast; HeldLock; };
+// The younger attempt joins the second list first. On the early
+// path it publishes before that list has any listeners at all.
+func:either = NIL(Mailbox->:p, bool:first, bool:early) never fails {
+    if (!first) {
+        if (early) {
+            p.steps.store(1i64);
+            if (raw wake_one(p.writable)) { !!! Unreachable; }
+        } else {
+            Registration:t = raw wait_begin(p.writable);
+            if (!(raw wait_sleep(move(t)))) { !!! Unreachable; }
+        }
+        pass NIL;
+    }
+    int64:tries = 0i64;
+    while (tries < 2i64) decreases 2i64 - tries {
+        Registration:x = raw wait_begin(p.readable);
+        if (tries == 0i64 && !(raw yield_turn())) { !!! Unreachable; }
+        Registration:t = raw wait_add(move(x), p.writable) ??! Unreachable;
+        int64:left = p.value.load();
+        int64:right = p.steps.load();
+        if (left != 0i64 || right != 0i64) {
+            if (left != 0i64 || right != 1i64 || early != (tries == 0i64)) { !!! Unreachable; }
+            pass NIL;
+        }
+        if (!(raw wait_sleep(move(t)))) { !!! Unreachable; }
+        tries += 1i64;
+    }
+    !!! Unreachable;
+};
+
+enum:Test = { ChannelRun; Boundary; Broadcast; HeldLock; Either; Early; };
 struct:Endpoint = { fixed Kept<Mailbox>:box; fixed Test:mode; fixed bool:first; };
 impl:Endpoint:Job = {
     func:run = NIL(Endpoint->:self) {
@@ -157,6 +188,8 @@ impl:Endpoint:Job = {
         if (self.mode == Test.Boundary) {
             if (self.first) { drop receiver(p); }
             else { drop sender(p); }
+        } else if (self.mode == Test.Either || self.mode == Test.Early) {
+            drop either(p, self.first, self.mode == Test.Early);
         } else if (self.mode == Test.Broadcast) {
             if (self.first) { drop listener(p, 0i64); }
             else { drop listener(p, 1i64); }
@@ -225,6 +258,15 @@ func:trial = bool(Uart:u, Test:mode) never fails {
     Join:a = raw start(@r, "receiver", mode, true);
     Join:b = raw start(@r, "sender", mode, false);
     if (!(raw run_next())) { pass false; }
+    if (mode == Test.Either) {
+        if (!(raw wake_one(p.writable)) || !(raw run_next())
+            || raw finished(a) || !(raw finished(b))) { pass false; }
+        // A spurious wake won on the first list. The second change
+        // must be visible to the next check even though its wake lost.
+        if (!(raw wake_one(p.readable))) { pass false; }
+        p.steps.store(1i64);
+        if (raw wake_one(p.writable) || !(raw run_next())) { pass false; }
+    }
     if (mode == Test.Broadcast) {
         if (raw finished(a) || raw finished(b) || !(raw wake_one(p.readable))
             || raw wake_all(p.readable) != 1i64 || raw wake_all(p.readable) != 0i64
@@ -248,7 +290,10 @@ pub func:exercise_wait = bool(Uart:u, bool:many, bool:held) never fails {
     }
     if (held) { pass raw trial(u, Test.HeldLock); }
     bool:ok = false;
-    if (many) { ok = raw trial(u, Test.ChannelRun); }
+    if (raw word_is("several")) {
+        ok = raw trial(u, Test.Early) && raw trial(u, Test.Either) && raw exercise_races();
+    }
+    else if (many) { ok = raw trial(u, Test.ChannelRun); }
     else {
         if (!(raw trial(u, Test.Boundary))) { pass false; }
         drop uart_write(@u, "two listeners\n");

@@ -8,19 +8,26 @@ use "./hold.npk".{Hold};
 use "./tokens.npk".{hold_wait};
 use "../structures/thread_state.npk".{ThreadKey, thread_index, same_thread};
 
-// A list has a stable identity even when its owner moves. One link per
-// admitted thread suffices until a single attempt can arm several lists.
-// No interrupt follows a pointer into a sleeping thread's stack.
+// Only these opaque identities need to reach the interrupt handler.
+// Each link has its own owner and FIFO position. The first serial
+// also names the attempt until the last token has been returned.
 pub struct:WaitList = { hidden uint64:number; };
-pub struct:Registration = { hidden Hold:token; hidden uint64:serial; };
-struct:Link = {
-    uint64:list;
-    uint64:serial;
+pub struct:WakeId = { hidden uint64:generation; };
+pub enum:Reason = { Notified; Interrupted; TimedOut; Cancelled; };
+pub struct:Registration = { hidden Hold?[4]:tokens; hidden WakeId:id; };
+struct:Link = { uint64:list; uint64:serial; };
+struct:Attempt = {
+    uint64:generation;
     ThreadKey?:key;
-    bool:pending;
+    Reason?:winner;
     bool:parked;
+    int64:count;
+    Link[4]:links;
 };
-pub struct:Registry = { hidden Link[5]:links; };
+pub struct:Registry = { hidden Attempt[5]:attempts; };
+
+pub func:wait_id = WakeId(Registration->:t) never fails { pass t.id; };
+pub func:same_list = bool(WaitList:a, WaitList:b) never fails { pass a.number == b.number; };
 
 // Boot CPU only, IF clear. Never reuse a serial, even across groups.
 // The compiler's owner token has 62 bits available for this number.
@@ -54,23 +61,71 @@ pub func:check_sleep = NIL() never fails {
 pub func:enroll = Registration(Lock<Registry>->:gate, WaitList:list, ThreadKey:key) never fails {
     Held<Registry>:h = raw lock_take(gate);
     Registry->:r = raw data(@h);
-    Link->:p = @r.links[raw thread_index(key)];
-    if (list.number == 0u64 || p.serial != 0u64) { !!! Unreachable; }
+    Attempt->:p = @r.attempts[raw thread_index(key)];
+    Hold?[4]:items = [];
+    if (list.number == 0u64 || p.generation != 0u64 || p.count != 0i64
+        || items.len != p.links.len) { !!! Unreachable; }
     uint64:n = raw issue();
-    <-p = Link{ list: list.number, serial: n, key: key, pending: false, parked: false };
-    pass Registration{ token: raw hold_wait(n), serial: n };
+    p.generation = n;
+    p.key = key;
+    p.winner = NIL;
+    p.links[0] = Link{ list: list.number, serial: n };
+    p.count = 1i64;
+    items[0] = raw hold_wait(n);
+    pass Registration{ tokens: move(items), id: WakeId{ generation: n } };
 };
 
-pub func:unlink = bool(Lock<Registry>->:gate, ThreadKey:key, uint64:n) never fails {
+func:owned = Attempt->(Registry->:r, ThreadKey:key, WakeId:id) never fails {
+    Attempt->:p = @r.attempts[raw thread_index(key)];
+    if (id.generation == 0u64 || p.generation != id.generation || p.parked
+        || !(raw same_thread(p.key ??! Unreachable, key))) { !!! Unreachable; }
+    pass p;
+};
+
+// On refusal stop accepting wakes before dropping any of the owners.
+// A wake on the first list during registration keeps its winning reason.
+pub func:attach = bool(Lock<Registry>->:gate, ThreadKey:key, Registration->:t,
+    WaitList:list) never fails {
     Held<Registry>:h = raw lock_take(gate);
     Registry->:r = raw data(@h);
-    Link->:p = @r.links[raw thread_index(key)];
-    if (n == 0u64 || p.serial != n || p.parked || !(raw same_thread(p.key ??! Unreachable, key))) {
+    Attempt->:p = raw owned(r, key, t.id);
+    int64->:count = @p.count;
+    int64:i = <-count;
+    bool:ok = list.number != 0u64 && i < p.links.len;
+    for (int64:j in 0i64...i) {
+        if (p.links[j].list == list.number) { ok = false; }
+    }
+    if (!ok) {
+        if (p.winner == NIL) { p.winner = Reason.Cancelled; }
         pass false;
     }
-    p.serial = 0u64;
-    p.key = NIL;
+    uint64:n = raw issue();
+    t.tokens[i] = raw hold_wait(n);
+    p.links[i] = Link{ list: list.number, serial: n };
+    <-count = i + 1i64;
     pass true;
+};
+
+// Drop order is up to the compiler. The first release closes the whole
+// attempt to delivery. Only the last release permits a new generation.
+pub func:unlink = bool?(Lock<Registry>->:gate, ThreadKey:key, uint64:n) never fails {
+    Held<Registry>:h = raw lock_take(gate);
+    Registry->:r = raw data(@h);
+    Attempt->:p = @r.attempts[raw thread_index(key)];
+    if (n == 0u64 || p.count == 0i64 || p.parked
+        || !(raw same_thread(p.key ??! Unreachable, key))) { pass NIL; }
+    for (int64:i in 0i64...p.links.len) {
+        Link->:link = @p.links[i];
+        if (link.serial != n) { continue; }
+        if (p.winner == NIL) { p.winner = Reason.Cancelled; }
+        <-link = Link{ list: 0u64, serial: 0u64 };
+        p.count -= 1i64;
+        if (p.count != 0i64) { pass false; }
+        p.generation = 0u64;
+        p.key = NIL;
+        pass true;
+    }
+    pass NIL;
 };
 
 // The caller keeps IF clear from this decision through dispatch. Boot
@@ -78,38 +133,77 @@ pub func:unlink = bool(Lock<Registry>->:gate, ThreadKey:key, uint64:n) never fai
 pub func:arm_wait = bool(Lock<Registry>->:gate, ThreadKey:key, Registration->:ticket) never fails {
     Held<Registry>:h = raw lock_take(gate);
     Registry->:r = raw data(@h);
-    int64:i = raw thread_index(key);
-    Link->:p = @r.links[i];
-    if (p.serial == 0u64 || p.serial != ticket.serial || p.parked
-        || !(raw same_thread(p.key ??! Unreachable, key))) { !!! Unreachable; }
-    if (p.pending) { pass false; }
-    p.parked = i != 0i64;
+    Attempt->:p = raw owned(r, key, ticket.id);
+    if (p.winner != NIL) { pass false; }
+    p.parked = raw thread_index(key) != 0i64;
     pass true;
 };
 
-// The lowest serial is the oldest unnotified registration. Waking a
-// runnable owner leaves a credit for its predicate-to-sleep gap.
+pub func:outcome = Reason?(Lock<Registry>->:gate, ThreadKey:key, WakeId:id) never fails {
+    Held<Registry>:h = raw lock_take(gate);
+    Registry->:r = raw data(@h);
+    Attempt->:p = raw owned(r, key, id);
+    pass p.winner;
+};
+
+// List wakes and directed notifications share one election under the
+// same guard. Only a parked winner needs a ready queue entry.
+func:elect = bool(Attempt->:p, Reason:why,
+    func bool(ThreadKey) never fails:make_ready) never fails {
+    if (p.winner != NIL) { pass false; }
+    p.winner = why;
+    if (p.parked && !(raw make_ready(p.key ??! Unreachable))) { !!! Unreachable; }
+    p.parked = false;
+    pass true;
+};
+
+pub func:deliver = bool(Registry->:r, WakeId:id, Reason:why,
+    func bool(ThreadKey) never fails:make_ready) never fails {
+    if (id.generation == 0u64) { pass false; }
+    for (int64:i in 0i64...r.attempts.len) {
+        Attempt->:p = @r.attempts[i];
+        if (p.generation == id.generation) { pass raw elect(p, why, make_ready); }
+    }
+    pass false;
+};
+
+// Order by the time the link joined this list. An older attempt may
+// have added the same list after a younger attempt.
 pub func:notify = int64(Registry->:r, WaitList:list, bool:all,
     func bool(ThreadKey) never fails:make_ready) never fails {
     int64:count = 0i64;
-    for (int64:attempt in 0i64...r.links.len) {
+    for (int64:attempt in 0i64...r.attempts.len) {
         int64:best = -1i64;
         uint64:first = ~0u64;
-        for (int64:i in 0i64...r.links.len) {
-            Link->:link = @r.links[i];
-            if (link.list == list.number && link.serial != 0u64 && !link.pending
-                && link.serial < first) {
-                first = link.serial;
-                best = i;
+        for (int64:i in 0i64...r.attempts.len) {
+            Attempt->:p = @r.attempts[i];
+            Reason?->:winner = @p.winner;
+            if (<-winner != NIL) { continue; }
+            int64->:size = @p.count;
+            for (int64:j in 0i64...(<-size)) {
+                Link->:link = @p.links[j];
+                if (link.list == list.number && link.serial < first) {
+                    first = link.serial;
+                    best = i;
+                }
             }
         }
         if (best < 0i64) { break; }
-        Link->:p = @r.links[best];
-        p.pending = true;
-        if (p.parked && !(raw make_ready(p.key ??! Unreachable))) { !!! Unreachable; }
-        p.parked = false;
+        if (!(raw elect(@r.attempts[best], Reason.Notified, make_ready))) { !!! Unreachable; }
         count += 1i64;
         if (!all) { break; }
+    }
+    pass count;
+};
+
+// Test inventory includes every physical slot, even after an election.
+pub func:linked = int64(Registry->:r, WaitList:list) never fails {
+    int64:count = 0i64;
+    for (int64:i in 0i64...r.attempts.len) {
+        Attempt->:p = @r.attempts[i];
+        for (int64:j in 0i64...p.links.len) {
+            if (p.links[j].list == list.number) { count += 1i64; }
+        }
     }
     pass count;
 };

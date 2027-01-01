@@ -187,7 +187,7 @@ A pending turn can run a peer before the final `unpin_cpu`, `walk_done` or `inte
 
 ## A registered wait
 
-Create a [wait list](../src/nucleus/wait.npk) with `wait_list()` once per condition. A copy names the same list. The group reserves one link per context. In a worker, register first, check the condition under its own synchronization, then release any guard before sleeping. Here the [one-slot channel](../src/nucleus/wait_probe.npk) has a single reader and a single writer.
+Create a [wait list](../src/nucleus/wait.npk) with `wait_list()` once per condition. A copy names the same list. The group reserves four links per context. In a worker, register first, check the condition under its own synchronization, then release any guard before sleeping. Here the [one-slot channel](../src/nucleus/wait_probe.npk) has a single reader and a single writer.
 
 ```nitpick
 // A notification can arrive with the slot still full.
@@ -205,6 +205,23 @@ while (true) unbounded {
 - Keep the registration in its original context. Returning on success or error unlinks it. `wait_sleep` consumes it even on failure. A true return means to register and check again.
 - Publish the change before calling `wake_one` or `wake_all`. The first selects the oldest unnotified registration. The second returns the number newly notified. Both work in a device interrupt without allocation. An empty list keeps no credit for a future registration.
 - A pending wake skips the park. With IF clear on the boot processor the [switcher](../src/nucleus/switching.npk) can commit a park, release both guards and still receive a wake before saving RSP. Leave the stack claimed until `arrive`. A spin guard at registration or sleep causes `SleepWithLock`.
+
+## Several wait lists
+
+Add one distinct list at a time. [`wait_add`](../src/nucleus/switching.npk) consumes its input. A duplicate or a fifth link returns `NIL` after releasing all earlier owners. The [two-list test](../src/nucleus/wait_probe.npk) uses a bounded loop to check that both predicates are read again after a spurious wake.
+
+```nitpick
+Registration:x = raw wait_interruptible(a);
+WakeId:id = raw wait_id(@x);
+Registration?:both = raw wait_add(move(x), b);
+if (both == NIL) { pass NIL; }
+Registration:t = move(both) ??! Unreachable;
+```
+
+- After adding the last link, check **every** condition under its own synchronization. An event can have arrived before its list was linked. Return directly if ready. Otherwise call `raw wait_event(move(t), pending)` after releasing the guards. `NIL` means the wait could not complete. A `Reason` gives the first event.
+- Send a copy of `id` to a timer or another delayed source. `wake_attempt(id, why)` returns false if this attempt has ended or already has a winner. A list wake uses `Reason.Notified`. A timeout uses `TimedOut`, a directed cancellation uses `Cancelled` and an interruption uses `Interrupted`. The [race test](../src/nucleus/wait_race.npk) uses all four.
+- The signal hook `pending` runs with IF clear before the park decision. It must be a short, nonblocking check. A true result competes with earlier events. A later signal can call `wake_attempt`. `request_stop(j)` records a stop until the worker exits. It affects interruptible registrations only.
+- Keep the condition or event count in the producer's state until a consumer observes it. A second notification can lose the election. After `Notified`, register again and recheck the state. A new attempt has a fresh ID, even on the same thread and the same lists.
 
 ## A join handle
 
