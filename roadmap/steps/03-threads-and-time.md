@@ -738,7 +738,7 @@ Choose among the crystal, KVM and the M3.22 reference. Preserve the consistency 
 
 **Must catch** consuming a torn sample across a version change or releasing the page while the hypervisor can still write to it.
 
-**State** open
+**State** in work (m3.38/kvm-clock)
 
 ### M3.39 Monotonic time on the boot processor
 
