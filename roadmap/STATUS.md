@@ -70,7 +70,7 @@ The goal is the first preview, [version 0.0.1](README.md#versions), which runs s
 
 ## In work
 
-Nothing.
+Reviewing [M3, threads and time](steps/03-threads-and-time.md) on `plan/begin-threads`. Implementation has not started.
 
 ## Good to know
 
