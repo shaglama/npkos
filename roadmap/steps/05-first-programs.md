@@ -404,7 +404,7 @@ For `copy_in_text(address, most)` check each part with `outside` before access. 
 
 **Must catch** reading across an inaccessible page after a valid terminator.
 
-**State** open
+**State** in work (m5.19/typed-copies)
 
 ### M5.20 Atomic words in a program
 
