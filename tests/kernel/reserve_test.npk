@@ -13,7 +13,8 @@ use "../../src/nucleus/physical.npk".{prepare_memory};
 use "../../src/nucleus/tables.npk".{build_root, activate};
 use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks, prepare_reserve};
 use "../../src/nucleus/reserve_probe.npk".{
-    start, pressure, bounds, overhead, cancellation, interrupted, replacement, recovered
+    start, pressure, bounds, overhead, cancellation, interrupted, replacement, recovered,
+    list_growth, byte_lengths, storage_pressure, random_requests
 };
 use "../../src/formats/reservations.npk".{Plan};
 
@@ -27,6 +28,10 @@ func:main = int32(cstring[]:_~argv) {
     if (!high) {
         drop check(@t, "10000 shared objects after refusal", raw pressure());
         drop check(@t, "guarded area overhead and rollback", raw overhead());
+        drop check(@t, "additional list capacity and overflow", raw list_growth());
+        drop check(@t, "bounded zeroed byte storage", raw byte_lengths());
+        drop check(@t, "byte exhaustion preserves owners and the reserve", raw storage_pressure());
+        drop check(@t, "100000 fallible requests", raw random_requests());
     }
     drop check(@t, "frame accounting and reserve limits", raw bounds(high));
     drop check(@t, "cancellation and nested attempts", raw cancellation());
@@ -41,7 +46,7 @@ func:failsafe = int32(Error:e) {
     pick (e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
-         HeapBadHold, NoMemory, WildLeak, EarlyClosed, FrameBadGive,
+         HeapBadHold, NoMemory, WildLeak, LimitViolated, EarlyClosed, FrameBadGive,
          DoorMismatch, PortUnavailable) { exit 1i32; },
         (*) { exit 1i32; }
     }

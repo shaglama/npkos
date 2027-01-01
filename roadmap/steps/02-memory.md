@@ -320,7 +320,15 @@ Call `reserve_check` before user-controlled allocation loops and, once present, 
 
 **Must catch** treating `extra` as the final count. A nonempty list crossing capacity must consume exactly the block reserved for its growth.
 
-**State** in work (m2.12/fallible-storage)
+**State** done (#54)
+
+**As built** [Storage](../../src/nucleus/storage.npk) keeps the raw reservation private. Both list operations compute the prelude's allocation, take that exact block and check consumption. An existing capacity that fits needs no reservation. A zero-width element has no supported allocation because the compiler cannot resize a live block to zero bytes.
+
+The prelude hides the list address. When the old allocation exceeds a page, [the heap](../../src/nucleus/heap.npk) requires the kernel root and an available table guard for growth because the old block could span a guarded area. A [test](../../src/nucleus/reserve_probe.npk) forced this path and originally hit `HeapBadHold` under a private root. Growth now returns `NoMemory` there and succeeds after switching back.
+
+`bytes_new` takes an ordinary block directly, zeros it and uses its address as the cleanup token. `bytes_view` ties the exact requested range to the owner. The 64 MiB guest keeps a list of these blocks while it reaches the reserve, retries list growth and makes 10,000 shared objects. It checks both existing shared owners and every byte block afterwards. A separate 100,000 random requests check the reservation slot and live block count after each operation. Treating `extra` as the final capacity failed the partial-list and pressure checks at both levels.
+
+Ordinary slab refills already check the remaining frames under the frame lock. There are no user-controlled allocation loops, system calls or user page faults yet. Call `reserve_check` before those paths when they arrive. No allocation waits today.
 
 ### M2.13 Text and lists
 
@@ -375,7 +383,7 @@ The [lifetime branch](../../research/findings.md#n23-tying-a-raw-slice-to-its-ow
 
 The four cards share this growth contract.
 
-- `room(@c)` gives the checked byte size of the next block, or zero if ready. Distinguish a size that cannot be represented from zero. `grow(@c)` makes exactly that allocation. A multi-list container can need more than one call. The kernel pairs each with `heap_keep` from M2.12.
+- `room(@c)` gives the checked byte size of the next block, or zero if ready. Distinguish a size that cannot be represented from zero. `grow(@c)` makes exactly that allocation. A multi-list container can need more than one call. The nucleus pairs each with `heap_keep` from [M2.24](#m224-the-reserve-and-fallible-allocations), arms the owner immediately before `grow` and checks consumption afterwards.
 - An insertion that needs space reports `Full` before taking the caller's owner. No implicit growth on insertion, deletion, lookup or iteration. The ring gets its single allocation at initialization through `grow`. It never resizes. Define behaviour at capacity zero before doing any division.
 - Host tests count allocations as well as elements. Use owners with an observable lifetime. No slot may leak a value or drop one twice.
 

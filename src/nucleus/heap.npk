@@ -6,7 +6,7 @@ use "./slabs.npk".{SlabKind, slab_take, small_block, slab_size, slab_give};
 use "./buddy.npk".{Record, record, Zone, frames_take, frames_give, ALLOCATED};
 use "./frames.npk".{frame_of};
 use "./areas.npk".{large_area, large_access};
-use "./door.npk".{KernelState, SlabClass, HeapSlot, kernel_state};
+use "./door.npk".{KernelState, SlabClass, HeapSlot, Root, kernel_state, read_cr3};
 use "./lock_list.npk".{current_locks};
 use "./percpu.npk".{in_interrupt};
 use "./tables.npk".{PAGE, WINDOW, AREAS};
@@ -110,6 +110,16 @@ pub func:heap_give = bool(uint64:v, bool:poison) never fails {
     KernelState->:s = raw kernel_state();
     discard(s.large_live.fetch_add(-1i64));
     pass true;
+};
+
+// The list hides its address. If its old block could be a guarded
+// area, require the same root and a free table guard before calling
+// the compiler's infallible resize. heap_keep checks the context.
+pub func:resize_ready = bool(uint64:prior_bytes) never fails {
+    if (prior_bytes <= PAGE) { pass true; }
+    KernelState->:s = raw kernel_state();
+    Root->:kernel = @s.root;
+    pass s.early_busy.load() == 0i64 && (raw read_cr3() =>! uint64) == kernel.physical;
 };
 
 pub func:heap_resize = uint64(uint64:prior, uint64:bytes, bool:poison) never fails {

@@ -4,7 +4,8 @@ use "./reserve.npk".{KeptBlock, reserve_check, heap_keep, arm, spent};
 use "./frame_errors.npk".{NoMemory};
 use "./tables.npk".{AREAS};
 use "./buddy.npk".{Record, Zone, record, frames_take, frames_give, free_count, minimum_frames};
-use "./door.npk".{KernelState, FrameBudget, kernel_state, address_of, load64, store64};
+use "./door.npk".{KernelState, FrameBudget, HeapSlot, kernel_state, address_of, load64, store64};
+use "./edits.npk".{Tree, private_root, start_private, stop_private, table_drop};
 use "./table_probe.npk".{available, inventory};
 use "./lock_context.npk".{prepare_locks, retire_locks};
 use "./heap.npk".{heap_take, heap_resize, heap_extent, heap_live};
@@ -12,7 +13,8 @@ use "./slabs.npk".{slab_drain};
 use "./areas.npk".{Area, Purpose, area_new, area_free, area_drain};
 use "./layout.npk".{Frame};
 use "./testing.npk".{test_range};
-use "./ref.npk".{Kept, Ref, Shared, ref_new, keep, none};
+use "./ref.npk".{Kept, Ref, Shared, ref_new, ref_from, owners, keep, none};
+use "./storage.npk".{Bytes, bytes_new, bytes_view, list_try, list_grow_try};
 
 pub func:start = bool() never fails { pass raw prepare_locks(); };
 
@@ -139,8 +141,8 @@ pub func:overhead = bool() never fails {
     if (raw heap_live() != 0u64 || !(raw area_drain()) || raw free_count() != 524u64) {
         pass false;
     }
-    for (uint64:i in 524u64...before) { held = raw return_one(held); }
-    pass held == 0u32 && raw free_count() == before && raw available() == before;
+    if (!(raw guarded_growth(held, before)) || !(raw area_drain())) { pass false; }
+    pass raw free_count() == before && raw available() == before;
 };
 
 pub func:bounds = bool(bool:high) never fails {
@@ -230,4 +232,208 @@ pub func:recovered = bool() never fails {
     bool:ok = raw heap_live() == 0u64 && raw retire_locks() && raw slab_drain()
         && raw area_drain() && raw free_count() == raw available();
     pass raw inventory() && ok;
+};
+
+fixed int64:HUGE = 1152921504606846976i64;
+fixed int64:MAXIMUM = 9223372036854775807i64;
+
+func:idle = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    HeapSlot->:k = @s.kept;
+    pass k.owner == 0u64 && k.block == 0u64 && k.bytes == 0u64 && !k.armed;
+};
+
+func:bad_count = bool(int64:n) never fails {
+    Result<List<uint64>>:r = list_try::<uint64>(n);
+    if (r.is_error) { pass r.err == NoMemory; }
+    pass false;
+};
+
+func:blocked = bool(List<uint64>->:items, int64:extra) never fails {
+    Result<NIL>:r = list_grow_try(items, extra);
+    if (r.is_error) { pass r.err == NoMemory; }
+    pass false;
+};
+
+// Force the same guarded fallback for a list. After returning the
+// spare frames the replacement fits easily, but the original can
+// only be inspected and released with the kernel root active.
+func:guarded_growth = bool(uint32:held, uint64:before) never fails {
+    List<uint64>:items = list_try::<uint64>(4608i64) ?! Unreachable;
+    drop list_push(@items, 1234u64);
+    if ((raw address_of(@items[0]) =>! uint64) < AREAS || raw free_count() != 512u64) {
+        pass false;
+    }
+    for (uint64:i in 524u64...before) { held = raw return_one(held); }
+    if (held != 0u32) { pass false; }
+    Tree:t = raw private_root(3i64);
+    if (t.root == 0u64 || !(raw start_private(@t))) { pass false; }
+    bool:denied = raw blocked(@items, 4608i64);
+    drop stop_private(@t);
+    drop table_drop(@t);
+    if (!denied || items.cap != 4608i64 || items[0] != 1234u64) { pass false; }
+    discard(list_grow_try(@items, 4608i64) ?! Unreachable);
+    pass items.cap == 9216i64 && items[0] == 1234u64 && raw idle();
+};
+
+struct:Empty = { uint8[0]:zero; };
+
+pub func:list_growth = bool() never fails {
+    Result<List<Empty>>:zero = list_try::<Empty>(1i64);
+    if (zero.is_error) {
+        if (zero.err != NoMemory) { pass false; }
+    } else { pass false; }
+    if (!(raw bad_count(-1i64)) || !(raw bad_count(HUGE)) || !(raw bad_count(524289i64))) {
+        pass false;
+    }
+    {
+        List<uint64>:largest = list_try::<uint64>(524288i64) ?! Unreachable;
+        if (largest.cap != 524288i64) { pass false; }
+    }
+    {
+        // The request fits in 4 MiB, but the prelude's doubled capacity does not.
+        List<uint64>:wide = list_try::<uint64>(262145i64) ?! Unreachable;
+        if (!(raw blocked(@wide, 262146i64)) || wide.cap != 262145i64) { pass false; }
+    }
+    List<uint64>:empty = list_try::<uint64>(0i64) ?! Unreachable;
+    if (empty.cap != 1i64 || empty.count != 0i64) { pass false; }
+    // A zero-initialized list element owns no buffer and has no capacity.
+    List<uint64>[1]:box = [];
+    discard(list_grow_try(@box[0i64], 0i64) ?! Unreachable);
+    if (box[0i64].cap != 0i64) { pass false; }
+    discard(list_grow_try(@box[0i64], 7i64) ?! Unreachable);
+    if (box[0i64].cap != 7i64 || box[0i64].count != 0i64) { pass false; }
+
+    List<uint64>:items = list_try::<uint64>(4i64) ?! Unreachable;
+    for (uint64:i in 0u64...3u64) { drop list_push(@items, 51u64 + i); }
+    // With the slot already occupied, fitting one more needs no
+    // reservation. Asking for two more must fail before the prelude.
+    {
+        KeptBlock:k = heap_keep(64i64) ?! Unreachable;
+        discard(list_grow_try(@items, 1i64) ?! Unreachable);
+        if (!(raw blocked(@items, 2i64)) || raw spent(@k) || items.cap != 4i64) { pass false; }
+    }
+    discard(list_grow_try(@items, 2i64) ?! Unreachable);
+    if (items.cap != 8i64 || !(raw idle())) { pass false; }
+    discard(list_grow_try(@items, 63i64) ?! Unreachable);
+    if (items.cap != 128i64 || !(raw blocked(@items, -1i64)) || !(raw blocked(@items, HUGE))
+        || !(raw blocked(@items, MAXIMUM)) || !(raw blocked(@items, 524288i64))
+        || items.count != 3i64 || items.cap != 128i64) { pass false; }
+    for (int64:i in 0i64...items.count) {
+        if (items[i] != 51u64 + (i =>! uint64)) { pass false; }
+    }
+    pass raw idle() && raw heap_live() == 3u64;
+};
+
+func:bad_length = bool(int64:n) never fails {
+    Result<Bytes>:r = bytes_new(n);
+    if (r.is_error) { pass r.err == NoMemory; }
+    pass false;
+};
+
+func:exact = bool(int64:n) never fails {
+    Bytes:b = bytes_new(n) ?! Unreachable;
+    uint8[]:view = raw bytes_view(@b);
+    if (view.len != n) { pass false; }
+    for (int64:i in 0i64...n) {
+        if (view[i] != 0u8) { pass false; }
+        view[i] = 77u8;
+    }
+    pass true;
+};
+
+pub func:byte_lengths = bool() never fails {
+    if (!(raw bad_length(-1i64)) || !(raw bad_length(4194305i64))
+        || !(raw bad_length(MAXIMUM))) { pass false; }
+    int64[7]:lengths = [0i64, 1i64, 33i64, 4095i64, 4096i64, 4097i64, 4194304i64];
+    for (int64:n in lengths) {
+        if (!(raw exact(n)) || !(raw exact(n)) || raw heap_live() != 0u64) { pass false; }
+    }
+    pass raw idle();
+};
+
+// Keep an owning list across both a real resize and a refusal. Its
+// elements have no other owner by the time the guest runs out of RAM.
+func:fill_guest = bool() never fails {
+    List<Kept<Small>>:items = list_try::<Kept<Small>>(2i64) ?! Unreachable;
+    for (int64:i in 0i64...2i64) {
+        Ref<Small>:r = raw ref_new(Small{ next: NIL, number: 91i64 + i });
+        drop list_push(@items, raw keep(@r));
+    }
+    discard(list_grow_try(@items, 1i64) ?! Unreachable);
+    if (items.cap != 4i64) { pass false; }
+    // Even an otherwise empty 64 MiB guest has only 16384 pages.
+    List<Bytes>:pages = list_try::<Bytes>(16384i64) ?! Unreachable;
+    bool:denied = false;
+    for (int64:i in 0i64...16384i64) {
+        Result<Bytes>:r = bytes_new(4096i64);
+        if (r.is_error) { denied = r.err == NoMemory; break; }
+        Bytes:b = move(r.value);
+        {
+            uint8[]:view = raw bytes_view(@b);
+            view[4095i64] = i =>! uint8;
+        }
+        drop list_push(@pages, move(b));
+    }
+    if (!denied || pages.count == 0i64 || raw free_count() != 512u64
+        || !(raw bad_count(1i64)) || !(raw bad_length(1i64))) { pass false; }
+    discard(list_grow_try(@items, 2i64) ?! Unreachable);
+    Result<NIL>:growth = list_grow_try(@items, 3i64);
+    if (growth.is_error) {
+        if (growth.err != NoMemory) { pass false; }
+    } else { pass false; }
+    if (items.count != 2i64 || items.cap != 4i64 || !(raw objects())) { pass false; }
+    for (int64:i in 0i64...items.count) {
+        Ref<Small>:r = raw ref_from(items[i]);
+        Small->:p = raw small(@r);
+        if (p.number != 91i64 + i || raw owners(@r) != 2i64) { pass false; }
+    }
+    for (int64:i in 0i64...pages.count) {
+        uint8[]:view = raw bytes_view(@pages[i]);
+        if (view[4095i64] != (i =>! uint8)) { pass false; }
+    }
+    pass true;
+};
+
+pub func:storage_pressure = bool() never fails {
+    pass raw fill_guest() && raw heap_live() == 0u64 && raw idle();
+};
+
+// Predict capacity from the number of *occupied* elements. Keep the
+// model small enough that all its arithmetic is exact.
+func:request = bool(uint64:draw) never fails {
+    int64:n = ((draw >> 16u64) % 33u64) =>! int64;
+    if ((draw & 3u64) == 0u64) {
+        if ((draw & 4u64) != 0u64) { pass raw bad_length(HUGE); }
+        pass raw exact(n * 7i64);
+    }
+    List<uint64>:items = list_try::<uint64>(n) ?! Unreachable;
+    int64:capacity = n;
+    if (capacity == 0i64) { capacity = 1i64; }
+    if (items.cap != capacity) { pass false; }
+    int64:used = ((draw >> 24u64) =>! int64) % (capacity + 1i64);
+    for (int64:i in 0i64...used) { drop list_push(@items, draw ^ (i =>! uint64)); }
+    int64:extra = (draw >> 56u64) =>! int64;
+    if ((draw & 8u64) != 0u64) {
+        if (!(raw blocked(@items, MAXIMUM - extra))) { pass false; }
+    } else {
+        discard(list_grow_try(@items, extra) ?! Unreachable);
+        while (capacity - used < extra) decreases extra - (capacity - used) {
+            capacity *= 2i64;
+        }
+    }
+    if (items.count != used || items.cap != capacity) { pass false; }
+    for (int64:i in 0i64...used) {
+        if (items[i] != (draw ^ (i =>! uint64))) { pass false; }
+    }
+    pass true;
+};
+
+pub func:random_requests = bool() never fails {
+    uint64:state = 87191u64;
+    for (int64:i in 0i64...100000i64) {
+        state = state *% 6364136223846793005u64 +% 1u64;
+        if (!(raw request(state)) || !(raw idle()) || raw heap_live() != 0u64) { pass false; }
+    }
+    pass true;
 };

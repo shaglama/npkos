@@ -49,6 +49,8 @@ A [test kernel](tests/kernel/heap_test.npk) runs 200,000 operations twice, once 
 
 The kernel keeps [a memory reserve](src/nucleus/reserve.npk) for small compiler allocations and shared objects. A caller can ask for a heap block in advance and get `NoMemory` if the request would use those frames. A [64 MiB guest](tests/kernel/reserve_test.npk) reaches that limit, then keeps 10,000 shared objects alive at once.
 
+[Fallible lists and byte storage](src/nucleus/storage.npk) let kernel code handle a request that is too large or would exhaust memory. A failed growth leaves every list element in place. Byte storage starts zeroed and lends only the requested range, even when the allocator rounds up.
+
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 
 [A live test](tests/kernel/flush_test.npk) switches to a private root and repeats the 50,000 edits. It reads through the new mappings and checks that a removed page faults and a page made read-only refuses a write. The kernel holds removed pages and empty tables until the processor has invalidated the old translations.

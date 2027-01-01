@@ -1,0 +1,72 @@
+mod:storage;
+
+use "./heap.npk".{HEAP_MAX, heap_take, resize_ready};
+use "./hold.npk".{Hold, hold_slot};
+use "./tokens.npk".{hold_bytes};
+use "./reserve.npk".{KeptBlock, heap_keep, arm, spent, reserve_check};
+pub use "./frame_errors.npk".{NoMemory};
+
+func:maximum = int64() never fails { pass HEAP_MAX =>! int64; };
+
+func:room = KeptBlock(int64:prior, int64:capacity, int64:width) {
+    // Reject zero-sized elements as well. Growth with a zero byte
+    // count would ask the compiler to resize a live block to zero.
+    if (width <= 0i64 || capacity > (raw maximum()) / width) { fail NoMemory; }
+    // A resize always grows, so the old extent fits as well.
+    if (!(raw resize_ready((prior * width) =>! uint64))) { fail NoMemory; }
+    pass relay heap_keep(capacity * width);
+};
+
+pub func:list_try<T> = List<T>(int64:count) {
+    if (count < 0i64) { fail NoMemory; }
+    if (count == 0i64) { count = 1i64; }
+    KeptBlock:k = relay room(0i64, count, #size_of<T>());
+    discard(raw arm(@k));
+    List<T>:items = raw list_init::<T>(count);
+    if (!(raw spent(@k))) { !!! Unreachable; }
+    pass move(items);
+};
+
+// Mirror the pinned list_reserve before it can touch the old block.
+// The prelude takes additional space even when the list is half full.
+pub func:list_grow_try<T> = NIL(List<T>->:items, int64:extra) {
+    if (extra < 0i64 || extra > 9223372036854775807i64 - items.count) { fail NoMemory; }
+    int64:want = items.count + extra;
+    int64:capacity = items.cap;
+    if (want <= capacity) { pass NIL; }
+    if (capacity == 0i64) { capacity = extra; }
+    while (capacity < want) decreases want - capacity {
+        // Each supported element needs at least one byte.
+        if (capacity > (raw maximum()) / 2i64) { fail NoMemory; }
+        capacity *= 2i64;
+    }
+    KeptBlock:k = relay room(items.cap, capacity, #size_of<T>());
+    discard(raw arm(@k));
+    drop list_reserve(items, extra);
+    if (!(raw spent(@k))) { !!! Unreachable; }
+    pass NIL;
+};
+
+pub struct:Bytes = {
+    hidden Hold:hold;
+    hidden int64:length;
+    hidden uint8[1]:anchor;
+    hidden atomic<int8>:marker;    // Reject replacement through a pointer (N21).
+};
+
+pub func:bytes_new = Bytes(int64:length) {
+    if (length < 0i64 || length > (raw maximum())) { fail NoMemory; }
+    relay reserve_check();
+    uint64:v = raw heap_take(length =>! uint64);
+    if (v == 0u64) { fail NoMemory; }
+    discard(memset(#wild_ptr<int8>(v =>! int64), 0i64, length));
+    pass Bytes{ hold: raw hold_bytes(v), length: length, anchor: [], marker: 0i8 };
+};
+
+pub func:bytes_view = uint8[](Bytes->:b) never fails {
+    // The empty view also ties every returned slice to the owner (N23).
+    if (b.length == 0i64) { pass b.anchor[0i64...0i64]; }
+    int64:v = raw hold_slot(b.hold) =>! int64;
+    wild uint8[]:view = #wild_slice<uint8>(#wild_ptr<uint8>(v), b.length);
+    pass view =>! uint8[];
+};

@@ -54,7 +54,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.24](steps/02-memory.md#m224-the-reserve-and-fallible-allocations) protects the last frames and supplies one owned heap reservation in the boot context. Run `scripts/boot-test.py 'memory reserve'` for pressure, rollback, cancellation and interrupt isolation.
 
-Start [M2.12](steps/02-memory.md#m212-when-memory-runs-out) with the pinned list growth code and [heap_keep](../src/nucleus/reserve.npk). A reservation starts unarmed. The first compiler allocation in that context after `arm` must have the requested byte count.
+[M2.12](steps/02-memory.md#m212-when-memory-runs-out) gives kernel code [fallible lists and byte storage](../src/nucleus/storage.npk). The same memory reserve tests cover list growth, 100,000 random requests and 10,000 shared objects after byte storage runs out.
+
+Start [M2.25](steps/02-memory.md#m225-bit-sets-and-integer-identifiers) with the [container growth contract](steps/02-memory.md#m215-containers). Keep the containers independent of the nucleus so the host tests can exercise them.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

@@ -1,0 +1,12 @@
+// NITPICK-BORROW-015
+mod:grow_borrowed;
+
+use "../../src/nucleus/storage.npk".{list_try, list_grow_try};
+
+func:attempt = uint64() {
+    List<uint64>:items = relay list_try::<uint64>(1i64);
+    drop list_push(@items, 42u64);
+    uint64->:first = @items[0];
+    relay list_grow_try(@items, 1i64); // refused
+    pass <-first;
+};

@@ -1,0 +1,9 @@
+// NITPICK-BORROW-001
+mod:return_bytes;
+
+use "../../src/nucleus/storage.npk".{Bytes, bytes_new, bytes_view};
+
+func:attempt = uint8[]() {
+    Bytes:b = relay bytes_new(7i64);
+    pass raw bytes_view(@b); // refused
+};
