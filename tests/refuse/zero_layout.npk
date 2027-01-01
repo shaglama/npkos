@@ -1,0 +1,9 @@
+// NITPICK-TYPE-118
+mod:zero_layout;
+
+use "../../src/linux/records.npk".{Layout};
+
+func:attempt = Layout<uint64>() never fails {
+    Layout<uint64>[1]:forms = []; // refused
+    pass forms[0];
+};

@@ -38,6 +38,7 @@ Add a line with each new detour, in the same pull request. The findings have the
 | W30 | Prefix header constants with `LINUX_` | [ABI generator](../scripts/abi.py) | Longer names | a freestanding prelude leaves [the header names](../research/findings.md#n34-linux-constants-in-the-prelude) free |
 | W31 | Name dynamically raised errors by hand and give the wildcard a distinct exit | [Errno test](../tests/kernel/errno_test.npk) | Two extra names outside the compiler's list | [N35](../research/findings.md#n35-raising-an-error-through-a-parameter) is resolved and `--reach` covers both panic cases |
 | W32 | Cast the source pointer of a fixed slice at the door | [copy_out_now](../src/nucleus/program_memory.npk) | Check direction and lifetime in the floor | [N36](../research/findings.md#n36-a-fixed-slice-at-the-door) when a register can take a read-only pointer |
+| W33 | Pass a constructor for each generic layout | [Record tests](../src/nucleus/copy_probe.npk) | One call per transfer in the test | a [generic layout](../research/findings.md#n37-reusing-a-generic-layout) can serve both directions |
 
 ## Planned
 

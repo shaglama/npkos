@@ -1,0 +1,11 @@
+// NITPICK-TYPE-007
+mod:wrong_layout;
+
+use "../../src/linux/records.npk".{copy_out_as, sigaction_layout};
+
+struct:Other = { uint64:sa_handler; uint64:sa_flags; uint64:sa_restorer; uint64:sa_mask; };
+
+func:attempt = NIL(Other:v) {
+    relay copy_out_as(0u64, raw sigaction_layout(), v); // refused
+    pass NIL;
+};

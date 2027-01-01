@@ -379,7 +379,7 @@ records[0].st_size = length;
 uint8[144]:bytes = raw stat_bytes(records[0]);
 ```
 
-The [encoder](../src/linux/abi/files.npk) makes a fresh array without reading either gap. Pass its bytes to the copy operation once [M5.3](steps/05-first-programs.md#m53-copying-to-and-from-a-program) supplies it. Keep arbitrary Nitpick records out of that interface.
+The [encoder](../src/linux/abi/files.npk) makes a fresh array without reading either gap. Use the matching [layout](#records-and-names) for a program copy. Keep arbitrary Nitpick records out of that interface.
 
 ## An error becomes a number
 
@@ -409,6 +409,27 @@ func:read_bytes = int64(uint64:at, uint8[]:into) {
 ```
 
 [The reverse direction](../tests/accept/program_copy.npk) takes a `fixed uint8[]`. Both calls refuse a nonempty transfer in interrupt context, under a spin lock or outside a program root by returning the whole count. Neither waits. Only the [copy probe](../src/nucleus/copy_probe.npk) can create a program root today. It uses the boot CPU with interrupts masked. The editor finishes each invalidation before another copy can begin.
+
+## Records and names
+
+Use a [generated layout](../src/linux/records.npk) with the corresponding record. Keep the [concrete layout](../tests/accept/program_copy.npk) for both calls. In a generic function pass its constructor instead ([N37](../research/findings.md#n37-reusing-a-generic-layout)).
+
+```nitpick
+Layout<Stat>:form = raw stat_layout();
+Stat:v = relay copy_in_as(from, form);
+relay copy_out_as(to, form, v);
+```
+
+Check the error even for output. A prefix may already be visible on `EFAULT`. A successful input gives a complete value whose fields still need validation. Another thread can write during the copy.
+
+For [a name](../src/nucleus/program_memory.npk), choose the bound in the caller and include room for the zero. Keep the owner alive until the last use of the slice.
+
+```nitpick
+ProgramText:v = relay copy_in_text(at, bound);
+fixed uint8[]:name = raw text_bytes(@v);
+```
+
+The slice can be empty and requires no UTF-8 conversion. Only check the next page if the copied bytes contain no zero and room remains. A short bound gives `ENAMETOOLONG`. An inaccessible required byte gives `EFAULT`. Reserving the full bound can fail with `NoMemory`.
 
 ## The access flag
 

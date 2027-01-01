@@ -2,16 +2,17 @@ mod:copy_test;
 
 use "./check.npk".{Checks, checks_start, check, checks_finish};
 use "../../src/kernel/panic.npk".{panic};
-use "../../src/kernel/errors.npk".{EFAULT};
+use "../../src/kernel/errors.npk".{EFAULT, ENAMETOOLONG};
+use "../../src/nucleus/runtime.npk".{HeapBadHold};
 use "../../src/kernel/words.npk".{word_is};
 use "../../src/kernel/processor.npk".{boot_processor};
 use "../../src/nucleus/door.npk".{DoorMismatch};
-use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive, NoMemory};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/cpu.npk".{Processor};
 use "../../src/nucleus/physical.npk".{prepare_memory};
 use "../../src/nucleus/tables.npk".{build_root, activate};
-use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
+use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks, prepare_reserve};
 use "../../src/nucleus/copy_probe.npk".{selected, ranges, other_roots, exercise};
 use "../../src/formats/reservations.npk".{Plan};
 
@@ -19,7 +20,7 @@ func:main = int32(cstring[]:_~argv) {
     Processor:cpu = raw boot_processor();
     if (raw prepare_blocks() || raw prepare_memory(@cpu) != Plan.Ready
         || raw build_root(@cpu) == NIL || !(raw activate(@cpu)) || !(raw prepare_frames())
-        || !(raw prepare_blocks())) { exit 2i32; }
+        || !(raw prepare_blocks()) || !(raw prepare_reserve())) { exit 2i32; }
     Checks:t = raw checks_start();
     drop check(@t, "SMAP selection and trap entry", raw selected(@cpu, raw word_is("clearcpuid")));
     drop check(@t, "direct access follows SMAP", raw exercise(7i64));
@@ -32,6 +33,13 @@ func:main = int32(cstring[]:_~argv) {
     drop check(@t, "removed second page", raw exercise(4i64));
     drop check(@t, "first fault at each byte", raw exercise(5i64));
     drop check(@t, "kernel operand faults reach trap dispatch", raw exercise(6i64));
+    drop check(@t, "stat at every cut and both gaps", raw exercise(8i64));
+    drop check(@t, "sigaction at every cut", raw exercise(9i64));
+    drop check(@t, "termios2 at every cut", raw exercise(10i64));
+    drop check(@t, "clone_args at every cut", raw exercise(11i64));
+    drop check(@t, "record across two pages and at the address ceiling", raw exercise(12i64));
+    drop check(@t, "terminated bytes before a hole and the address ceiling", raw exercise(13i64));
+    drop check(@t, "text bounds, faults and page crossings", raw exercise(14i64));
     exit raw checks_finish(@t);
 };
 
@@ -40,7 +48,8 @@ func:failsafe = int32(Error:e) {
     pick (e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
-         WildLeak, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable, EFAULT) { exit 1i32; },
+         WildLeak, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable, EFAULT,
+         HeapBadHold, NoMemory, LimitViolated, ENAMETOOLONG) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;

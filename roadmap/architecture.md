@@ -303,7 +303,11 @@ The [calendar](../src/formats/calendar.npk) keeps signed seconds and a nonnegati
 3. The function gets the thread and up to six `Arg`s. It converts them, does its work with functions of `src/kernel/`, `src/files/` or `src/net/`, and returns a number or fails.
 4. On the way out: a signal is delivered, another thread runs if it is time, and the registers go back. Tracers and `seccomp` look in at the beginning and at the end.
 
-[ABI descriptions](../abi) give each structure its fields in C order. [The generator](../scripts/abi.py) checks the layouts and constants against the system's x86-64 Linux userspace headers. Each [generated Nitpick type](../src/linux/abi) has its own encoder. It writes only the value fields into a zeroed byte array in little-endian order. A gap in the record stays zero in the output even when its field holds another value. The program memory interface takes those bytes for the transfer.
+[ABI descriptions](../abi) give each structure its fields in C order. [The generator](../scripts/abi.py) checks the layouts and constants against the system's x86-64 Linux userspace headers. Each [generated Nitpick type](../src/linux/abi) has its own encoder. It writes only the value fields into a zeroed byte array in little-endian order. A gap in the record stays zero in the output even when its field holds another value. The decoder skips those same gaps when building a fresh value.
+
+[Record copies](../src/linux/records.npk) check the whole address range before the first access. Only a complete input reaches the decoder. A short output can leave a prefix in program memory. Both short transfers report `EFAULT`.
+
+[Names](../src/nucleus/program_memory.npk) can contain arbitrary nonzero bytes. The kernel reserves space for the bound, including the terminator, before reading. Each transfer ends at the bound or the next page boundary. The reader scans only the copied prefix and stops at the first zero. The view excludes the terminator and any following bytes. A missing required byte gives `EFAULT`, an exhausted bound gives `ENAMETOOLONG` and a failed allocation gives `NoMemory`.
 
 A call that npkos doesn't have answers `ENOSYS`, and is logged once for each program. [syscalls.tsv](syscalls.tsv) says for each one of the 385 when it comes, or why it won't.
 

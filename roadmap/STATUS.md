@@ -120,6 +120,8 @@ Start [M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-l
 
 [M5.1](steps/05-first-programs.md#m51-linuxs-structures-and-constants) checks the first four Linux layouts against x86-64 headers. Use [the generator](patterns.md#a-linux-structure) for new constants. [M5.2](steps/05-first-programs.md#m52-errors-with-their-names) maps [Linux errors](patterns.md#an-error-becomes-a-number) and `NoMemory`. [M5.3](steps/05-first-programs.md#m53-copying-to-and-from-a-program) checks [program ranges](patterns.md#copying-program-bytes) and stops at the first inaccessible byte. Only the copy test creates these roots. [M5.18](steps/05-first-programs.md#m518-smap-and-the-access-flag) enables SMAP and checks [AC across a timer switch](patterns.md#the-access-flag). M5.4 still needs to mask AC on syscall entry. M5.6 will switch program roots with the thread.
 
+[M5.19](steps/05-first-programs.md#m519-complete-structures-and-terminated-text) copies [complete records and bounded names](patterns.md#records-and-names). M5.20 adds atomic words. M5.21 will let ordinary copies wait for a page.
+
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 
 ## In work

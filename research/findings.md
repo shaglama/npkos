@@ -791,3 +791,30 @@ The IR extracts the pointer and count from the same slice. The [assembly](../src
 uses this pointer only as the source and retains nothing after return.
 Keep the cast at this one call until the door can express a read-only
 pointer. The public argument remains `fixed uint8[]`.
+
+## N37 Reusing a generic layout
+
+With compiler `2ab8d2c4`, [a concrete layout](../tests/accept/program_copy.npk)
+can serve both calls. This generic version gets `NITPICK-BORROW-009`
+and `NITPICK-BORROW-015` at the output call. Save it in
+`build/records/keep.npk` and run
+`.tools/npk/npkc build/records/keep.npk --extra-picky=no-wildx -o build/records/keep.ll`.
+
+```nitpick
+mod:keep;
+
+use "../../src/linux/records.npk".{Layout, copy_in_as, copy_out_as};
+
+func:repeat<T: Copy> = NIL(uint64:a, uint64:b, Layout<T>:form) {
+    T:v = relay copy_in_as(a, form);
+    relay copy_out_as(b, form, v);
+    pass NIL;
+};
+```
+
+The checker treats `v` as a possible view of `form` and the second
+call as a possible write through that layout. The generated records
+contain only numbers and arrays of numbers. The [copy probe](../src/nucleus/copy_probe.npk)
+takes `func Layout<T>() never fails:form` and calls `raw form()` for
+each transfer. At the call site it gives the type explicitly, as in
+`raw cuts::<Stat>(stat_layout, 144i64, true)`.

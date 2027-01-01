@@ -2701,6 +2701,13 @@ checks = [
     "removed second page",
     "first fault at each byte",
     "kernel operand faults reach trap dispatch",
+    "stat at every cut and both gaps",
+    "sigaction at every cut",
+    "termios2 at every cut",
+    "clone_args at every cut",
+    "record across two pages and at the address ceiling",
+    "terminated bytes before a hole and the address ceiling",
+    "text bounds, faults and page crossings",
 ]
 
 [[case]]
@@ -2721,6 +2728,13 @@ checks = [
     "removed second page",
     "first fault at each byte",
     "kernel operand faults reach trap dispatch",
+    "stat at every cut and both gaps",
+    "sigaction at every cut",
+    "termios2 at every cut",
+    "clone_args at every cut",
+    "record across two pages and at the address ceiling",
+    "terminated bytes before a hole and the address ceiling",
+    "text bounds, faults and page crossings",
 ]
 
 [[case]]

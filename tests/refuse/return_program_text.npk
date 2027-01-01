@@ -1,0 +1,9 @@
+// NITPICK-BORROW-001
+mod:return_program_text;
+
+use "../../src/nucleus/program_memory.npk".{ProgramText, copy_in_text, text_bytes};
+
+func:attempt = fixed uint8[](uint64:at) {
+    ProgramText:v = relay copy_in_text(at, 65i64);
+    pass raw text_bytes(@v); // refused
+};
