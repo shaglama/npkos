@@ -1,0 +1,38 @@
+mod:rule_probe;
+
+// Compile-only model for the reference tests until M2.11.
+// There is no constructor. No code can supply an address to the accessor.
+use "../lock.npk".{Lock};
+
+trait:Shared = { };
+pub struct:Ref<T> = {
+    hidden string:token;
+    sealed int64:place;
+    hidden T[0]:none;
+    hidden atomic<int8>:marker;    // Prevent a whole store through an alias (N24).
+};
+func:none<T> = T->(Ref<T>->:r) never fails { pass @r.none[0i64]; };
+
+pub struct:Counter = {
+    fixed int64:number;
+    atomic<int64>:calls;
+    hidden Lock<int64>:value;
+};
+impl:Counter:Shared = { };
+func:counter = Counter->(Ref<Counter>->:item) never fails {
+    if (item.place == 0i64) { pass raw none(item); }
+    pass #wild_ptr<Counter>(item.place) =>! Counter->;
+};
+
+pub trait:SampleSource = { func:sample = int64(Self->:self) never fails; };
+pub struct:Source = { hidden dyn SampleSource:reader; };
+impl:Source:Shared = { };
+func:source = Source->(Ref<Source>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Source>(r.place) =>! Source->;
+};
+
+pub func:value_of = int64(Ref<Source>->:r) never fails {
+    Source->:s = raw source(r);
+    pass raw s.reader.sample();
+};

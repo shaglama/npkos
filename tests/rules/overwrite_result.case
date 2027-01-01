@@ -1,0 +1,13 @@
+// cannot replace shared Info through a pointer
+// file src/nucleus/shared/info.npk
+struct:Info = { fixed int64:number; };
+impl:Info:Shared = { };
+func:info = Info->(Ref<Info>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Info>(r.place) =>! Info->;
+};
+
+func:replace = NIL(Ref<Info>->:first, Info:next) never fails {
+    <-(raw info(first)) = next; // refused
+    pass NIL;
+};

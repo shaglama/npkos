@@ -48,7 +48,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.14](steps/02-memory.md#m214-pages-with-an-owner) gives a zeroed frame block one owner. Run `scripts/boot-test.py 'owned pages'` and `scripts/compile-test.py` for cleanup and slice lifetimes. The shared owner permits only checked copies.
 
-Start [M2.23](steps/02-memory.md#m223-rules-for-owners-and-shared-types) with the existing [guard assignment rules](../scripts/check-repo.py) and the [accessor pattern](patterns.md#a-shared-object).
+[M2.23](steps/02-memory.md#m223-rules-for-owners-and-shared-types) checks reference assignment, shared fields and typed accessors. Run `scripts/check-repo.py` and `scripts/compile-test.py` for both sets of cases.
+
+Start [M2.11](steps/02-memory.md#m211-shared-objects) with the [reference model](../src/nucleus/shared/rule_probe.npk) and [N24](../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object). Replace the model with the real types. Keep the lifetime branch and the atomic marker.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

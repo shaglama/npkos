@@ -1,0 +1,18 @@
+// Item.state needs fixed, an atomic or a lock
+// file src/nucleus/shared/item.npk
+struct:Item = {
+    Lock<List<int64>>:table;
+    SleepLock<int64>:sleeping;
+    Once<int64>:created;
+    Published<List<int64>>:entries;
+    Lock<int64>->:state; // refused
+};
+impl:Item:Shared = { };
+func:item = Item->(Ref<Item>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Item>(r.place) =>! Item->;
+};
+
+func:word_at = uint64(int64:place) never fails {
+    pass <-(#wild_ptr<uint64>(place));
+};

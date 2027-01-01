@@ -1,0 +1,24 @@
+// Constant.value needs fixed, an atomic or a lock
+// file src/nucleus/shared/source.npk
+pub trait:SampleSource = { func:sample = int64(Self->:self) never fails; };
+struct:Source = { hidden dyn SampleSource:reader; };
+impl:Source:Shared = { };
+func:source = Source->(Ref<Source>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Source>(r.place) =>! Source->;
+};
+// file src/nucleus/export.npk
+pub /* re-export the trait */ use "./shared/source.npk".SampleSource;
+// file src/kernel/constant.npk
+use /* from the nucleus */ "../nucleus/export.npk".{SampleSource};
+struct:Constant = { int64:value; }; // refused
+impl:Constant:SampleSource = {
+    func:sample = int64(Constant->:self) never fails { pass self.value; };
+};
+// file src/kernel/unrelated.npk
+// Same spelling, different trait. Its implementation is local to a thread.
+trait:SampleSource = { func:sample = int64(Self->:self) never fails; };
+struct:Cursor = { int64:position; };
+impl:Cursor:SampleSource = {
+    func:sample = int64(Cursor->:self) never fails { pass self.position; };
+};
