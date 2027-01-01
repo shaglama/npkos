@@ -5,7 +5,9 @@ use "../kernel/words.npk".{word_is};
 use "../kernel/log.npk".{INFO, ERROR};
 use "../kernel/write.npk".{Buffer, new_buffer, put_text, put_number};
 use "./journal.npk".{Message, empty_message, journal_last, journal_read};
-use "./switching.npk".{begin_group, thread_start, run_next, thread_join, join_shared, end_group};
+use "./switching.npk".{
+    begin_group, thread_start, run_next, yield_turn, thread_join, join_shared, end_group
+};
 use "./jobs.npk".{Outcome, Join, box_job, finished};
 use "./ref.npk".{Ref, Kept, Shared, none, keep, owners, ref_new, ref_from};
 use "./heap.npk".{heap_live};
@@ -60,33 +62,39 @@ func:matches = bool(uint8[32]:label, string:name) never fails {
     pass true;
 };
 
+func:record_run = NIL(Ref<Counts>->:r, int64:n) never fails {
+    Counts->:c = raw counts(r);
+    bool:enabled = raw interrupts_save();
+    drop interrupts_restore(enabled);
+    string:name = "alpha";
+    if (n == 1i64) { name = "beta"; }
+    if (n == 3i64) { name = "broken"; }
+    if (!enabled || c.starter == raw thread_here()
+        || !(raw matches(raw thread_label(raw address_of(@n) =>! uint64, false), name))) {
+        discard(c.wrong.fetch_add(1i64));
+    }
+    int64:top = raw stack_top(raw address_of(@n) =>! uint64) =>! int64;
+    if (top == 0i64) { !!! Unreachable; }
+    if (c.first_top.compare_exchange(0i64, top) == top) { c.reused.store(1i64); }
+    discard(c.runs.fetch_add(1i64));
+    if (n == 0i64) { discard(c.success.fetch_add(1i64)); }
+    else if (n == 1i64) {
+        discard(c.failure.fetch_add(1i64));
+    } else if (n != 3i64) { discard(c.rejected.fetch_add(1i64)); }
+    pass NIL;
+};
+
 struct:Sample = { fixed Kept<Counts>:watch; fixed int64:mode; };
 impl:Sample:Job = {
     func:run = NIL(Sample->:self) {
         Ref<Counts>:r = raw ref_from(self.watch);
-        Counts->:c = raw counts(@r);
         int64:n = self.mode;
-        bool:enabled = raw interrupts_save();
-        drop interrupts_restore(enabled);
-        string:name = "alpha";
-        if (n == 1i64) { name = "beta"; }
-        if (n == 3i64) { name = "broken"; }
-        if (!enabled || c.starter == raw thread_here()
-            || !(raw matches(raw thread_label(raw address_of(@n) =>! uint64, false), name))) {
-            discard(c.wrong.fetch_add(1i64));
-        }
-        int64:top = raw stack_top(raw address_of(@n) =>! uint64) =>! int64;
-        if (top == 0i64) { !!! Unreachable; }
-        if (c.first_top.compare_exchange(0i64, top) == top) { c.reused.store(1i64); }
-        discard(c.runs.fetch_add(1i64));
-        if (n == 0i64) { discard(c.success.fetch_add(1i64)); }
-        else if (n == 1i64) {
-            discard(c.failure.fetch_add(1i64));
-            relay failure(); // at: propagate
-        } else if (n == 3i64) {
+        drop record_run(@r, n);
+        if (n == 1i64) { relay failure(); }
+        if (n == 3i64) {
             int64[1]:items = [];
             discard(items[n]); // at: bounds
-        } else { discard(c.rejected.fetch_add(1i64)); }
+        }
         pass NIL;
     };
 };
@@ -107,10 +115,10 @@ func:logged = bool(int64:number, int64:level, Buffer->:wanted) never fails {
     pass true;
 };
 
-func:reports = bool(Join->:a, Join->:b, int64:prior) never fails {
-    Outcome:x = raw thread_join(a) ??! Unreachable;
-    Outcome:y = raw thread_join(b) ??! Unreachable;
-    if (raw thread_join(a) != NIL || raw thread_join(b) != NIL) { pass false; }
+func:reports = bool(Join:a, Join:b, int64:prior) never fails {
+    Outcome:x = raw join_shared(a) ??! Unreachable;
+    Outcome:y = raw join_shared(b) ??! Unreachable;
+    if (raw join_shared(a) != NIL || raw join_shared(b) != NIL) { pass false; }
     if (x.reason != NIL || x.depth != 0i32 || !(raw matches(x.name, "alpha"))
         || (y.reason ??! Unreachable) != JobFailed || y.depth != 2i32
         || !(raw matches(y.name, "beta")) || raw journal_last() != prior + 2i64) { pass false; }
@@ -189,26 +197,31 @@ func:trial = bool() never fails {
         || raw owners(@r) != 1i64 || raw run_next()) { pass false; }
     if (!(raw pressure(@r))) { pass false; }
     Join:a = raw thread_start("alpha", raw sample(@r, 0i64)) ??! Unreachable;
-    Join:b = raw thread_start("beta", raw sample(@r, 1i64)) ??! Unreachable;
+    List<Kept<Parcel>>:l = list_try::<Kept<Parcel>>(2i64) ?! Unreachable;
+    Ref<Exchange>:box = raw ref_new(Exchange{ items: raw lock_new(FIRST_SPIN, move(l)) });
+    Exchange->:x = raw exchange(@box);
+    Join:b = raw thread_start("beta", raw observer(@r, @box, false)) ??! Unreachable;
     if (raw owners(@r) != 3i64 || raw thread_start("full", raw sample(@r, 2i64)) != NIL
         || raw owners(@r) != 3i64 || c.runs.load() != 0i64
         || raw finished(a) || raw finished(b)) { pass false; }
-    if (!(raw run_next()) || c.success.load() != 1i64 || raw owners(@r) != 2i64
-        || !(raw finished(a)) || raw finished(b)) { pass false; }
+    drop send(@x.items, move(a));
+    drop send(@x.items, move(b));
+    Ref<Parcel>:left = raw receive(@x.items, 0i64);
+    Ref<Parcel>:right = raw receive(@x.items, 1i64);
+    Parcel->:first = raw parcel(@left);
+    Parcel->:second = raw parcel(@right);
     pass raw run_next() && !(raw run_next()) && raw owners(@r) == 1i64
         && c.runs.load() == 2i64 && c.failure.load() == 1i64 && c.rejected.load() == 0i64
-        && c.wrong.load() == 0i64 && raw reports(@a, @b, prior);
+        && c.wrong.load() == 0i64 && raw reports(first.ticket, second.ticket, prior);
 };
 
 pub func:exercise_jobs = bool() never fails {
     uint64:before = raw heap_live();
-    pass raw prepare_reserve() && raw prepare_locks() && raw begin_group()
+    pass raw prepare_reserve() && raw prepare_locks() && raw begin_group(2i64)
         && raw trial() && raw end_group() && raw retire_locks() && raw heap_live() == before;
 };
 
-// Send both handles to the first worker after it has been created.
-// No lock spans either join. A rejected self-join must leave the
-// original handle usable by boot.
+// Share both handles after starting the workers. No lock spans a join.
 struct:Parcel = { fixed Join:ticket; };
 impl:Parcel:Shared = { };
 func:parcel = Parcel->(Ref<Parcel>->:r) never fails {
@@ -241,14 +254,46 @@ func:receive = Ref<Parcel>(Lock<List<Kept<Parcel>>>->:items, int64:i) never fail
     pass raw ref_from((<-l)[i]);
 };
 
+// Boot now resumes only when the queue empties. Check the handover
+// from the next job before it starts its own work.
+struct:Observer = { fixed Kept<Counts>:watch; fixed Kept<Exchange>:box; fixed bool:peer; };
+impl:Observer:Job = {
+    func:run = NIL(Observer->:self) {
+        Ref<Exchange>:box = raw ref_from(self.box);
+        Exchange->:x = raw exchange(@box);
+        Ref<Parcel>:left = raw receive(@x.items, 0i64);
+        Ref<Parcel>:right = raw receive(@x.items, 1i64);
+        Parcel->:first = raw parcel(@left);
+        Parcel->:second = raw parcel(@right);
+        Ref<Counts>:r = raw ref_from(self.watch);
+        Counts->:c = raw counts(@r);
+        // Boot, this job and the local reference above.
+        if (raw owners(@r) != 3i64 || raw finished(second.ticket)) { !!! Unreachable; }
+        if (self.peer) {
+            // The first worker is already joining us. Refuse the cycle,
+            // then let it run again before this result is available.
+            if (raw finished(first.ticket) || raw join_shared(first.ticket) != NIL
+                || !(raw yield_turn())) { !!! Unreachable; }
+        } else if (c.success.load() != 1i64 || !(raw finished(first.ticket))) { !!! Unreachable; }
+        drop record_run(@r, 1i64);
+        relay failure(); // at: propagate
+        pass NIL;
+    };
+};
+
+func:observer = dyn Job(Ref<Counts>->:r, Ref<Exchange>->:box, bool:peer) never fails {
+    Observer:w = Observer{ watch: raw keep(r), box: raw keep(box), peer: peer };
+    pass box_job(move(w)) ?! Unreachable;
+};
+
 struct:Waiter = { fixed Kept<Exchange>:box; };
 impl:Waiter:Job = {
     func:run = NIL(Waiter->:self) {
         Ref<Exchange>:r = raw ref_from(self.box);
         Exchange->:x = raw exchange(@r);
-        Ref<Parcel>:mine_ref = raw receive(@x.items, 1i64);
+        Ref<Parcel>:mine_ref = raw receive(@x.items, 0i64);
         Parcel->:mine = raw parcel(@mine_ref);
-        Ref<Parcel>:peer_ref = raw receive(@x.items, 0i64);
+        Ref<Parcel>:peer_ref = raw receive(@x.items, 1i64);
         Parcel->:peer = raw parcel(@peer_ref);
         if (raw join_shared(mine.ticket) != NIL) { !!! Unreachable; }
         Outcome:o = raw join_shared(peer.ticket) ??! Unreachable;
@@ -268,11 +313,11 @@ func:peers = bool() never fails {
     Waiter:w = Waiter{ box: raw keep(@r) };
     dyn Job:task = box_job(move(w)) ?! Unreachable;
     Join:a = raw thread_start("waiter", move(task)) ??! Unreachable;
-    Join:b = raw thread_start("beta", raw sample(@watch, 1i64)) ??! Unreachable;
-    drop send(@x.items, move(b));
+    Join:b = raw thread_start("beta", raw observer(@watch, @r, true)) ??! Unreachable;
     drop send(@x.items, move(a));
+    drop send(@x.items, move(b));
     if (!(raw run_next()) || raw run_next() || raw owners(@watch) != 1i64) { pass false; }
-    Ref<Parcel>:back_ref = raw receive(@x.items, 1i64);
+    Ref<Parcel>:back_ref = raw receive(@x.items, 0i64);
     Parcel->:back = raw parcel(@back_ref);
     Outcome:o = raw join_shared(back.ticket) ??! Unreachable;
     pass o.reason == NIL && raw matches(o.name, "waiter") && raw join_shared(back.ticket) == NIL;
@@ -340,7 +385,7 @@ func:drain = bool(KernelState->:s) never fails {
 pub func:exercise_joins = bool(bool:stress) never fails {
     KernelState->:s = raw kernel_state();
     uint64:before = raw free_count();
-    if (!(raw prepare_reserve()) || !(raw prepare_locks()) || !(raw begin_group())) {
+    if (!(raw prepare_reserve()) || !(raw prepare_locks()) || !(raw begin_group(2i64))) {
         pass false;
     }
     if (!stress) { pass raw peers() && raw drain(s); }

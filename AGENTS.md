@@ -102,6 +102,8 @@ The [voluntary switch](src/nucleus/switching.npk) uses stable records outside al
 
 A [join handle](roadmap/patterns.md#a-join-handle) keeps the result alive across key and stack reuse. Drop it to detach. Use `thread_join(@j)` for a local or `join_shared` for a fixed field ([N29](research/findings.md#n29-returning-a-popped-owner-through-a-guard)). Keep all guards out of the wait. Collect only on the incoming stack after `arrive`. Run `scripts/boot-test.py 'thread joins' 'owned jobs' 'voluntary switch'`.
 
+The [ready queue](roadmap/patterns.md#a-ready-queue) reserves one entry per worker at group creation. Keep boot off the queue. With IF clear check the proposed key against the table and queue before selecting a saved record. Commit only after a successful transition. A singleton yield renews the budget in place. Run `scripts/host-test.sh` and `scripts/boot-test.py 'ready queue' 'thread joins'`.
+
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
 
 ## Tests

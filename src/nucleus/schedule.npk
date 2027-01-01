@@ -1,0 +1,43 @@
+mod:schedule;
+
+// All callers hold IF clear on the boot CPU. Only the checked key
+// returned here may select a live worker record.
+use "../kernel/turns.npk".{Turns, became_ready, queued, ready_at};
+use "../structures/thread_state.npk".{
+    Threads, ThreadSlot, ThreadKey, Phase, Change, Action, thread_index, thread_change,
+    thread_view, same_thread, running_thread
+};
+use "./schedule_error.npk".{InvalidSelection};
+
+// Publication and wake already know that the group has a place for
+// every slot. A delayed or repeated wake leaves the queue untouched.
+pub func:ready = bool(Threads->:t, Turns->:q, ThreadKey:k, Action:a) never fails {
+    if (raw thread_index(k) == 0i64 || (a != Action.Publish && a != Action.Wake)) { pass false; }
+    if (raw thread_change(t, k, a, NIL, 0i64) != Change.Applied) { pass false; }
+    if (!(raw became_ready(q, k))) { !!! InvalidSelection; }
+    pass true;
+};
+
+pub func:check_choice = ThreadKey(Threads->:t, Turns->:q, ThreadKey:idle,
+    ThreadKey:from, Action:a, ThreadKey?:answer) never fails {
+    ThreadKey:running = raw running_thread(t) ??! InvalidSelection;
+    if (!(raw same_thread(from, running)) || !(raw same_thread(q.active ?? idle, from))
+        || raw queued(q, from)) { !!! InvalidSelection; }
+
+    ThreadKey:next = answer ?? idle;
+    ThreadSlot?:view = raw thread_view(t, next);
+    if (view == NIL) { !!! InvalidSelection; } // at: stale
+    ThreadSlot:s = view ??! InvalidSelection;
+    if (q.count == 0i64) {
+        ThreadKey:only = idle;
+        if (a == Action.Yield) { only = from; }
+        if (!(raw same_thread(next, only))) { !!! InvalidSelection; }
+    } else {
+        ThreadKey:front = raw ready_at(q, 0i64) ??! InvalidSelection;
+        if (!(raw same_thread(next, front)) || !(raw queued(q, next))) { !!! InvalidSelection; }
+    }
+    if (raw same_thread(next, from)) {
+        if (a != Action.Yield || s.phase != Phase.Running || !s.busy) { !!! InvalidSelection; }
+    } else if (s.phase != Phase.Ready || s.busy) { !!! InvalidSelection; }
+    pass next;
+};

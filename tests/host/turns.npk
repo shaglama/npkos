@@ -1,0 +1,125 @@
+mod:turns;
+
+use "../../src/kernel/turns.npk".{
+    Turns, turns_new, became_ready, pick_next, commit_turn, ready_at, queued, tick
+};
+use "../../src/structures/thread_state.npk".{
+    ThreadSlot, Threads, ThreadKey, thread_table, thread_reserve, same_thread, Action
+};
+
+func:matches = bool(ThreadKey?:actual, ThreadKey?:expected) never fails {
+    if (actual == NIL || expected == NIL) { pass actual == NIL && expected == NIL; }
+    pass raw same_thread(actual ??! Unreachable, expected ??! Unreachable);
+};
+
+// The reference shifts on every removal and searches for duplicates
+// by walking the queue. Slot zero represents idle throughout.
+func:compare = bool(int64:size) never fails {
+    ThreadSlot?[6]:slots = [];
+    Threads:t = raw thread_table(slots[0i64...6i64], 1u64);
+    ThreadKey?[6]:keys = [];
+    Turns:q = raw turns_new(size);
+    ThreadKey?[4]:line = [];
+    int64:count = 0i64;
+    for (int64:i in 0i64...6i64) {
+        ThreadKey:k = raw thread_reserve(@t) ??! Unreachable;
+        keys[i] = k;
+        bool:valid = i > 0i64 && i <= size;
+        if (raw became_ready(@q, k) != valid || raw became_ready(@q, k)) { pass false; }
+        if (valid) { line[count] = k; count += 1i64; }
+    }
+    if (raw tick(@q, ~0u64) || q.count != size) { pass false; }
+    ThreadKey?:active = NIL;
+    uint64:used = 0u64;
+    uint64:seed = 11937u64;
+    int64:rotations = 0i64;
+    for (int64:step in 0i64...50000i64) {
+        seed = seed *% 6364136223846793005u64 +% 1u64;
+        uint64:op = seed >> 61u64;
+        if (op < 3u64) {
+            int64:i = ((seed >> 48u64) % 4u64) =>! int64 + 1i64;
+            ThreadKey:k = keys[i] ??! Unreachable;
+            bool:add = i <= size && !(raw matches(active, k));
+            for (int64:j in 0i64...count) {
+                if (raw matches(line[j], k)) { add = false; }
+            }
+            if (raw became_ready(@q, k) != add || raw became_ready(@q, k)) { pass false; }
+            if (add) { line[count] = k; count += 1i64; }
+        } else {
+            Action:a = Action.Yield;
+            if (active != NIL && op == 3u64) { a = Action.Park; }
+            if (active != NIL && op == 4u64) { a = Action.Exit; }
+            bool:choose = true;
+            if (op >= 6u64) {
+                uint64:ns = seed % 3000000u64;
+                if (active != NIL) { used += ns; }
+                choose = used >= 4000000u64;
+                if (raw tick(@q, ns) != choose) { pass false; }
+            }
+            if (choose) {
+                ThreadKey?:candidate = NIL;
+                if (count > 0i64) {
+                    candidate = line[0];
+                    count -= 1i64;
+                    for (int64:i in 0i64...count) { line[i] = line[i + 1i64]; }
+                    if (active != NIL && a == Action.Yield) {
+                        line[count] = active;
+                        count += 1i64;
+                        rotations += 1i64;
+                    }
+                } else if (a == Action.Yield) { candidate = active; }
+                if (!(raw matches(raw pick_next(@q, a), candidate))) { pass false; }
+                drop commit_turn(@q, a);
+                active = candidate;
+                used = 0u64;
+            }
+        }
+        if (q.count != count || !(raw matches(q.active, active))
+            || raw ready_at(@q, count) != NIL || raw ready_at(@q, -1i64) != NIL) { pass false; }
+        for (int64:i in 0i64...count) {
+            ThreadKey:k = line[i] ??! Unreachable;
+            if (!(raw matches(raw ready_at(@q, i), k)) || !(raw queued(@q, k))) { pass false; }
+        }
+        if (active != NIL && raw queued(@q, active ??! Unreachable)) { pass false; }
+    }
+    pass size < 2i64 || rotations > 100i64;
+};
+
+func:boundary = bool() never fails {
+    ThreadSlot?[3]:slots = [];
+    Threads:t = raw thread_table(slots[0i64...3i64], 1u64);
+    discard(raw thread_reserve(@t));
+    ThreadKey:a = raw thread_reserve(@t) ??! Unreachable;
+    ThreadKey:b = raw thread_reserve(@t) ??! Unreachable;
+    Turns:q = raw turns_new(2i64);
+    if (!(raw became_ready(@q, a))) { pass false; }
+    drop commit_turn(@q, Action.Yield);
+    if (raw tick(@q, 3999999u64) || raw tick(@q, 0u64) || !(raw tick(@q, 1u64))
+        || !(raw matches(raw pick_next(@q, Action.Yield), a))) { pass false; }
+    drop commit_turn(@q, Action.Yield);
+    if (raw tick(@q, 1u64) || !(raw became_ready(@q, b)) || !(raw tick(@q, 3999999u64))
+        || !(raw matches(raw pick_next(@q, Action.Yield), b))) { pass false; }
+    drop commit_turn(@q, Action.Yield);
+    pass raw tick(@q, ~0u64) && raw tick(@q, 0u64)
+        && raw matches(q.active, b) && q.count == 1i64
+        && raw matches(raw ready_at(@q, 0i64), a);
+};
+
+// heap: allocated=0 peak_live=0 count=0
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw boundary())) { exit 1i32; }
+    for (int64:i in 0i64...5i64) {
+        if (!(raw compare(i))) { exit 2i32 + (i =>! int32); }
+    }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

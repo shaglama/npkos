@@ -1,0 +1,86 @@
+mod:turns_probe;
+
+use "../kernel/job.npk".{Job};
+use "../structures/thread_state.npk".{thread_index, same_thread};
+use "./switching.npk".{
+    begin_group, thread_start, run_next, yield_turn, charge, park, wake, stale_choice, end_group
+};
+use "./jobs.npk".{Join, box_job, finished};
+use "./ref.npk".{Ref, Kept, Shared, none, keep, ref_new, ref_from};
+use "./heap.npk".{heap_live};
+use "./lock_context.npk".{prepare_locks, retire_locks};
+use "./frames.npk".{prepare_reserve};
+use "./percpu.npk".{thread_here};
+use "./door.npk".{interrupts_save, interrupts_restore};
+
+struct:Trace = { atomic<int64>:steps; };
+impl:Trace:Shared = { };
+func:trace = Trace->(Ref<Trace>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Trace>(r.place) =>! Trace->;
+};
+
+struct:Runner = { fixed Kept<Trace>:record; fixed int64:number; };
+impl:Runner:Job = {
+    func:run = NIL(Runner->:self) {
+        Ref<Trace>:r = raw ref_from(self.record);
+        Trace->:p = raw trace(@r);
+        int64:n = self.number;
+        uint64:here = raw thread_here();
+        if (n == 3i64) {
+            // A turn with nobody else ready stays on this stack.
+            if (raw yield_turn() || raw charge(4000000u64)) { !!! Unreachable; }
+            pass NIL;
+        }
+        for (int64:i in 0i64...100i64) {
+            if (p.steps.fetch_add(1i64) != 3i64 * i + n) { !!! Unreachable; }
+            if (i % 2i64 == 0i64) {
+                if (!(raw yield_turn())) { !!! Unreachable; }
+            } else if (raw charge(3999999u64) || !(raw charge(1u64))) { !!! Unreachable; }
+            bool:enabled = raw interrupts_save();
+            drop interrupts_restore(enabled);
+            if (!enabled || raw thread_here() != here) { !!! Unreachable; }
+        }
+        // Boot wakes us in reverse order after all three have parked.
+        if (!(raw park()) || p.steps.fetch_add(1i64) != 302i64 - n) { !!! Unreachable; }
+        pass NIL;
+    };
+};
+
+func:runner = dyn Job(Ref<Trace>->:r, int64:number) never fails {
+    Runner:w = Runner{ record: raw keep(r), number: number };
+    pass box_job(move(w)) ?! Unreachable;
+};
+
+func:trial = bool(bool:stale) never fails {
+    Ref<Trace>:r = raw ref_new(Trace{ steps: 0i64 });
+    Trace->:p = raw trace(@r);
+    uint64:boot = raw thread_here();
+    if (raw run_next()) { pass false; }
+    if (stale) {
+        Join:prior = raw thread_start("prior", raw runner(@r, 3i64)) ??! Unreachable;
+        if (!(raw run_next()) || !(raw finished(prior))) { pass false; }
+        Join:next = raw thread_start("next", raw runner(@r, 3i64)) ??! Unreachable;
+        if (raw thread_index(prior.key) != raw thread_index(next.key)
+            || raw same_thread(prior.key, next.key) || raw wake(prior.key)) { pass false; }
+        drop stale_choice(prior.key);
+        pass false;
+    }
+    Join:a = raw thread_start("alpha", raw runner(@r, 0i64)) ??! Unreachable;
+    Join:b = raw thread_start("beta", raw runner(@r, 1i64)) ??! Unreachable;
+    Join:c = raw thread_start("gamma", raw runner(@r, 2i64)) ??! Unreachable;
+    if (raw wake(a.key) || !(raw run_next()) || raw thread_here() != boot
+        || p.steps.load() != 300i64 || raw run_next() || raw end_group()
+        || raw finished(a) || raw finished(b) || raw finished(c)) { pass false; }
+    if (!(raw wake(c.key)) || !(raw wake(b.key)) || raw wake(c.key)
+        || !(raw wake(a.key)) || raw wake(b.key)) { pass false; }
+    pass raw run_next() && raw thread_here() == boot && p.steps.load() == 303i64
+        && raw finished(a) && raw finished(b) && raw finished(c)
+        && !(raw wake(a.key)) && !(raw run_next());
+};
+
+pub func:exercise_turns = bool(bool:stale) never fails {
+    uint64:before = raw heap_live();
+    pass raw prepare_reserve() && raw prepare_locks() && raw begin_group(3i64)
+        && raw trial(stale) && raw end_group() && raw retire_locks() && raw heap_live() == before;
+};

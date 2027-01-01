@@ -111,7 +111,7 @@ pub func:retire_context = bool(Threads->:t, Context:c) never fails {
 };
 
 pub func:can_leave = bool(Context:from, Action:a) never fails {
-    if (!(raw boot_context()) || (a != Action.Yield && a != Action.Exit)
+    if (!(raw boot_context()) || (a != Action.Yield && a != Action.Exit && a != Action.Park)
         || from.locks != raw current_locks() || from.slot != raw active_slot()
         || raw preempt_depth() != 0i64) { pass false; }
     KernelState->:s = raw kernel_state();
