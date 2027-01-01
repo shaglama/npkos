@@ -1,0 +1,30 @@
+mod:q35;
+
+// QEMU 8.2.2, Q35. First the 20-byte RSDP and then its RSDT.
+// Capture commands and addresses are in research/2027-01-01-acpi.md.
+
+pub func:single = uint8[76]() never fails {
+    uint8[76]:b = [
+        82u8, 83u8, 68u8, 32u8, 80u8, 84u8, 82u8, 32u8, 142u8, 66u8, 79u8, 67u8,
+        72u8, 83u8, 32u8, 0u8, 157u8, 34u8, 254u8, 7u8, 82u8, 83u8, 68u8, 84u8,
+        56u8, 0u8, 0u8, 0u8, 1u8, 146u8, 66u8, 79u8, 67u8, 72u8, 83u8, 32u8,
+        66u8, 88u8, 80u8, 67u8, 32u8, 32u8, 32u8, 32u8, 1u8, 0u8, 0u8, 0u8,
+        66u8, 88u8, 80u8, 67u8, 1u8, 0u8, 0u8, 0u8, 149u8, 32u8, 254u8, 7u8,
+        137u8, 33u8, 254u8, 7u8, 1u8, 34u8, 254u8, 7u8, 57u8, 34u8, 254u8, 7u8,
+        117u8, 34u8, 254u8, 7u8
+    ];
+    pass b;
+};
+
+pub func:two_sockets = uint8[76]() never fails {
+    uint8[76]:b = [
+        82u8, 83u8, 68u8, 32u8, 80u8, 84u8, 82u8, 32u8, 110u8, 66u8, 79u8, 67u8,
+        72u8, 83u8, 32u8, 0u8, 180u8, 35u8, 254u8, 15u8, 82u8, 83u8, 68u8, 84u8,
+        56u8, 0u8, 0u8, 0u8, 1u8, 34u8, 66u8, 79u8, 67u8, 72u8, 83u8, 32u8,
+        66u8, 88u8, 80u8, 67u8, 32u8, 32u8, 32u8, 32u8, 1u8, 0u8, 0u8, 0u8,
+        66u8, 88u8, 80u8, 67u8, 1u8, 0u8, 0u8, 0u8, 148u8, 33u8, 254u8, 15u8,
+        136u8, 34u8, 254u8, 15u8, 24u8, 35u8, 254u8, 15u8, 80u8, 35u8, 254u8, 15u8,
+        140u8, 35u8, 254u8, 15u8
+    ];
+    pass b;
+};

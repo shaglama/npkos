@@ -27,3 +27,4 @@ if [[ ${NPKOS_CI_SKIP_APT:-0} != 1 ]]; then
         nasm qemu-system-x86 "${packages[@]}" > /dev/null
 fi
 scripts/toolchain.sh
+scripts/acpi-bios.sh

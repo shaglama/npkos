@@ -12,8 +12,72 @@ use "../../src/nucleus/physical.npk".{prepare_memory};
 use "../../src/nucleus/tables.npk".{build_root, activate};
 use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
 use "../../src/nucleus/area_probe.npk".{shortage, guards, capacity, delays, stress, recovered};
-use "../../src/nucleus/external_probe.npk".{edges, temporary, display, acpi};
+use "../../src/nucleus/external_probe.npk".{edges, temporary, display, acpi, firmware_released};
+use "../../src/nucleus/boot.npk".{boot_info};
+use "../../src/kernel/firmware.npk".{read_pointer, read_directory, find_table};
 use "../../src/formats/reservations.npk".{Plan};
+use "../../src/formats/acpi.npk".{Root, Status, entries, child, table_status, signature};
+
+// Supply an XSDT view of the live Q35 children one at a time. Adding
+// 4 GiB to a readable address must not alias the same low firmware.
+func:extended = bool(fixed uint8[]:root, uint8[]:out) never fails {
+    uint8[44]:x = [];
+    for (int64:i in 0i64...36i64) { x[i] = root[i]; }
+    x[0] = 88u8;
+    x[4] = 44u8;
+    x[5] = 0u8;
+    for (int64:i in 0i64...(raw entries(root, false))) {
+        uint64:p = raw child(root, i) ?? 0u64;
+        for (int64:j in 0i64...4i64) {
+            x[36i64 + j] = p =>! uint8;
+            p = p >> 8u64;
+        }
+        x[9] = 0u8;
+        uint8:sum = 0u8;
+        for (int64:j in 0i64...44i64) { sum = sum -% x[j]; }
+        x[9] = sum;
+        if (raw find_table(x[0i64...44i64], "APIC", out) != 0i64) {
+            x[40] = 1u8;
+            x[9] = sum -% 1u8;
+            pass raw find_table(x[0i64...44i64], "APIC", out) == 0i64;
+        }
+    }
+    pass false;
+};
+
+func:discovery = bool() never fails {
+    uint64:p = (raw boot_info()).rsdp;
+    if (p == 0u64) { pass false; }
+    uint8[20]:legacy = [];
+    Root?:r = raw read_pointer(p, legacy[0i64...20i64]);
+    if (r == NIL || (r ??! Unreachable).wide
+        || raw read_pointer(p, legacy[0i64...19i64]) != NIL) { pass false; }
+    uint8[512]:a = [];
+    uint8[512]:b = [];
+    uint8[1024]:out = [];
+    if (raw read_directory(~0u64, a[0i64...512i64]) != 0i64
+        || raw read_directory(p, a[0i64...36i64]) != 0i64) { pass false; }
+    int64:n = raw read_directory(p, a[0i64...512i64]);
+    if (n <= 36i64 || raw read_directory(0u64, b[0i64...512i64]) != n) { pass false; }
+    for (int64:i in 0i64...n) {
+        if (a[i] != b[i]) { pass false; }
+    }
+    fixed uint8[]:root = a[0i64...n];
+    if (raw entries(root, false) < 2i64 || raw table_status(root) != Status.Valid
+        || raw find_table(root, "NONE", out[0i64...1024i64]) != 0i64
+        || raw find_table(root, "API", out[0i64...1024i64]) != 0i64
+        || raw find_table(root, "APIC", out[0i64...36i64]) != 0i64) { pass false; }
+    int64:m = raw find_table(root, "APIC", out[0i64...1024i64]);
+    if (m < 44i64 || !(raw signature(out[0i64...m], "APIC"))
+        || raw table_status(out[0i64...m]) != Status.Valid) { pass false; }
+    uint8[1024]:again = [];
+    int64:other = raw find_table(b[0i64...n], "APIC", again[0i64...m]);
+    if (other != m) { pass false; }
+    for (int64:i in 0i64...m) {
+        if (out[i] != again[i]) { pass false; }
+    }
+    pass raw extended(root, out[0i64...m]);
+};
 
 func:main = int32(cstring[]:_~argv) {
     Processor:cpu = raw boot_processor();
@@ -22,6 +86,22 @@ func:main = int32(cstring[]:_~argv) {
         || !(raw prepare_blocks())) { exit 2i32; }
     bool:high = raw word_is("high");
     Checks:t = raw checks_start();
+    if (raw word_is("absent")) {
+        uint8[512]:scratch = [];
+        // The invalidation probe requires the first slot before any search.
+        drop check(@t, "temporary firmware pages", raw temporary());
+        drop check(@t, "no ACPI directory", (raw boot_info()).rsdp == 0u64
+            && raw read_directory(0u64, scratch[0i64...512i64]) == 0i64);
+        drop check(@t, "search released every mapping", raw firmware_released());
+        drop check(@t, "kernel root and free lists", raw recovered());
+        exit raw checks_finish(@t);
+    }
+    if (raw word_is("acpi")) {
+        drop check(@t, "ACPI directory and interrupt table", raw discovery());
+        drop check(@t, "Q35 root system table", raw acpi());
+        drop check(@t, "kernel root and free lists", raw recovered());
+        exit raw checks_finish(@t);
+    }
     drop check(@t, "exhaustion at every step", raw shortage());
     drop check(@t, "occupied device edges", raw edges());
     drop check(@t, "temporary firmware pages", raw temporary());
