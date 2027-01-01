@@ -72,7 +72,17 @@ Stop with `SleepWithLock` and the offending level before parking with any spin g
 
 **Must catch** testing the condition before registration. Force the only wake into the gap.
 
-**State** open
+**State** done (#69)
+
+**As built** The [registry](../../src/nucleus/wait.npk) reserves a link for boot and each of four workers. Each list and registration has a fresh number. The [token](../../src/nucleus/tokens.npk) encodes a registration number in the noncanonical address range. Dropping it unlinks only the matching generation in the current context. A wake marks the oldest unnotified link or all of them. Only parked workers need a place on the ready queue.
+
+The [switcher](../../src/nucleus/switching.npk) checks for a spin guard before taking either internal lock. The wait list at 8000 can take the queue at 8500. On the boot processor IF stays clear across the decision to park and the queue commit. Both locks are free before the physical switch. An interrupt can make the outgoing worker ready then. Its stack remains claimed until the incoming thread acknowledges `Leave`.
+
+A [join handle](../../src/nucleus/jobs.npk) keeps its own list identity through slot reuse. A worker registers, checks the result under its lock and parks if necessary. The target publishes the result before waking all joiners. Boot can run the queue and retry a join after supplying an event to a parked worker.
+
+The [probe](../../src/nucleus/wait_probe.npk) yields on each side of the predicate. Moving registration after the second yield made the sender's only wake fail at both levels. The restored test interrupts the committed park through [vector 244](../../tests/kernel/wait_test.asm) and yields back after the handover. Vector 245 wakes two listeners after a spurious wake. A separate boot checks the exact `SleepWithLock` report.
+
+Run `scripts/boot-test.py 'registered waits'` for the race cases and 10,000 consecutive transfers at both levels. Emulation runs the million-value case at `-O2` to keep the CI job bounded. `scripts/boot-test.py --kvm 'registered waits'` runs it at both levels. The last serial line identifies the phase or the start of the current batch of 100,000 transfers.
 
 ### M3.4 Locks that can be held while waiting
 
@@ -644,6 +654,6 @@ On a different stack collect an ended thread only after observing the busy flag 
 
 **As built** A [job](../../src/nucleus/jobs.npk) and its `Join` each hold a reference to the same completion. Its lock protects publication and consumption. Dropping the handle detaches without changing execution. A complete result never needs a lookup by key.
 
-The [switcher](../../src/nucleus/switching.npk) yields through the [FIFO](#m32-taking-turns) without a guard while the target is runnable. Only boot can start jobs. A worker can join its peer. Self-joins and cycles fail. The incoming thread acknowledges `Leave`, checks the phase and both stack claims, drains pending work and retires the resources before `Collect`. [Stack release](../../src/nucleus/stacks.npk) checks a local address before reading the header.
+The [switcher](../../src/nucleus/switching.npk) originally yielded through the [FIFO](#m32-taking-turns) without a guard while the target was runnable. [M3.3](#m33-waiting) parks the joiner on the target's completion list. Only boot can start jobs. A worker can join its peer. Self-joins and cycles fail. The incoming thread acknowledges `Leave`, checks the phase and both stack claims, drains pending work and retires the resources before `Collect`. [Stack release](../../src/nucleus/stacks.npk) checks a local address before reading the header.
 
 The [probe](../../src/nucleus/job_probe.npk) warms the permanent area classes with a peer join. It then runs 10,000 workers with early and late joins and drops, checks stack and slot reuse and compares the drained counts. The [host inventory](../../scripts/frames.py) allows exactly six permanent stack mappings and one descriptor frame per occupied class. The join case gets the memory sweep's time allowance for the mapping and switch work. The [fixed handle](../../research/findings.md#n29-returning-a-popped-owner-through-a-guard) in the peer test uses a by-value loan.

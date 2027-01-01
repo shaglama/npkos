@@ -270,10 +270,10 @@ impl:Observer:Job = {
         // Boot, this job and the local reference above.
         if (raw owners(@r) != 3i64 || raw finished(second.ticket)) { !!! Unreachable; }
         if (self.peer) {
-            // The first worker is already joining us. Refuse the cycle,
-            // then let it run again before this result is available.
+            // The first worker is parked on our result. Its dependency
+            // rejects a cycle and a yield must find no runnable peer.
             if (raw finished(first.ticket) || raw join_shared(first.ticket) != NIL
-                || !(raw yield_turn())) { !!! Unreachable; }
+                || raw yield_turn()) { !!! Unreachable; }
         } else if (c.success.load() != 1i64 || !(raw finished(first.ticket))) { !!! Unreachable; }
         drop record_run(@r, 1i64);
         relay failure(); // at: propagate

@@ -5,4 +5,6 @@ mod:levels;
 pub fixed int64:FIRST_SPIN = 1000i64;
 pub fixed int64:JOIN_RESULT = 1100i64;
 pub fixed int64:FIRST_INTERRUPT = 5000i64;
+pub fixed int64:WAIT_LIST = 8000i64;
+pub fixed int64:READY_QUEUE = 8500i64;
 pub fixed int64:FIRST_ALLOCATOR = 9000i64;

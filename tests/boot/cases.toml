@@ -22,6 +22,7 @@
 # module   supply the 12,345-byte test file with -initrd
 # replay_guarded   also run the case after moving to guarded stacks
 # full_sweep   only run with --full-sweep on a host with room to back all 6 GiB
+# optimized_or_kvm   run the long channel test at -O2 and also at -O0 under KVM
 # memory   QEMU size such as "128M" (the default)
 # machine  machine name (default "q35")
 # options  extra arguments, one string each, e.g. ["-cpu", "qemu64"]
@@ -2125,3 +2126,60 @@ kernel = "preempt_test"
 command = "guarded idle"
 status = 0
 checks = ["sleep until a new or pending timer wakes a worker"]
+
+[[case]]
+name = "registered waits across predicate, park and interrupt delivery"
+kernel = "wait_test"
+command = "guarded poison"
+status = 0
+serial = """
+before predicate
+after predicate
+after park
+two listeners
+join a parked worker
+ok registered wakes and cleanup
+fine
+"""
+
+[[case]]
+name = "registered waits refuse sleep under a guard"
+kernel = "wait_test"
+command = "guarded held"
+status = 1
+serial = """
+panic: SleepWithLock
+  thread receiver
+  held 8100
+  at ../../src/nucleus/wait.npk:{at: src/nucleus/wait.npk#held}
+"""
+
+[[case]]
+name = "registered waits on a one-slot channel with 10000 values"
+kernel = "wait_test"
+command = "guarded channel sample"
+status = 0
+serial = """
+receiving from 1
+received 10000
+"""
+
+[[case]]
+name = "registered waits on a one-slot channel with one million values"
+kernel = "wait_test"
+command = "guarded channel"
+optimized_or_kvm = true
+status = 0
+serial = """
+receiving from 1
+receiving from 100001
+receiving from 200001
+receiving from 300001
+receiving from 400001
+receiving from 500001
+receiving from 600001
+receiving from 700001
+receiving from 800001
+receiving from 900001
+received 1000000
+"""

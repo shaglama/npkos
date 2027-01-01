@@ -30,7 +30,7 @@ SECONDS = 30
 FAULT_SAMPLE = struct.Struct("<QQQ")  # RSP before the fault, saved RFLAGS, CR2
 REQUIRED = {"name", "kernel", "command", "status"}
 OPTIONAL = {"serial", "checks", "cpus", "memory", "machine", "options", "module", "full_sweep",
-            "replay_guarded"}
+            "replay_guarded", "optimized_or_kvm"}
 
 # A guest that resets itself after a triple fault ends QEMU with status 0.
 # The exit device always gives an odd one.
@@ -52,6 +52,9 @@ def validate(case):
         invalid("module must be a boolean")
     if type(case.get("replay_guarded", False)) is not bool:
         invalid("replay_guarded must be a boolean")
+    if "optimized_or_kvm" in case and (case["optimized_or_kvm"] is not True
+            or case["kernel"] != "wait_test" or case["command"] != "guarded channel"):
+        invalid("only the million-value channel uses optimized_or_kvm")
     if type(case.get("full_sweep", False)) is not bool:
         invalid("full_sweep must be a boolean")
     for key in ("name", "kernel", "command", "serial", "machine", "memory"):
@@ -205,7 +208,9 @@ def boot(level, case, kvm, cpu):
     # 68,001 hardware deliveries take about 17 seconds at the nominal
     # PIT rate, before emulation and host scheduling delays.
     timer_switches = case["kernel"] == "preempt_test" and "poison" in case["command"].split()
-    timeout = 180 if case.get("full_sweep") or joins or timer_switches else SECONDS
+    # The long channel run takes nearly two million context switches.
+    channel = case["kernel"] == "wait_test" and "channel" in case["command"].split()
+    timeout = 180 if case.get("full_sweep") or joins or timer_switches or channel else SECONDS
     tables = case["kernel"] == "tables_test" and case.get("memory") == "6G"
     frames = (case["kernel"] in ("frames_test", *BLOCK_KERNELS)
               and case.get("module", False))
@@ -291,6 +296,7 @@ def main():
         for level in args.levels or ("0", "2")
         for case in cases
         if case.get("full_sweep", False) == args.full_sweep
+        if level == "2" or args.kvm or not case.get("optimized_or_kvm")
         if not args.words or any(word in case["name"] for word in args.words)
     ]
     if not jobs:

@@ -1,0 +1,4 @@
+// only the switcher may initialize scheduler guards
+// check imports
+// file src/nucleus/client.npk
+use "./lock.npk".{seed_gate}; // refused

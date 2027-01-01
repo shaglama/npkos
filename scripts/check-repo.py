@@ -228,12 +228,18 @@ def check_owner_examples(texts):
             continue
         expected = [(marked[0], lines[0][3:])]
         sources = example_sources(name, texts[name])
-        found = [(line, error) for _, line, error in ownership_errors(parse(sources))]
+        modules = parse(sources)
+        found = [(line, error) for _, line, error in ownership_errors(modules)]
+        # Ownership fixtures can use private imports to isolate a single
+        # diagnostic. Import fixtures also exercise the real path checks.
+        if "// check imports" in lines:
+            for path, module in modules.items():
+                check_imports(path, module, lambda _, line, error: found.append((line, error)))
         if found != expected:
             complain(name, 1, f"expected {expected}, got {found}")
 
 
-def check_imports(name, module):
+def check_imports(name, module, complain=complain):
     for line, public, file, after in module.uses:
         if "\\" in file:
             complain(name, line, "use a literal file path without escapes")
@@ -256,6 +262,9 @@ def check_imports(name, module):
             if names not in allowed.get(name, ()) or public and names != "{Shared}":
                 complain(name, line, "only references and token cleanup may manage cells")
         if target in (ROOT / NUCLEUS / "lock.npk", ROOT / NUCLEUS / "ref.npk"):
+            if target.name == "lock.npk" and name != "src/nucleus/switching.npk" and re.search(
+                    r"\bseed_gate\b", after.partition(";")[0]):
+                complain(name, line, "only the switcher may initialize scheduler guards")
             # N21 also applies to enclosing values. Keep every runtime
             # caller inside the nucleus until the compiler rules it out.
             if public or not name.startswith((NUCLEUS, "tests/refuse/", "tests/accept/")):
@@ -289,7 +298,7 @@ def check_imports(name, module):
             if public or not (name == "src/nucleus/tokens.npk"
                                 or reader and re.match(r"\s*\.\s*\{Hold, hold_slot\};", after)
                                 or name in ("src/nucleus/lock_probe.npk", "src/nucleus/page.npk",
-                                            "src/nucleus/preempt_probe.npk")
+                                            "src/nucleus/preempt_probe.npk", "src/nucleus/wait.npk")
                                 and re.match(r"\s*\.\s*\{Hold\};", after)):
                 complain(name, line, "only tokens may create holds")
         if target == ROOT / NUCLEUS / "tokens.npk":
@@ -298,6 +307,7 @@ def check_imports(name, module):
                 "src/nucleus/heap_probe.npk": "let_go",
                 "src/nucleus/hold_probe.npk": "hold_area, held_address, let_go",
                 "src/nucleus/lock.npk": "hold_lock",
+                "src/nucleus/wait.npk": "hold_wait",
                 "src/nucleus/page.npk": "hold_page",
                 "src/nucleus/ref.npk": "hold_cell",
                 "src/nucleus/reserve.npk": "hold_block",
@@ -334,7 +344,8 @@ def check_imports(name, module):
                       "src/nucleus/lock_probe.npk", "src/nucleus/shared/ref_probe.npk",
                       "src/nucleus/reserve_probe.npk", "src/nucleus/thread_stack_probe.npk",
                       "src/nucleus/switch_probe.npk", "src/nucleus/job_probe.npk",
-                      "src/nucleus/turns_probe.npk", "src/nucleus/preempt_probe.npk")
+                      "src/nucleus/turns_probe.npk", "src/nucleus/preempt_probe.npk",
+                      "src/nucleus/wait_probe.npk")
             probe = name in probes and re.match(
                 r"\s*\.\s*\{prepare_locks, retire_locks\};", after
             )
@@ -360,6 +371,18 @@ def check_imports(name, module):
         if target == ROOT / NUCLEUS / "schedule.npk":
             if public or name != "src/nucleus/switching.npk":
                 complain(name, line, "only the switcher may commit a ready thread")
+        if target == ROOT / NUCLEUS / "wait.npk":
+            probe = name == "src/nucleus/wait_probe.npk" and re.match(
+                r"\s*\.\s*\{WaitList, Registration, wait_list\};", after
+            )
+            jobs = name == "src/nucleus/jobs.npk" and re.match(r"\s*\.\s*\{WaitList\};", after)
+            example = name in ("tests/accept/wait_owner.npk", "tests/refuse/wait_moved.npk")
+            example = example and re.match(r"\s*\.\s*\{Registration\};", after)
+            if public or not (probe or jobs or example or name == "src/nucleus/switching.npk"):
+                complain(name, line, "only the scheduler and wait tests may use waits")
+        if target == ROOT / NUCLEUS / "wait_probe.npk":
+            if public or name != "tests/kernel/wait_test.npk":
+                complain(name, line, "only wait_test may import the wait probe")
         if target == ROOT / NUCLEUS / "preempt_probe.npk":
             if public or name != "tests/kernel/preempt_test.npk":
                 complain(name, line, "only preempt_test may import the timer switch probe")
@@ -382,13 +405,19 @@ def check_imports(name, module):
                 r"\s*\.\s*\{\s*begin_group, thread_start, run_next, yield_turn, idle_once, "
                 r"park, wake, end_group\s*\};", after
             )
-            if public or not (pair or jobs or turns or timer):
+            waits = name == "src/nucleus/wait_probe.npk" and re.match(
+                r"\s*\.\s*\{\s*begin_group, thread_start, run_next, yield_turn, end_group,\s*"
+                r"wait_begin, wait_sleep, wait_with_hook, wake_one, wake_all, join_shared, "
+                r"thread_join\s*\};", after
+            )
+            if public or not (pair or jobs or turns or timer or waits):
                 complain(name, line, "only the thread probes may dispatch threads")
         if target == ROOT / NUCLEUS / "jobs.npk":
             probe = name == "src/nucleus/job_probe.npk" and re.match(
                 r"\s*\.\s*\{Outcome, Join, box_job, finished\};", after
             )
-            turns = name in ("src/nucleus/turns_probe.npk", "src/nucleus/preempt_probe.npk")
+            turns = name in ("src/nucleus/turns_probe.npk", "src/nucleus/preempt_probe.npk",
+                             "src/nucleus/wait_probe.npk")
             turns = turns and re.match(
                 r"\s*\.\s*\{Join, box_job, finished\};", after
             )

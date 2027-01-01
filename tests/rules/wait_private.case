@@ -1,0 +1,4 @@
+// only the scheduler and wait tests may use waits
+// check imports
+// file src/kernel/wait_client.npk
+use "../nucleus/wait.npk".{Registration}; // refused

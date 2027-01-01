@@ -1,0 +1,260 @@
+mod:wait_probe;
+
+use "../kernel/job.npk".{Job};
+use "../kernel/words.npk".{word_is};
+use "../drivers/uart.npk".{Uart, uart_write, uart_write_signed};
+use "./wait.npk".{WaitList, Registration, wait_list};
+use "./switching.npk".{
+    begin_group, thread_start, run_next, yield_turn, end_group,
+    wait_begin, wait_sleep, wait_with_hook, wake_one, wake_all, join_shared, thread_join
+};
+use "./jobs.npk".{Join, box_job, finished};
+use "./lock.npk".{Lock, Held, lock_new, lock_take};
+use "./ref.npk".{Ref, Kept, Shared, none, keep, ref_new, ref_from};
+use "./lock_context.npk".{prepare_locks, retire_locks};
+use "./frames.npk".{prepare_reserve};
+use "./heap.npk".{heap_live};
+use "./testing.npk".{processor_test, test_range};
+use "./door.npk".{address_of, interrupts_save, interrupts_restore};
+use "./percpu.npk".{in_interrupt};
+
+pub error:PredicateFailed;
+struct:Mailbox = {
+    fixed Uart:console;
+    fixed WaitList:readable;
+    fixed WaitList:writable;
+    atomic<int64>:value;
+    atomic<int64>:steps;
+};
+impl:Mailbox:Shared = { };
+func:mailbox = Mailbox->(Ref<Mailbox>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Mailbox>(r.place) =>! Mailbox->;
+};
+
+// One producer and one consumer. Zero is empty. A turn can pass to
+// the other worker anywhere between registration and the actual park.
+func:send = NIL(Mailbox->:p, int64:n) never fails {
+    // A spurious wake needs another predicate check.
+    while (true) unbounded {
+        Registration:t = raw wait_begin(p.writable);
+        if (p.value.load() == 0i64) {
+            p.value.store(n);
+            discard(raw wake_one(p.readable));
+            pass NIL;
+        }
+        if (!(raw wait_sleep(move(t)))) { !!! Unreachable; }
+    }
+    pass NIL;
+};
+
+func:receive = NIL(Mailbox->:p, int64:n) never fails {
+    // Wait for the next nonzero value, even after a spurious wake.
+    while (true) unbounded {
+        Registration:t = raw wait_begin(p.readable);
+        int64:v = p.value.load();
+        if (v != 0i64) {
+            if (v != n) { !!! Unreachable; }
+            p.value.store(0i64);
+            discard(raw wake_one(p.writable));
+            pass NIL;
+        }
+        if (!(raw wait_sleep(move(t)))) { !!! Unreachable; }
+    }
+    pass NIL;
+};
+
+func:reject = NIL(WaitList:list) {
+    Registration:t = raw wait_begin(list);
+    fail PredicateFailed;
+};
+
+pub func:interrupted = NIL(WaitList->:list, int64:vector) never fails {
+    if (!(raw in_interrupt())) { !!! Unreachable; }
+    if (vector == 244i64) {
+        if (!(raw wake_one(<-list)) || raw wake_one(<-list)) { !!! Unreachable; }
+    } else if (raw wake_all(<-list) != 2i64 || raw wake_all(<-list) != 0i64) {
+        !!! Unreachable;
+    }
+    pass NIL;
+};
+
+func:between = NIL() never fails {
+    if (raw processor_test(2i64) != 1i64) { !!! Unreachable; }
+    pass NIL;
+};
+
+func:receiver = NIL(Mailbox->:p) never fails {
+    Uart:u = p.console;
+    drop uart_write(@u, "before predicate\n");
+    WaitList:list = p.readable;
+    Result<NIL>:bad = reject(list);
+    if (bad.is_error) {
+        if (bad.err != PredicateFailed || raw wake_one(list)) { !!! Unreachable; }
+    } else { !!! Unreachable; }
+    {
+        Registration:early = raw wait_begin(list);
+        if (!(raw yield_turn()) || p.value.load() != 1i64) { !!! Unreachable; }
+    }
+    if (raw wake_one(list)) { !!! Unreachable; }
+    drop uart_write(@u, "after predicate\n");
+    {
+        Registration:gap = raw wait_begin(list);
+        if (p.value.load() != 1i64) { !!! Unreachable; }
+        // Give the sender its only chance to wake us after the check.
+        if (!(raw yield_turn()) || !(raw wait_sleep(move(gap)))
+            || p.value.load() != 2i64) { !!! Unreachable; }
+    }
+    if (#size_of<WaitList> != 8i64
+        || !(raw test_range(1i64, raw address_of(@list) =>! uint64, 0u64))) { !!! Unreachable; }
+    drop uart_write(@u, "after park\n");
+    {
+        Registration:late = raw wait_begin(list);
+        if (!(raw wait_with_hook(move(late), between)) || p.value.load() != 3i64) { !!! Unreachable; }
+    }
+    if (raw wake_all(list) != 0i64 || !(raw interrupts_save())) { !!! Unreachable; }
+    drop interrupts_restore(true);
+    pass NIL;
+};
+
+func:sender = NIL(Mailbox->:p) never fails {
+    for (int64:i in 1i64...3i64) {
+        p.value.store(i);
+        if (!(raw wake_one(p.readable)) || raw wake_one(p.readable)
+            || !(raw yield_turn())) { !!! Unreachable; }
+    }
+    // The interrupt made the receiver ready while its stack was busy.
+    p.value.store(3i64);
+    if (raw wake_one(p.readable) || !(raw yield_turn())) { !!! Unreachable; }
+    pass NIL;
+};
+
+func:listener = NIL(Mailbox->:p, int64:id) never fails {
+    // Boot wakes both listeners twice. Only the second wake has data.
+    while (true) unbounded {
+        Registration:t = raw wait_begin(p.readable);
+        if (p.value.load() != 0i64) { pass NIL; }
+        if (!(raw wait_sleep(move(t))) || p.steps.fetch_add(1i64) % 2i64 != id) { !!! Unreachable; }
+    }
+    pass NIL;
+};
+
+func:misuse = NIL(WaitList:list) never fails {
+    Lock<int64>:guard = raw lock_new(8100i64, 0i64);
+    Registration:t = raw wait_begin(list);
+    Held<int64>:h = raw lock_take(@guard);
+    discard(raw wait_sleep(move(t)));
+    !!! Unreachable;
+};
+
+enum:Test = { ChannelRun; Boundary; Broadcast; HeldLock; };
+struct:Endpoint = { fixed Kept<Mailbox>:box; fixed Test:mode; fixed bool:first; };
+impl:Endpoint:Job = {
+    func:run = NIL(Endpoint->:self) {
+        Ref<Mailbox>:r = raw ref_from(self.box);
+        Mailbox->:p = raw mailbox(@r);
+        if (self.mode == Test.HeldLock) { drop misuse(p.readable); }
+        if (self.mode == Test.Boundary) {
+            if (self.first) { drop receiver(p); }
+            else { drop sender(p); }
+        } else if (self.mode == Test.Broadcast) {
+            if (self.first) { drop listener(p, 0i64); }
+            else { drop listener(p, 1i64); }
+        } else {
+            int64:count = 1000000i64;
+            if (raw word_is("sample")) { count = 10000i64; }
+            if (self.first) {
+                // Each checkpoint is visible even if a later transfer stalls.
+                Uart:u = p.console;
+                for (int64:i in 0i64...count) {
+                    if (i % 100000i64 == 0i64) {
+                        drop uart_write(@u, "receiving from ");
+                        drop uart_write_signed(@u, i + 1i64);
+                        drop uart_write(@u, "\n");
+                    }
+                    drop receive(p, i + 1i64);
+                }
+                drop uart_write(@u, "received ");
+                drop uart_write_signed(@u, count);
+                drop uart_write(@u, "\n");
+            } else {
+                for (int64:i in 0i64...count) { drop send(p, i + 1i64); }
+            }
+        }
+        pass NIL;
+    };
+};
+
+func:start = Join(Ref<Mailbox>->:r, string:name, Test:mode, bool:first) never fails {
+    Endpoint:e = Endpoint{ box: raw keep(r), mode: mode, first: first };
+    pass raw thread_start(name, box_job(move(e)) ?! Unreachable) ??! Unreachable;
+};
+
+// The target parks before the joiner runs. Boot must be able to
+// supply the event when both jobs are asleep, then collect the joiner.
+struct:Follower = { fixed Join:target; };
+impl:Follower:Job = {
+    func:run = NIL(Follower->:self) {
+        if (raw finished(self.target) || raw join_shared(self.target) == NIL
+            || !(raw finished(self.target))) { !!! Unreachable; }
+        pass NIL;
+    };
+};
+
+func:blocked_join = bool(Uart:u) never fails {
+    Ref<Mailbox>:r = raw new_mailbox(u);
+    Mailbox->:p = raw mailbox(@r);
+    Follower:f = Follower{ target: raw start(@r, "target", Test.Broadcast, true) };
+    Join:j = raw thread_start("joiner", box_job(move(f)) ?! Unreachable) ??! Unreachable;
+    if (raw thread_join(@j) != NIL || raw finished(j) || raw run_next()) { pass false; }
+    p.value.store(1i64);
+    pass raw wake_one(p.readable) && raw thread_join(@j) != NIL && raw finished(j)
+        && p.steps.load() == 1i64 && raw thread_join(@j) == NIL;
+};
+
+func:new_mailbox = Ref<Mailbox>(Uart:u) never fails {
+    pass raw ref_new(Mailbox{
+        console: u, readable: raw wait_list(), writable: raw wait_list(), value: 0i64, steps: 0i64
+    });
+};
+
+func:trial = bool(Uart:u, Test:mode) never fails {
+    Ref<Mailbox>:r = raw new_mailbox(u);
+    Mailbox->:p = raw mailbox(@r);
+    if (raw wake_one(p.readable) || raw wake_all(p.readable) != 0i64) { pass false; }
+    Join:a = raw start(@r, "receiver", mode, true);
+    Join:b = raw start(@r, "sender", mode, false);
+    if (!(raw run_next())) { pass false; }
+    if (mode == Test.Broadcast) {
+        if (raw finished(a) || raw finished(b) || !(raw wake_one(p.readable))
+            || raw wake_all(p.readable) != 1i64 || raw wake_all(p.readable) != 0i64
+            || !(raw run_next()) || p.steps.load() != 2i64) { pass false; }
+        p.value.store(1i64);
+        WaitList:list = p.readable;
+        if (!(raw test_range(1i64, raw address_of(@list) =>! uint64, 0u64))
+            || raw processor_test(3i64) != 1i64 || !(raw run_next()) || p.steps.load() != 4i64) {
+            pass false;
+        }
+    }
+    pass raw finished(a) && raw finished(b) && !(raw run_next())
+        && !(raw wake_one(p.readable)) && !(raw wake_one(p.writable))
+        && (mode != Test.ChannelRun || p.value.load() == 0i64);
+};
+
+pub func:exercise_wait = bool(Uart:u, bool:many, bool:held) never fails {
+    uint64:before = raw heap_live();
+    if (!(raw prepare_reserve()) || !(raw prepare_locks()) || !(raw begin_group(2i64))) {
+        pass false;
+    }
+    if (held) { pass raw trial(u, Test.HeldLock); }
+    bool:ok = false;
+    if (many) { ok = raw trial(u, Test.ChannelRun); }
+    else {
+        if (!(raw trial(u, Test.Boundary))) { pass false; }
+        drop uart_write(@u, "two listeners\n");
+        if (!(raw trial(u, Test.Broadcast))) { pass false; }
+        drop uart_write(@u, "join a parked worker\n");
+        ok = raw blocked_join(u);
+    }
+    pass ok && raw end_group() && raw retire_locks() && raw heap_live() == before;
+};

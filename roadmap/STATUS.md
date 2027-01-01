@@ -82,7 +82,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.19](steps/03-threads-and-time.md#m319-deferred-switches-and-idle) serves pending turns at the end of an exclusion and sleeps on the boot stack when the queue empties. Run `scripts/boot-test.py 'deferred switch' 'idle sleep'` and [measure the three shares](../research/2027-01-01-preemption.md) under KVM.
 
-Start [M3.3](steps/03-threads-and-time.md#m33-waiting) with registration before testing the condition and a wake between committing a park and leaving the stack. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
+[M3.3](steps/03-threads-and-time.md#m33-waiting) registers workers before testing a condition and parks joiners until completion. Run `scripts/boot-test.py 'registered waits' 'thread joins'` for the wake races and channel. With `--kvm` the million-value test runs at both levels.
+
+Start [M3.20](steps/03-threads-and-time.md#m320-several-wait-lists-and-interruption) with independently owned links, one generation per attempt and one winning reason. Unlink the losers before reusing a wait. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

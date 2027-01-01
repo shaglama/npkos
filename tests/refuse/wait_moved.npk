@@ -1,0 +1,12 @@
+// NITPICK-MOVE-001
+mod:wait_moved;
+
+use "../../src/nucleus/wait.npk".{Registration};
+
+func:take = NIL(move Registration:t) never fails { pass NIL; };
+
+func:twice = NIL(move Registration:t) never fails {
+    drop take(move(t));
+    drop take(move(t)); // refused
+    pass NIL;
+};
