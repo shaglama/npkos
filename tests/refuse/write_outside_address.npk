@@ -1,0 +1,9 @@
+// NITPICK-TYPE-080
+// note ../../src/nucleus/program_memory.npk
+mod:write_outside_address;
+
+use "../../src/nucleus/program_memory.npk".{Outside};
+
+func:change = NIL(Outside->:o) never fails {
+    o.address = ~0u64; // refused
+};

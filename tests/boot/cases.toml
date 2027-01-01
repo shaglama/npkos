@@ -2682,3 +2682,21 @@ serial = """
 panic: FrameBadGive
   at ../../src/linux/errno.npk:{at: src/linux/errno.npk#unmapped}
 """
+
+[[case]]
+name = "program copy ranges and precise faults"
+kernel = "copy_test"
+command = ""
+memory = "128M"
+status = 0
+checks = [
+    "both ends and overflow",
+    "no copy through kernel or private roots",
+    "user leaves and spin exclusion",
+    "empty and last byte",
+    "two writable pages",
+    "read-only second page",
+    "removed second page",
+    "first fault at each byte",
+    "kernel operand faults reach trap dispatch",
+]

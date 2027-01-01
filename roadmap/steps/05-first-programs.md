@@ -52,33 +52,27 @@ From that the script writes Nitpick: `pub fixed` constants, and structures whose
 
 ### M5.3 Copying to and from a program
 
-**After** M2.3, M3.16, M5.2
+**After** M2.3, M2.6, M3.16, M5.2
 
 **Files** `src/nucleus/program_memory.npk`, `src/floor/x86_64/copy.asm`, `tests/kernel/copy_test.npk`
 
-**Do** `Outside` is an address range in a program: `outside(address, size)` fails with `EFAULT` unless it lies below `0x7ffffffff000`, and the sum doesn't overflow. From then on every function takes an `Outside`, never a bare number.
+**Do** `outside(address, size)` checks both ends before constructing an `Outside`. Refuse an address at or above `0x7ffffffff000`, a range that crosses it or an overflowing sum with `EFAULT`. Only a checked range can reach the copy functions.
 
-- `copy_in(@o, bytes)`, `copy_out(@o, bytes)`: in assembly, `stac`, `rep movsb`, `clac`. If the page isn't there, the fault is handled as usual, and may wait for a disk. If there is nothing to be had, the handler sees that the address of the instruction lies in the copy function and goes on at its exit, which reports how many bytes were left.
-- `copy_in_now(@o, bytes)`, `copy_out_now(@o, bytes)`: the same, but they never wait. They stop at a page that isn't there, and report what is left. They are for a caller that holds something a fault could wait for, such as a page of a file ([M7.10](07-files.md)). It lets go, brings the program's page in with an ordinary copy, and tries again.
-- `copy_in_as<T>` and `copy_out_as` for types from `abi/`.
-- `copy_in_text(address, most)`: up to a zero byte, for paths; `ENAMETOOLONG` if there is none.
-- `outside_peek` and `outside_exchange` for the 32-bit words of futexes: an atomic read, and an atomic comparison with exchange, in the program's memory. They never wait. If the page isn't there, or can't be written right now because it is shared after a `fork` or is the common page of zeros, they fail at once. So they are the only ones allowed under a spin lock. The caller lets go of its lock, brings the page with an ordinary access of the same kind, and tries again.
+`copy_in_now(@o, bytes)` and `copy_out_now(@o, bytes)` use `rep movsb`. Stop on a missing or inaccessible page and return the number of bytes left. Never wait for the page. This lets [M7.10](07-files.md) release a file page before a retry. The nucleus refuses a byte transfer while holding a spin lock.
 
-Turn on SMAP where the processor has it, so that any other access to a program's memory is a fault. The flag that allows it (`AC`) is cleared at each entry into the kernel, and a switch of threads in the middle of a copy keeps it with the thread.
+The original card mixed the fault path with processor setup, ABI conversions, atomics and waiting for pages. M5.18 through M5.21 below keep those parts and the performance requirement in the first preview. Waiting needs M5.8, which itself depends on the system call interface.
 
-`stac` and `clac` are invalid instructions on a processor without SMAP, such as QEMU's `qemu64`. So the assembly keeps a table of all places where it uses them, and if SMAP is missing, each is replaced at boot by a `nop` of three bytes, before the code becomes read-only.
+**Done when** copies that start, end or cross into nothing report the exact number of bytes in both directions. Check both ends against the kernel half. Test with `-cpu max` and `-cpu qemu64`. Faults on kernel storage still reach the normal handler.
 
-Everything else happens with no spin lock held, because it may wait. The nucleus checks this.
+**Must catch** a missing check of the upper end. A program could read the kernel through `write`.
 
-**Done when** copies that start, end, or cross into nothing report the exact number of bytes; addresses in the kernel's half are refused at both ends; a structure is never copied in part without the error; all this with `-cpu max` and with `-cpu qemu64`; at `-O2` a copy of 8 bytes costs less than 60 cycles.
+**State** done (#90)
 
-**Must catch** a missing check of the upper end: a program could read the kernel through `write`.
-
-**State** open
+**As built** Only the [test](../../src/nucleus/copy_probe.npk) can create a program root. Its lower leaves must all be user mappings. It completes invalidations before returning from an edit. The floor checks the current root's flag and recognizes two exact instruction addresses. A slice can request a prefix of its checked range. An oversized slice remains entirely untransferred. See [the calling pattern](../patterns.md#copying-program-bytes).
 
 ### M5.4 Into the program and back
 
-**After** M1.4, M1.6, M3.31
+**After** M1.4, M1.6, M3.31, M5.18
 
 **Files** `src/floor/x86_64/entry.asm`, `src/nucleus/enter.npk`, `tests/kernel/enter_test.{npk,asm}`
 
@@ -109,7 +103,7 @@ The other registers a program sees: `fs` and `gs` bases are switched with the th
 
 ### M5.5 System calls and their arguments
 
-**After** M5.3, M5.4
+**After** M5.3, M5.4, M5.19
 
 **Files** `src/linux/{table,arguments}.npk`, `scripts/check-calls.py`
 
@@ -263,7 +257,7 @@ npkos follows what Linux does with odd files, not what the ABI says about them. 
 
 ### M5.12 Starting a program
 
-**After** M1.12, M5.8, M5.9, M5.10, M5.11
+**After** M1.12, M5.8, M5.9, M5.10, M5.11, M5.21
 
 **Files** `src/kernel/start.npk`, `src/linux/first_stack.npk`, `tests/linux/start.npk`
 
@@ -371,5 +365,65 @@ Then the opposite test: a program that makes random system calls with random arg
 **Done when** the tests on both systems agree, including the errors for each wrong argument.
 
 **Must catch** `MADV_DONTNEED` that leaves the old content.
+
+**State** open
+
+### M5.18 SMAP and the access flag
+
+**After** M5.3
+
+**Files** `src/floor/x86_64/{copy,entry}.asm`, `src/nucleus/tables.npk`, `tests/kernel/copy_test.{npk,asm}`
+
+**Do** Enable CR4.SMAP when the processor table permits it. Only the program access instructions may run with AC set. Bracket the repeat with `stac` and `clac`, including on a short copy. Clear AC on every kernel entry before any handler runs. Keep the interrupted flag with the thread until it resumes. M5.4 must also clear it in FMASK.
+
+Keep a table of every site. Before text becomes read-only, arrange for a three-byte nop at each site on processors without SMAP, including when masked by `clearcpuid`. Never execute a feature instruction before selection. Account for deliberate user accesses in the live table tests without weakening their permission and invalidation checks.
+
+**Done when** direct reads and writes fault with SMAP on, both copies still work, and a timer switch inside a copy leaves AC clear in the handler and the peer. Check the resumed copy, the fault exit, the patch table and both optimization levels on `max`, masked `max` and `qemu64`.
+
+**Must catch** a fault return which skips the final `clac`.
+
+**State** open
+
+### M5.19 Complete structures and terminated text
+
+**After** M5.1, M5.18
+
+**Files** `src/nucleus/program_memory.npk`, `src/linux/abi/`, `tests/kernel/copy_test.npk`
+
+**Do** Build `copy_in_as<T>` and `copy_out_as` around the ABI descriptions and checked ranges. Keep padding zero and decode only a complete value. Use the immediate transfers until M5.21. A short transfer reports `EFAULT` even if some output bytes reached the program.
+
+For `copy_in_text(address, most)` check each part with `outside` before access. Stop at the first zero byte, including at a page end. Refuse an inaccessible required byte with `EFAULT` and a missing terminator within the bound with `ENAMETOOLONG`. Use fallible storage for a variable bound.
+
+**Done when** no partial structure succeeds and a terminator just before a hole succeeds. Check every cut in the first four ABI records, gaps, empty strings and the length bound at both levels on `max` and `qemu64`.
+
+**Must catch** reading across an inaccessible page after a valid terminator.
+
+**State** open
+
+### M5.20 Atomic words in a program
+
+**After** M5.18
+
+**Files** `src/nucleus/program_memory.npk`, `src/floor/x86_64/copy.asm`, `tests/kernel/copy_test.npk`
+
+**Do** `outside_peek` reads an aligned 32-bit futex word atomically. `outside_exchange` compares and exchanges atomically and reports the observed word. Validate the complete word within the checked range. Neither operation waits. Permit only these operations under a spin lock. On fault the caller unlocks, brings the page in with an ordinary access of the same kind and tries again.
+
+**Done when** comparison success, mismatch, alignment, a hole and a write to a read-only page work under a spin lock on `max` and `qemu64`. Verify the locked instruction and AC on both exits. Repeat with the common zero page and shared private pages in M5.21.
+
+**Must catch** reporting a successful comparison when the page would first have to be copied.
+
+**State** open
+
+### M5.21 Copies that can wait for a page
+
+**After** M5.8, M5.19, M5.20
+
+**Files** `src/kernel/faults.npk`, `src/nucleus/program_memory.npk`, `src/floor/x86_64/copy.asm`, `tests/kernel/copy_test.npk`, `scripts/copy-cost.py`
+
+**Do** Add `copy_in(@o, bytes)` and `copy_out(@o, bytes)` at distinct instruction sites. Let the usual page handler resolve a fault, including a wait for a file, then resume from the first uncopied byte. If resolution fails, report the exact residual. Keep immediate copies and atomics independent of the pager. Connect the ordinary path to structures and text. Reject copies under spin locks. Exercise M5.20 on shared pages, then retry after a writable fault outside the lock.
+
+**Done when** both directions resume without repeating a prefix, a permanently missing page returns the exact remainder and a partial structure always reports an error. Repeat the range and fault matrix on `max` and `qemu64`. At `-O2` a copy of 8 bytes costs less than 60 cycles. Record the machine, command, date, measurement method and both directions on KVM.
+
+**Must catch** a nonwaiting access that enters the pager or a resumed copy that starts at byte zero.
 
 **State** open

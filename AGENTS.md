@@ -150,6 +150,8 @@ For [Linux structures](roadmap/patterns.md#a-linux-structure) keep the C names i
 
 For [Linux errors](roadmap/patterns.md#an-error-becomes-a-number) use `scripts/abi.py add errno.h 'E*'` and regenerate both declarations and mapping with `scripts/abi.py`. Handle `Restart` before `errno_of`. Only the system call boundary negates its answer. Check `scripts/abi.py --check` and `scripts/boot-test.py 'Linux errno'`.
 
+For [program copies](roadmap/patterns.md#copying-program-bytes) check the entire interval with `outside` and handle the count **left** on both paths. Keep the [fixed source cast](research/findings.md#n36-a-fixed-slice-at-the-door) at the door. Only the copy probe may create program roots until M5.18. Run `scripts/compile-test.py` and `scripts/boot-test.py 'program copy' 'live page tables'` with and without `--kvm` for the boots.
+
 ## Tests
 
 - A kernel in `tests/kernel/` can use [check.npk](tests/kernel/check.npk). Start with `Checks:t = raw checks_start();` and end with `exit raw checks_finish(@t);`. Put the names in order in `checks` in [cases.toml](tests/boot/cases.toml). Use `serial` for exact output such as a panic. Use `{symbol: NAME}` for an instruction address. [faults.asm](tests/kernel/faults.asm) sends values that vary between builds or processors through a separate debug port for comparison.

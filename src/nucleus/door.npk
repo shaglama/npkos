@@ -69,6 +69,8 @@ pub fixed int64:OP_SET_THREAD = 53i64;
 fixed int64:OP_RESCHEDULE = 54i64;
 fixed int64:OP_POLL = 55i64;
 fixed int64:OP_MEMORY_FENCE = 56i64;
+pub fixed int64:OP_COPY_IN_NOW = 57i64;
+pub fixed int64:OP_COPY_OUT_NOW = 58i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 
@@ -182,8 +184,10 @@ pub func:bootstrap_root = uint64() never fails {
     pass r.value =>! uint64;
 };
 
-pub func:install_root = NIL(uint64:physical, int64:control) never fails {
-    Result<int64>:r = sys(OP_INSTALL_ROOT, physical =>! int64, control);
+pub func:install_root = NIL(uint64:physical, int64:control, bool:program) never fails {
+    int64:flag = 0i64;
+    if (program) { flag = 1i64; }
+    Result<int64>:r = sys(OP_INSTALL_ROOT, physical =>! int64, control, flag);
     if (r.is_error || (raw read_cr3() =>! uint64) != physical || raw read_cr4() != control) {
         !!! DoorMismatch;
     }

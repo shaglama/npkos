@@ -143,10 +143,18 @@ purpose = "Inside compiler token cleanup, including nested drops"
 ir = true
 
 [[Cpu.fields]]
-name = "before_task_state"
+name = "program_root"
 offset = 0xa0
+width = 8
+count = 1
+purpose = "One only with a root whose lower leaves all belong to a program"
+ir = true
+
+[[Cpu.fields]]
+name = "before_task_state"
+offset = 0xa8
 width = 1
-count = 864
+count = 856
 purpose = "Space for per-processor state"
 
 [[Cpu.fields]]

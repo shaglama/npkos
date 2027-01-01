@@ -1,0 +1,40 @@
+mod:program_memory;
+
+use "../kernel/errors.npk".{EFAULT};
+use "./door.npk".{KernelState, kernel_state, Deferred, DoorMismatch, OP_COPY_IN_NOW, OP_COPY_OUT_NOW};
+use "./percpu.npk".{in_interrupt};
+
+// The last page of the canonical low half stays empty. A checked
+// interval says nothing about which pages are present or writable.
+fixed uint64:STOP = 7FFFFFFFF000hexu64;
+pub struct:Outside = { hidden uint64:address; hidden uint64:size; };
+
+pub func:outside = Outside(uint64:address, uint64:size) {
+    if (address >= STOP || size > STOP - address) { fail EFAULT; }
+    pass Outside{ address: address, size: size };
+};
+
+func:allowed = bool(Outside->:o, int64:n) never fails {
+    if (n <= 0i64 || (n =>! uint64) > o.size || raw in_interrupt()) { pass false; }
+    KernelState->:s = raw kernel_state();
+    Deferred->:q = @s.deferred;
+    pass q.depth == 0u64;
+};
+
+// Transfer a prefix of the interval. Return the number of slice bytes
+// left, including the faulting byte. Never try to bring a page in.
+pub func:copy_in_now = int64(Outside->:o, uint8[]:into) never fails {
+    if (!(raw allowed(o, into.len))) { pass into.len; }
+    Result<int64>:r = sys(OP_COPY_IN_NOW, o.address, @into[0], into.len);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value;
+};
+
+pub func:copy_out_now = int64(Outside->:o, fixed uint8[]:source) never fails {
+    if (!(raw allowed(o, source.len))) { pass source.len; }
+    // A fixed slice cannot lend @source[0]. The door reads exactly
+    // this slice through RSI and retains no pointer after the call.
+    Result<int64>:r = sys(OP_COPY_OUT_NOW, o.address, source.ptr =>! uint8->, source.len);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value;
+};

@@ -552,8 +552,18 @@ def check_imports(name, module, complain=complain):
         if target == ROOT / NUCLEUS / "slab_probe.npk":
             if public or name != "tests/kernel/slabs_test.npk":
                 complain(name, line, "only slabs_test may import the slab probes")
+        if target == ROOT / NUCLEUS / "edits.npk" and re.search(r"\bprogram_root\b", after):
+            if public or name != "src/nucleus/copy_probe.npk":
+                complain(name, line, "only the copy probe may create a program root")
+        if target == ROOT / DOOR and re.search(r"\bOP_COPY_(IN|OUT)_NOW\b", after):
+            if public or name != "src/nucleus/program_memory.npk":
+                complain(name, line, "only program_memory may issue program copies")
+        if target == ROOT / NUCLEUS / "copy_probe.npk":
+            if public or name != "tests/kernel/copy_test.npk":
+                complain(name, line, "only copy_test may import the program copy probes")
         if target == ROOT / NUCLEUS / "table_probe.npk":
-            if name == "src/nucleus/kvm_probe.npk" and not public and after.strip() == ".{available};":
+            if (name in ("src/nucleus/kvm_probe.npk", "src/nucleus/copy_probe.npk")
+                    and not public and after.strip() == ".{available};"):
                 continue
             if public or name not in (
                 "tests/kernel/table_test.npk", "src/nucleus/flush_probe.npk",
