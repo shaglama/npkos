@@ -237,7 +237,7 @@ npkos follows what Linux does with odd files, not what the ABI says about them. 
 
 **Must catch** a segment whose offset plus size overflows.
 
-**State** open
+**State** in work (m5.10/elf-reader)
 
 ### M5.11 Random numbers
 
