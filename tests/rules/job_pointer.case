@@ -1,0 +1,9 @@
+// job field Local.place must not borrow
+// file src/kernel/job.npk
+pub trait:Job = { func:run = NIL(Self->:self); };
+// file src/kernel/bad_job.npk
+use "./job.npk".{Job};
+struct:Local = { fixed int64->:place; }; // refused
+impl:Local:Job = {
+    func:run = NIL(Local->:self) { discard(<-self.place); pass NIL; };
+};

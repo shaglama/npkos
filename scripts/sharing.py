@@ -208,6 +208,29 @@ def shared_errors(modules, nucleus):
             else:
                 implementations[symbol(path, trait)].append(entry)
 
+    # A fixed field can still point into the starting thread's stack.
+    # Follow named structures and type arguments, including nested fields.
+    # Compiler refusals exercise the lifetime error itself (N28).
+    jobs = [key for key, path, _ in implementations[("src/kernel/job.npk", "Job")]
+            if not path.startswith("tests/refuse/")]
+    checked = set()
+    while jobs:
+        path, name = jobs.pop()
+        if (path, name) in checked:
+            continue
+        checked.add((path, name))
+        module = modules.get(path)
+        if not module or name not in module.structs:
+            continue
+        for number, field in module.fields(name):
+            kind = field[:-2]
+            if "->" in kind or any(a == "[" and b == "]" for a, b in zip(kind, kind[1:])):
+                yield path, number, f"job field {name}.{field[-1]} must not borrow"
+            for word in kind:
+                child, target = symbol(path, word)
+                if child in modules and target in modules[child].structs:
+                    jobs.append((child, target))
+
     # Follow every trait held by a shared object, including one held by
     # another implementation. Cycles require only one check per type.
     pending = list(marked.values())

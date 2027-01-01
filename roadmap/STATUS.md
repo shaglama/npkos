@@ -72,7 +72,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.16](steps/03-threads-and-time.md#m316-switching-stacks-voluntarily) switches between boot and two fixed workers on the boot processor. Run `scripts/boot-test.py 'voluntary switch'` for the round trip, checked overflow and double fault.
 
-Start [M3.17](steps/03-threads-and-time.md#m317-starting-and-finishing-a-job) with an owned job and a fallible start. Preserve the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
+[M3.17](steps/03-threads-and-time.md#m317-starting-and-finishing-a-job) runs owned jobs on the guarded stacks. Run `scripts/boot-test.py 'owned jobs'` and `scripts/compile-test.py` for rejection, cleanup, returned errors and the bounds panic.
+
+Start [M3.35](steps/03-threads-and-time.md#m335-joining-and-reclaiming-a-thread) with a join handle that can outlive the stack. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

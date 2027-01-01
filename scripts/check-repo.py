@@ -331,7 +331,7 @@ def check_imports(name, module):
             probes = ("src/nucleus/list_probe.npk", "src/nucleus/hold_probe.npk",
                       "src/nucleus/lock_probe.npk", "src/nucleus/shared/ref_probe.npk",
                       "src/nucleus/reserve_probe.npk", "src/nucleus/thread_stack_probe.npk",
-                      "src/nucleus/switch_probe.npk")
+                      "src/nucleus/switch_probe.npk", "src/nucleus/job_probe.npk")
             probe = name in probes and re.match(
                 r"\s*\.\s*\{prepare_locks, retire_locks\};", after
             )
@@ -355,8 +355,23 @@ def check_imports(name, module):
             if public or name != "src/nucleus/switching.npk":
                 complain(name, line, "only the live thread group initializes a table in place")
         if target == ROOT / NUCLEUS / "switching.npk":
-            if public or name != "src/nucleus/switch_probe.npk":
-                complain(name, line, "only the switch probe may dispatch the fixed pair")
+            pair = name == "src/nucleus/switch_probe.npk" and re.match(
+                r"\s*\.\s*\{begin_pair, transfer, arrive, reap_previous, end_group\};", after
+            )
+            jobs = name == "src/nucleus/job_probe.npk" and re.match(
+                r"\s*\.\s*\{begin_group, thread_start, run_next, outcome, end_group\};", after
+            )
+            if public or not (pair or jobs):
+                complain(name, line, "only the switch and job probes may dispatch threads")
+        if target == ROOT / NUCLEUS / "jobs.npk":
+            probe = name == "src/nucleus/job_probe.npk" and re.match(
+                r"\s*\.\s*\{Outcome, box_job\};", after
+            )
+            if public or not (name == "src/nucleus/switching.npk" or probe):
+                complain(name, line, "only the switcher may assign and run jobs")
+        if target == ROOT / NUCLEUS / "job_probe.npk":
+            if public or name != "tests/kernel/threads_test.npk":
+                complain(name, line, "only threads_test may import the job probe")
         if target == ROOT / NUCLEUS / "switch_probe.npk":
             if public or name != "tests/kernel/threads_test.npk":
                 complain(name, line, "only threads_test may import the switch probe")

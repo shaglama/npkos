@@ -1,0 +1,121 @@
+mod:jobs;
+
+use "../kernel/job.npk".{Job};
+use "../kernel/log.npk".{INFO, ERROR, log_put};
+use "../kernel/write.npk".{Buffer, new_buffer, put_byte, put_text, put_number};
+use "./ref.npk".{Shared, Ref, Kept, ref_new, ref_from, keep, none};
+use "./reserve.npk".{KeptBlock, heap_keep, arm, spent};
+use "./layout.npk".{CPU_TRAIL_SITES_COUNT};
+use "./storage.npk".{list_try};
+
+struct:Work = { hidden dyn Job:task; };
+impl:Work:Shared = { };
+func:work = Work->(Ref<Work>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Work>(r.place) =>! Work->;
+};
+
+// Site IDs name both the file and the line in the kernel's static tables.
+// Keep the full depth even when only the first eight sites fit.
+pub struct:Outcome = {
+    sealed uint8[32]:name;
+    sealed Error?:reason;
+    sealed int32:depth;
+    sealed int32[8]:sites;
+};
+pub struct:Assignment = {
+    // The compiler permits a pop from a list through a pointer, but
+    // refuses moving an owning optional out of a borrowed record.
+    hidden List<Kept<Work>>:owner;
+    hidden Outcome?:answer;
+    hidden atomic<int64>:finished;
+};
+
+// Reserve the concrete box before the compiler converts it. A caller
+// passing an already boxed job has already paid for that allocation.
+pub func:box_job<T: Job> = dyn Job(move T:item) {
+    KeptBlock:k = relay heap_keep(#size_of<T>);
+    discard(raw arm(@k));
+    dyn Job:task = move(item) => dyn Job;
+    if (!(raw spent(@k))) { !!! Unreachable; }
+    pass move(task);
+};
+
+// ref_new also boxes the private wrapper. Its small shared cell still
+// follows the kernel reserve policy and can panic on total exhaustion.
+pub func:assign_job = bool(Assignment->:p, move dyn Job:task) never fails {
+    if (p.owner.count != 0i64) { !!! Unreachable; }
+    Result<List<Kept<Work>>>:room = list_try::<Kept<Work>>(1i64);
+    if (room.is_error) { pass false; }
+    List<Kept<Work>>:items = move(room.value);
+    Result<KeptBlock>:attempt = heap_keep(#size_of<Work>);
+    if (attempt.is_error) { pass false; }
+    KeptBlock:k = move(attempt.value);
+    discard(raw arm(@k));
+    Ref<Work>:r = raw ref_new(Work{ task: move(task) });
+    if (!(raw spent(@k))) { !!! Unreachable; }
+    drop list_push(@items, raw keep(@r));
+    p.owner = move(items);
+    p.answer = NIL;
+    p.finished.store(0i64);
+    pass true;
+};
+
+func:invoke = Outcome(Ref<Work>->:r, uint8[32]:name) never fails {
+    Work->:w = raw work(r);
+    Result<NIL>:ran = w.task.run();
+    if (ran.is_error) {
+        Error:reason = ran.err;
+        int32:depth = chain_depth();
+        int32[8]:sites = [];
+        for (int32:i in 0i32...(CPU_TRAIL_SITES_COUNT =>! int32)) {
+            sites[i => int64] = chain_site(i);
+        }
+        pass Outcome{ name: name, reason: reason, depth: depth, sites: sites };
+    }
+    pass Outcome{ name: name, reason: NIL, depth: 0i32, sites: [] };
+};
+
+func:announce = NIL(Outcome->:o) never fails {
+    Buffer:b = raw new_buffer();
+    drop put_text(@b, "thread ");
+    for (uint8:c in o.name) {
+        if (c == 0u8) { break; }
+        drop put_byte(@b, c);
+    }
+    if (o.reason == NIL) {
+        drop put_text(@b, " finished");
+        discard(raw log_put(INFO, @b));
+    } else {
+        drop put_text(@b, " failed");
+        for (int32:site in o.sites) {
+            if (site == 0i32) { break; }
+            drop put_text(@b, " at ");
+            drop put_text(@b, site_path(site));
+            drop put_text(@b, ":");
+            drop put_number(@b, site_line(site) => int64);
+        }
+        discard(raw log_put(ERROR, @b));
+    }
+    pass NIL;
+};
+
+pub func:run_job = NIL(Assignment->:p, uint8[32]:name) never fails {
+    {
+        Kept<Work>:job = raw list_pop(@p.owner);
+        List<Kept<Work>>[1]:empty = [];
+        p.owner = move(empty[0]);
+        Ref<Work>:r = raw ref_from(job);
+        p.answer = raw invoke(@r, name);
+        // Release both owners here on the worker, with no scheduler lock.
+    }
+    Outcome:o = p.answer ??! Unreachable;
+    drop announce(@o);
+    p.finished.store(1i64);
+    pass NIL;
+};
+
+pub func:answer = Outcome?(Assignment->:p) never fails {
+    if (p.finished.load() == 0i64) { pass NIL; }
+    pass p.answer;
+};

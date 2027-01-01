@@ -306,7 +306,7 @@ On the incoming stack finish publishing the new state and release the old busy f
 
 With IF clear, check the kernel root, key, claim, list, slot and saved RSP before dispatch. Publish both ranges across [the switch](../../src/floor/x86_64/entry.asm). On arrival withdraw the actual predecessor, acknowledge `Leave` and release its atomic claim last. Both reuse paths load that claim first. A resumed call restores its own IF.
 
-The [probe](../../src/nucleus/switch_probe.npk) visits boot → first → second → boot → second → first → boot. The [assembly test](../../tests/kernel/threads_test.asm) takes three debug exceptions per switch and checks six register sentinels and all nine trail words before returning to Nitpick. Separate boots exercise the checked limit on first and the lower guard on second. Only the test selects these fixed continuations. [M3.17](#m317-starting-and-finishing-a-job) adds owned jobs.
+The [probe](../../src/nucleus/switch_probe.npk) visits boot → first → second → boot → second → first → boot. The [assembly test](../../tests/kernel/threads_test.asm) takes three debug exceptions per switch and checks six register sentinels and all nine trail words before returning to Nitpick. Separate boots exercise the checked limit on first and the lower guard on second. Only the switch probe selects these fixed continuations.
 
 ### M3.17 Starting and finishing a job
 
@@ -322,7 +322,13 @@ Call `run` only in the new thread. On a returned error save its code and lines b
 
 **Must catch** publishing a job before the last fallible allocation lets a rejected start execute.
 
-**State** in work (m3.17/owned-jobs)
+**State** done (#64)
+
+**As built** The [switcher](../../src/nucleus/switching.npk) reuses the contexts and guarded stacks from M3.15. The boot thread can start two [jobs](../../src/kernel/job.npk) and dispatch one at a time. A rejected start consumes its input and aborts any reserved key. Only a fully seeded and owned worker can become ready.
+
+[Boxing and assignment](../../src/nucleus/jobs.npk) reserve the concrete box, one list element for the `Kept` and the shared wrapper separately. The shared cell still depends on the emergency reserve. Passing an already boxed job can panic before the call. See [N28](../../research/findings.md#n28-moving-a-job-between-threads) for the list and the restriction on borrows.
+
+The worker copies the error and trail before dropping the job, logs the result, publishes it and exits to boot. The [probe](../../src/nucleus/job_probe.npk) checks the owners at each step, including denial of the last reservation. The serial test checks the original and relayed lines and a separate panic in a named worker. [M3.35](#m335-joining-and-reclaiming-a-thread) separates the result lifetime from the stack.
 
 ### M3.18 Preempting on interrupt return
 

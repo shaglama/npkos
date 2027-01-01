@@ -1,0 +1,181 @@
+mod:job_probe;
+
+use "../kernel/job.npk".{Job};
+use "../kernel/words.npk".{word_is};
+use "../kernel/log.npk".{INFO, ERROR};
+use "../kernel/write.npk".{Buffer, new_buffer, put_text, put_number};
+use "./journal.npk".{Message, empty_message, journal_last, journal_read};
+use "./switching.npk".{begin_group, thread_start, run_next, outcome, end_group};
+use "./jobs.npk".{Outcome, box_job};
+use "./ref.npk".{Ref, Kept, Shared, none, keep, owners, ref_new, ref_from};
+use "./heap.npk".{heap_live};
+use "./lock_context.npk".{prepare_locks, retire_locks};
+use "./frames.npk".{prepare_reserve};
+use "./percpu.npk".{thread_here};
+use "./door.npk".{
+    KernelState, FrameBudget, SlabClass, kernel_state, address_of, interrupts_save, interrupts_restore
+};
+use "./unwind.npk".{thread_label};
+use "../structures/thread_state.npk".{ThreadKey};
+
+pub error:JobFailed;
+
+struct:Counts = {
+    atomic<int64>:runs;
+    atomic<int64>:success;
+    atomic<int64>:failure;
+    atomic<int64>:rejected;
+    atomic<int64>:wrong;
+};
+impl:Counts:Shared = { };
+func:counts = Counts->(Ref<Counts>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Counts>(r.place) =>! Counts->;
+};
+
+func:failure = NIL() {
+    fail JobFailed; // at: origin
+};
+
+func:matches = bool(uint8[32]:label, string:name) never fails {
+    fixed uint8[]:bytes = string_bytes(name);
+    for (int64:i in 0i64...label.len) {
+        uint8:b = 0u8;
+        if (i < bytes.len) { b = bytes[i]; }
+        if (label[i] != b) { pass false; }
+    }
+    pass true;
+};
+
+struct:Sample = { fixed Kept<Counts>:watch; fixed uint64:starter; fixed int64:mode; };
+impl:Sample:Job = {
+    func:run = NIL(Sample->:self) {
+        Ref<Counts>:r = raw ref_from(self.watch);
+        Counts->:c = raw counts(@r);
+        int64:n = self.mode;
+        bool:enabled = raw interrupts_save();
+        drop interrupts_restore(enabled);
+        string:name = "alpha";
+        if (n == 1i64) { name = "beta"; }
+        if (n == 3i64) { name = "broken"; }
+        if (!enabled || self.starter == raw thread_here()
+            || !(raw matches(raw thread_label(raw address_of(@n) =>! uint64, false), name))) {
+            discard(c.wrong.fetch_add(1i64));
+        }
+        discard(c.runs.fetch_add(1i64));
+        if (n == 0i64) { discard(c.success.fetch_add(1i64)); }
+        else if (n == 1i64) {
+            discard(c.failure.fetch_add(1i64));
+            relay failure(); // at: propagate
+        } else if (n == 3i64) {
+            int64[1]:items = [];
+            discard(items[n]); // at: bounds
+        } else { discard(c.rejected.fetch_add(1i64)); }
+        pass NIL;
+    };
+};
+
+func:sample = dyn Job(Ref<Counts>->:r, int64:mode) never fails {
+    Sample:s = Sample{ watch: raw keep(r), starter: raw thread_here(), mode: mode };
+    pass box_job(move(s)) ?! Unreachable;
+};
+
+func:logged = bool(int64:number, int64:level, Buffer->:wanted) never fails {
+    Message:m = raw empty_message();
+    if (!(raw journal_read(number, @m)) || m.level != level || m.text.used != wanted.used) {
+        pass false;
+    }
+    for (int64:i in 0i64...wanted.used) {
+        if (m.text.bytes[i] != wanted.bytes[i]) { pass false; }
+    }
+    pass true;
+};
+
+func:reports = bool(ThreadKey:a, ThreadKey:b, int64:prior) never fails {
+    Outcome:x = raw outcome(a) ??! Unreachable;
+    Outcome:y = raw outcome(b) ??! Unreachable;
+    if (x.reason != NIL || x.depth != 0i32 || !(raw matches(x.name, "alpha"))
+        || (y.reason ??! Unreachable) != JobFailed || y.depth != 2i32
+        || !(raw matches(y.name, "beta")) || raw journal_last() != prior + 2i64) { pass false; }
+    Buffer:ok = raw new_buffer();
+    drop put_text(@ok, "thread alpha finished");
+    Buffer:bad = raw new_buffer();
+    drop put_text(@bad, "thread beta failed");
+    for (int64:i in 0i64...8i64) {
+        if (x.sites[i] != 0i32) { pass false; }
+        int32:site = y.sites[i];
+        if (i >= 2i64) {
+            if (site != 0i32) { pass false; }
+            continue;
+        }
+        if (site_line(site) <= 0i32 || !(raw site_path(site).eq("../../src/nucleus/job_probe.npk"))) {
+            pass false;
+        }
+        drop put_text(@bad, " at ../../src/nucleus/job_probe.npk:");
+        drop put_number(@bad, site_line(site) => int64);
+    }
+    pass site_line(y.sites[0]) < site_line(y.sites[1]) && raw logged(prior + 1i64, INFO, @ok)
+        && raw logged(prior + 2i64, ERROR, @bad);
+};
+
+// Boot holds IF clear. Raise the minimum only for the call, leaving
+// the existing reserve intact. The invalid name has warmed the slot slab.
+func:pressure = bool(Ref<Counts>->:r) never fails {
+    KernelState->:s = raw kernel_state();
+    FrameBudget->:b = @s.budget;
+    SlabClass->:small = @s.slabs[0];
+    uint64:before = raw heap_live();
+    uint64:normal = b.minimum;
+    if (b.free < normal + 12u64 || small.head != 0u32) { pass false; }
+    Sample:t = Sample{ watch: raw keep(r), starter: raw thread_here(), mode: 2i64 };
+    b.minimum = b.free;
+    Result<dyn Job>:boxed = box_job(move(t));
+    b.minimum = normal;
+    if (!boxed.is_error || raw owners(r) != 1i64) { pass false; }
+
+    // Eleven pages for the stack. The twelfth refills the 32-byte
+    // class for the list, leaving nothing for the wrapper reservation.
+    for (uint64:n in 10u64...13u64) {
+        dyn Job:task = raw sample(r, 2i64);
+        b.minimum = b.free - n;
+        ThreadKey?:started = raw thread_start("denied", move(task));
+        b.minimum = normal;
+        if (started != NIL || raw owners(r) != 1i64 || raw heap_live() != before
+            || raw run_next() || (small.empty == 1u32) != (n == 12u64)) { pass false; }
+    }
+    pass true;
+};
+
+func:trial = bool() never fails {
+    Ref<Counts>:r = raw ref_new(Counts{
+        runs: 0i64, success: 0i64, failure: 0i64, rejected: 0i64, wrong: 0i64
+    });
+    Counts->:c = raw counts(@r);
+    if (raw word_is("bounds")) {
+        discard(raw thread_start("broken", raw sample(@r, 3i64)) ??! Unreachable);
+        discard(raw run_next());
+        pass false;
+    }
+    int64:prior = raw journal_last();
+    if (raw thread_start("", raw sample(@r, 2i64)) != NIL || raw owners(@r) != 1i64
+        || raw thread_start("012345678901234567890123456789012", raw sample(@r, 2i64)) != NIL
+        || raw owners(@r) != 1i64 || raw thread_start("bad\nname", raw sample(@r, 2i64)) != NIL
+        || raw owners(@r) != 1i64 || raw run_next()) { pass false; }
+    if (!(raw pressure(@r))) { pass false; }
+    ThreadKey:a = raw thread_start("alpha", raw sample(@r, 0i64)) ??! Unreachable;
+    ThreadKey:b = raw thread_start("beta", raw sample(@r, 1i64)) ??! Unreachable;
+    if (raw owners(@r) != 3i64 || raw thread_start("full", raw sample(@r, 2i64)) != NIL
+        || raw owners(@r) != 3i64 || c.runs.load() != 0i64
+        || raw outcome(a) != NIL || raw outcome(b) != NIL) { pass false; }
+    if (!(raw run_next()) || c.success.load() != 1i64 || raw owners(@r) != 2i64
+        || raw outcome(a) == NIL || raw outcome(b) != NIL) { pass false; }
+    pass raw run_next() && !(raw run_next()) && raw owners(@r) == 1i64
+        && c.runs.load() == 2i64 && c.failure.load() == 1i64 && c.rejected.load() == 0i64
+        && c.wrong.load() == 0i64 && raw reports(a, b, prior);
+};
+
+pub func:exercise_jobs = bool() never fails {
+    uint64:before = raw heap_live();
+    pass raw prepare_reserve() && raw prepare_locks() && raw begin_group()
+        && raw trial() && raw end_group() && raw retire_locks() && raw heap_live() == before;
+};

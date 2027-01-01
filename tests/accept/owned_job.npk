@@ -1,0 +1,12 @@
+mod:owned_job;
+
+use "../../src/kernel/job.npk".{Job};
+
+struct:Owned = { fixed int64:number; };
+impl:Owned:Job = {
+    func:run = NIL(Owned->:self) { discard(self.number); pass NIL; };
+};
+
+func:owned = dyn Job() never fails {
+    pass Owned{ number: 42i64 } => dyn Job;
+};

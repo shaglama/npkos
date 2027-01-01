@@ -1,0 +1,17 @@
+// UnsafeJob.calls needs fixed, an atomic or a lock
+// file src/kernel/job.npk
+pub trait:Job = { func:run = NIL(Self->:self); };
+// file src/nucleus/jobs.npk
+use "../kernel/job.npk".{Job};
+struct:Work = { hidden dyn Job:task; };
+impl:Work:Shared = { };
+func:work = Work->(Ref<Work>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Work>(r.place) =>! Work->;
+};
+// file src/kernel/unsafe_job.npk
+use "./job.npk".{Job};
+struct:UnsafeJob = { int64:calls; }; // refused
+impl:UnsafeJob:Job = {
+    func:run = NIL(UnsafeJob->:self) { self.calls += 1i64; pass NIL; };
+};

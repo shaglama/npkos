@@ -2051,3 +2051,26 @@ r8 0x0000000000000000 r9 0x0000000000000000 r10 0x0000000000000000 r11 0x0000000
 r12 0x0000000000000000 r13 0x0000000000000000 r14 0x0000000000000000 r15 0x0000000000000000
   in thread_push+0x0
 """
+
+[[case]]
+name = "owned jobs finish after success and a relayed error"
+kernel = "threads_test"
+command = "guarded jobs poison"
+status = 0
+serial = """
+[    0.000000] thread alpha finished
+[    0.000000] thread beta failed at ../../src/nucleus/job_probe.npk:{at: src/nucleus/job_probe.npk#origin} at ../../src/nucleus/job_probe.npk:{at: src/nucleus/job_probe.npk#propagate}
+ok job ownership, results and cleanup
+fine
+"""
+
+[[case]]
+name = "owned jobs panic on a failed bounds check"
+kernel = "threads_test"
+command = "guarded jobs bounds"
+status = 1
+serial = """
+panic: OutOfBounds
+  thread broken
+  at ../../src/nucleus/job_probe.npk:{at: src/nucleus/job_probe.npk#bounds}
+"""
