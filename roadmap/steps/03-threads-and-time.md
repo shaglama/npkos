@@ -622,4 +622,4 @@ On a different stack collect an ended thread only after observing the busy flag 
 
 **Must catch** releasing the stack from its own exit path. Assert the invariant before touching the mapping.
 
-**State** open
+**State** in work (m3.35/join)
