@@ -274,7 +274,7 @@ Store a bounded, owned name and usable bounds in stable storage. Keep a lock-fre
 
 **Must catch** retiring the old bounds before moving RSP loses the interrupted trace.
 
-**State** open
+**State** in work (m3.15/thread-stacks)
 
 ### M3.16 Switching stacks voluntarily
 
