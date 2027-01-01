@@ -1,0 +1,127 @@
+mod:calibration;
+
+// The PC timer's input, and the nearest whole count to 50 ms.
+pub fixed int64:INPUT_HZ = 1193182i64;
+pub fixed uint64:PIT_TICKS = 59659u64;
+pub fixed int64:POLLS = 4000000i64;
+pub fixed uint64:MAX_CYCLES = 2000000000u64;
+
+pub struct:Frequency = { uint64:numerator; uint64:denominator; };
+
+// CPUID.15H is a ratio to a crystal, in Hz. Never substitute the core
+// frequency from leaf 16H when the crystal or either ratio term is absent.
+pub func:crystal = Frequency?(uint32:maximum, uint32:eax, uint32:ebx, uint32:ecx) never fails {
+    if (maximum < 15hexu32 || eax == 0u32 || ebx == 0u32 || ecx == 0u32) { pass NIL; }
+    pass Frequency{ numerator: (ecx => uint64) * (ebx => uint64), denominator: eax => uint64 };
+};
+
+pub struct:Observation = { bool:high; uint64:tick; };
+pub struct:Edge = { uint64?:elapsed; int64:polls; };
+
+// Mode 0 holds OUT high after terminal count. A high level alone could
+// also be an unconnected port. Insist on seeing low first. The iteration
+// budget must work even when neither the input nor the timestamp moves.
+pub func:poll_edge = Edge(uint64:before, uint64:loaded,
+                           func Observation(int64) never fails:observe) never fails {
+    if (loaded < before || loaded - before >= MAX_CYCLES) {
+        pass Edge{ elapsed: NIL, polls: 0i64 };
+    }
+    // Bracket each port access with stamps. Estimate the write and each
+    // read at their midpoints, then the edge halfway between low and high.
+    uint64:start = before + (loaded - before) / 2u64;
+    uint64:previous = loaded;
+    uint64:low = loaded;
+    int64:count = 0i64;
+    while (count < POLLS) decreases POLLS - count {
+        count += 1i64;
+        Observation:o = raw observe(count);
+        if (o.tick < previous || o.tick - before >= MAX_CYCLES) { break; }
+        uint64:at = previous + (o.tick - previous) / 2u64;
+        if (o.high) {
+            if (count == 1i64 || o.tick == previous || at == low) { break; }
+            uint64:edge = low + (at - low) / 2u64;
+            if (edge <= start) { break; }
+            pass Edge{ elapsed: edge - start, polls: count };
+        }
+        low = at;
+        previous = o.tick;
+    }
+    pass Edge{ elapsed: NIL, polls: count };
+};
+
+// Compare to one part in a thousand of the reference. Both cross products
+// fit, but multiplying their difference by 1000 might need more than 128
+// bits. A gap of 2^119 is already too large. Below it, 500 * gap fits.
+pub func:agrees = bool(Frequency:reference, Frequency:sample) never fails {
+    uint128:x = (reference.numerator => uint128) * (sample.denominator => uint128);
+    uint128:y = (sample.numerator => uint128) * (reference.denominator => uint128);
+    if (x == 0u128 || y == 0u128) { pass false; }
+    uint128:gap = 0u128;
+    if (x > y) { gap = x - y; } else { gap = y - x; }
+    pass (gap >> 119u128) == 0u128 && gap * 500u128 <= (x >> 1u128);
+};
+
+pub enum:Source = {
+    NoCounter; Stopped; Measuring; Busy; Missing; Unstable; Conflict; Crystal; Pit;
+};
+pub struct:Survey = {
+    sealed Source:source;
+    sealed Frequency?:rate;
+    sealed int64:batches;
+    hidden Frequency?:claim;
+};
+
+pub func:initial = Survey(bool:available, bool:advancing, bool:stable,
+                          Frequency?:claim) never fails {
+    if (claim != NIL) {
+        Frequency:f = claim ??! Unreachable;
+        if (f.numerator == 0u64 || f.denominator == 0u64) { claim = NIL; }
+    }
+    Survey:s = Survey{ source: Source.Measuring, rate: NIL, batches: 0i64, claim: claim };
+    if (!available) { s.source = Source.NoCounter; }
+    else if (!advancing) { s.source = Source.Stopped; }
+    else if (stable && claim != NIL) {
+        s.source = Source.Crystal;
+        s.rate = claim;
+    }
+    pass s;
+};
+
+pub func:unavailable = Survey(Survey:s, bool:busy) never fails {
+    if (s.source == Source.Measuring) {
+        s.source = Source.Missing;
+        if (busy) { s.source = Source.Busy; }
+    }
+    pass s;
+};
+
+pub func:batch = Survey(Survey:s, uint64:a, uint64:b, uint64:c) never fails {
+    if (s.source != Source.Measuring) { pass s; }
+    s.batches += 1i64;
+    uint64:t = 0u64;
+    if (a > b) { t = a; a = b; b = t; }
+    if (b > c) { t = b; b = c; c = t; }
+    if (a > b) { t = a; a = b; b = t; }
+    if (a == 0u64 || c >= MAX_CYCLES) { s.source = Source.Stopped; pass s; }
+    // Require all three measurements to agree even on an invariant
+    // counter. A long scheduling pause can delay observation of one edge.
+    if (c - a > b / 1000u64) {
+        if (s.batches == 10i64) { s.source = Source.Unstable; }
+        pass s;
+    }
+    Frequency:measured = Frequency{
+        numerator: b * (INPUT_HZ =>! uint64), denominator: PIT_TICKS
+    };
+    if (s.claim != NIL) {
+        if (!(raw agrees(s.claim ??! Unreachable, measured))) {
+            s.source = Source.Conflict;
+            pass s;
+        }
+        s.rate = s.claim;
+        s.source = Source.Crystal;
+    } else {
+        s.rate = measured;
+        s.source = Source.Pit;
+    }
+    pass s;
+};

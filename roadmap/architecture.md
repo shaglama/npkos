@@ -245,9 +245,13 @@ There is no `async` in the kernel. Its frames come from the heap, and a stack pe
 
 ## Time since boot
 
-The [clock](../src/formats/clock.npk) relates a counter origin to an instant and a fraction of a nanosecond. It takes samples as arguments. A sample below the origin reports `Backwards`. A sample beyond the range of `Instant` reports `Saturated`. The arithmetic alone cannot detect a regression between two samples above the origin. [M3.22](steps/03-threads-and-time.md#m322-measuring-the-cycle-counter) will choose and calibrate a counter and publish monotonic readings. For the 64-bit time-stamp counter and its possible offsets see the [Intel SDM, volume 3B, section 20.17](https://cdrdv2-public.intel.com/874250/253669-090-sdm-vol-3b.pdf#page=189).
+The [clock](../src/formats/clock.npk) relates a counter origin to an instant and a fraction of a nanosecond. It takes samples as arguments. A sample below the origin reports `Backwards`. A sample beyond the range of `Instant` reports `Saturated`. The arithmetic alone cannot detect a regression between two samples above the origin. [M3.39](steps/03-threads-and-time.md#m339-monotonic-time-on-the-boot-processor) will publish monotonic readings. For the 64-bit time-stamp counter and its possible offsets see the [Intel SDM, volume 3B, section 20.17](https://cdrdv2-public.intel.com/874250/253669-090-sdm-vol-3b.pdf#page=189).
 
 For a frequency of `p/q` Hz, the [scale](../src/formats/scale.npk) keeps the quotient and remainder of `1,000,000,000 × q` divided by `p`. A read multiplies by the whole part and a 64-bit fractional multiplier, widening both products first. The fractional estimate is low by less than one nanosecond before the shift discards its low bits. Two corrections suffice to recover the exact floor and the remaining phase, including a carry from the previous origin. Only scale construction, changes of origin and the inverse conversion can require division.
+
+The [processor snapshot](../src/nucleus/cpu.npk) checks the maximum basic leaf and keeps an optional TSC rate. [Native calibration](../src/nucleus/clock.npk) first checks for progress. An invariant TSC with a complete crystal ratio needs no PIT. For any other rate the boot processor claims the shared command port with interrupts masked. The same atomic word that starts counter 0 takes the value −2 until counter 2 has finished and the speaker controls are restored. An enabled speaker refuses the claim before any write.
+
+The [survey](../src/formats/calibration.npk) requires an observed transition and limits each interval to four million reads and fewer than two billion cycles. It accepts a batch when the spread is at most 0.1% of the median. It refuses a contradictory crystal rate or ten unstable batches. See [the tests and device manuals](../research/2027-01-01-calibration.md).
 
 ## Errors and numbers
 

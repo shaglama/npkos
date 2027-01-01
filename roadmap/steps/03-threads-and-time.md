@@ -130,7 +130,7 @@ The [oracle](../../scripts/clock-oracle.py) compares 180,014 cases at each level
 
 ### M3.6 The processor's own interrupt controller and timer
 
-**After** M2.28, M3.19, M3.22
+**After** M2.28, M3.19, M3.39
 
 **Files** `src/nucleus/{apic,cpu,external,door,trap}.npk`, `src/floor/x86_64/floor.ll`, `tests/kernel/apic_test.npk`
 
@@ -444,25 +444,29 @@ The [race probe](../../src/nucleus/wait_race.npk) tests 24 combinations of deliv
 
 **After** M3.5
 
-**Files** `src/nucleus/{cpu,door,clock}.npk`, `src/floor/x86_64/floor.ll`, `src/kernel/time.npk`, `tests/kernel/clock_test.npk`
+**Files** `src/formats/calibration.npk`, `src/nucleus/{cpu,door,clock,pic}.npk`, `src/kernel/time.npk`, `tests/{host/calibration_test,kernel/clock_test}.npk`
 
 **Read** Intel SDM volume 2, CPUID and RDTSC, Intel 8254 data sheet, [KVM clock](https://docs.kernel.org/virt/kvm/x86/msr.html) and [guest feature results](../../research/2026-12-31-processor.md).
 
-**Do** Check TSC support through the processor table, including `clearcpuid`. Read with documented ordering. Check maximum leaves, units and all divisors. A complete leaf `0x15` gives crystal Hz times EBX divided by EAX. Leaf `0x16` reports processor specifications and cannot establish TSC frequency. Use a hypervisor rate only for an identified, advertised interface with known units. For the KVM clock, check its feature bit and follow the page lifetime, version and retry rules.
+**Do** Check TSC support through the processor table, including `clearcpuid`. Read with documented ordering. Check maximum leaves, units and all divisors. A complete leaf `0x15` gives crystal Hz times EBX divided by EAX. Leaf `0x16` reports processor specifications and cannot establish TSC frequency.
 
 Provide a fallback with 8254 counter 2. Serialize the shared control port, preserve speaker state and leave counter 0 alone. Observe actual transitions. Take three 50 ms samples and use the median. Bound every poll by iterations as well as cycles, even when the counter is stuck. Without an invariant rate, require consistency within 0.1%, retry at most ten batches and log the outcome. Reject an unverified or unavailable source with a diagnostic. Keep the earlier boot timer tests independent of calibration.
 
-Publish monotonic time with an atomic maximum. A backwards sample must neither wrap nor hide a permanent stall. Log the source, rate and stability. M4.8 compares processors and adds the HPET fallback.
+The device registration lifetime and the publication protocol need their own fault tests. The hypervisor source moves to [M3.38](#m338-the-kvm-clock), the million-read and guest-second checks to [M3.39](#m339-monotonic-time-on-the-boot-processor). Users of the working clock wait for M3.39.
 
-**Done when** one million reads never go backwards. Model absent, stopped, unstable and contradictory sources. Boot both emulated models and Q35 with `pit=off`, forcing each fallback, including a bounded refusal with no usable reference. By hand compare one guest second with host monotonic time at the serial markers to within 0.1% and record all samples.
+**Done when** the tests model absent, stopped, unstable and contradictory sources. Boot both emulated models and Q35 with `pit=off`, forcing the PIT path, including a bounded refusal with no usable reference. Verify that counter 0 can still deliver an interrupt after calibration.
 
 **Must catch** waiting forever on a missing PIT. A constant input must hit the independent iteration bound.
 
-**State** in work (m3.22/counter-calibration)
+**State** done (#75)
+
+**As built** The [processor table](../../src/nucleus/cpu.npk) records the TSC feature and optional crystal ratio. [Calibration](../../src/nucleus/clock.npk) checks for forward progress. It takes a complete invariant crystal rate directly. Otherwise the [survey](../../src/formats/calibration.npk) requires three consistent intervals and checks any crystal claim against their median. [The log](../../src/kernel/time.npk) records the source, rational Hz, stability and batch count or the refusal.
+
+The [host test](../../tests/host/calibration_test.npk) timed out at both levels with the iteration bound removed. Restoring it made both pass. The [boot test](../../tests/kernel/clock_test.npk) exercises counter 2, missing hardware, masking and the shared control port. See the [measurements and commands](../../research/2027-01-01-calibration.md). Normal boot still uses the tick log.
 
 ### M3.23 Civil time and the battery clock
 
-**After** M3.22
+**After** M3.39
 
 **Files** `src/formats/calendar.npk`, `src/nucleus/rtc.npk`, `src/kernel/time.npk`, `tests/host/calendar.npk`
 
@@ -486,7 +490,7 @@ Serialize ports `0x70` and `0x71` in the nucleus. Preserve the NMI mask policy. 
 
 **Read** Intel SDM volume 3, “APIC Timer” and “TSC-Deadline Mode”.
 
-**Do** Implement `timer_set(instant)` and explicit cancellation. In TSC deadline mode program LVT timer bits 18:17 to binary 10. Order the xAPIC LVT store before writing MSR `0x6e0` as the manual requires. Zero disarms. For a due deadline queue immediate service. Without that feature calibrate the divided countdown against the M3.22 clock with bounded waits. Round up, chain intervals beyond the counter range and recheck actual time on delivery.
+**Do** Implement `timer_set(instant)` and explicit cancellation. In TSC deadline mode program LVT timer bits 18:17 to binary 10. Order the xAPIC LVT store before writing MSR `0x6e0` as the manual requires. Zero disarms. For a due deadline queue immediate service. Without that feature calibrate the divided countdown against the M3.39 clock with bounded waits. Round up, chain intervals beyond the counter range and recheck actual time on delivery.
 
 Hand the scheduler tick over from the 8254 without losing pending work. Mask and quiesce the old timer line. Test cancellation, a delayed vector for a previous arm and reprogramming in the handler. Keep the PIC available for the M3.11 serial test.
 
@@ -717,3 +721,37 @@ The [boot tests](../../src/nucleus/turns_probe.npk) deny allocation, retry, fill
 A stop before selection withdraws the ticket. A later stop leaves the grant intact. Only a grant or cancellation wakes a contender. [Cleanup](../../src/nucleus/unlock.npk) transfers ownership even under a spin guard. In that case the last spin guard drains the list of workers to wake. No list entry stays reserved across a failed acquisition.
 
 The [probe](../../src/nucleus/sleep_probe.npk) queues slot one last, checks every grant against the expected counter and worker, and verifies the final sum. CI runs 2,000 grants at both levels and two million at `-O2`. Run `scripts/boot-test.py --kvm 'sleeping lock handoff'` for both full runs, cancellation, stale returns, simultaneous grants and guard order. Omitting the wake failed the 2,000-grant check at both levels. Selecting the lowest worker slot caused `Unreachable` on the first out-of-order grant at both levels.
+
+### M3.38 The KVM clock
+
+**After** M2.14, M3.22
+
+**Files** `src/nucleus/{cpu,clock,kvm}.npk`, `src/formats/calibration.npk`, `src/kernel/time.npk`, `tests/{host/calibration_test,kernel/clock_test}.npk`
+
+**Read** [KVM CPUID](https://docs.kernel.org/virt/kvm/x86/cpuid.html), [KVM-specific MSRs](https://docs.kernel.org/virt/kvm/x86/msr.html), [owned pages](02-memory.md#m214-pages-with-an-owner) and M3.22.
+
+**Do** Accept a hypervisor rate only for an identified, advertised interface with known units. Check maximum leaves, signature and the KVM clock feature before touching its MSR. Honor `clearcpuid`. Keep the shared page live for the entire registration. Disable the registration before dropping the owner, including on every refusal. Order the two version reads around the fields. Require matching even versions and bound retries independently of the clock. Validate the multiplier, signed shift and all arithmetic before using a rate.
+
+Choose among the crystal, KVM and the M3.22 reference. Preserve the consistency check for a non-invariant counter. Treat contradictory data explicitly. Record the source, rate, stability and reason for any fallback. Keep the native path usable without a hypervisor.
+
+**Done when** models cover missing leaves, wrong signature, zero factors, extreme shifts, concurrent updates, permanent odd versions, contradictory rates and the exact order of registration, disable and release. Force each fallback on the emulated CPUs and KVM where available. Test Q35 with `pit=off` with and without an advertised clock. Record the actual interfaces exercised.
+
+**Must catch** consuming a torn sample across a version change or releasing the page while the hypervisor can still write to it.
+
+**State** open
+
+### M3.39 Monotonic time on the boot processor
+
+**After** M3.38
+
+**Files** `src/nucleus/{clock,door,journal}.npk`, `src/kernel/{time,log}.npk`, `src/npkos.npk`, `tests/kernel/clock_test.npk`, `scripts/`, `research/`
+
+**Read** [M3.5](#m35-what-time-it-is), [M3.22](#m322-measuring-the-cycle-counter) and [M3.38](#m338-the-kvm-clock).
+
+**Do** Install the calibrated source at boot. Preserve early diagnostics and independence of the earlier boot timer tests. Publish unsigned nanoseconds with an atomic maximum. A late or backwards sample must neither wrap nor hide a permanent stall. Bound detection without depending on the clock under test. Define the failure and recovery paths. Keep an explicit diagnostic when every reference fails. Preserve finite deadlines and phase on a rebase. Use the clock for the log once available. M4.8 compares processors and adds the HPET fallback.
+
+**Done when** one million reads never go backwards, including under timer interrupts. Model absent, stopped, unstable and contradictory sources. Boot both emulated models and Q35 with `pit=off`, forcing each fallback, including a bounded refusal with no usable reference. By hand compare one guest second with host monotonic time at the serial markers to within 0.1% and record all samples, the machine, date and command.
+
+**Must catch** a delayed reader publishing an older value over a newer one, and a stopped counter masked indefinitely by the maximum.
+
+**State** open

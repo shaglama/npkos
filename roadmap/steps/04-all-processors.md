@@ -170,7 +170,7 @@ When memory is short, the stocks are given back, by a message to all.
 
 ### M4.8 One clock for all
 
-**After** M3.22, M4.1, M4.3
+**After** M3.39, M4.1, M4.3
 
 **Files** `src/kernel/time.npk`, `src/nucleus/clock.npk`
 

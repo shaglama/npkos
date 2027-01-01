@@ -1,19 +1,20 @@
 mod:cpu;
 
+use "../formats/calibration.npk".{Frequency, crystal};
 use "./door.npk".{CpuId, boot_leaves, cpuid};
 
 // The first six are required. Keep the spelling used by /proc/cpuinfo.
 pub enum:Feature = {
     Nx; Syscall; Fxsr; Sse2; Cx8; Pge;
     Pcid; Invpcid; Smep; Smap; Umip; Fsgsbase; Xsave; Xsaveopt; Xsavec;
-    Erms; Fsrm; Pdpe1gb; X2apic; TscDeadline; ConstantTsc; NonstopTsc; Rdrand; Rdseed; Pat;
+    Erms; Fsrm; Pdpe1gb; X2apic; TscDeadline; ConstantTsc; NonstopTsc; Rdrand; Rdseed; Pat; Tsc;
 };
 pub fixed int64:REQUIRED_COUNT = 6i64;
-pub fixed string[25]:FEATURE_NAMES = [
+pub fixed string[26]:FEATURE_NAMES = [
     "nx", "syscall", "fxsr", "sse2", "cx8", "pge",
     "pcid", "invpcid", "smep", "smap", "umip", "fsgsbase", "xsave", "xsaveopt", "xsavec",
     "erms", "fsrm", "pdpe1gb", "x2apic", "tsc_deadline_timer", "constant_tsc", "nonstop_tsc",
-    "rdrand", "rdseed", "pat"
+    "rdrand", "rdseed", "pat", "tsc"
 ];
 
 pub struct:Processor = {
@@ -25,6 +26,7 @@ pub struct:Processor = {
     sealed int64:physical_bits;
     sealed int64:linear_bits;
     sealed uint32:features;
+    sealed Frequency?:tsc_rate;
 };
 
 func:mask = uint32(Feature:f) never fails {
@@ -88,6 +90,7 @@ func:basic_features = NIL(Processor->:p, CpuId:basic, CpuId:extended) never fail
     drop record(p, Feature.Sse2, basic.edx, 26u32);
     drop record(p, Feature.Cx8, basic.edx, 8u32);
     drop record(p, Feature.Pge, basic.edx, 13u32);
+    drop record(p, Feature.Tsc, basic.edx, 4u32);
     drop record(p, Feature.Pat, basic.edx, 16u32);
     drop record(p, Feature.Pdpe1gb, extended.edx, 26u32);
     drop record(p, Feature.Pcid, basic.ecx, 17u32);
@@ -129,7 +132,7 @@ func:disabled_mask = uint32(fixed uint8[]:disabled) never fails {
 
 pub func:identify = Processor(fixed uint8[]:disabled) never fails {
     Processor:p = Processor{ vendor: [], brand: [], family: 0i64, model: 0i64,
-        stepping: 0i64, physical_bits: 36i64, linear_bits: 48i64, features: 0u32 };
+        stepping: 0i64, physical_bits: 36i64, linear_bits: 48i64, features: 0u32, tsc_rate: NIL };
     CpuId:base = raw cpuid(0u32, 0u32);
     CpuId:extended = raw cpuid(80000000hexu32, 0u32);
     CpuId[2]:saved = raw boot_leaves();
@@ -155,6 +158,14 @@ pub func:identify = Processor(fixed uint8[]:disabled) never fails {
         drop record(@p, Feature.Xsaveopt, extra.eax, 0u32);
         drop record(@p, Feature.Xsavec, extra.eax, 1u32);
     }
+    if ((remove & raw mask(Feature.Tsc)) != 0u32) {
+        remove = remove | raw mask(Feature.TscDeadline) | raw mask(Feature.ConstantTsc)
+                 | raw mask(Feature.NonstopTsc);
+    }
     p.features = p.features & (~remove);
+    if (raw has(@p, Feature.Tsc) && base.eax >= 15hexu32) {
+        CpuId:ratio = raw cpuid(15hexu32, 0u32);
+        p.tsc_rate = raw crystal(base.eax, ratio.eax, ratio.ebx, ratio.ecx);
+    }
     pass p;
 };

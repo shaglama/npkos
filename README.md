@@ -77,7 +77,7 @@ A [thread group](src/nucleus/switching.npk) can reserve space for up to 100 work
 
 When a timer expires while a worker holds two guards, the other worker gets its turn as soon as the last guard releases its lock. With no ready worker, boot can sleep until an interrupt wakes one. The [measurement and trace](research/2027-01-01-preemption.md) cover three busy workers sharing one processor and two timer wakeups from `HLT`. These paths run in the test kernel.
 
-Given a counter rate, the [clock arithmetic](src/formats/clock.npk) converts ticks to nanoseconds since boot and finds the first tick that reaches a deadline. A [test kernel](tests/kernel/scale_test.npk) changes the origin 3,000 times without losing a fraction of a tick. The running kernel still needs a calibrated counter.
+Given a counter rate, the [clock arithmetic](src/formats/clock.npk) converts ticks to nanoseconds since boot and finds the first tick that reaches a deadline. A [test kernel](tests/kernel/scale_test.npk) changes the origin 3,000 times without losing a fraction of a tick. A [second test kernel](tests/kernel/clock_test.npk) checks the processor's reported rate or measures it with counter 2 of the 8254. The [boot results](research/2027-01-01-calibration.md) include emulation and KVM. Normal boot still timestamps the log with delivered interrupts.
 
 A worker waiting for a peer to finish can sleep until the result is ready. It [registers](roadmap/patterns.md#a-registered-wait) before checking the result, so a wake just before sleep still counts. A [test kernel](tests/kernel/wait_test.npk) forces an interrupt while the outgoing stack is still in use. It also sends one million consecutive numbers through a channel that holds just one.
 
@@ -93,7 +93,7 @@ A [test kernel](tests/kernel/hold_test.npk) gives each area a Nitpick owner. Whe
 
 [The area registry](src/nucleus/areas.npk) queues the work until the last interrupt and spin lock have ended and the kernel page table is active. Eight single-page areas can share the flush that the switch already needs. A test checks the frame records immediately after invalidation, before the allocator can reclaim them.
 
-The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and 25 named features.
+The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and [26 named features](research/2027-01-01-calibration.md#what-the-tests-establish).
 
 If the processor supports a [page attribute table](src/nucleus/pat.npk), the kernel sets up write-back, write-combining and uncached selectors before switching page tables. With `clearcpuid=pat` it skips the register and refuses write-combining. All current RAM mappings use the same write-back selector.
 

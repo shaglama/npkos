@@ -22,7 +22,7 @@ npkos in more than 300 cards. A card is one piece of work that one person or age
 | :--- | --: | :--- |
 | [M1 The machine under control](steps/01-machine.md) | 15 | Every fault and interrupt is caught and explained |
 | [M2 Memory](steps/02-memory.md) | 35 | Frames, a heap, page tables, and owners that give everything back |
-| [M3 Threads and time](steps/03-threads-and-time.md) | 37 | 100 threads share a processor fairly, wait and wake each other |
+| [M3 Threads and time](steps/03-threads-and-time.md) | 39 | 100 threads share a processor fairly, wait and wake each other |
 | [M4 All processors](steps/04-all-processors.md) | 10 | The same on 64 of them |
 | [M5 The first programs](steps/05-first-programs.md) | 17 | Static programs for Linux run and end |
 | [M6 Processes](steps/06-processes.md) | 23 | `fork`, signals, futexes, `ptrace`, `seccomp` |

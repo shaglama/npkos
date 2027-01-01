@@ -1,0 +1,74 @@
+mod:clock_test;
+
+use "./check.npk".{Checks, checks_on, check, checks_finish};
+use "../../src/nucleus/cpu.npk".{Processor, Feature, has};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/testing.npk".{timer_controls};
+use "../../src/nucleus/pic.npk".{pic_ticks};
+use "../../src/nucleus/journal.npk".{journal_last};
+use "../../src/drivers/uart.npk".{Uart, uart_console};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/kernel/log.npk".{log_drain};
+use "../../src/kernel/pit.npk".{pit_start, pit_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/time.npk".{native_rate};
+use "../../src/formats/calibration.npk".{Survey, Source, Frequency, PIT_TICKS};
+use "../../src/formats/scale.npk".{Scale, clock_scale, scaled};
+
+// Release of the calibration claim must let counter 0 start, and
+// calibration must then respect the counter 0 programmer's claim.
+func:independent = bool(Processor->:cpu) never fails {
+    if (!(raw pit_start(1i64))) { pass false; }
+    for (int64:i in 0i64...4000000i64) {
+        if (raw pic_ticks() == 1i64) { break; }
+    }
+    if (!(raw pit_finish())) { pass false; }
+    Survey:again = raw native_rate(cpu, true);
+    pass again.source == Source.Busy && again.rate == NIL;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Processor:cpu = raw boot_processor();
+    Uart:u = raw uart_console();
+    uint8:before = raw timer_controls();
+    Survey:s = raw native_rate(@cpu, raw word_is("pit"));
+    if (raw timer_controls() != before || raw pic_ticks() != 0i64
+        || raw journal_last() != 1i64) { exit 2i32; }
+    if (raw word_is("report")) {
+        discard(raw log_drain(@u, 0i64, 8i64));
+        if (raw word_is("missing")) {
+            if (s.rate != NIL || s.source != Source.Missing) { exit 2i32; }
+        } else if (raw word_is("masked")) {
+            if (s.source != Source.NoCounter || s.rate != NIL || raw has(@cpu, Feature.Tsc)
+                || raw has(@cpu, Feature.TscDeadline) || raw has(@cpu, Feature.ConstantTsc)
+                || raw has(@cpu, Feature.NonstopTsc) || cpu.tsc_rate != NIL) { exit 2i32; }
+        } else if (s.rate == NIL) { exit 2i32; }
+        exit 0i32;
+    }
+    Checks:t = raw checks_on(u);
+    drop check(@t, "counter 2 median", s.source == Source.Pit && s.batches >= 1i64
+        && s.batches <= 10i64 && s.rate != NIL);
+    if (s.rate != NIL) {
+        Frequency:f = s.rate ??! Unreachable;
+        Scale:k = (raw clock_scale(f.numerator, f.denominator)) ??! Unreachable;
+        uint64:delta = f.numerator / 1193182u64;
+        uint64:ns = ((raw scaled(k, delta, 0u64)) ??! Unreachable).ns;
+        drop check(@t, "50 ms reference", f.denominator == PIT_TICKS
+            && f.numerator % 1193182u64 == 0u64 && ns == 49999916u64);
+    }
+    drop check(@t, "counter 0 independent", raw independent(@cpu));
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};
