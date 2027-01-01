@@ -484,14 +484,19 @@ func:main = int32(cstring[]:_~argv) {
 func:failsafe = int32(Error:e) {
     drop panic(e);
     pick (e) {
-        (EBADF, Wrong, DoorMismatch, OutOfBounds, IntOverflow, …) { exit 1i32; },
+        // failsafe.py exit 1
+        // until here
         (*) { exit 1i32; }
     }
     exit 1i32;
 };
 ```
 
-`failsafe` has to name every error that the program contains, handled or not. `npkc FILE --reach OUT` writes the list.
+Run `scripts/failsafe.py FILE` to fill the gap and `scripts/failsafe.py --check FILE` to check it. Each mark is indented eight spaces. The number on the first line gives the generated arm's exit status. The wildcard follows the second mark immediately.
+
+The pinned compiler lists the required names in `npkc FILE --reach OUT`. The [generator](../scripts/failsafe.py) uses qualified names even for indirectly imported errors. Keep imports with other duties, including the [runtime](../src/nucleus/runtime.npk) for compiler heap calls.
+
+Put any special arm before the first mark. Write its labels on one line with eight spaces of indentation. Separate names with a comma and space. Use bare names for builtins such as [StackExhausted](../tests/kernel/interrupt_stack.npk) and the declaring module for the others. The [errno test](../tests/kernel/errno_test.npk) handles two [dynamic raises](../research/findings.md#n35-raising-an-error-through-a-parameter) this way. The generator subtracts these labels from the report.
 
 ## What is refused, and what to write
 

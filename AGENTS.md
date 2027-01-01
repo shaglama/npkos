@@ -22,6 +22,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/roadmap.py next` | the cards that can be started now; `show M1.1` prints one, `progress` counts |
 | `scripts/layout.py` | regenerate the assembly, IR and Nitpick layouts after editing `src/floor/x86_64/layout.toml` |
 | `scripts/abi.py` | regenerate the Linux ABI modules from `abi/*.toml` and verify with `scripts/abi.py --check` |
+| `scripts/failsafe.py ROOT…` | update the marked error arms after `scripts/toolchain.sh`. Add `--check` to report stale roots without writing |
 | `scripts/test.sh` | all checks, as in CI |
 | `scripts/build.sh -O2 src/npkos.npk` | one kernel, as `build/O2/npkos.elf` |
 | `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |
@@ -162,6 +163,7 @@ For [ELF images](roadmap/patterns.md#reading-an-elf-image) keep the program head
 
 ## Tests
 
+- For a [generated error arm](roadmap/patterns.md#a-kernel-for-a-test), keep special cases and dynamic raises above the marks. Use the module's name for a declared error. Preserve the [runtime import](src/nucleus/runtime.npk) when the kernel needs the heap. Run `scripts/test-failsafe.py` and check the affected roots with `scripts/failsafe.py --check ROOT…`.
 - A kernel in `tests/kernel/` can use [check.npk](tests/kernel/check.npk). Start with `Checks:t = raw checks_start();` and end with `exit raw checks_finish(@t);`. Put the names in order in `checks` in [cases.toml](tests/boot/cases.toml). Use `serial` for exact output such as a panic. Use `{symbol: NAME}` for an instruction address. [faults.asm](tests/kernel/faults.asm) sends values that vary between builds or processors through a separate debug port for comparison.
 - Use `check(@t, "name", condition)`, `check_equal(@t, "name", expected, actual)` for signed numbers and `check_equal_text` for strings. The compiler refuses overloading by argument type (`NITPICK-RESOLVE-001`).
 - A test kernel can supply `test_sys6` and `test_trap` in its own assembly file. [interrupts.asm](tests/kernel/interrupts.asm) shows both. Only return 1 from `test_trap` when the frame is ready to resume. An unhandled trap reaches `failsafe` as `MachineFault`.

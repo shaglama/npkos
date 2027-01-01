@@ -213,7 +213,11 @@ Keep manually acknowledged errors from dynamic raises outside the generated regi
 
 **Must catch** two errors with the same name in two modules: the script has to use the module's name, or stop with a clear message.
 
-**State** in work (m1.9/failsafe)
+**State** done (#96)
+
+**As built** The [generator](../../scripts/failsafe.py) asks the pinned compiler about a temporary copy with the generated arm removed. It sorts the identities and subtracts the explicit arms. It checks a changed result with the compiler before writing any root. Keep the runtime import for the allocator even when the error appears under `frame_errors`.
+
+Stage 3 checks the four roots after tool verification. The [generator test](../../scripts/test-failsafe.py) introduces two errors called `Bad` through indirect imports. A version that dropped module names failed with `NITPICK-RESOLVE-002`. The [errno boots](../../tests/kernel/errno_test.npk) still check both dynamic raises through a distinct wildcard exit. See [the pattern](../patterns.md#a-kernel-for-a-test) for the marks and manual arms.
 
 ### M1.10 Planted faults
 

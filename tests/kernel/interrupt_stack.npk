@@ -4,10 +4,7 @@ use "../support/guarded.npk".{exercise};
 use "./check.npk".{Checks, checks_start, check, checks_finish};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/kernel/words.npk".{word_is};
-use "../../src/nucleus/door.npk".{DoorMismatch};
-use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
 use "../../src/nucleus/percpu.npk".{cpu_number, in_interrupt, thread_here};
-use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/testing.npk".{processor_test};
 
 error:BadStack;
@@ -64,10 +61,12 @@ func:failsafe = int32(Error:e) {
             if (raw in_interrupt()) { exit 1i32; }
             exit 2i32;
         },
-        (BadStack, DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow,
-         RequiresViolated, DecreasesViolated, MachineFault, Unreachable, HeapOom,
-         HeapBadRequest, WildLeak, DoorMismatch, PortUnavailable,
-         EarlyClosed, FrameBadGive) { exit 2i32; },
+        // failsafe.py exit 2
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, Unreachable, WildLeak,
+         door.DoorMismatch, frame_errors.EarlyClosed, frame_errors.FrameBadGive,
+         interrupt_stack.BadStack, ports.PortUnavailable) { exit 2i32; },
+        // until here
         (*) { exit 2i32; }
     }
     exit 2i32;
