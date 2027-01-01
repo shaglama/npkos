@@ -1,0 +1,45 @@
+mod:ref;
+
+pub use "./cells.npk".{Shared};
+use "./cells.npk".{cell_new, cell_place, cell_count, share_cell};
+use "./tokens.npk".{hold_cell};
+use "./hold.npk".{Hold, hold_slot};
+
+// Only a local Ref can lend a pointer. Lists and fields carry a Kept.
+// The atomic marker rules out whole stores through an alias (N24).
+pub struct:Kept<T> = { hidden Hold:token; };
+pub struct:Ref<T> = {
+    hidden Hold:token;
+    sealed int64:place;
+    hidden T[0]:none;
+    hidden atomic<int8>:marker;
+};
+
+pub func:ref_new<T: Shared> = Ref<T>(move T:value) never fails {
+    uint64:v = raw cell_new(move(value) => dyn Shared);
+    pass Ref{ token: raw hold_cell(v), place: raw cell_place(v), none: [], marker: 0i8 };
+};
+
+func:another = Hold(Hold:h) never fails {
+    pass raw hold_cell(raw share_cell(raw hold_slot(h)));
+};
+
+pub func:ref_copy<T> = Ref<T>(Ref<T>->:r) never fails {
+    pass Ref{ token: raw another(r.token), place: r.place, none: [], marker: 0i8 };
+};
+
+pub func:ref_from<T> = Ref<T>(Kept<T>:k) never fails {
+    uint64:v = raw share_cell(raw hold_slot(k.token));
+    pass Ref{ token: raw hold_cell(v), place: raw cell_place(v), none: [], marker: 0i8 };
+};
+
+pub func:keep<T> = Kept<T>(Ref<T>->:r) never fails {
+    pass Kept{ token: raw another(r.token) };
+};
+
+pub func:owners<T> = int64(Ref<T>->:r) never fails {
+    pass raw cell_count(raw hold_slot(r.token));
+};
+
+// Only the unreachable lifetime branch of a typed accessor calls this.
+pub func:none<T> = T->(Ref<T>->:r) never fails { pass @r.none[0i64]; };

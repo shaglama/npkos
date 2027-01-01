@@ -1,0 +1,210 @@
+mod:ref_probe;
+
+// Only ref_test runs these probes. Masked controllers leave the two
+// software interrupts as the only other users of the lock lists.
+use "../ref.npk".{Shared, Ref, Kept, ref_new, ref_from, keep, ref_copy, owners, none};
+use "../lock.npk".{Lock, Held, lock_new, lock_take, data};
+use "../cells.npk".{add_owner};
+use "../lock_context.npk".{prepare_locks, retire_locks};
+use "../lock_list.npk".{LockList, current_locks, interrupt_locks, list_at};
+use "../slabs.npk".{slab_drain};
+use "../heap.npk".{heap_live};
+use "../table_probe.npk".{inventory};
+use "../door.npk".{KernelState, kernel_state, RAM_BASE, interrupts_save, interrupts_restore};
+use "../spin.npk".{spin_take, spin_give};
+use "../deferred.npk".{walk_done};
+use "../testing.npk".{test_range};
+use "../layout.npk".{Frame};
+
+pub func:start = bool() never fails { pass raw prepare_locks(); };
+
+struct:Link = { fixed int64:number; fixed Kept<Link>?:next; };
+impl:Link:Shared = { };
+func:link = Link->(Ref<Link>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Link>(r.place) =>! Link->;
+};
+
+func:one = Ref<Link>() never fails {
+    pass raw ref_new(Link{ number: 42i64, next: NIL });
+};
+
+pub func:copies = bool(bool:high) never fails {
+    Ref<Link>:a = raw one();
+    Link->:item = raw link(@a);
+    if (((a.place =>! uint64) >= RAM_BASE + 4294967296u64) != high
+        || item.number != 42i64 || raw owners(@a) != 1i64) { pass false; }
+    {
+        Ref<Link>:b = raw ref_copy(@a);
+        Kept<Link>:saved = raw keep(@b);
+        Ref<Link>:c = raw ref_from(saved);
+        if (raw owners(@c) != 4i64 || a.place != c.place || b.place != a.place) { pass false; }
+    }
+    pass raw owners(@a) == 1i64;
+};
+
+func:queued = bool(uint64:base) never fails {
+    LockList->:l = raw list_at(base);
+    uint64->:head = @l.dying;
+    pass <-head != 0u64;
+};
+
+func:lose = NIL() never fails {
+    Ref<Link>:r = raw one();
+    if (raw owners(@r) != 1i64) { !!! Unreachable; }
+    pass NIL;
+};
+
+pub func:delayed = bool() never fails {
+    uint64:base = raw current_locks();
+    Lock<int64>:a = raw lock_new(1000i64, 0i64);
+    Lock<int64>:b = raw lock_new(5000i64, 0i64);
+    {
+        Held<int64>:first = raw lock_take(@a);
+        {
+            Held<int64>:second = raw lock_take(@b);
+            drop lose();
+            if (!(raw queued(base)) || raw heap_live() != 1u64) { pass false; }
+        }
+        drop lose();
+        if (!(raw queued(base)) || raw heap_live() != 2u64) { pass false; }
+    }
+    {
+        Held<int64>:only = raw lock_take(@b);
+        if (raw queued(base) || raw heap_live() != 0u64) { pass false; }
+        drop lose();
+        if (!(raw queued(base))) { pass false; }
+    }
+    if (raw queued(base) || raw heap_live() != 0u64) { pass false; }
+    atomic<int64>:word = 0i64;
+    bool:enabled = raw spin_take(@word);
+    drop lose();
+    bool:waiting = raw queued(base) && raw heap_live() == 1u64;
+    drop spin_give(@word, enabled);
+    if (!waiting || raw queued(base) || raw heap_live() != 0u64) { pass false; }
+    KernelState->:s = raw kernel_state();
+    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass false; }
+    drop lose();
+    waiting = raw queued(base) && raw heap_live() == 1u64;
+    drop walk_done(s);
+    pass waiting && !(raw queued(base)) && raw heap_live() == 0u64;
+};
+
+// The inner and outer handlers each leave a dying object on the device
+// list. A guard in the interrupted code delays both beyond IRET.
+pub func:inspect = NIL(Frame->:frame, int64:vector) never fails {
+    uint64:device = raw interrupt_locks();
+    if (raw current_locks() != device) { pass NIL; }
+    drop lose();
+    if (!(raw queued(device))) { pass NIL; }
+    if (vector == 240i64 && (!(raw test_range(4i64, 0u64, 0u64))
+        || !(raw queued(device)) || raw heap_live() != 2u64)) { pass NIL; }
+    frame.rax = 1u64;
+    pass NIL;
+};
+
+pub func:interrupt = bool() never fails {
+    uint64:device = raw interrupt_locks();
+    Lock<int64>:a = raw lock_new(1000i64, 0i64);
+    {
+        Held<int64>:h = raw lock_take(@a);
+        if (!(raw test_range(3i64, 0u64, 0u64)) || !(raw queued(device))
+            || raw heap_live() != 2u64) { pass false; }
+    }
+    if (raw queued(device) || raw heap_live() != 0u64) { pass false; }
+    drop interrupts_restore(true);
+    bool:ok = raw test_range(3i64, 0u64, 0u64);
+    pass raw interrupts_save() && ok && !(raw queued(device)) && raw heap_live() == 0u64;
+};
+
+pub func:chain = bool() never fails {
+    bool:full = false;
+    drop interrupts_restore(true);
+    {
+        Kept<Link>?:head = NIL;
+        for (int64:i in 0i64...100000i64) {
+            Ref<Link>:r = raw ref_new(Link{ number: i, next: move(head) });
+            head = raw keep(@r);
+        }
+        full = raw heap_live() == 100000u64;
+    }
+    pass raw interrupts_save() && full && raw heap_live() == 0u64
+        && !(raw queued(raw current_locks()));
+};
+
+pub func:overflow = NIL() never fails {
+    atomic<int64>:count = 2147483647i64;
+    drop add_owner(@count);
+    if (count.load() != 2147483648i64) { !!! Unreachable; }
+    drop add_owner(@count);
+    pass NIL;
+};
+
+pub func:recovered = bool() never fails {
+    bool:ok = raw retire_locks() && raw slab_drain();
+    pass raw inventory() && ok;
+};
+
+pub error:Refused;
+struct:Position = { int64:offset; List<int64>:marks; };
+struct:File = { fixed Kept<Link>:node; Lock<Position>:state; };
+struct:Table = { List<Kept<File>>:files; };
+impl:File:Shared = { };
+func:file = File->(Ref<File>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<File>(r.place) =>! File->;
+};
+
+func:find = Ref<File>(Lock<Table>->:table, int64:index) {
+    Held<Table>:h = raw lock_take(table);
+    Table->:t = raw data(@h);
+    if (index < 0i64 || index >= t.files.count) { fail Refused; }
+    pass raw ref_from(t.files[index]);
+};
+
+// Take the two locks at the same level. The second acquisition would
+// fail if returning the reference had kept the table guard alive.
+func:advance = int64(Lock<Table>->:table, int64:index, int64:amount) {
+    Ref<File>:r = relay find(table, index);
+    File->:f = raw file(@r);
+    Held<Position>:h = raw lock_take(@f.state);
+    Position->:p = raw data(@h);
+    if (amount % 3i64 == 0i64) { fail Refused; }
+    p.offset += amount;
+    drop list_push(@p.marks, amount);
+    Ref<Link>:node = raw ref_from(f.node);
+    Link->:item = raw link(@node);
+    if (item.number != 42i64 || raw owners(@node) != 52i64) { !!! Unreachable; }
+    pass p.offset;
+};
+
+pub func:lookups = bool() never fails {
+    {
+        Ref<Link>:node = raw one();
+        Lock<Table>:table = raw lock_new(1000i64,
+            Table{ files: raw list_init::<Kept<File>>(1i64) });
+        for (int64:i in 0i64...50i64) {
+            Position:p = Position{ offset: 0i64, marks: raw list_init::<int64>(1i64) };
+            Ref<File>:r = raw ref_new(File{ node: raw keep(@node),
+                state: raw lock_new(1000i64, move(p)) });
+            Held<Table>:h = raw lock_take(@table);
+            Table->:t = raw data(@h);
+            drop list_push(@t.files, raw keep(@r));
+        }
+        int64[50]:expected = [];
+        uint32:seed = 17u32;
+        for (int64:i in 1i64...3001i64) {
+            seed = seed *% 1664525u32 +% 1013904223u32;
+            int64:index = ((seed >> 16u32) => int64) % 60i64 - 5i64;
+            int64:n = advance(@table, index, i) ?| -1i64;
+            if (index < 0i64 || index >= 50i64 || i % 3i64 == 0i64) {
+                if (n != -1i64) { pass false; }
+            } else {
+                expected[index] += i;
+                if (n != expected[index]) { pass false; }
+            }
+            if (raw owners(@node) != 51i64) { pass false; }
+        }
+    }
+    pass raw heap_live() == 0u64;
+};

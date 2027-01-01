@@ -157,6 +157,18 @@ def owner_errors(module):
                 scopes[-1][words[i + 1]] = kind
             elif kind and words[i + 2] in (",", ")"):
                 parameters[words[i + 1]] = kind
+        elif word == "@":
+            # N25. A field address through an unnamed dereference can
+            # lose the borrow of the owner behind the call.
+            j = i + 1
+            while j < len(words) and words[j] == "(":
+                j += 1
+            if j < len(words) and words[j] == "<-":
+                j += 1
+                while j < len(words) and words[j] == "(":
+                    j += 1
+                if j < len(words) and words[j] in ("raw", "relay"):
+                    yield module.lines[i], "name the returned pointer before taking the address of its contents"
         elif word == "=":
             j = i - 1
             while j >= 0 and words[j] == ")":
@@ -221,16 +233,26 @@ def check_imports(name, module):
         target = ((ROOT / name).parent / file).resolve()
         if re.match(r"\s*\.\s*\*", after):
             complain(name, line, "import by name: a wildcard makes the compiler slow (N04)")
-        if target == ROOT / NUCLEUS / "shared/rule_probe.npk":
-            if public or name not in (
-                "tests/accept/references.npk", "tests/refuse/overwrite_reference.npk",
-            ):
-                complain(name, line, "only the compiler examples may import the reference model")
-        if target == ROOT / NUCLEUS / "lock.npk":
+        if target == ROOT / NUCLEUS / "shared/samples.npk":
+            if public or name not in ("tests/accept/references.npk", "tests/refuse/drop_reference.npk"):
+                complain(name, line, "only the compiler examples may import the shared samples")
+        if target == ROOT / NUCLEUS / "shared/ref_probe.npk":
+            if public or name != "tests/kernel/ref_test.npk":
+                complain(name, line, "only ref_test may import the reference probes")
+        if target == ROOT / NUCLEUS / "cells.npk":
+            allowed = {
+                "src/nucleus/ref.npk": ("{Shared}", "{cell_new, cell_place, cell_count, share_cell}"),
+                "src/nucleus/tokens.npk": ("{return_cell}",),
+                "src/nucleus/shared/ref_probe.npk": ("{add_owner}",),
+            }
+            names = after.strip().removeprefix(".").removesuffix(";")
+            if names not in allowed.get(name, ()) or public and names != "{Shared}":
+                complain(name, line, "only references and token cleanup may manage cells")
+        if target in (ROOT / NUCLEUS / "lock.npk", ROOT / NUCLEUS / "ref.npk"):
             # N21 also applies to enclosing values. Keep every runtime
             # caller inside the nucleus until the compiler rules it out.
             if public or not name.startswith((NUCLEUS, "tests/refuse/", "tests/accept/")):
-                complain(name, line, "only the nucleus and compiler tests may import guards")
+                complain(name, line, "only the nucleus and compiler tests may import guards or references")
         if target == ROOT / DOOR and (public or not name.startswith(NUCLEUS)):
             if not re.match(r"\s*\.\s*(?:DoorMismatch|\{\s*DoorMismatch\s*,?\s*\})\s*;", after):
                 complain(name, line, "only DoorMismatch may leave the nucleus through door.npk")
@@ -244,7 +266,8 @@ def check_imports(name, module):
             if re.search(r"\b(Ticket|area_for_hold|release_held)\b", after.partition(";")[0]):
                 complain(name, line, "only tokens may bind or return an area ticket")
         if target == ROOT / NUCLEUS / "hold.npk":
-            reader = name in ("src/nucleus/hold_probe.npk", "src/nucleus/lock.npk")
+            reader = name in ("src/nucleus/hold_probe.npk", "src/nucleus/lock.npk",
+                              "src/nucleus/ref.npk")
             if public or not (name == "src/nucleus/tokens.npk"
                                 or reader and re.match(r"\s*\.\s*\{Hold, hold_slot\};", after)
                                 or name in ("src/nucleus/lock_probe.npk", "src/nucleus/page.npk")
@@ -257,12 +280,13 @@ def check_imports(name, module):
                 "src/nucleus/hold_probe.npk": "hold_area, held_address, let_go",
                 "src/nucleus/lock.npk": "hold_lock",
                 "src/nucleus/page.npk": "hold_page",
+                "src/nucleus/ref.npk": "hold_cell",
                 "src/nucleus/page_probe.npk": "let_go",
                 "src/nucleus/lock_probe.npk": "hold_area, held_address, let_go",
             }
             if public or name not in allowed or not re.match(
                     r"\s*\.\s*\{" + allowed[name] + r"\};", after):
-                complain(name, line, "only guards, pages, the runtime and memory probes may use tokens")
+                complain(name, line, "only owners, the runtime and memory probes may use tokens")
         if target == ROOT / NUCLEUS / "page_probe.npk":
             if public or name != "tests/kernel/page_test.npk":
                 complain(name, line, "only page_test may import the page probes")
@@ -284,7 +308,7 @@ def check_imports(name, module):
         if target == ROOT / NUCLEUS / "lock_context.npk":
             boot = name == "src/npkos.npk" and re.match(r"\s*\.\s*\{prepare_locks\};", after)
             probes = ("src/nucleus/list_probe.npk", "src/nucleus/hold_probe.npk",
-                      "src/nucleus/lock_probe.npk")
+                      "src/nucleus/lock_probe.npk", "src/nucleus/shared/ref_probe.npk")
             if public or not (boot or name in probes):
                 complain(name, line, "only boot code may install lock lists")
         if target == ROOT / NUCLEUS / "list_probe.npk":
@@ -316,6 +340,7 @@ def check_imports(name, module):
                 "src/nucleus/slab_probe.npk", "src/nucleus/heap_probe.npk",
                 "src/nucleus/hold_probe.npk", "src/nucleus/list_probe.npk",
                 "src/nucleus/lock_probe.npk", "src/nucleus/page_probe.npk",
+                "src/nucleus/shared/ref_probe.npk",
             ):
                 complain(name, line, "only memory tests may use the shared probes")
         if target == ROOT / NUCLEUS / "pat_probe.npk":

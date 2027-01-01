@@ -1,7 +1,7 @@
 // NITPICK-BORROW-016
 mod:overwrite_reference;
 
-use "../../src/nucleus/shared/rule_probe.npk".{Ref};
+use "../../src/nucleus/ref.npk".{Ref};
 
 // A type with its own atomic field would mask a missing marker on Ref.
 struct:Info = { fixed int64:number; };

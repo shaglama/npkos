@@ -1,0 +1,14 @@
+// name the returned pointer before taking the address of its contents
+mod:drop_reference;
+
+use "../../src/nucleus/ref.npk".{Ref};
+use "../../src/nucleus/lock.npk".{Held, data, lock_take};
+use "../../src/nucleus/shared/samples.npk".{Counter, borrow};
+
+func:lose = NIL(move Ref<Counter>:r) never fails { pass NIL; };
+
+func:bad = int64(move Ref<Counter>:r) never fails {
+    Held<int64>:h = raw lock_take(@(<-(raw borrow(@r))).value); // refused
+    drop lose(move(r));
+    pass <-(raw data(@h));
+};

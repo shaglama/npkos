@@ -1,6 +1,8 @@
 mod:references;
 
-use "../../src/nucleus/shared/rule_probe.npk".{Ref, SampleSource, Source, value_of};
+use "../../src/nucleus/ref.npk".{Ref};
+use "../../src/nucleus/lock.npk".{Held, data, lock_take};
+use "../../src/nucleus/shared/samples.npk".{SampleSource, Source, value_of, Counter, borrow};
 
 struct:Constant = { fixed int64:value; };
 impl:Constant:SampleSource = {
@@ -12,4 +14,10 @@ func:sample_both = int64(move Ref<Source>:first, move Ref<Source>:second) never 
     // other = move(first);
     discard("first = move(other);");
     pass raw value_of(@first) + raw value_of(@other);
+};
+
+func:read_counter = int64(Ref<Counter>->:r) never fails {
+    Counter->:c = raw borrow(r);
+    Held<int64>:h = raw lock_take(@c.value);
+    pass <-(raw data(@h));
 };

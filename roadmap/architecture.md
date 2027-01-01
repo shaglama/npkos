@@ -140,7 +140,7 @@ The [area registry](../src/nucleus/areas.npk) queues all compiler returns of are
 
 Each full gather of eight pages shares a global flush. On [restoring the kernel root](../src/nucleus/edits.npk), the final gather must flush global mappings even for one page because the previous root may have private global translations. If cleanup still has to wait, the switch performs its own global flush. Detached frames can return after their own flush. The registry waits for the final flush before retiring descriptors or releasing token slots.
 
-Only the test kernel creates area holds today. The nucleus provides locks and both kinds of spin guard. `Kept` and `Ref` are planned. The queue and spin depth currently belong to the boot CPU. Non-maskable handlers cannot release owners.
+Only the test kernel creates area holds today. The nucleus provides locks and both kinds of spin guard. [`Kept` and `Ref`](../src/nucleus/ref.npk) share one [32-byte cell](../src/nucleus/cells.npk) per object. The queues and spin depth currently belong to the boot CPU. Non-maskable handlers cannot release owners.
 
 | Type | Is | Goes into |
 | :--- | :--- | :--- |
@@ -152,9 +152,9 @@ Only the test kernel creates area holds today. The nucleus provides locks and bo
 | `Page` | exclusive access to 2ⁿ frames, with a borrowed slice | anywhere |
 | `SharedPage` | the same ownership after switching to copy access | anywhere |
 
-**The end of an object.** The last owner may go away while a lock is held or in an interrupt, where not everything is allowed. So a dying object goes on a list of the thread, and is taken apart as soon as no spin lock is held. What dies in an interrupt is handed to a thread of the kernel. Giving back takes only the innermost locks, and never waits. If something has to be *done* at the end, such as sending a last packet, the object has an `Ending`: a job that then runs in a thread that can wait, and for a program's thread before it goes back to its program.
+**The end of an object.** The last release reuses the atomic count as a link in the active lock list. A loop drains both the interrupted and device lists after the last guard, raw spin lock, interrupt and table walk. It masks interrupts while changing links and restores the caller's interrupt state for the actual drop. Dropping another owner extends the list. [M3.10](steps/03-threads-and-time.md#m310-work-for-later) will hand interrupt cleanup to a kernel thread. A final action that can wait, such as sending a last packet, belongs in an `Ending` job on a thread that can sleep.
 
-[The owner checks](steps/02-memory.md#m223-rules-for-owners-and-shared-types) run on all Nitpick sources, including the [compile-only reference model](../src/nucleus/shared/rule_probe.npk).
+[The owner checks](steps/02-memory.md#m223-rules-for-owners-and-shared-types) run on all Nitpick sources, including the [shared object probes](../src/nucleus/shared/ref_probe.npk).
 
 - A type with `impl:X:Shared` protects its fields with `fixed`, `atomic`, `Lock`, `SleepLock`, `Once` or `Published`. A `hidden dyn` field can receive method calls. The [checker](../scripts/sharing.py) follows the trait through named imports and applies the field rules to all its implementations.
 - Each marked type has one private [typed accessor](patterns.md#a-shared-object) in its declaring module in the nucleus. It ties the pointer's lifetime to the reference it comes from.

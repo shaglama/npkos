@@ -1,0 +1,129 @@
+mod:cells;
+
+// Only ref constructs or copies owners. Only token cleanup can
+// subtract one, after verifying the slab kind and slot boundary.
+use "./door.npk".{KernelState, Deferred, kernel_state, interrupts_save, interrupts_restore};
+use "./lock_list.npk".{LockList, current_locks, interrupt_locks, list_at};
+use "./slabs.npk".{SlabKind, slab_take, slab_give};
+use "./deferred.npk".{finish_pending};
+
+pub trait:Shared = { };
+struct:Cell = { atomic<int64>:count; (dyn Shared)?:value; };
+fixed int64:MAX_OWNERS = 2147483648i64;
+
+func:cell = Cell->(uint64:v) never fails {
+    pass #wild_ptr<Cell>(v =>! int64) =>! Cell->;
+};
+
+pub func:cell_new = uint64(move dyn Shared:value) never fails {
+    if (#size_of<Cell> != 32i64 || raw current_locks() == 0u64) { !!! Unreachable; }
+    uint64:v = raw slab_take(SlabKind.Cells, 32u64);
+    if (v == 0u64) { !!! HeapOom; }
+    // The first assignment can drop the previous optional value.
+    // Clear its tag before letting the compiler see the slot.
+    discard(memset(#wild_ptr<int8>(v =>! int64), 0i64, 32i64));
+    Cell->:c = raw cell(v);
+    c.count.store(1i64);
+    c.value = move(value);
+    pass v;
+};
+
+// The optional stores a tag followed by the data and vtable pointers.
+// Only read these words while an owner keeps the value present.
+pub func:cell_place = int64(uint64:v) never fails {
+    Cell->:c = raw cell(v);
+    wild int64->:words = (@c.value) =>! wild int64->;
+    pass words[1i64];
+};
+
+pub func:cell_count = int64(uint64:v) never fails {
+    Cell->:c = raw cell(v);
+    pass c.count.load();
+};
+
+pub func:add_owner = NIL(atomic<int64>->:count) never fails {
+    int64:n = count.load();
+    // Only another owner can force a retry.
+    while (true) unbounded {
+        if (n <= 0i64) { !!! Unreachable; }
+        if (n >= MAX_OWNERS) { !!! IntOverflow; } // at: overflow
+        int64:seen = count.compare_exchange(n, n + 1i64);
+        if (seen == n) { pass NIL; }
+        n = seen;
+    }
+};
+
+pub func:share_cell = uint64(uint64:v) never fails {
+    Cell->:c = raw cell(v);
+    drop add_owner(@c.count);
+    pass v;
+};
+
+// With no owners left the count is a link, either zero or a kernel
+// address (negative). A queued cell cannot be acquired or dropped again.
+func:pop = uint64(uint64:base) never fails {
+    LockList->:l = raw list_at(base);
+    uint64->:head = @l.dying;
+    uint64:v = <-head;
+    if (v != 0u64) {
+        Cell->:c = raw cell(v);
+        <-head = c.count.load() =>! uint64;
+    }
+    pass v;
+};
+
+func:destroy = NIL(uint64:v, bool:poison) never fails {
+    Cell->:c = raw cell(v);
+    c.value = NIL;
+    if (!(raw slab_give(SlabKind.Cells, v, poison))) { !!! Unreachable; }
+    pass NIL;
+};
+
+// Pop with IF clear. Restore the caller's IF during destruction so a
+// long chain need not mask the timer. Nested drops only add to the lists.
+func:drain = NIL() never fails {
+    KernelState->:s = raw kernel_state();
+    Deferred->:q = @s.deferred;
+    bool:enabled = raw interrupts_save();
+    q.dropping = true;
+    uint64:base = raw current_locks();
+    uint64:device = raw interrupt_locks();
+    // Each object dies once. Its fields can enqueue more dead objects.
+    while (true) unbounded {
+        uint64:v = raw pop(base);
+        if (v == 0u64) { v = raw pop(device); }
+        if (v == 0u64) { break; }
+        if (enabled) { drop interrupts_restore(true); }
+        drop destroy(v, s.poison.load() != 0i64);
+        discard(raw interrupts_save());
+    }
+    q.cells = false;
+    q.dropping = false;
+    if (enabled) { drop interrupts_restore(true); }
+    pass NIL;
+};
+
+pub func:return_cell = bool(uint64:v) never fails {
+    Cell->:c = raw cell(v);
+    int64:n = c.count.load();
+    // A concurrent copy or release can change the count at each attempt.
+    while (true) unbounded {
+        if (n <= 0i64 || n > MAX_OWNERS) { pass false; }
+        int64:seen = c.count.compare_exchange(n, n - 1i64);
+        if (seen == n) { break; }
+        n = seen;
+    }
+    if (n != 1i64) { pass true; }
+    KernelState->:s = raw kernel_state();
+    Deferred->:q = @s.deferred;
+    bool:enabled = raw interrupts_save();
+    LockList->:l = raw list_at(raw current_locks());
+    uint64->:head = @l.dying;
+    c.count.store((<-head) =>! int64);
+    <-head = v;
+    q.finish_cells = drain;
+    q.cells = true;
+    if (enabled) { drop interrupts_restore(true); }
+    if (!q.dropping) { discard(raw finish_pending(s, false)); }
+    pass true;
+};

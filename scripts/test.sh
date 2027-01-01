@@ -37,7 +37,7 @@ failed=0
 for job in "${jobs[@]}"; do wait "$job" || failed=1; done
 [[ $failed == 0 ]] || die "a kernel could not be built"
 scripts/check-heap.py "$LLVM_BIN/llvm-dis" build/{O0,O2}/heap_test.bc
-scripts/check-holds.py build/{O0,O2}/{hold_test,lock_test,page_test}.ll
+scripts/check-holds.py build/{O0,O2}/{hold_test,lock_test,page_test,ref_test}.ll
 scripts/check-pages.py "$LLVM_BIN/llvm-dis" build/O2/page_test.opt.bc
 scripts/check-registers.py "$LLVM_BIN/llvm-objdump" build/O2/machine.elf
 scripts/check-flush.py "$LLVM_BIN/llvm-objdump" build/{O0,O2}/flush_test.elf

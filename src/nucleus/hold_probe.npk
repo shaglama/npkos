@@ -8,7 +8,7 @@ use "./tables.npk".{PAGE, Mapping, lookup};
 use "./testing.npk".{test_range};
 use "../formats/frame_map.npk".{RECORDS};
 use "./door.npk".{
-    KernelState, PendingAreas, kernel_state, store64, load64, interrupts_save,
+    KernelState, Deferred, kernel_state, store64, load64, interrupts_save,
     interrupts_restore, address_of
 };
 use "./percpu.npk".{in_interrupt};
@@ -47,7 +47,7 @@ pub func:scope_exit = bool() never fails {
     uint64:slot = 0u64;
     {
         Hold:h = raw make(2u64);
-        slot = raw hold_slot(@h);
+        slot = raw hold_slot(h);
         v = raw held_address(@h);
         if (raw slab_size(SlabKind.Tokens, slot) != 48u64 || raw heap_extent(slot) != 0u64
             || raw heap_extent(v) != 0u64 || !(raw live(v)) || !(raw live(v + PAGE))
@@ -142,7 +142,7 @@ pub func:invalid_slots = bool() never fails {
     {
         Hold:h = raw make(1u64);
         uint64:v = raw held_address(@h);
-        slot = raw hold_slot(@h);
+        slot = raw hold_slot(h);
         // Every word matters, including the serial. Keep the altered
         // address inside the same area so a slot-only check would pass.
         for (uint64:i in 0u64...6u64) {
@@ -188,7 +188,7 @@ pub func:deferred = bool(int64:n, uint64:flushes) never fails {
         List<Hold>:items = raw list_init::<Hold>(n);
         for (int64:i in 0i64...n) {
             Hold:h = raw make(1u64);
-            slots[i] = raw hold_slot(@h);
+            slots[i] = raw hold_slot(h);
             addresses[i] = raw held_address(@h);
             drop store64(addresses[i] =>! int64, (i + 1i64) =>! uint64);
             drop list_push(@items, move(h));
@@ -248,7 +248,7 @@ func:consume_eight = NIL(Trial->:t) never fails {
 // retained mappings directly instead of starting a nested walk.
 func:pending = bool(Trial->:t) never fails {
     KernelState->:s = raw kernel_state();
-    PendingAreas->:q = @s.pending_areas;
+    Deferred->:q = @s.deferred;
     if (q.count != 8u64 || t.items.count != 0i64) { pass false; }
     for (int64:i in 0i64...8i64) {
         if (raw load64(t.addresses[i] =>! int64) != (i + 1i64) =>! uint64) { pass false; }
@@ -358,7 +358,7 @@ pub func:bad_hold = NIL(string:test) never fails {
     uint64:v = 0u64;
     {
         Hold:h = raw make(1u64);
-        uint64:slot = raw hold_slot(@h);
+        uint64:slot = raw hold_slot(h);
         if (raw test.eq("duplicate")) { v = slot; }
         else {
             if (raw test.eq("interior")) { v = slot + 16u64; }

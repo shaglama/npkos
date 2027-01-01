@@ -52,7 +52,9 @@ A new operation of the machine gets a number in `src/nucleus/door.npk`, a case i
 
 The [timer probe](src/nucleus/lock_probe.npk) lends its local lock to the interrupt handler. Publish and clear the pointer with IF clear. Keep it live until the last interrupt returns. Only the test kernel masks IRQ0 between deliveries. Run `scripts/boot-test.py 'pending timer'` for this case.
 
-[Shared types](roadmap/patterns.md#a-shared-object) have one private typed accessor in their declaring module in the nucleus. Keep the lifetime branch. Use the checked field forms even in a separate implementation of a shared trait. Only call methods through a `hidden dyn` field. Never replace a whole shared object. [The model](src/nucleus/shared/rule_probe.npk) is only for the two compiler examples until M2.11.
+[Shared types](roadmap/patterns.md#a-shared-object) have one private typed accessor in their declaring module in the nucleus. Keep the lifetime branch. Use the checked field forms even in a separate implementation of a shared trait. Only call methods through a `hidden dyn` field. Never replace a whole shared object. Keep [references](src/nucleus/ref.npk) in the nucleus while N24 is open. Use `Kept` in fields and lists and `Ref` for locals after `prepare_locks`. Name a borrowed pointer before taking a field address ([N25](research/findings.md#n25-an-inline-dereference-can-lose-the-borrow)).
+
+Only token cleanup may decrement a [cell](src/nucleus/cells.npk). Link the last release to the active lock list with IF clear. A drain can drop more cells. Keep `dropping` set until both lists are empty. Run `scripts/boot-test.py 'shared objects'` and `scripts/compile-test.py`.
 
 [Slabs](src/nucleus/slabs.npk) are also private. Only the current owner may return a block. `slab_size` gives the block capacity. Refill and reclamation take the slab lock before the frame lock. Neither lock may be taken in a non-maskable handler.
 

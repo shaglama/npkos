@@ -17,6 +17,6 @@ pub func:hold_new = Hold(uint64:slot) never fails {
     pass Hold{ mark: move(mark) };
 };
 
-pub func:hold_slot = uint64(Hold->:h) never fails {
+pub func:hold_slot = uint64(Hold:h) never fails {
     pass (h.mark.len =>! uint64) | TOP_BIT;
 };

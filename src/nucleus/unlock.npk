@@ -1,6 +1,6 @@
 mod:unlock;
 
-use "./door.npk".{KernelState, PendingAreas, kernel_state, interrupts_restore};
+use "./door.npk".{KernelState, Deferred, kernel_state, interrupts_restore};
 use "./lock_list.npk".{LockList, LockEntry, list_at};
 use "./preempt.npk".{unpin_cpu};
 use "./spin.npk".{spin_give};
@@ -51,8 +51,8 @@ pub func:give_guard = bool(uint64:base, uint64:v) never fails {
     }
     if (raw unpin_cpu() == 0i64) {
         KernelState->:s = raw kernel_state();
-        PendingAreas->:q = @s.pending_areas;
-        if (q.count != 0u64) { discard(raw finish_pending(s, false)); }
+        Deferred->:q = @s.deferred;
+        if (q.count != 0u64 || q.cells) { discard(raw finish_pending(s, false)); }
     }
     if (enable) { drop interrupts_restore(true); }
     pass true;

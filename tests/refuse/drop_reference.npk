@@ -1,0 +1,15 @@
+// NITPICK-BORROW-013
+mod:drop_reference;
+
+use "../../src/nucleus/ref.npk".{Ref};
+use "../../src/nucleus/lock.npk".{Held, data, lock_take};
+use "../../src/nucleus/shared/samples.npk".{Counter, borrow};
+
+func:lose = NIL(move Ref<Counter>:r) never fails { pass NIL; };
+
+func:bad = int64(move Ref<Counter>:r) never fails {
+    Counter->:c = raw borrow(@r);
+    Held<int64>:h = raw lock_take(@c.value);
+    drop lose(move(r)); // refused
+    pass <-(raw data(@h));
+};
