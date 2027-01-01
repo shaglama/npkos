@@ -58,3 +58,14 @@ FRAME_CS                       equ     0x88
 FRAME_FLAGS                    equ     0x90
 FRAME_RSP                      equ     0x98
 FRAME_SS                       equ     0xa0
+
+SWITCH_SIZE                    equ     0x50
+SWITCH_RSP                     equ     0x0
+SWITCH_TOP                     equ     0x8
+SWITCH_MINIMUM                 equ     0x10
+SWITCH_LOCKS                   equ     0x18
+SWITCH_SLOT                    equ     0x20
+SWITCH_TRAIL                   equ     0x28
+SWITCH_TRAIL_WIDTH             equ     0x4
+SWITCH_TRAIL_COUNT             equ     0x9
+SWITCH_NUMBER                  equ     0x4c

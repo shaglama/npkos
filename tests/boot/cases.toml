@@ -2014,3 +2014,40 @@ status = 0
 checks = [
     "thread guards, names and interrupted traces", "retired stacks and free frames",
 ]
+
+[[case]]
+name = "voluntary switches between boot and two workers"
+kernel = "threads_test"
+command = "guarded poison"
+status = 0
+checks = ["boot and two workers exchange guarded stacks"]
+
+[[case]]
+name = "voluntary switch to a checked overflow"
+kernel = "threads_test"
+command = "guarded checked"
+status = 1
+serial = """
+panic: StackExhausted
+  thread first
+"""
+
+[[case]]
+name = "voluntary switch to a thread guard fault"
+kernel = "threads_test"
+command = "guarded guard"
+status = 1
+serial = """
+panic: MachineFault
+exception 8: double fault
+error 0x0000000000000000 (always zero)
+  thread second
+past the end of a stack (thread second)
+cr2 0xffffc40000020ff8 rip 0x{symbol: thread_push} rflags 0x{fault_flags}
+cs 0x0000000000000010 ss 0x0000000000000018
+rax 0x0000000000000000 rbx 0x0000000000000000 rcx 0x0000000000000000 rdx 0x0000000000000000
+rsi 0x0000000000000000 rdi 0x0000000000000000 rbp 0x0000000000000000 rsp 0xffffc40000021000
+r8 0x0000000000000000 r9 0x0000000000000000 r10 0x0000000000000000 r11 0x0000000000000000
+r12 0x0000000000000000 r13 0x0000000000000000 r14 0x0000000000000000 r15 0x0000000000000000
+  in thread_push+0x0
+"""

@@ -32,7 +32,7 @@ The nucleus will serialize changes and keep the only live table. A key alone con
 
 **As built** The [single-CPU table](../../src/structures/thread_state.npk) borrows caller storage. `thread_reserve` takes the lowest vacant slot. `thread_change` checks both keys and claims the incoming stack in the same operation as yield, park or exit. A rejected dispatch leaves the current thread running. `Leave` ends the handover. `Reap` records stack reclamation and `Collect` releases the result slot. Neither operation frees memory itself.
 
-The [host model](../../tests/host/thread_state_test.npk) uses seed 314159. It checks every state and action pair and all ten destination states for each of the three switches. A separate trace starts near the last generation. The kernel still runs one context. [M3.16](#m316-switching-stacks-voluntarily) will connect these checks to real stacks.
+The [host model](../../tests/host/thread_state_test.npk) uses seed 314159. It checks every state and action pair and all ten destination states for each of the three switches. A separate trace starts near the last generation. [M3.16](#m316-switching-stacks-voluntarily) uses this table in the live switch test.
 
 ### M3.2 Taking turns
 
@@ -258,7 +258,7 @@ Refuse retirement with occupied entries, a dying chain, a live reservation or an
 
 **As built** [Contexts](../../src/nucleus/threads.npk) use M3.1 keys. The boot slot stays in kernel state. Each additional context takes a lock list and a 32-byte token slot. Failed construction returns the list and aborts the key. The [processor layout](../../src/floor/x86_64/layout.toml) keeps the active heap slot at `%gs:0x88`. [Token cleanup](../../src/nucleus/tokens.npk) requires both the exact slot and a live owner in the active list.
 
-Only [reserve_test](../../tests/kernel/reserve_test.npk) selects contexts on the boot stack. It alternates two armed 96-byte requests across interrupts and checks their actual addresses. The low-memory case exhausts each allocation in turn. Retirement accepts an unpublished or ended context after checking the stack claim, list and slot. [M3.15](#m315-stacks-and-panic-bounds) includes the stack area in rollback and reclamation. M3.16 must install the slot pointer with the list in the real switch.
+Only [reserve_test](../../tests/kernel/reserve_test.npk) selects contexts on the boot stack. It alternates two armed 96-byte requests across interrupts and checks their actual addresses. The low-memory case exhausts each allocation in turn. Retirement accepts an unpublished or ended context after checking the stack claim, list and slot. [M3.15](#m315-stacks-and-panic-bounds) includes the stack area in rollback and reclamation. [M3.16](#m316-switching-stacks-voluntarily) installs the slot pointer with the list in the real switch.
 
 ### M3.15 Stacks and panic bounds
 
@@ -280,7 +280,7 @@ Store a bounded, owned name and usable bounds in stable storage. Keep a lock-fre
 
 With IF clear, call `show_context` for the incoming thread after dispatch and before moving RSP. Call `leave_context` for the outgoing one on the new stack. A two-bit mask publishes independent copies in kernel state. The [reader](../../src/nucleus/unwind.npk) runs on the same processor as the suspended writer. This storage must become per-CPU before parallel switches. The floor saves RSP at `%gs:0x90` on entry to the panic path for checks without a trap frame.
 
-The [probe](../../src/nucleus/thread_stack_probe.npk) uses synthetic frames and samples the handover through vector 2 on IST1. It checks each allocation boundary, both guards, name ownership and the final frame inventory. [M3.16](#m316-switching-stacks-voluntarily) will run code on these stacks.
+The [probe](../../src/nucleus/thread_stack_probe.npk) uses synthetic frames and samples the handover through vector 2 on IST1. It checks each allocation boundary, both guards, name ownership and the final frame inventory. [M3.16](#m316-switching-stacks-voluntarily) runs code on these stacks.
 
 ### M3.16 Switching stacks voluntarily
 
@@ -288,7 +288,7 @@ The [probe](../../src/nucleus/thread_stack_probe.npk) uses synthetic frames and 
 
 **Files** `src/floor/x86_64/{entry.asm,floor.ll,layout.toml}`, `src/nucleus/{door,threads}.npk`, `tests/kernel/threads_test.{npk,asm}`
 
-**Read** AMD64 System V ABI, “Function Calling Sequence”, [Intel SDM](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html) volume 3, “Task Management”, and [the prototype experiment](../../research/2026-12-31-a-kernel-in-nitpick.md#threads).
+**Read** AMD64 System V ABI, [“Function Calling Sequence”](https://www.ucw.cz/~hubicka/papers/abi/node10.html), [Intel SDM](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html) volume 3, “Task Management”, and [the prototype experiment](../../research/2026-12-31-a-kernel-in-nitpick.md#threads).
 
 **Do** Add a private switch through the door. Start with boot and two fixed test continuations. Use generated fields. Save RBX, RBP, R12 through R15, return address and RSP. Build the first frame for the same restore path with a valid SysV call alignment, an empty frame chain and a nonreturning entry. Check both assemblers and the optimized call site.
 
@@ -300,7 +300,13 @@ On the incoming stack finish publishing the new state and release the old busy f
 
 **Must catch** omitting the error trail on a voluntary switch. A test must inspect every site before any fresh error can overwrite it.
 
-**State** in work (m3.16/voluntary-switch)
+**State** done (#63)
+
+**As built** The [fixed group](../../src/nucleus/switching.npk) keeps the table, backing slice and three records at stable addresses. Each starts with a generated `Switch`. The boot context adopts its guarded stack. A new stack ends in a 56-byte restore frame with a zero RBP. Its first return reaches an aligned call of a nonreturning continuation.
+
+With IF clear, check the kernel root, key, claim, list, slot and saved RSP before dispatch. Publish both ranges across [the switch](../../src/floor/x86_64/entry.asm). On arrival withdraw the actual predecessor, acknowledge `Leave` and release its atomic claim last. Both reuse paths load that claim first. A resumed call restores its own IF.
+
+The [probe](../../src/nucleus/switch_probe.npk) visits boot → first → second → boot → second → first → boot. The [assembly test](../../tests/kernel/threads_test.asm) takes three debug exceptions per switch and checks six register sentinels and all nine trail words before returning to Nitpick. Separate boots exercise the checked limit on first and the lower guard on second. Only the test selects these fixed continuations. [M3.17](#m317-starting-and-finishing-a-job) adds owned jobs.
 
 ### M3.17 Starting and finishing a job
 

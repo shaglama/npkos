@@ -96,6 +96,8 @@ Create and free areas on the boot CPU with the kernel root active. Retain the wh
 
 [Thread stacks](src/nucleus/stacks.npk) keep the area owner and name above the usable top. A name takes 1–32 printable ASCII bytes. With IF clear call `show_context` after dispatch and before moving RSP. Call `leave_context` on the incoming stack before reusing the outgoing one. The [panic reader](src/nucleus/unwind.npk) may inspect only published copies and must never wait for the interrupted writer. Run `scripts/boot-test.py 'thread stacks' 'guarded stack'`.
 
+The [voluntary switch](src/nucleus/switching.npk) uses stable records outside all thread stacks. A suspended caller can resume via a third thread. Read the predecessor on arrival and release its atomic claim only after `leave_context`. Both first entry and resumption need IF clear until then. Run `scripts/boot-test.py 'voluntary switch'` and check the optimized call to `floor_switch`.
+
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
 
 ## Tests

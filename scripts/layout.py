@@ -75,6 +75,14 @@ def validate(layout):
             sys.exit("LLVM needs Cpu.stack_limit")
         if not at or at != description["size"] or at % alignment:
             sys.exit(f"{block}: fields cover {at} bytes, check size and alignment ({alignment})")
+        if block in ("Cpu", "Switch"):
+            fields = {f["name"]: f for f in description["fields"]}
+            if block == "Cpu" and (not {"trail_count", "trail_sites"} <= names
+                    or fields["trail_sites"]["offset"] != fields["trail_count"]["offset"] + 4):
+                sys.exit("floor_switch needs the count immediately before the trail sites")
+            if block == "Switch" and ("trail" not in names or fields["trail"]["count"] != 9
+                    or fields["trail"]["width"] != 4):
+                sys.exit("floor_switch saves a count and eight 32-bit sites")
         for symbol, _ in constants(block, description):
             if symbol in symbols:
                 sys.exit(f"duplicate layout constant {symbol}")

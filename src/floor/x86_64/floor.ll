@@ -35,6 +35,9 @@ declare extern_weak dso_local i64 @test_trap(ptr, i64)
 declare extern_weak dso_local void @test_handoff(i32)
 declare extern_weak dso_local void @test_flush(i64)
 declare extern_weak dso_local void @test_msr(i64, i64)
+declare void @floor_seed(ptr, ptr)
+declare void @floor_switch(ptr, ptr)
+declare extern_weak dso_local void @test_switch(ptr, ptr)
 declare void @floor_install_pat(i64)
 declare void @floor_install_stacks(ptr, ptr, ptr) noreturn
 declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
@@ -419,6 +422,9 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 48, label %preempt
     i64 49, label %heap_slot
     i64 50, label %panic_rsp
+    i64 51, label %seed_stack
+    i64 52, label %switch_stack
+    i64 53, label %set_thread
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -469,6 +475,27 @@ bootstrap_root:
 install_root:
   call void asm sideeffect "mov $0, %cr3", "r,~{memory}"(i64 %a)
   call void asm sideeffect "mov $0, %cr4", "r,~{memory}"(i64 %b)
+  ret i64 0
+set_thread:
+  %identity = call ptr addrspace(256) @cpu_current_thread()
+  store volatile i64 %a, ptr addrspace(256) %identity
+  ret i64 0
+seed_stack:
+  %fresh = inttoptr i64 %a to ptr
+  %start_slot = inttoptr i64 %b to ptr
+  %start_function = load ptr, ptr %start_slot
+  call void @floor_seed(ptr %fresh, ptr %start_function)
+  ret i64 0
+switch_stack:
+  %outgoing = inttoptr i64 %a to ptr
+  %incoming = inttoptr i64 %b to ptr
+  %checking = icmp ne ptr @test_switch, null
+  br i1 %checking, label %switch_probe, label %switch_normal
+switch_probe:
+  call void @test_switch(ptr %outgoing, ptr %incoming)
+  ret i64 0
+switch_normal:
+  call void @floor_switch(ptr %outgoing, ptr %incoming)
   ret i64 0
 install_stacks:
   %bases = inttoptr i64 %a to ptr

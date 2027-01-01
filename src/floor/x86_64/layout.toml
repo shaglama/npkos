@@ -194,3 +194,15 @@ fields = [
     { name = "rsp", offset = 152, width = 8, count = 1, purpose = "Interrupted RSP" },
     { name = "ss", offset = 160, width = 8, count = 1, purpose = "Interrupted SS" },
 ]
+
+[Switch]
+size = 80
+fields = [
+    { name = "rsp", offset = 0, width = 8, count = 1, purpose = "Six saved registers and RIP" },
+    { name = "top", offset = 8, width = 8, count = 1, purpose = "Kernel top and TSS.RSP0" },
+    { name = "minimum", offset = 16, width = 8, count = 1, purpose = "Checked lower bound" },
+    { name = "locks", offset = 24, width = 8, count = 1, purpose = "Active lock list" },
+    { name = "slot", offset = 32, width = 8, count = 1, purpose = "Heap reservation slot" },
+    { name = "trail", offset = 40, width = 4, count = 9, purpose = "Count and eight sites" },
+    { name = "number", offset = 76, width = 4, count = 1, purpose = "Live thread index" },
+]

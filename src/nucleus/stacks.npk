@@ -79,6 +79,11 @@ pub func:new_stack = uint64(string:name) never fails {
     pass top;
 };
 
+pub func:stack_minimum = uint64(uint64:top) never fails {
+    Header->:h = raw header(top);
+    pass h.bounds.base + 8192u64;
+};
+
 // One writer on the boot processor, IF clear. An NMI or panic reader
 // runs to completion before the writer resumes. Never overwrite a
 // published copy. A reader sees either side of each atomic store.

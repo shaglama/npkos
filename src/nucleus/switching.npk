@@ -1,0 +1,192 @@
+mod:switching;
+
+use "./door.npk".{
+    KernelState, Root, kernel_state, read_cr3, address_of, interrupts_save, interrupts_restore,
+    DoorMismatch, OP_SET_THREAD, OP_SEED_STACK, OP_SWITCH_STACK
+};
+use "./layout.npk".{Switch, SWITCH_SIZE};
+use "./areas.npk".{Area};
+use "./stacks.npk".{stack_minimum};
+use "./percpu.npk".{thread_here};
+use "./threads.npk".{
+    Context, adopt_boot, new_context, retire_context, show_context, leave_context, can_leave
+};
+use "./heap.npk".{heap_take, heap_give};
+use "../structures/thread_state.npk".{
+    Threads, ThreadSlot, thread_init, thread_view, thread_change, thread_index, Action, Change, Phase
+};
+
+// The identity at %gs points to the first field. The group, including
+// the state table's backing slice, never lives on a switching stack.
+struct:Live = {
+    Switch:saved;
+    uint64:home;
+    Context?:owner;
+    atomic<int64>:claimed;
+};
+struct:Group = {
+    Threads:table;
+    ThreadSlot?[3]:slots;
+    Live[3]:members;
+    int64:previous;
+};
+
+func:current = Live->() never fails {
+    uint64:v = raw thread_here();
+    if (v == 0u64) { !!! Unreachable; }
+    pass #wild_ptr<Live>(v =>! int64) =>! Live->;
+};
+
+func:group = Group->(Live->:p) never fails {
+    pass #wild_ptr<Group>(p.home =>! int64) =>! Group->;
+};
+
+func:identify = NIL(uint64:v) never fails {
+    Result<int64>:r = sys(OP_SET_THREAD, v);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+func:bind = NIL(Group->:g, int64:i, Context:c) never fails {
+    Live->:p = @g.members[i];
+    if (raw thread_index(c.key) != i || raw address_of(p) != raw address_of(@p.saved)) {
+        !!! Unreachable;
+    }
+    p.home = raw address_of(g) =>! uint64;
+    p.owner = c;
+    p.saved.number = i =>! uint32;
+    p.saved.locks = c.locks;
+    p.saved.slot = c.slot;
+    if (i == 0i64) {
+        KernelState->:s = raw kernel_state();
+        Area:a = s.stacks[0] ??! Unreachable;
+        p.saved.top = a.address + a.length - 16u64;
+        p.saved.minimum = a.address + 8192u64;
+        p.claimed.store(1i64);
+    } else {
+        p.saved.top = c.top;
+        p.saved.minimum = raw stack_minimum(c.top);
+        p.claimed.store(0i64);
+    }
+    pass NIL;
+};
+
+func:seed = NIL(Live->:p, func NIL() never fails:entry) never fails {
+    Result<int64>:r = sys(OP_SEED_STACK, @p.saved, @entry);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+// Fixed capacity for the first two continuations. Publish neither until
+// both stacks and both initial return frames exist.
+pub func:begin_pair = bool(func NIL() never fails:first, func NIL() never fails:second) never fails {
+    KernelState->:s = raw kernel_state();
+    if (raw thread_here() != 0u64 || s.stack_stage.load() != 3i64
+        || #size_of<Switch> != SWITCH_SIZE) { pass false; }
+    uint64:v = raw heap_take(#size_of<Group> =>! uint64);
+    if (v == 0u64) { pass false; }
+    discard(memset(#wild_ptr<int8>(v =>! int64), 0i64, #size_of<Group>));
+    Group->:g = #wild_ptr<Group>(v =>! int64) =>! Group->;
+    // The slice and table are disjoint fields of this same allocation.
+    int64:at = raw address_of(@g.slots[0]);
+    wild ThreadSlot?[]:slots = #wild_slice<ThreadSlot?>(#wild_ptr<ThreadSlot?>(at), 3i64);
+    drop thread_init(@g.table, slots =>! ThreadSlot?[]);
+    drop bind(g, 0i64, raw adopt_boot(@g.table) ??! Unreachable);
+    for (int64:i in 1i64...3i64) {
+        string:name = "first";
+        if (i == 2i64) { name = "second"; }
+        Context?:c = raw new_context(@g.table, name);
+        if (c == NIL) {
+            if (i == 2i64 && !(raw retire_context(@g.table, g.members[1].owner ??! Unreachable))) {
+                !!! Unreachable;
+            }
+            if (!(raw heap_give(v, true))) { !!! Unreachable; }
+            pass false;
+        }
+        drop bind(g, i, c ??! Unreachable);
+    }
+    drop seed(@g.members[1], first);
+    drop seed(@g.members[2], second);
+    for (int64:i in 1i64...3i64) {
+        Context:c = g.members[i].owner ??! Unreachable;
+        if (raw thread_change(@g.table, c.key, Action.Publish, NIL, 0i64) != Change.Applied) {
+            !!! Unreachable;
+        }
+    }
+    drop identify(raw address_of(@g.members[0]) =>! uint64);
+    pass true;
+};
+
+// Finish on the incoming stack with IF still clear. Fetch the actual
+// predecessor anew, since a suspended call can resume via a third thread.
+pub func:arrive = NIL() never fails {
+    Group->:g = raw group(raw current());
+    Live->:p = @g.members[g.previous];
+    Context:c = p.owner ??! Unreachable;
+    if (!(raw leave_context(@g.table, c))) { !!! Unreachable; }
+    p.claimed.store(0i64);
+    pass NIL;
+};
+
+func:dispatch = bool(int64:index, Action:a) never fails {
+    Live->:p = raw current();
+    Group->:g = raw group(p);
+    Context:from = p.owner ??! Unreachable;
+    KernelState->:s = raw kernel_state();
+    Root->:kernel = @s.root;
+    if (index < 0i64 || index >= 3i64 || !(raw can_leave(from, a))
+        || (a == Action.Exit && from.top == 0u64) || p.claimed.load() != 1i64
+        || (raw read_cr3() =>! uint64) != kernel.physical) { pass false; }
+    Live->:q = @g.members[index];
+    if (q.claimed.load() != 0i64) { pass false; }
+    Context:to = q.owner ??! Unreachable;
+    ThreadSlot?:candidate = raw thread_view(@g.table, to.key);
+    if (candidate == NIL || (candidate ??! Unreachable).phase != Phase.Ready
+        || (candidate ??! Unreachable).busy || raw thread_index(to.key) != index) { pass false; }
+    Switch->:m = @q.saved;
+    if (m.number != (index =>! uint32) || m.locks != to.locks || m.slot != to.slot
+        || (to.top != 0u64 && m.top != to.top) || (m.rsp & 15u64) != 8u64
+        || m.top < 56u64 || m.rsp < m.minimum || m.rsp > m.top - 56u64) { pass false; }
+    if (raw thread_change(@g.table, from.key, a, to.key, 0i64) != Change.Applied) { pass false; }
+    q.claimed.store(1i64);
+    g.previous = raw thread_index(from.key);
+    if (!(raw show_context(@g.table, to))) { !!! Unreachable; }
+    Result<int64>:r = sys(OP_SWITCH_STACK, @p.saved, m);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass true;
+};
+
+// A resumed call owns its original IF. The fixed-pair test can try
+// early reclamation before Leave, with both stacks still claimed.
+pub func:transfer = bool(int64:index, Action:a, func NIL() never fails:probe) never fails {
+    bool:enabled = raw interrupts_save();
+    bool:changed = raw dispatch(index, a);
+    if (changed) {
+        drop probe();
+        drop arrive();
+    }
+    drop interrupts_restore(enabled);
+    pass changed;
+};
+
+func:reap = bool(Group->:g, int64:i) never fails {
+    Live->:q = @g.members[i];
+    pass q.claimed.load() == 0i64 && raw retire_context(@g.table, q.owner ??! Unreachable);
+};
+
+pub func:reap_previous = bool() never fails {
+    Group->:g = raw group(raw current());
+    pass raw reap(g, g.previous);
+};
+
+pub func:end_pair = bool() never fails {
+    Live->:p = raw current();
+    Group->:g = raw group(p);
+    if (p.saved.number != 0u32) { pass false; }
+    for (int64:i in 1i64...3i64) {
+        if (!(raw reap(g, i))) { pass false; }
+    }
+    uint64:v = p.home;
+    drop identify(0u64);
+    pass raw heap_give(v, true);
+};

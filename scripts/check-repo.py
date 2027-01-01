@@ -330,7 +330,8 @@ def check_imports(name, module):
             boot = name == "src/npkos.npk" and re.match(r"\s*\.\s*\{prepare_locks\};", after)
             probes = ("src/nucleus/list_probe.npk", "src/nucleus/hold_probe.npk",
                       "src/nucleus/lock_probe.npk", "src/nucleus/shared/ref_probe.npk",
-                      "src/nucleus/reserve_probe.npk", "src/nucleus/thread_stack_probe.npk")
+                      "src/nucleus/reserve_probe.npk", "src/nucleus/thread_stack_probe.npk",
+                      "src/nucleus/switch_probe.npk")
             probe = name in probes and re.match(
                 r"\s*\.\s*\{prepare_locks, retire_locks\};", after
             )
@@ -344,8 +345,21 @@ def check_imports(name, module):
                 r"\s*\.\s*\{Context, adopt_boot, new_context, retire_context, "
                 r"show_context, leave_context\};", after
             )
-            if public or not (name == "src/nucleus/reserve_probe.npk" or probe):
+            switching = name == "src/nucleus/switching.npk" and re.match(
+                r"\s*\.\s*\{\s*Context, adopt_boot, new_context, retire_context, "
+                r"show_context, leave_context, can_leave\s*\};", after
+            )
+            if public or not (name == "src/nucleus/reserve_probe.npk" or probe or switching):
                 complain(name, line, "only reserve_probe may select contexts on the boot stack")
+        if target == ROOT / "src/structures/thread_state.npk" and re.search(r"\bthread_init\b", after):
+            if public or name != "src/nucleus/switching.npk":
+                complain(name, line, "only the live thread group initializes a table in place")
+        if target == ROOT / NUCLEUS / "switching.npk":
+            if public or name != "src/nucleus/switch_probe.npk":
+                complain(name, line, "only the switch probe may dispatch the fixed pair")
+        if target == ROOT / NUCLEUS / "switch_probe.npk":
+            if public or name != "tests/kernel/threads_test.npk":
+                complain(name, line, "only threads_test may import the switch probe")
         if target == ROOT / NUCLEUS / "thread_stack_probe.npk":
             if public or name != "tests/kernel/thread_stacks.npk":
                 complain(name, line, "only thread_stacks may import the thread stack probes")
@@ -362,7 +376,10 @@ def check_imports(name, module):
             contexts = name == "src/nucleus/threads.npk" and re.match(
                 r"\s*\.\s*\{new_stack, free_stack, publish_stack, withdraw_stack\};", after
             )
-            if public or not (boot or contexts):
+            minimum = name == "src/nucleus/switching.npk" and re.match(
+                r"\s*\.\s*\{stack_minimum\};", after
+            )
+            if public or not (boot or contexts or minimum):
                 complain(name, line, "only boot and thread code may manage stacks")
         if target == ROOT / NUCLEUS / "external.npk":
             if public or name not in (
