@@ -141,6 +141,8 @@ A [copy test](tests/kernel/copy_test.npk) maps program pages and transfers bytes
 
 While holding a spin lock the kernel can read an aligned 32-bit word in program memory or replace it if it matches an expected value. The [test](src/nucleus/copy_probe.npk) checks that a match on a read-only page reports a fault. Futex system calls and running Linux programs are still ahead.
 
+The [ELF reader](src/formats/elf.npk) decodes x86-64 program headers and interpreter names on the host. It distinguishes an invalid executable from a segment that would fail during mapping. The [host test](tests/host/elf_test.npk) compares the reader with GNU `readelf`. The kernel does not load these files yet.
+
 ## Try it
 
 You need Linux on x86-64 with git, curl, Python 3.11 or newer, QEMU, NASM, and LLVM **20.1.8** in `/usr/lib/llvm-20/bin`. Set `LLVM_BIN` if yours is in another directory.
@@ -166,6 +168,8 @@ The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messag
 `scripts/test.sh` runs all checks. CI runs the same script on every pull request. The [compiler tests](scripts/compile-test.py) check which uses of the [kernel guards](src/nucleus/lock.npk) compile and which must fail at a particular source line.
 
 The [ABI check](scripts/abi.py) needs a C compiler (`cc` or set `CC`) and Linux userspace headers. On Ubuntu the packages are `gcc` and `linux-libc-dev`.
+
+The ELF test needs GNU `readelf` from `binutils`. After `scripts/host-test.sh`, run `scripts/make-elf.py --system build/host/elf_test.O{0,2}` in Bash to compare the ELF programs in `/usr/bin` on an x86-64 host.
 
 The [ACPI-off test](research/2027-01-01-acpi.md) needs SeaBIOS 1.17.0. Its [setup script](scripts/acpi-bios.sh) copies a matching system ROM or uses curl, `dpkg-deb` and tar to extract it from a verified Ubuntu package. It caches the ROM in `.tools/bin/`. Other boots use QEMU's default firmware.
 

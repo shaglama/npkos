@@ -24,7 +24,7 @@ npkos in more than 300 cards. A card is one piece of work that one person or age
 | [M2 Memory](steps/02-memory.md) | 35 | Frames, a heap, page tables, and owners that give everything back |
 | [M3 Threads and time](steps/03-threads-and-time.md) | 40 | 100 threads share a processor fairly, wait and wake each other |
 | [M4 All processors](steps/04-all-processors.md) | 14 | The same on 64 of them |
-| [M5 The first programs](steps/05-first-programs.md) | 21 | Static programs for Linux run and end |
+| [M5 The first programs](steps/05-first-programs.md) | 22 | Static programs for Linux run and end |
 | [M6 Processes](steps/06-processes.md) | 23 | `fork`, signals, futexes, `ptrace`, `seccomp` |
 | [M7 Files, and everything that looks like one](steps/07-files.md) | 30 | busybox runs from memory, with `/proc`, `/sys`, terminals and pipes |
 | [M8 Programs from Linux distributions](steps/08-linux-userland.md) | 15 | Alpine's and Debian's tools, compilers and package managers work |

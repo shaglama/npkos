@@ -1,0 +1,9 @@
+// NITPICK-BORROW-001
+mod:return_elf_table;
+
+use "../../src/formats/elf.npk".{Header, Image, elf_image};
+
+func:escape = Image(Header:h) {
+    uint8[56]:rows = [];
+    pass relay elf_image(h, rows[0i64...56i64]); // refused
+};

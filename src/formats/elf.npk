@@ -1,0 +1,134 @@
+mod:elf;
+
+use "../kernel/errors.npk".{ENOEXEC, EINVAL, EIO, EACCES};
+
+// System V ABI, ELF header and program loading. File offsets for a
+// read have to fit a signed 64-bit position. Segment fields stay wide
+// until the mapper can check the final address after relocation.
+fixed uint64:LAST = 7FFFFFFFFFFFFFFFhexu64;
+fixed uint64:STOP = 7FFFFFFFF000hexu64;
+fixed int64:STRIDE = 56i64;
+pub fixed int64:ELF_HEADER_SIZE = 64i64;
+pub fixed uint32:PT_LOAD = 1u32;
+fixed uint32:PT_INTERP = 3u32;
+fixed uint32:PT_GNU_STACK = 6474E551hexu32;
+fixed uint32:PT_GNU_PROPERTY = 6474E553hexu32;
+
+pub struct:Header = {
+    sealed bool:movable;
+    sealed uint64:entry;
+    sealed int64:offset;
+    sealed int64:table_size;
+    sealed int64:count;
+};
+
+pub struct:Segment = {
+    uint32:kind; uint32:flags;
+    uint64:offset; uint64:address; uint64:physical;
+    uint64:file_size; uint64:size; uint64:alignment;
+};
+
+// Borrow the complete table, in file order. It may be larger than
+// a thread stack. A mapping fault takes effect only after exec commits.
+pub struct:Image = {
+    sealed Header:header;
+    fixed uint8[]:table;
+    sealed uint64:phdr;
+    sealed bool:map_fault;
+    sealed bool:executable_stack;
+    sealed int64:property_index;               // -1 if absent
+    sealed int64:path_offset;
+    sealed int64:path_size;                    // zero if absent, else includes the terminator
+};
+
+// Only fixed-width fields of a complete header reach this function.
+func:little = uint64(fixed uint8[]:b, int64:at, int64:n) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...n) {
+        v = v | ((b[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+pub func:elf_header = Header(fixed uint8[]:b) {
+    if (b.len < ELF_HEADER_SIZE || raw little(b, 0, 4) != 464C457Fhexu64) { fail ENOEXEC; }
+    // Linux x86-64 uses the native layout even for inconsistent
+    // identification bytes, version fields and ELF header size.
+    uint64:kind = raw little(b, 16, 2);
+    if ((kind != 2u64 && kind != 3u64) || raw little(b, 18, 2) != 62u64
+        || raw little(b, 54, 2) != (STRIDE =>! uint64)) { fail ENOEXEC; }
+    int64:n = raw little(b, 56, 2) =>! int64;
+    int64:bytes = n * STRIDE;                 // n is a 16-bit count
+    uint64:at = raw little(b, 32, 8);
+    if (n == 0i64 || bytes > 65536i64 || at > LAST - (bytes =>! uint64)) { fail ENOEXEC; }
+    pass Header{ movable: kind == 3u64, entry: raw little(b, 24, 8),
+        offset: at =>! int64, table_size: bytes, count: n };
+};
+
+func:segment_at = Segment(fixed uint8[]:b, int64:i) never fails {
+    int64:at = i * STRIDE;
+    pass Segment{
+        kind: raw little(b, at, 4) =>! uint32, flags: raw little(b, at + 4, 4) =>! uint32,
+        offset: raw little(b, at + 8, 8), address: raw little(b, at + 16, 8),
+        physical: raw little(b, at + 24, 8), file_size: raw little(b, at + 32, 8),
+        size: raw little(b, at + 40, 8), alignment: raw little(b, at + 48, 8)
+    };
+};
+
+pub func:elf_segment = Segment?(Image->:m, int64:i) never fails {
+    if (i < 0i64 || i >= m.table.len / STRIDE) { pass NIL; }
+    pass raw segment_at(m.table, i);
+};
+
+// A file-backed segment may extend past EOF. Check arithmetic and
+// page congruence here without asking for any of its contents.
+func:can_map = bool(Segment:s, bool:movable) never fails {
+    if (s.file_size > s.size || s.offset > ~0u64 - s.file_size
+        || s.address >= STOP || s.size > STOP - s.address) { pass false; }
+    if (!movable && s.address < 4096u64 && s.size != 0u64) { pass false; }
+    pass s.file_size == 0u64 || s.offset % 4096u64 == s.address % 4096u64;
+};
+
+pub func:elf_image = Image(Header:h, fixed uint8[]:rows) {
+    if (h.count == 0i64 || rows.len != h.table_size) { fail ENOEXEC; }
+    Image:m = Image{ header: h, table: rows, phdr: 0u64, map_fault: false,
+        executable_stack: false, property_index: -1i64, path_offset: 0i64, path_size: 0i64 };
+    bool:loaded = false;
+    uint64:at = h.offset =>! uint64;
+    for (int64:i in 0i64...h.count) {
+        Segment:s = raw segment_at(rows, i);
+        if (s.kind == PT_LOAD) {
+            loaded = true;
+            if (!(raw can_map(s, h.movable))) {
+                m.map_fault = true;
+            } else if (at >= s.offset && at - s.offset < s.file_size) {
+                // AT_PHDR is the address that maps the start of the
+                // table. Even a static binary can omit PT_PHDR.
+                m.phdr = s.address + (at - s.offset);
+            }
+        } else if (s.kind == PT_INTERP && m.path_size == 0i64) {
+            if (s.file_size < 2u64 || s.file_size > 4096u64) { fail ENOEXEC; }
+            if (s.offset > LAST - s.file_size) { fail EINVAL; }
+            m.path_size = s.file_size =>! int64;
+            m.path_offset = s.offset =>! int64;
+        } else if (s.kind == PT_GNU_STACK) {
+            m.executable_stack = (s.flags & 1u32) != 0u32;
+        } else if (s.kind == PT_GNU_PROPERTY) {
+            m.property_index = i;
+        }
+    }
+    if (!loaded) { m.map_fault = true; }
+    pass m;
+};
+
+// A short read has a different error from a missing final zero.
+// Preserve arbitrary bytes and stop at the first zero within the field.
+pub func:elf_path = fixed uint8[](Image->:m, fixed uint8[]:b) {
+    if (b.len != m.path_size) { fail EIO; }
+    if (b.len == 0i64) { pass b; }
+    if (b[b.len - 1i64] != 0u8) { fail ENOEXEC; }
+    int64:i = 0i64;
+    while (i < b.len && b[i] != 0u8) decreases b.len - i { i += 1i64; }
+    if (i == 0i64) { fail EACCES; }
+    pass b[0i64...i];
+};
