@@ -16,7 +16,7 @@ NX = 1 << 63
 RECORD = struct.Struct("<IBBHQQII")
 BLOCK_KERNELS = (
     "buddy_test", "table_test", "flush_test", "areas_test", "slabs_test", "heap_test", "hold_test",
-    "lock_lists", "lock_test", "page_test", "ref_test",
+    "lock_lists", "lock_test", "page_test", "ref_test", "reserve_test",
 )
 
 
@@ -24,7 +24,7 @@ def verify_frames(path, ram, size, kernel):
     blocks = kernel in BLOCK_KERNELS
     image = Image(path)
     model = BlockModel() if blocks else None
-    low = {"128M": 128 * MIB, "6G": 2 * GIB}[size]
+    low = {"64M": 64 * MIB, "128M": 128 * MIB, "6G": 2 * GIB}[size]
     first = (image.end + PAGE - 1) & -PAGE
     module = low - 0x2c000
     after = (module + len(MODULE) + PAGE - 1) & -PAGE

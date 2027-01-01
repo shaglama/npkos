@@ -14,7 +14,7 @@ use "./kernel/words.npk".{console_level};
 use "./kernel/memory.npk".{memory_ready, report_memory};
 use "./kernel/log.npk".{EMERGENCY, INFO, log_text, log_put, log_drain};
 use "./nucleus/tables.npk".{build_root, activate};
-use "./nucleus/frames.npk".{prepare_frames, prepare_blocks};
+use "./nucleus/frames.npk".{prepare_frames, prepare_blocks, prepare_reserve};
 use "./nucleus/lock_context.npk".{prepare_locks};
 use "./kernel/write.npk".{Buffer, new_buffer, put_text};
 
@@ -32,7 +32,7 @@ func:main = int32(cstring[]:_~argv) {
         discard(raw log_text(EMERGENCY, "cannot install kernel page tables"));
         exit raw reject();
     }
-    if (!(raw prepare_frames()) || !(raw prepare_blocks())) {
+    if (!(raw prepare_frames()) || !(raw prepare_blocks()) || !(raw prepare_reserve())) {
         discard(raw log_text(EMERGENCY, "cannot build frame table"));
         exit raw reject();
     }

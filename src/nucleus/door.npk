@@ -286,6 +286,12 @@ pub struct:Deferred = {
     func NIL() never fails:finish_cells;
 };
 
+pub struct:FrameBudget = { uint64:free; uint64:minimum; bool:active; };
+
+// The boot context owns this slot until the thread switch in M3.1.
+// The lock list identifies the caller even across nested interrupts.
+pub struct:HeapSlot = { uint64:owner; uint64:block; uint64:bytes; bool:armed; };
+
 // The floor checks the compiled size against its storage before returning
 // the address. Only the nucleus can import this type.
 pub struct:KernelState = {
@@ -327,6 +333,8 @@ pub struct:KernelState = {
     int64:order_held;
     int64:order_wanted;
     atomic<int64>:large_live;                   // frame runs and guarded heap areas
+    FrameBudget:budget;
+    HeapSlot:kept;
 };
 
 pub func:kernel_state = KernelState->() never fails {

@@ -4,7 +4,7 @@ mod:runtime;
 // The floor calls the private entry points. Early test images can
 // name the error from frame_errors without linking the allocator.
 use "./door.npk".{KernelState, kernel_state};
-use "./heap.npk".{heap_take, heap_resize, heap_extent, HEAP_MAX};
+use "./heap.npk".{compiler_take, compiler_resize, heap_extent, HEAP_MAX};
 use "./tokens.npk".{let_go};
 
 pub use "./frame_errors.npk".{HeapBadHold};
@@ -17,7 +17,7 @@ func:poison = bool() never fails {
 func:allocate = uint64(uint64:bytes) never fails {
     // The compiler passes i64. A negative request exceeds the limit.
     if (bytes > HEAP_MAX) { !!! HeapBadRequest; }            // at: size
-    uint64:v = raw heap_take(bytes);
+    uint64:v = raw compiler_take(bytes);
     if (v == 0u64) { !!! HeapOom; }                         // at: exhaust
     pass v;
 };
@@ -36,7 +36,7 @@ func:zeroed = uint64(int64:count, int64:width) never fails {
 func:resize = uint64(uint64:v, uint64:bytes) never fails {
     if (v == 0u64) { pass raw allocate(bytes); }
     if (bytes == 0u64 || bytes > HEAP_MAX) { !!! HeapBadRequest; } // at: resize
-    uint64:next = raw heap_resize(v, bytes, raw poison());
+    uint64:next = raw compiler_resize(v, bytes, raw poison());
     if (next == 0u64) {
         // A failed replacement leaves the old allocation live.
         if (raw heap_extent(v) == 0u64) { !!! HeapBadHold; } // at: source

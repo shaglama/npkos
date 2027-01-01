@@ -47,6 +47,8 @@ The [kernel heap](src/nucleus/heap.npk) uses slabs for small blocks and accepts 
 
 A [test kernel](tests/kernel/heap_test.npk) runs 200,000 operations twice, once against the allocator and once through the compiler. It also resizes a block to 1 MiB with every other frame held. The `poison` boot flag fills returned heap storage with `0xdd` before reuse.
 
+The kernel keeps [a memory reserve](src/nucleus/reserve.npk) for small compiler allocations and shared objects. A caller can ask for a heap block in advance and get `NoMemory` if the request would use those frames. A [64 MiB guest](tests/kernel/reserve_test.npk) reaches that limit, then keeps 10,000 shared objects alive at once.
+
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 
 [A live test](tests/kernel/flush_test.npk) switches to a private root and repeats the 50,000 edits. It reads through the new mappings and checks that a removed page faults and a page made read-only refuses a write. The kernel holds removed pages and empty tables until the processor has invalidated the old translations.

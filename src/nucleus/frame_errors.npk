@@ -4,3 +4,4 @@ mod:frame_errors;
 pub error:EarlyClosed;
 pub error:FrameBadGive;
 pub error:HeapBadHold;
+pub error:NoMemory;

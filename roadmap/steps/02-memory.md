@@ -601,7 +601,13 @@ In a temporary nucleus module the pinned compiler accepted reassigning a referen
 
 **Must catch** setting the reserve to zero leaves too little for the small objects. The test must observe `HeapOom`.
 
-**State** in work (m2.24/memory-reserve)
+**State** done (#53)
+
+**As built** Normal boot calls `prepare_reserve` between `prepare_blocks` and `prepare_locks`. Low-level allocator tests can still exercise the last physical frame before that transition. The [buddy allocator](../../src/nucleus/buddy.npk) counts both zones together and checks every grant, including each new table and area descriptor. Only small compiler blocks and cells can refill slabs below the threshold.
+
+[heap_keep](../../src/nucleus/reserve.npk) returns a `KeptBlock` or `NoMemory`. The sole boot slot belongs to the active lock list until the owner drops, even if consumed. Call `arm(@k)` immediately before the compiler operation, then check `spent(@k)`. An interrupt leaves the attempt alone. A wrong size in the same context disarms it. [Cleanup](../../src/nucleus/tokens.npk) returns an unused slab block, run or guarded area. [M3.1](03-threads-and-time.md#m31-threads) needs to move both the slot and its token identity with the thread.
+
+The [64 MiB test](../../src/nucleus/reserve_probe.npk) reaches 512 free frames, keeps 10,000 shared objects live and checks rollback at each step of mapping a guarded area. Setting the minimum to zero produced `HeapOom` in `cell_new`. Both this guest and the 6 GiB guest finish with a [host inventory](../../scripts/frames.py).
 
 ### M2.25 Bit sets and integer identifiers
 

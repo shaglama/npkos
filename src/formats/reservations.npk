@@ -25,6 +25,20 @@ pub func:address_ceiling = uint64(int64:bits, fixed uint8[]:line) never fails {
     pass cap;
 };
 
+// Count disjoint regions of the normalized map. Loader metadata
+// can cross the ceiling but still contribute to occupied_bytes.
+pub func:ram_below = uint64(fixed Region[]:regions, uint64:cap) never fails {
+    uint64:bytes = 0u64;
+    for (Region:r in regions) {
+        if (r.start >= cap) { break; }
+        if (r.kind != Kind.Ram && r.kind != Kind.Occupied) { continue; }
+        uint64:part = cap - r.start;
+        if (r.length < part) { part = r.length; }
+        bytes += part;
+    }
+    pass bytes;
+};
+
 func:within = bool(Span:s, uint64:cap) never fails {
     pass s.length != 0u64 && s.start < cap && s.length <= cap - s.start;
 };

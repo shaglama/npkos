@@ -1,0 +1,62 @@
+mod:reserve;
+
+// One live owner in the boot context. No wait for reclaim yet.
+// An interrupt may still allocate from the ordinary compiler heap.
+use "./door.npk".{KernelState, FrameBudget, HeapSlot, kernel_state, address_of};
+use "./buddy.npk".{free_count};
+use "./percpu.npk".{cpu_number, in_interrupt};
+use "./lock_list.npk".{current_locks};
+use "./heap.npk".{heap_take, HEAP_MAX};
+use "./hold.npk".{Hold, hold_slot};
+use "./tokens.npk".{hold_block};
+use "./runtime.npk".{HeapBadHold};
+
+pub use "./frame_errors.npk".{NoMemory};
+pub struct:KeptBlock = { hidden Hold:ticket; };
+
+// A snapshot for callers about to start a loop. The actual grant is
+// checked under the frame lock even when this snapshot says yes.
+pub func:reserve_check = NIL() {
+    KernelState->:s = raw kernel_state();
+    FrameBudget->:b = @s.budget;
+    if (!b.active || raw free_count() <= b.minimum) { fail NoMemory; }
+    pass NIL;
+};
+
+pub func:heap_keep = KeptBlock(int64:bytes) {
+    if (bytes < 0i64 || (bytes =>! uint64) > HEAP_MAX) { fail NoMemory; }
+    if (raw cpu_number() != 0i64 || raw in_interrupt()) { fail NoMemory; }
+    uint64:base = raw current_locks();
+    KernelState->:s = raw kernel_state();
+    HeapSlot->:k = @s.kept;
+    if (base == 0u64 || k.owner != 0u64) { fail NoMemory; }
+    relay reserve_check();
+    uint64:v = raw heap_take(bytes =>! uint64);
+    if (v == 0u64) { fail NoMemory; }
+    <-k = HeapSlot{ owner: base, block: v, bytes: bytes =>! uint64, armed: false };
+    pass KeptBlock{ ticket: raw hold_block() };
+};
+
+func:verify = NIL(KeptBlock->:owner, HeapSlot->:k) never fails {
+    if (raw hold_slot(owner.ticket) != (raw address_of(k) =>! uint64)
+        || k.owner == 0u64 || k.owner != raw current_locks()) { !!! Unreachable; }
+    pass NIL;
+};
+
+// The address is for identity checks only. The next compiler allocation
+// in this context must be the one for which the caller kept the block.
+pub func:arm = uint64(KeptBlock->:owner) never fails {
+    KernelState->:s = raw kernel_state();
+    HeapSlot->:k = @s.kept;
+    drop verify(owner, k);
+    if (k.armed || k.block == 0u64) { !!! Unreachable; }
+    k.armed = true;
+    pass k.block;
+};
+
+pub func:spent = bool(KeptBlock->:owner) never fails {
+    KernelState->:s = raw kernel_state();
+    HeapSlot->:k = @s.kept;
+    drop verify(owner, k);
+    pass k.block == 0u64;
+};

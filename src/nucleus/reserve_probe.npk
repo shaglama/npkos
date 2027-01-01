@@ -1,0 +1,233 @@
+mod:reserve_probe;
+
+use "./reserve.npk".{KeptBlock, reserve_check, heap_keep, arm, spent};
+use "./frame_errors.npk".{NoMemory};
+use "./tables.npk".{AREAS};
+use "./buddy.npk".{Record, Zone, record, frames_take, frames_give, free_count, minimum_frames};
+use "./door.npk".{KernelState, FrameBudget, kernel_state, address_of, load64, store64};
+use "./table_probe.npk".{available, inventory};
+use "./lock_context.npk".{prepare_locks, retire_locks};
+use "./heap.npk".{heap_take, heap_resize, heap_extent, heap_live};
+use "./slabs.npk".{slab_drain};
+use "./areas.npk".{Area, Purpose, area_new, area_free, area_drain};
+use "./layout.npk".{Frame};
+use "./testing.npk".{test_range};
+use "./ref.npk".{Kept, Ref, Shared, ref_new, keep, none};
+
+pub func:start = bool() never fails { pass raw prepare_locks(); };
+
+func:address = uint64(wild int8->:p) never fails {
+    pass raw address_of(p =>! int8->) =>! uint64;
+};
+
+func:give_back = NIL(uint64:v) never fails {
+    dalloc(#wild_ptr<int8>(v =>! int64));
+    pass NIL;
+};
+
+func:refused = bool(int64:bytes) never fails {
+    Result<KeptBlock>:trial = heap_keep(bytes);
+    if (trial.is_error) { pass trial.err == NoMemory; }
+    pass false;
+};
+
+func:page = uint64() never fails {
+    Result<KeptBlock>:trial = heap_keep(4096i64);
+    if (trial.is_error) { pass 0u64; }
+    KeptBlock:k = move(trial.value);
+    uint64:v = raw arm(@k);
+    if (v != raw address(alloc(4096i64)) || !(raw spent(@k))) { !!! Unreachable; }
+    pass v;
+};
+
+struct:Small = { fixed Kept<Small>?:next; fixed int64:number; };
+impl:Small:Shared = { };
+func:small = Small->(Ref<Small>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Small>(r.place) =>! Small->;
+};
+
+func:objects = bool() never fails {
+    uint64:before = raw heap_live();
+    {
+        Kept<Small>?:head = NIL;
+        for (int64:i in 0i64...10000i64) {
+            Ref<Small>:r = raw ref_new(Small{ next: move(head), number: i });
+            Small->:p = raw small(@r);
+            if (p.number != i) { pass false; }
+            head = raw keep(@r);
+        }
+        if (raw heap_live() != before + 10000u64 || raw free_count() >= 512u64) { pass false; }
+    }
+    pass raw heap_live() == before;
+};
+
+pub func:pressure = bool() never fails {
+    uint64:before = raw available();
+    uint64:prior = raw address(alloc(33i64));
+    drop store64(prior =>! int64, 1234u64);
+    // Each page links to its predecessor, so filling the guest needs no
+    // extra storage. Keep even the last allocation live during the test.
+    uint64:head = 0u64;
+    uint64:count = 0u64;
+    while (count < before) decreases before - count {
+        uint64:v = raw page();
+        if (v == 0u64) { break; }
+        drop store64(v =>! int64, head);
+        head = v;
+        count += 1u64;
+    }
+    uint64:left = raw available();
+    Result<NIL>:check = reserve_check();
+    bool:denied = false;
+    if (check.is_error) { denied = check.err == NoMemory; }
+    // Try the objects before checking the minimum. With the reserve
+    // removed the compiler must actually run out of memory.
+    bool:ok = raw objects() && left == 512u64 && count + left + 1u64 == before
+        && denied && raw refused(8192i64)
+        && raw heap_resize(prior, 8192u64, false) == 0u64
+        && raw load64(prior =>! int64) == 1234u64 && raw heap_extent(prior) == 48u64;
+    while (count != 0u64) decreases count {
+        uint64:v = head;
+        head = raw load64(v =>! int64);
+        drop give_back(v);
+        count -= 1u64;
+    }
+    drop give_back(prior);
+    pass ok && head == 0u64 && raw heap_live() == 0u64;
+};
+
+func:return_one = uint32(uint32:n) never fails {
+    Record->:r = raw record(n => uint64);
+    uint32:next = r.first =>! uint32;
+    r.first = 0u64;
+    drop frames_give(n, 0i64);
+    pass next;
+};
+
+// A fresh one-page area needs its payload, two page tables and a
+// descriptor frame. Fail at each boundary and watch for lost frames.
+pub func:overhead = bool() never fails {
+    uint64:before = raw available();
+    uint32:held = 0u32;
+    for (uint64:i in 512u64...before) {
+        uint32:n = raw frames_take(0i64, Zone.Any);
+        if (n == 0u32) { pass false; }
+        Record->:r = raw record(n => uint64);
+        r.first = held => uint64;
+        held = n;
+    }
+    if (raw frames_take(0i64, Zone.Any) != 0u32 || raw heap_take(1360u64) != 0u64) {
+        pass false;
+    }
+    for (uint64:i in 0u64...4u64) {
+        if (raw frames_take(2i64, Zone.Any) != 0u32 || raw area_new(1u64, Purpose.Stack) != NIL
+            || raw free_count() != 512u64 + i || raw available() != 512u64 + i) { pass false; }
+        held = raw return_one(held);
+    }
+    Area:a = (raw area_new(1u64, Purpose.Stack)) ??! Unreachable;
+    if (raw free_count() != 512u64 || !(raw area_free(a)) || !(raw area_drain())) { pass false; }
+    // Nine pages cannot take a sixteen-frame run with twelve left.
+    // Exercise both rollback and owner cleanup of the guarded fallback.
+    for (uint64:i in 4u64...11u64) { held = raw return_one(held); }
+    if (!(raw refused(36864i64)) || raw free_count() != 523u64) { pass false; }
+    held = raw return_one(held);
+    {
+        KeptBlock:k = heap_keep(36864i64) ?! Unreachable;
+        if (raw arm(@k) < AREAS || raw free_count() != 512u64) { pass false; }
+    }
+    if (raw heap_live() != 0u64 || !(raw area_drain()) || raw free_count() != 524u64) {
+        pass false;
+    }
+    for (uint64:i in 524u64...before) { held = raw return_one(held); }
+    pass held == 0u32 && raw free_count() == before && raw available() == before;
+};
+
+pub func:bounds = bool(bool:high) never fails {
+    KernelState->:s = raw kernel_state();
+    FrameBudget->:b = @s.budget;
+    uint64:minimum = 512u64;
+    if (high) { minimum = 6144u64; }
+    Result<NIL>:trial = reserve_check();
+    pass !trial.is_error && b.minimum == minimum && raw free_count() == raw available()
+        && raw minimum_frames(0u64) == 512u64 && raw minimum_frames(536870913u64) == 513u64
+        && raw minimum_frames(~0u64) == 16384u64;
+};
+
+func:abandon = NIL() {
+    KeptBlock:k = relay heap_keep(65536i64);
+    discard(raw arm(@k));
+    fail NoMemory;
+};
+
+pub func:cancellation = bool() never fails {
+    if (!(raw refused(-1i64)) || !(raw refused(4194305i64))) { pass false; }
+    Result<NIL>:failed = abandon();
+    if (!failed.is_error || raw heap_live() != 0u64) { pass false; }
+    {
+        KeptBlock:k = heap_keep(0i64) ?! Unreachable;
+        if (!(raw refused(0i64)) || raw heap_live() != 1u64) { pass false; }
+        uint64:other = raw address(alloc(0i64));
+        if (raw spent(@k) || raw arm(@k) == other) { pass false; }
+        drop give_back(other);
+    }
+    {
+        KeptBlock:k = heap_keep(41i64) ?! Unreachable;
+        uint64:v = raw arm(@k);
+        uint64:different = raw address(alloc(42i64));
+        if (v == different || raw spent(@k)) { pass false; }
+        drop give_back(different);
+        uint64:later = raw address(alloc(41i64));
+        if (v == later || raw spent(@k)) { pass false; }
+        drop give_back(later);
+    }
+    pass raw heap_live() == 0u64;
+};
+
+pub func:inspect = NIL(Frame->:frame) never fails {
+    if (frame.rdx == 0u64) {
+        if (raw refused(96i64)) { frame.rax = 1u64; }
+        pass NIL;
+    }
+    uint64:v = raw address(alloc(96i64));
+    if (v != frame.rdx && raw refused(96i64) && raw heap_live() == 2u64) {
+        drop store64(v =>! int64, 123u64);
+        frame.rax = 1u64;
+    }
+    drop give_back(v);
+    pass NIL;
+};
+
+pub func:interrupted = bool() never fails {
+    // An interrupt cannot reserve even when the boot slot is idle.
+    if (!(raw test_range(3i64, 0u64, 0u64))) { pass false; }
+    {
+        KeptBlock:k = heap_keep(96i64) ?! Unreachable;
+        uint64:v = raw arm(@k);
+        if (!(raw test_range(3i64, v, 0u64)) || raw spent(@k)) { pass false; }
+        uint64:got = raw address(calloc(3i64, 32i64));
+        if (v != got || !(raw spent(@k)) || raw load64(got =>! int64) != 0u64) { pass false; }
+        drop give_back(got);
+        if (!(raw refused(96i64)) || raw retire_locks()) { pass false; }
+    }
+    pass raw heap_live() == 0u64;
+};
+
+pub func:replacement = bool() never fails {
+    uint64:prior = raw address(alloc(32i64));
+    drop store64(prior =>! int64, 5678u64);
+    KeptBlock:k = heap_keep(8192i64) ?! Unreachable;
+    uint64:v = raw arm(@k);
+    if (raw heap_live() != 2u64 || raw load64(prior =>! int64) != 5678u64) { pass false; }
+    uint64:next = raw address(ralloc(#wild_ptr<int8>(prior =>! int64), 8192i64));
+    if (v != next || !(raw spent(@k)) || raw heap_extent(prior) != 0u64
+        || raw load64(next =>! int64) != 5678u64 || raw heap_live() != 1u64) { pass false; }
+    drop give_back(next);
+    pass raw heap_live() == 0u64;
+};
+
+pub func:recovered = bool() never fails {
+    bool:ok = raw heap_live() == 0u64 && raw retire_locks() && raw slab_drain()
+        && raw area_drain() && raw free_count() == raw available();
+    pass raw inventory() && ok;
+};

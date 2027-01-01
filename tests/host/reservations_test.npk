@@ -4,7 +4,7 @@ use "../../src/formats/memory_map.npk".{
     Entry, Span, Region, Boundary, MemoryMap, Kind, memory_map
 };
 use "../../src/formats/pvh.npk".{Snapshot, Module};
-use "../../src/formats/reservations.npk".{Plan, reserve, address_ceiling};
+use "../../src/formats/reservations.npk".{Plan, reserve, address_ceiling, ram_below};
 
 fixed uint64:MIB = 1048576u64;
 
@@ -55,6 +55,12 @@ func:cases = int32(Boundary[]:w, MemoryMap->:m) never fails {
     // A ceiling exactly at the exclusive end still keeps the complete module.
     if (raw reserve(w, m, rows, h, mods, image, 6u64 * MIB + 1u64) != Plan.Ready
         || m.run_count != 2i64 || m.totals.limited_bytes != 2u64 * MIB - 1u64) { pass 10i32; }
+    // The loader record crosses the ceiling. Only its first byte
+    // counts, even though the entire record is marked occupied.
+    h.record = raw span(cap - 1u64, 56u64);
+    if (raw reserve(w, m, rows, h, mods, image, cap) != Plan.Ready
+        || m.totals.limited_bytes != MIB - 55u64
+        || raw ram_below(m.regions[0i64...m.count], cap) != cap) { pass 12i32; }
     rows[2] = Entry{ start: 6u64 * MIB, length: 1u64, kind: 2u32 };
     if (raw reserve(w, m, rows, h, mods, image, cap) != Plan.BadModule) { pass 6i32; }
     mods[0].payload = raw span(2u64 * MIB, 2u64);
@@ -94,6 +100,7 @@ func:full_map = bool(Boundary[]:points, MemoryMap->:m) never fails {
     // Of 1,023 disjoint pages, 64 hold modules and their lines, one lies
     // at the ceiling and 512 fit in the run table. That leaves 446 omitted.
     pass p == Plan.Ready && m.run_count == 512i64
+        && raw ram_below(m.regions[0i64...m.count], cap) == 2u64 * MIB + 1022u64 * 4096u64
         && m.runs[0].start == 4u64 * MIB + 64u64 * 8192u64
         && m.totals.occupied_bytes == 2u64 * MIB + 32u64 * 4097u64
         && m.totals.limited_bytes == 4096u64 && m.totals.alignment_bytes == 32u64 * 4095u64

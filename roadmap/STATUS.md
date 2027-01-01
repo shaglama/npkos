@@ -52,7 +52,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.11](steps/02-memory.md#m211-shared-objects) supplies counted references and drains shared objects outside guards and interrupts. Use `scripts/boot-test.py 'shared objects'` for the lookup, chain and overflow tests.
 
-Start [M2.24](steps/02-memory.md#m224-the-reserve-and-fallible-allocations) with the frame lock and the [small object tests](../src/nucleus/shared/ref_probe.npk). The boot and device contexts have separate lock lists.
+[M2.24](steps/02-memory.md#m224-the-reserve-and-fallible-allocations) protects the last frames and supplies one owned heap reservation in the boot context. Run `scripts/boot-test.py 'memory reserve'` for pressure, rollback, cancellation and interrupt isolation.
+
+Start [M2.12](steps/02-memory.md#m212-when-memory-runs-out) with the pinned list growth code and [heap_keep](../src/nucleus/reserve.npk). A reservation starts unarmed. The first compiler allocation in that context after `arm` must have the requested byte count.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 
