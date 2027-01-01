@@ -502,7 +502,7 @@ Hand the scheduler tick over from the 8254 without losing pending work. Mask and
 
 **Must catch** encoding a past target as zero so the timer never fires.
 
-**State** open
+**State** in work (m3.24/local-deadlines)
 
 ### M3.25 Dispatch and cancellation
 
