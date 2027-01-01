@@ -1,0 +1,4 @@
+// only the KVM clock may take a shared page address
+// check imports
+// file src/kernel/client.npk
+use "../nucleus/page.npk".{shared_address}; // refused

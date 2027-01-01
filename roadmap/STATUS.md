@@ -96,7 +96,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.22](steps/03-threads-and-time.md#m322-measuring-the-cycle-counter) measures the boot counter in a test kernel. Run `scripts/boot-test.py 'counter calibration'` for the PIT fallback and refusals. [Measurements](../research/2027-01-01-calibration.md) include the KVM guest using the PIT.
 
-Start [M3.38](steps/03-threads-and-time.md#m338-the-kvm-clock) with the KVM signature and versioned update model. [M3.39](steps/03-threads-and-time.md#m339-monotonic-time-on-the-boot-processor) will publish monotonic time in normal boot. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
+[M3.38](steps/03-threads-and-time.md#m338-the-kvm-clock) adds the [KVM clock](../research/2027-01-01-kvm-clock.md) in the test kernel. Run `scripts/boot-test.py 'KVM clock'` with and without `--kvm` to check the page lifetime, version protocol and native fallback.
+
+Start [M3.39](steps/03-threads-and-time.md#m339-monotonic-time-on-the-boot-processor) with monotonic publication and the stopped counter model. Install `counter_rate` after block allocation and before starting counter 0. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

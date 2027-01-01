@@ -1,0 +1,4 @@
+// only the KVM probe may supply clock callbacks
+// check imports
+// file src/nucleus/clock.npk
+use "./kvm.npk".{registered}; // refused

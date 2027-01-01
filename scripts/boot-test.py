@@ -18,7 +18,7 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from functools import cache
-from itertools import islice
+from itertools import groupby, islice
 from pathlib import Path
 
 from frames import BLOCK_KERNELS, verify_frames
@@ -317,14 +317,22 @@ def main():
     failed = 0
     workers = 1 if args.full_sweep else min(8, len(os.sched_getaffinity(0)))
     attempts = ((i, job) for i in range(1, args.repeat + 1) for job in jobs)
+    # Keep other guests off the host during calibration. A descheduled
+    # emulator can miss the PIT edge by more than the 0.1% tolerance.
+    def measuring(item):
+        _, (_, case) = item
+        return case["kernel"] == "clock_test"
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        # Keep the queue bounded even when repeating one case thousands of times.
-        while batch := list(islice(attempts, 4 * workers)):
-            for name, problem in pool.map(run, batch):
-                print(f"{'FAIL' if problem else 'ok'}  {name}")
-                if problem:
-                    print("      " + problem.rstrip().replace("\n", "\n      "))
-                    failed += 1
+        for alone, group in groupby(attempts, measuring):
+            dispatch = map if alone else pool.map
+            # Bound the queue even when repeating one case thousands of times.
+            while batch := list(islice(group, 4 * workers)):
+                for name, problem in dispatch(run, batch):
+                    print(f"{'FAIL' if problem else 'ok'}  {name}")
+                    if problem:
+                        print("      " + problem.rstrip().replace("\n", "\n      "))
+                        failed += 1
     total = len(jobs) * args.repeat
     print(f"{total - failed} of {total} boots passed")
     sys.exit(1 if failed else 0)

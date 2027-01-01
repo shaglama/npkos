@@ -1,6 +1,7 @@
 mod:cpu;
 
 use "../formats/calibration.npk".{Frequency, crystal};
+use "../formats/pvclock.npk".{kvm_signature, supported};
 use "./door.npk".{CpuId, boot_leaves, cpuid};
 
 // The first six are required. Keep the spelling used by /proc/cpuinfo.
@@ -8,6 +9,7 @@ pub enum:Feature = {
     Nx; Syscall; Fxsr; Sse2; Cx8; Pge;
     Pcid; Invpcid; Smep; Smap; Umip; Fsgsbase; Xsave; Xsaveopt; Xsavec;
     Erms; Fsrm; Pdpe1gb; X2apic; TscDeadline; ConstantTsc; NonstopTsc; Rdrand; Rdseed; Pat; Tsc;
+    KvmClock; // A guest interface, outside the CPU flag names.
 };
 pub fixed int64:REQUIRED_COUNT = 6i64;
 pub fixed string[26]:FEATURE_NAMES = [
@@ -116,16 +118,19 @@ func:structured = NIL(Processor->:p, CpuId:leaf) never fails {
     pass NIL;
 };
 
+func:matches = bool(fixed uint8[]:bytes, string:feature) never fails {
+    fixed uint8[]:name = string_bytes(feature);
+    if (bytes.len != name.len) { pass false; }
+    for (int64:i in 0i64...name.len) {
+        if (bytes[i] != name[i]) { pass false; }
+    }
+    pass true;
+};
+
 func:disabled_mask = uint32(fixed uint8[]:disabled) never fails {
+    if (raw matches(disabled, "kvmclock")) { pass raw mask(Feature.KvmClock); }
     for (int64:i in 0i64...FEATURE_NAMES.len) {
-        fixed uint8[]:name = string_bytes(FEATURE_NAMES[i]);
-        if (disabled.len == name.len) {
-            bool:same = true;
-            for (int64:j in 0i64...name.len) {
-                if (name[j] != disabled[j]) { same = false; break; }
-            }
-            if (same) { pass 1u32 << (i =>! uint32); }
-        }
+        if (raw matches(disabled, FEATURE_NAMES[i])) { pass 1u32 << (i =>! uint32); }
     }
     pass 0u32;
 };
@@ -163,6 +168,16 @@ pub func:identify = Processor(fixed uint8[]:disabled) never fails {
                  | raw mask(Feature.NonstopTsc);
     }
     p.features = p.features & (~remove);
+    if (raw has(@p, Feature.Tsc) && (remove & raw mask(Feature.KvmClock)) == 0u32
+        && (saved[0i64].ecx & (1u32 << 31u32)) != 0u32) {
+        CpuId:id = raw cpuid(40000000hexu32, 0u32);
+        if (raw kvm_signature(id.eax, id.ebx, id.ecx, id.edx)) {
+            CpuId:features = raw cpuid(40000001hexu32, 0u32);
+            if (raw supported(features.eax)) {
+                p.features = p.features | raw mask(Feature.KvmClock);
+            }
+        }
+    }
     if (raw has(@p, Feature.Tsc) && base.eax >= 15hexu32) {
         CpuId:ratio = raw cpuid(15hexu32, 0u32);
         p.tsc_rate = raw crystal(base.eax, ratio.eax, ratio.ebx, ratio.ecx);

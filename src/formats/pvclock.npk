@@ -1,0 +1,68 @@
+mod:pvclock;
+
+use "./calibration.npk".{Frequency, MAX_CYCLES, agrees};
+use "./scale.npk".{clock_scale};
+
+pub fixed int64:RETRIES = 64i64;
+
+// KVM_CPUID_SIGNATURE uses EBX, ECX, EDX in that order. Old KVM reports
+// zero as the maximum, which its ABI defines to include the feature leaf.
+pub func:kvm_signature = bool(uint32:maximum, uint32:b, uint32:c, uint32:d) never fails {
+    pass b == 4B4D564Bhexu32 && c == 564B4D56hexu32 && d == 4Dhexu32
+        && (maximum == 0u32 || (maximum >= 40000001hexu32 && maximum <= 400000FFhexu32));
+};
+
+pub func:supported = bool(uint32:features) never fails {
+    pass (features & 8u32) != 0u32;  // CLOCKSOURCE2, not the legacy MSRs.
+};
+
+func:gcd = uint64(uint64:a, uint64:b) never fails {
+    while (b != 0u64) decreases b {
+        uint64:r = a % b;
+        a = b;
+        b = r;
+    }
+    pass a;
+};
+
+// Hz = 10^9 * 2^32 / (multiplier * 2^shift). Reduce before scaling
+// either side. Decode the signed byte in a wider type, including -128.
+pub func:factor = Frequency?(uint32:multiplier, uint8:encoded) never fails {
+    if (multiplier == 0u32) { pass NIL; }
+    int64:shift = encoded => int64;
+    if (shift >= 128i64) { shift -= 256i64; }
+    if (shift < -63i64 || shift > 63i64) { pass NIL; }
+    uint64:n = 1000000000u64 << 32u64;
+    uint64:d = multiplier => uint64;
+    uint64:g = raw gcd(n, d);
+    n = n / g;
+    d = d / g;
+    while (shift > 0i64) decreases shift {
+        if ((n & 1u64) == 0u64) { n = n >> 1u64; }
+        else {
+            if (d > (~0u64 >> 1u64)) { pass NIL; }
+            d = d << 1u64;
+        }
+        shift -= 1i64;
+    }
+    // Every factor of two in the 32-bit multiplier cancelled in gcd.
+    while (shift < 0i64) decreases -shift {
+        if (n > (~0u64 >> 1u64)) { pass NIL; }
+        n = n << 1u64;
+        shift += 1i64;
+    }
+    if (raw clock_scale(n, d) == NIL) { pass NIL; }
+    pass Frequency{ numerator: n, denominator: d };
+};
+
+pub struct:Stamp = { uint64:tick; uint64:ns; Frequency:rate; };
+
+// Fresh registrations must agree both on the rate and on elapsed time.
+// The cycle cap keeps the nanosecond conversion below 2^64.
+pub func:consistent = bool(Stamp:a, Stamp:b) never fails {
+    if (b.tick <= a.tick || b.ns <= a.ns || !(raw agrees(a.rate, b.rate))) { pass false; }
+    uint64:delta = b.tick - a.tick;
+    if (delta >= MAX_CYCLES) { pass false; }
+    Frequency:f = Frequency{ numerator: delta * 1000000000u64, denominator: b.ns - a.ns };
+    pass raw agrees(a.rate, f);
+};

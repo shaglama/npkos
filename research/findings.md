@@ -679,3 +679,31 @@ validated pointer. The [scheduler](../src/nucleus/switching.npk) compares
 the numeric address with queued addresses and returns the next ticket.
 Only cleanup dereferences the word during handoff. Revisit pointer
 parameters if the compiler can express the effects of indirect calls.
+
+## N32 Repeating a call through a function parameter
+
+On 2027-01-01, compiler `2ab8d2c4` refused this module with
+`.tools/npk/npkc repeat.npk --extra-picky=no-wildx -o repeat.ll`.
+
+```nitpick
+mod:repeat;
+pub func:twice = uint32(int64->:p, func uint32(int64->) never fails:sample) never fails {
+    uint32:first = raw sample(p);
+    uint32:last = raw sample(p);
+    pass first | last;
+};
+```
+
+Both calls get `NITPICK-BORROW-015`. Each is a possible write through a pointer
+with a possible view held by the other call, even though both return numbers.
+Removing the function parameter and declaring the following function before
+`twice` makes the same calls compile.
+
+```nitpick
+func:sample = uint32(int64->:p) never fails { pass (<-p) =>! uint32; };
+```
+
+The [KVM clock](../src/nucleus/kvm.npk) borrows the page once and passes
+its address as a number to private callbacks. The [repository check](../scripts/check-repo.py)
+limits who can supply them. Neither the real callbacks nor the test callbacks
+may retain that address past disable.

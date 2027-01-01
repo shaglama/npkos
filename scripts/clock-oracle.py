@@ -5,11 +5,12 @@ import random
 import struct
 import subprocess
 import sys
+from fractions import Fraction
 
 MAX = (1 << 64) - 1
 NS = 1_000_000_000
 SEED = 0x35C10C
-ROW = struct.Struct("<25Q")
+ROW = struct.Struct("<27Q")
 RATES = [(1, 1), (1_193_182, 1), (NS, 1), (3 * NS, 1), (25_000_000 * 197, 2),
          (MAX, 1), (MAX, MAX), (NS, MAX), (MAX - 58, 18_446_744_073)]
 INVALID = (0, 0, 0)
@@ -26,6 +27,17 @@ def sample(p, q, origin, tick, base=0, phase=0):
     if base + elapsed > MAX:
         return 2, MAX, 0
     return 3, base + elapsed, rest
+
+
+def pvclock(multiplier, byte):
+    shift = int.from_bytes(bytes([byte]), "little", signed=True)
+    if not multiplier or abs(shift) > 63:
+        return 0, 0
+    ns_per_tick = Fraction(multiplier, 1 << 32) * Fraction(2) ** shift
+    hz = NS / ns_per_tick
+    if max(hz.numerator, hz.denominator, NS // hz) > MAX:
+        return 0, 0
+    return hz.numerator, hz.denominator
 
 
 def expected(p, q, start, at, a, b, origin, tick, target, delay):
@@ -53,7 +65,8 @@ def expected(p, q, start, at, a, b, origin, tick, target, delay):
             deadline = (1, due)
 
     addition = (1, target + delay) if target + delay <= MAX else (0, 0)
-    return (*division, *first, *second, carry, *deadline, *addition)
+    frequency = pvclock(start & 0xffffffff, at & 0xff)
+    return (*division, *first, *second, carry, *deadline, *addition, *frequency)
 
 
 def cases():

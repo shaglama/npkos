@@ -1,6 +1,7 @@
 mod:time;
 
-use "../nucleus/clock.npk".{calibrate};
+use "../nucleus/clock.npk".{Calibration, calibrate};
+use "../nucleus/kvm.npk".{Guest};
 use "../nucleus/cpu.npk".{Processor, Feature, has};
 use "../formats/calibration.npk".{Survey, Source, Frequency};
 use "./log.npk".{INFO, WARNING, log_put};
@@ -12,8 +13,8 @@ func:unsigned = NIL(Buffer->:b, uint64:n) never fails {
     pass NIL;
 };
 
-pub func:native_rate = Survey(Processor->:cpu, bool:pit_only) never fails {
-    Survey:s = raw calibrate(cpu, pit_only);
+func:report = Survey(Processor->:cpu, Calibration:c) never fails {
+    Survey:s = c.survey;
     Buffer:b = raw new_buffer();
     drop put_text(@b, "TSC ");
     if (s.rate == NIL) {
@@ -26,6 +27,7 @@ pub func:native_rate = Survey(Processor->:cpu, bool:pit_only) never fails {
     } else {
         Frequency:f = s.rate ??! Unreachable;
         if (s.source == Source.Pit) { drop put_text(@b, "8254 "); }
+        else if (s.source == Source.Kvm) { drop put_text(@b, "KVM "); }
         else { drop put_text(@b, "CPUID.15H "); }
         drop unsigned(@b, f.numerator);
         drop put_text(@b, "/");
@@ -37,7 +39,21 @@ pub func:native_rate = Survey(Processor->:cpu, bool:pit_only) never fails {
     }
     drop put_text(@b, " batches ");
     drop put_number(@b, s.batches);
+    if (c.guest == Guest.Absent) { drop put_text(@b, " KVM absent or masked"); }
+    if (c.guest == Guest.Unavailable) { drop put_text(@b, " KVM unavailable"); }
+    if (c.guest == Guest.Unstable) { drop put_text(@b, " KVM inconsistent"); }
+    if (c.guest == Guest.Verified) { drop put_text(@b, " KVM verified"); }
     if (s.rate == NIL) { discard(raw log_put(WARNING, @b)); }
     else { discard(raw log_put(INFO, @b)); }
     pass s;
+};
+
+pub func:native_rate = Survey(Processor->:cpu, bool:pit_only) never fails {
+    Calibration:c = raw calibrate(cpu, pit_only, false);
+    pass raw report(cpu, c);
+};
+
+pub func:counter_rate = Survey(Processor->:cpu) never fails {
+    Calibration:c = raw calibrate(cpu, false, true);
+    pass raw report(cpu, c);
 };

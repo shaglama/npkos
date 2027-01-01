@@ -1,0 +1,13 @@
+mod:clock;
+
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/kernel/time.npk".{counter_rate};
+use "../../src/formats/calibration.npk".{Survey, Frequency};
+use "../../src/formats/scale.npk".{Scale, clock_scale};
+
+func:boot_scale = Scale?(Processor->:cpu) never fails {
+    Survey:s = raw counter_rate(cpu);
+    if (s.rate == NIL) { pass NIL; }
+    Frequency:f = s.rate ??! Unreachable;
+    pass raw clock_scale(f.numerator, f.denominator);
+};

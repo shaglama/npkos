@@ -123,6 +123,8 @@ For [clock deadlines](roadmap/patterns.md#a-clock-deadline), check the sample st
 
 [Native calibration](src/nucleus/clock.npk) needs the boot CPU with IF clear before counter 0 starts. Use `native_rate(@cpu, false)` for automatic selection. Handle a missing rate. Keep both the cycle and iteration bounds. The [PIC](src/nucleus/pic.npk) and calibration share `timer_goal` to serialize port 43h. Run `scripts/host-test.sh` and `scripts/boot-test.py 'counter calibration'`.
 
+For [KVM calibration](src/nucleus/kvm.npk) use `counter_rate(@cpu)` after `prepare_blocks` on the boot CPU, with the kernel root active, IF clear and counter 0 idle. Keep the shared page alive until MSR disable even on refusal. Use aligned volatile words between matching even versions. Keep the numeric address inside the private callbacks ([N32](research/findings.md#n32-repeating-a-call-through-a-function-parameter)). Run `scripts/boot-test.py 'KVM clock' 'owned pages'` with and without `--kvm`, `scripts/host-test.sh` and `scripts/compile-test.py`.
+
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
 
 ## Tests

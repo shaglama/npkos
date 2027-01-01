@@ -5,10 +5,11 @@ use "./door.npk".{
     KernelState, kernel_state, port_in8, port_out8
 };
 use "./cpu.npk".{Processor, Feature, has};
+use "./kvm.npk".{Evidence, Guest, probe};
 use "./percpu.npk".{cpu_number, in_interrupt};
 use "../formats/calibration.npk".{
     Survey, Source, Frequency, Observation, Edge, PIT_TICKS, initial,
-    unavailable, batch, poll_edge
+    unavailable, batch, poll_edge, with_kvm
 };
 
 fixed int64:SPEAKER = 61hexi64;
@@ -91,15 +92,24 @@ func:reference = Survey(Survey:s) never fails {
     pass s;
 };
 
-// The diagnostic path can force the independent PIT measurement.
-pub func:calibrate = Survey(Processor->:cpu, bool:pit_only) never fails {
+pub struct:Calibration = { Survey:survey; Guest:guest; };
+
+// Only the full path runs after page allocation is ready. The native probe
+// can still force the independent PIT measurement during early boot.
+pub func:calibrate = Calibration(Processor->:cpu, bool:pit_only, bool:guest) never fails {
     if (!(raw has(cpu, Feature.Tsc)) || !(raw has(cpu, Feature.Sse2))) {
-        pass raw initial(false, false, false, NIL);
+        pass Calibration{ survey: raw initial(false, false, false, NIL), guest: Guest.Native };
     }
     Frequency?:claim = NIL;
     if (!pit_only) { claim = cpu.tsc_rate; }
     bool:stable = raw has(cpu, Feature.ConstantTsc) && raw has(cpu, Feature.NonstopTsc);
     Survey:s = raw initial(true, raw advances(), stable, claim);
-    if (s.source == Source.Measuring) { pass raw reference(s); }
-    pass s;
+    Guest:status = Guest.Native;
+    if (guest && !pit_only && s.source != Source.Stopped) {
+        Evidence:e = raw probe(cpu);
+        status = e.status;
+        if (e.rate != NIL) { s = raw with_kvm(s, e.rate ??! Unreachable); }
+    }
+    if (s.source == Source.Measuring) { s = raw reference(s); }
+    pass Calibration{ survey: s, guest: status };
 };

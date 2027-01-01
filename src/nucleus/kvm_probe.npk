@@ -1,0 +1,68 @@
+mod:kvm_probe;
+
+// A private host model in the unused part of a real shared page.
+// 32 holds the registration stage, 36 the version read count, 40 the
+// scenario and 44 the number of data words observed.
+use "./door.npk".{load32, store32};
+use "./kvm.npk".{registered};
+use "./page.npk".{Zone, Page, SharedPage, page_new, page_bytes, page_share, page_read};
+use "./table_probe.npk".{available};
+use "../formats/pvclock.npk".{Stamp, RETRIES};
+
+func:change = NIL(int64:p, bool:enable) never fails {
+    uint32:stage = raw load32(p + 32i64);
+    if (enable && stage == 0u32) { drop store32(p + 32i64, 1u32); }
+    else if (!enable && stage == 1u32) { drop store32(p + 32i64, 2u32); }
+    else { drop store32(p + 32i64, 3u32); }
+    pass NIL;
+};
+
+func:word = uint32(int64:p, int64:offset) never fails {
+    if (raw load32(p + 32i64) != 1u32) { drop store32(p + 32i64, 3u32); }
+    uint32:reads = raw load32(p + 36i64);
+    uint32:mode = raw load32(p + 40i64);
+    if (offset == 0i64) {
+        drop store32(p + 36i64, reads + 1u32);
+        if (mode == 1u32) { pass 1u32; }
+        if (reads == 0u32) { pass 2u32; }
+        pass 4u32;
+    }
+    drop store32(p + 44i64, raw load32(p + 44i64) + 1u32);
+    if (offset == 8i64) { pass 123u32; }
+    if (offset == 12i64) { pass 1u32; }
+    if (offset == 16i64) { pass 47u32; }
+    if (offset == 20i64) { pass 2u32; }
+    if (offset == 24i64 && mode != 2u32) {
+        if (reads == 1u32) { pass 1u32 << 30u32; }
+        pass 1u32 << 31u32;
+    }
+    if (offset == 28i64) { pass 100hexu32; }
+    pass 0u32;
+};
+
+func:exercise = bool(uint8:mode, uint64:before) never fails {
+    Page:p = (raw page_new(0i64, Zone.Any)) ??! Unreachable;
+    {
+        uint8[]:bytes = raw page_bytes(@p);
+        bytes[40] = mode;
+    }
+    SharedPage:q = raw page_share(move(p));
+    Stamp?:v = raw registered(@q, change, word);
+    uint8[16]:trace = [];
+    if (!(raw page_read(@q, 32i64, trace[0i64...16i64])) || trace[0] != 2u8
+        || raw available() + 1u64 != before) { pass false; }
+    if (mode == 1u8) {
+        pass v == NIL && (trace[4] => int64) == RETRIES && trace[12] == 0u8;
+    }
+    if (mode == 2u8) { pass v == NIL && (trace[4] => int64) == 2i64 * RETRIES; }
+    Stamp:s = v ??! Unreachable;
+    pass trace[4] == 4u8 && s.rate.numerator == 2000000000u64
+        && s.tick == 4294967419u64 && s.ns == 8589934639u64;
+};
+
+pub func:model = bool(uint8:mode) never fails {
+    uint64:before = raw available();
+    pass raw exercise(mode, before) && raw available() == before;
+};
+
+pub func:free_count = uint64() never fails { pass raw available(); };
