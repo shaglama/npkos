@@ -8,6 +8,7 @@
 - Frame and heap allocation, spin locks, page attributes, edits and guarded areas stay in the nucleus.
 - Host tests, formats and data structures have no dependency on the nucleus.
 - Nitpick modules import by name, not with a wildcard.
+- A local lock or guard cannot be replaced while its address may still be in use.
 - src/nucleus/door.npk and the floor agree on the numbers of the machine's operations.
 """
 
@@ -106,6 +107,91 @@ def check_boundary(name, text):
             complain(name, number, f"`{word}` belongs in {NUCLEUS}")
 
 
+# Recognize the binding itself, not a name in a field, literal or comment.
+# Keep the two '>' tokens of Held<List<T>> separate.
+OWNER_TOKEN = re.compile(
+    r'(?P<skip>//[^\n]*|/\*.*?\*/|r"[^"]*"|""".*?"""|'
+    r'"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|\'(?:\\.|[^\'\\])*\')'
+    r'|->|<-|=>|==|!=|<=|>=|\w+|\S', re.S
+)
+
+
+def owner_type(words, colon):
+    """Find the type just before :name, including nested type arguments."""
+    i = colon - 1
+    if i >= 0 and words[i] == "?":
+        i -= 1
+    if i < 0 or words[i] != ">":
+        return None
+    depth = 1
+    while i > 0:
+        i -= 1
+        if words[i] == ">":
+            depth += 1
+        elif words[i] == "<":
+            depth -= 1
+            if depth == 0:
+                if i and words[i - 1] in ("Held", "Lock"):
+                    return words[i - 1]
+                break
+    return None
+
+
+def owner_errors(text):
+    # N21. A whole store through a pointer is already refused for
+    # structures containing atomics. A direct assignment is allowed.
+    if not re.search(r"\b(?:Held|Lock)\b", text):
+        return
+    tokens = [m for m in OWNER_TOKEN.finditer(text) if not m.lastgroup]
+    words = [m[0] for m in tokens]
+    scopes = [{}]
+    parameters = {}
+    for i, word in enumerate(words):
+        if word == "{":
+            scopes.append(parameters)
+            parameters = {}
+        elif word == "}" and len(scopes) > 1:
+            scopes.pop()
+        elif word == ";":
+            parameters = {}
+        elif word == ":" and i + 2 < len(words):
+            kind = owner_type(words, i)
+            # An initializer after the declaration could run repeatedly
+            # in a loop. Require it on the declaration itself.
+            if kind and words[i + 2] in ("=", ";"):
+                scopes[-1][words[i + 1]] = kind
+            elif kind and words[i + 2] in (",", ")"):
+                parameters[words[i + 1]] = kind
+        elif word == "=":
+            j = i - 1
+            while j >= 0 and words[j] == ")":
+                j -= 1
+            if j < 0 or (j and words[j - 1] in (".", ":")):
+                continue
+            name = words[j]
+            for scope in reversed(scopes):
+                if name in scope:
+                    line = text.count("\n", 0, tokens[i].start()) + 1
+                    yield line, f"assign local {scope[name]} {name} only at its declaration"
+                    break
+
+
+def check_owner_examples(texts):
+    cases = [n for n in texts if n.startswith("tests/rules/") and n.endswith(".case")]
+    if not cases:
+        complain("tests/rules", 1, "no repository refusal tests")
+    for name in cases:
+        lines = texts[name].splitlines()
+        marked = [i for i, line in enumerate(lines, 1) if line.endswith("// refused")]
+        if len(marked) != 1 or not lines[0].startswith("// "):
+            complain(name, 1, "give the diagnostic first and mark one assignment with // refused")
+            continue
+        expected = [(marked[0], lines[0][3:])]
+        found = list(owner_errors(texts[name]))
+        if found != expected:
+            complain(name, 1, f"expected {expected}, got {found}")
+
+
 # Consume strings and comments too, so a quoted example is never an import.
 IMPORT = re.compile(
     r'\b(?:(pub)\b(?:\s|//[^\n]*)*)?use\b(?:\s|//[^\n]*)*"([^"\n]+)"|'
@@ -124,6 +210,9 @@ def check_imports(name, text):
         after = re.sub(r"//[^\n]*", "", text[match.end():])
         if re.match(r"\s*\.\s*\*", after):
             complain(name, line, "import by name: a wildcard makes the compiler slow (N04)")
+        if target == ROOT / "tests/support/guard.npk":
+            if match[1] or not name.startswith(("tests/refuse/", "tests/accept/")):
+                complain(name, line, "the lock model belongs only in compiler tests")
         if target == ROOT / DOOR and (match[1] or not name.startswith(NUCLEUS)):
             if not re.match(r"\s*\.\s*(?:DoorMismatch|\{\s*DoorMismatch\s*,?\s*\})\s*;", after):
                 complain(name, line, "only DoorMismatch may leave the nucleus through door.npk")
@@ -262,8 +351,11 @@ def main():
             check_links(name, text, texts)
         if name.endswith(".npk"):
             check_imports(name, text)
+            for line, error in owner_errors(text):
+                complain(name, line, error)
             if name.startswith(("src/", "tests/")) and not name.startswith(NUCLEUS):
                 check_boundary(name, text)
+    check_owner_examples(texts)
     check_host_imports(texts)
     check_door(texts[DOOR], texts[FLOOR])
     if problems:

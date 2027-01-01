@@ -1,0 +1,12 @@
+// NITPICK-TYPE-104
+mod:take_text;
+
+use "../support/guard.npk".{Lock, Held, lock_take, data};
+
+struct:Record = { string:name; };
+
+func:escape = string(Lock<Record>->:item) never fails {
+    Held<Record>:h = raw lock_take(item);
+    Record->:p = raw data(@h);
+    pass move(p.name); // refused
+};

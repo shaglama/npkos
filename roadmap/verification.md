@@ -11,6 +11,7 @@ Each card names a fault to plant, under **Must catch**. Before the pull request,
 | Kind | Folder | Runs | What it is |
 | :--- | :--- | :--- | :--- |
 | Rules | `scripts/` | always | `check-repo.py`, `roadmap.py`, sizes of stack frames, tables compared with the headers of the system |
+| Ownership | `tests/accept/`, `tests/refuse/`, `tests/rules/` | always | Compile legal examples and require one specific diagnostic on the marked line of each illegal one. Test the repository's extra rules separately on source text |
 | Host tests | `tests/host/` | always | Parsers and pure logic from `src/formats/` and others, compiled as a Linux program. Thousands of cases in a second |
 | Kernel tests | `tests/kernel/` | always | Small kernels that test one part from the inside, and kernels that must stop in the right way |
 | Program tests | `tests/linux/` | always | One program, run on Linux and on npkos. Both outputs must be the same |

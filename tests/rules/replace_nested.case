@@ -1,0 +1,12 @@
+// assign local Held h only at its declaration
+mod:replace_nested;
+
+use "../support/guard.npk".{Lock, Held, lock_take};
+
+func:replace = NIL(Lock<List<int64>>->:a, Lock<List<int64>>->:b) never fails {
+    Held<
+        List<int64>
+    >:h = raw lock_take(a);
+    (h) = raw lock_take(b); // refused
+    pass NIL;
+};

@@ -1,0 +1,12 @@
+// NITPICK-BORROW-001
+mod:return_field;
+
+use "../support/guard.npk".{Lock, Held, lock_take, data};
+
+struct:Counter = { int64:count; };
+
+func:escape = int64->(Lock<Counter>->:item) never fails {
+    Held<Counter>:h = raw lock_take(item);
+    Counter->:p = raw data(@h);
+    pass @p.count; // refused
+};

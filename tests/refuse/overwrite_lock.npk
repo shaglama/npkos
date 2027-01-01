@@ -1,0 +1,10 @@
+// NITPICK-BORROW-016
+mod:overwrite_lock;
+
+use "../support/guard.npk".{Lock, Held, lock_new, lock_take, data};
+
+func:replace = int64(Lock<int64>->:item) never fails {
+    Held<int64>:h = raw lock_take(item);
+    <-item = raw lock_new(2000i64, 17i64); // refused
+    pass <-(raw data(@h));
+};

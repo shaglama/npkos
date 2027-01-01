@@ -1,0 +1,24 @@
+mod:access;
+
+use "../support/guard.npk".{Lock, Held, lock_new, lock_take, data};
+
+struct:Counter = { int64:count; };
+
+func:finish = NIL(move Held<Counter>:_~guard) never fails { pass NIL; };
+
+func:change = int64(Lock<Counter>->:item) never fails {
+    Held<Counter>:h = raw lock_take(item);
+    {
+        Counter->:p = raw data(@h);
+        p.count = 42i64;
+    }
+    drop finish(move(h));
+    Held<Counter>:again = raw lock_take(item);
+    Counter->:p = raw data(@again);
+    pass p.count;
+};
+
+func:local = int64() never fails {
+    Lock<Counter>:item = raw lock_new(1000i64, Counter{ count: 0i64 });
+    pass raw change(@item);
+};

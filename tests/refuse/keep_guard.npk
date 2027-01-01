@@ -1,0 +1,15 @@
+// NITPICK-BORROW-002
+mod:keep_guard;
+
+use "../support/guard.npk".{Lock, Held, lock_new, lock_take};
+
+struct:Box = { Held<int64>?:saved; };
+
+func:escape = NIL() never fails {
+    Box:box = Box{ saved: NIL };
+    {
+        Lock<int64>:item = raw lock_new(1000i64, 42i64);
+        box.saved = raw lock_take(@item); // refused
+    }
+    pass NIL;
+};

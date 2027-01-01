@@ -10,12 +10,12 @@ for root in tests/kernel/*.npk; do
     [[ $root == tests/kernel/check.npk ]] || roots+=("$root")
 done
 
-echo "[1/6] Rules of the repository, and the plan"
+echo "[1/7] Rules of the repository, and the plan"
 scripts/check-repo.py
 scripts/roadmap.py
 scripts/layout.py --check
 
-echo "[2/6] Pinned tools"
+echo "[2/7] Pinned tools"
 for tool in nasm qemu-system-x86_64; do
     command -v "$tool" > /dev/null || die "need $tool"
     "$tool" --version 2> /dev/null | head -n 1 || true
@@ -23,7 +23,10 @@ done
 scripts/toolchain.sh
 export NPKOS_TOOLS_VERIFIED=1
 
-echo "[3/6] Kernels at -O0 and -O2"
+echo "[3/7] Compiler acceptance and refusal"
+scripts/compile-test.py
+
+echo "[4/7] Kernels at -O0 and -O2"
 jobs=()
 for root in "${roots[@]}"; do
     for level in O0 O2; do
@@ -39,7 +42,7 @@ scripts/check-registers.py "$LLVM_BIN/llvm-objdump" build/O2/machine.elf
 scripts/check-flush.py "$LLVM_BIN/llvm-objdump" build/{O0,O2}/flush_test.elf
 scripts/check-pat.py "$LLVM_BIN/llvm-objdump" build/{O0,O2}/{npkos,pat_test}.elf
 
-echo "[4/6] The same images from NASM and LLD"
+echo "[5/7] The same images from NASM and LLD"
 for root in "${roots[@]}"; do
     for level in O0 O2; do
         out="build/$level/$(basename "$root" .npk)"
@@ -51,10 +54,10 @@ for root in "${roots[@]}"; do
     done
 done
 
-echo "[5/6] Host tests at -O0 and -O2"
+echo "[6/7] Host tests at -O0 and -O2"
 scripts/host-test.sh
 
-echo "[6/6] Boots in QEMU"
+echo "[7/7] Boots in QEMU"
 for cpu in max qemu64; do
     echo "CPU $cpu"
     scripts/boot-test.py --cpu "$cpu"

@@ -1,0 +1,19 @@
+mod:scopes;
+
+use "../support/guard.npk".{Lock, Held, lock_take, data};
+
+struct:Pair = { int64:h; int64:item; };
+
+func:update = int64(Lock<Pair>->:item) never fails {
+    {
+        Held<Pair>:h = raw lock_take(item);
+        Pair->:p = raw data(@h);
+        p.h = 7i64;
+        p.item = 8i64;
+        // h = raw lock_take(item);
+        discard("h = raw lock_take(item);");
+    }
+    int64:h = 0i64;
+    h = 42i64;
+    pass h;
+};

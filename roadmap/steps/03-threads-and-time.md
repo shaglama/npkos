@@ -57,7 +57,7 @@ Who runs next is decided by safe code in `src/kernel/`, behind a small trait: `p
 
 ### M3.3 Waiting
 
-**After** M2.10, M3.2
+**After** M2.33, M3.2
 
 **Files** `src/kernel/wait.npk`, `tests/kernel/wait_test.npk`
 

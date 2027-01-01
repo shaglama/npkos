@@ -94,7 +94,7 @@ The physical map follows, with a start and a length in hexadecimal for each rang
 
 The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messages and `loglevel=N` to print levels below N, from 0 for silence to 8 for all messages. The last valid console setting before `--` wins. Try `scripts/run.sh quiet loglevel=7` to see the two startup messages and the RAM totals without the individual ranges. A panic still prints its report.
 
-`scripts/test.sh` runs all checks. CI runs the same script on every pull request.
+`scripts/test.sh` runs all checks. CI runs the same script on every pull request. The [compiler tests](scripts/compile-test.py) check which uses of a [lock guard model](tests/support/guard.npk) compile and which must fail at a particular source line. The model does no locking.
 
 ## How it is made
 

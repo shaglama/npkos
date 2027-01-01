@@ -30,6 +30,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/boot-test.py --kvm --full-sweep` | check every free frame on a host with room for a 6 GiB guest |
 | `scripts/heap-cost.py` | time the built `-O2` heap test on KVM, with one million allocation and release pairs per sample |
 | `scripts/host-test.sh` | build and run the host tests at both levels |
+| `scripts/compile-test.py` | check the pinned compiler's acceptances and refusals |
 | `scripts/toolchain.sh` | build or verify the pinned compiler, assembler and linker in `.tools/` |
 
 LLVM 20.1.8 is expected in `/usr/lib/llvm-20/bin`; set `LLVM_BIN` for another place. All versions are pinned in [.github/ci/pins.env](.github/ci/pins.env).
@@ -72,6 +73,8 @@ Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings
 - Use `check(@t, "name", condition)`, `check_equal(@t, "name", expected, actual)` for signed numbers and `check_equal_text` for strings. The compiler refuses overloading by argument type (`NITPICK-RESOLVE-001`).
 - A test kernel can supply `test_sys6` and `test_trap` in its own assembly file. [interrupts.asm](tests/kernel/interrupts.asm) shows both. Only return 1 from `test_trap` when the frame is ready to resume. An unhandled trap reaches `failsafe` as `MachineFault`.
 - Each `.npk` under `tests/host/` is a program that exits with zero for success. Host tests, `src/formats/` and `src/structures/` must keep the nucleus out of all their imports, including indirect ones.
+- Use `tests/accept/` for modules that must compile. In `tests/refuse/`, put the diagnostic on the first line, such as `// NITPICK-BORROW-001`, and mark the offending line with `// refused`. One error per file. [The guard model](tests/support/guard.npk) takes no locks. Only these compiler tests may import it.
+- Repository refusals are data in `tests/rules/*.case`. Put the expected message after `// ` on the first line and mark the offending assignment with `// refused`. Always include a legal use in `tests/accept/`.
 
 ## How Nitpick behaves here
 
@@ -97,6 +100,7 @@ Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings
 - Import by name, `use "../nucleus/ports.npk".{read8};`. A wildcard makes the compiler slow ([N04](research/findings.md#n04-a-wildcard-import-costs-time-that-grows-with-the-square-of-the-names)), so a check refuses it.
 - A file starts with `mod:` and the file's own name. Many short words are taken, among them `buffer`, `end`, `fail`, `fd`, `give`, `Handle`, `hidden`, `in`, `limit`, `move`, `old`, `on`, `open`, `pid`, `raw`, `release`, `result`, `stack`, `thread`, `unit`, `use` and `where`.
 - The pinned compiler accepts `noinline` but omits it from LLVM IR ([N15](research/findings.md#n15-noinline-is-missing-from-the-llvm-output)). When the call itself matters, check the optimized assembly.
+- Initialize a local `Held` or `Lock` at its declaration. Never replace one, including through a parameter or an enclosing object. The compiler can accept assignment with a live borrow ([N21](research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed)). The repository check recognizes explicitly typed locals and parameters.
 - A zero-filled array cannot create a value whose fields another module sealed. Use that module’s constructor for each element or start with an array of optionals like `Area?[200]:held = [];` ([N18](research/findings.md#n18-zeroed-arrays-respect-sealed-fields)).
 - Keep large tables in caller-owned storage. Pass slices to the code that counts and fills them. Reading a count beside an inline array can load the entire table in LLVM IR ([N16](research/findings.md#n16-reading-a-field-can-load-the-whole-structure-in-llvm-ir)).
 - Read individual scalar fields of `KernelState` through a field pointer. A whole-structure load can crash LLVM at `-O0` (N16). Passing the address of a function value to a generic can also fail type checking ([N19](research/findings.md#n19-a-pointer-to-a-function-value-in-a-generic-call)).
