@@ -36,7 +36,7 @@ Tests use tables from QEMU with several options and from real machines, stored a
 
 **Must catch** an entry of length 0: a parser that adds it to its position never ends; a parser that reads 36 bytes of a root pointer of revision 0.
 
-**State** open
+**State** in work (m4.1/acpi-root)
 
 ### M4.2 Interrupt lines and vectors
 
