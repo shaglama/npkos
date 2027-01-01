@@ -269,7 +269,7 @@ Both builds caught zero progress, a truncated x2APIC ID and a partial result on 
 
 **Must catch** overflowing the end of a configuration range or accepting a partial allocation record.
 
-**State** open
+**State** in work (m4.13/platform-tables)
 
 ### M4.14 Processor and memory locality
 
