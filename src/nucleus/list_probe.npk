@@ -1,0 +1,179 @@
+mod:list_probe;
+
+// Only lock_lists runs these probes. Neither controller has an unmasked IRQ.
+use "./door.npk".{RAM_BASE, address_of, load64, interrupts_save, interrupts_restore};
+use "./layout.npk".{Frame};
+use "./buddy.npk".{Zone, Record, record, frames_take, frames_give};
+use "./slabs.npk".{SlabKind, slab_take, slab_size, slab_give, slab_drain};
+use "./lock_list.npk".{LockList, LockEntry, list_at, current_locks, interrupt_locks};
+use "./lock_context.npk".{prepare_locks, retire_locks};
+use "./table_probe.npk".{available, inventory};
+use "./testing.npk".{test_range};
+use "./percpu.npk".{in_interrupt};
+
+func:absent = bool() never fails {
+    pass raw current_locks() == 0u64 && raw interrupt_locks() == 0u64;
+};
+
+pub func:cold = bool() never fails {
+    pass raw absent() && !(raw prepare_locks()) && raw absent();
+};
+
+// Fill one slab, then hold all other frames by their records. With one
+// free slot, failure of the second take must return exactly that slot.
+pub func:shortage = bool() never fails {
+    uint64:before = raw available();
+    SlabKind:kind = SlabKind.Locks;
+    uint64[8]:slots = [];
+    for (int64:i in 0i64...8i64) {
+        slots[i] = raw slab_take(kind, 512u64);
+        if (slots[i] == 0u64) { pass false; }
+    }
+    uint32:held = 0u32;
+    for (uint64:i in 1u64...before) {
+        uint32:n = raw frames_take(0i64, Zone.Any);
+        if (n == 0u32) { pass false; }
+        Record->:r = raw record(n => uint64);
+        r.first = held => uint64;
+        held = n;
+    }
+    if (raw available() != 0u64 || raw prepare_locks() || !(raw absent())
+        || !(raw slab_give(kind, slots[7], true)) || raw prepare_locks() || !(raw absent())
+        || raw slab_take(kind, 512u64) != slots[7]) { pass false; }
+    for (uint64:v in slots) {
+        if (!(raw slab_give(kind, v, true))) { pass false; }
+    }
+    for (uint64:i in 1u64...before) {
+        if (held == 0u32) { pass false; }
+        Record->:r = raw record(held => uint64);
+        uint32:next = r.first =>! uint32;
+        r.first = 0u64;
+        drop frames_give(held, 0i64);
+        held = next;
+    }
+    pass held == 0u32 && raw slab_drain() && raw available() == before;
+};
+
+func:fresh = bool(uint64:v, bool:high) never fails {
+    if (v < RAM_BASE || (v >= RAM_BASE + 4294967296u64) != high
+        || v % 512u64 != 0u64 || raw slab_size(SlabKind.Locks, v) != 512u64
+        || raw slab_size(SlabKind.Tokens, v) != 0u64) { pass false; }
+    for (uint64:i in 0u64...64u64) {
+        if (raw load64((v + i * 8u64) =>! int64) != 0u64) { pass false; }
+    }
+    LockList->:l = raw list_at(v);
+    for (int64:i in 0i64...15i64) {
+        uint64:entry = raw address_of(@l.entries[i]) =>! uint64;
+        if (entry != v + 32u64 + (i =>! uint64) * 32u64
+            || raw slab_size(SlabKind.Locks, entry) != 0u64) { pass false; }
+    }
+    pass true;
+};
+
+pub func:installed = bool(bool:high) never fails {
+    drop interrupts_restore(true);
+    bool:early = raw prepare_locks();
+    if (!(raw interrupts_save()) || early || !(raw absent())) { pass false; }
+    if (!(raw prepare_locks())) { pass false; }
+    uint64:boot = raw current_locks();
+    uint64:device = raw interrupt_locks();
+    pass boot != device && raw fresh(boot, high) && raw fresh(device, high)
+        && !(raw prepare_locks()) && raw current_locks() == boot && raw interrupt_locks() == device;
+};
+
+// Stand in for an occupied final slot until M2.33 takes real locks.
+func:mark = NIL(uint64:v, int64:level) never fails {
+    LockList->:l = raw list_at(v);
+    LockEntry->:entry = @l.entries[14];
+    entry.level = level;
+    entry.word = v;
+    l.highest = level;
+    l.used = 4000hexu64;
+    pass NIL;
+};
+
+func:clear_mark = bool(uint64:v, int64:level) never fails {
+    LockList->:l = raw list_at(v);
+    LockEntry->:entry = @l.entries[14];
+    if (l.used != 4000hexu64 || l.highest != level || entry.word != v || entry.level != level) {
+        pass false;
+    }
+    l.used = 0u64;
+    l.highest = 0i64;
+    pass true;
+};
+
+pub func:busy = bool() never fails {
+    uint64:boot = raw current_locks();
+    uint64:device = raw interrupt_locks();
+    drop interrupts_restore(true);
+    bool:early = raw retire_locks();
+    if (!(raw interrupts_save()) || early || raw current_locks() != boot
+        || raw interrupt_locks() != device) { pass false; }
+    uint64[2]:places = [boot, device];
+    for (uint64:v in places) {
+        drop mark(v, 5000i64);
+        if (raw retire_locks() || raw current_locks() != boot || raw interrupt_locks() != device
+            || raw slab_size(SlabKind.Locks, boot) != 512u64
+            || raw slab_size(SlabKind.Locks, device) != 512u64
+            || !(raw clear_mark(v, 5000i64))) { pass false; }
+    }
+    pass true;
+};
+
+func:handler = bool(int64:vector, uint64:boot, uint64:device) never fails {
+    if (raw interrupts_save() || raw interrupt_locks() != device) { pass false; }
+    if (vector == 2i64) { pass raw current_locks() == 0u64; }
+    if (!(raw in_interrupt()) || raw current_locks() != device) { pass false; }
+    LockList->:l = raw list_at(device);
+    if (vector == 241i64 || vector == 3i64) {
+        pass l.used == 4000hexu64 && l.highest == 5000i64;
+    }
+    if (l.used != 0u64 || raw retire_locks()) { pass false; }
+    drop mark(device, 5000i64);
+    if (vector == 242i64) { pass true; }
+    // The nested handler, the breakpoint and the dedicated NMI stack
+    // all return to the outer handler with its list still selected.
+    for (int64:part in 4i64...7i64) {
+        if (!(raw test_range(part, boot, device)) || raw current_locks() != device) {
+            pass false;
+        }
+    }
+    pass raw clear_mark(device, 5000i64);
+};
+
+pub func:inspect = NIL(Frame->:frame, int64:vector) never fails {
+    if (raw handler(vector, frame.rdx, frame.rcx)) { frame.rax = 1u64; }
+    pass NIL;
+};
+
+pub func:interrupt = bool(bool:enabled) never fails {
+    uint64:boot = raw current_locks();
+    uint64:device = raw interrupt_locks();
+    drop mark(boot, 1000i64);
+    drop interrupts_restore(enabled);
+    bool:ok = raw test_range(5i64, boot, device) && raw current_locks() == boot
+        && raw test_range(3i64, boot, device);
+    pass raw interrupts_save() == enabled && ok && !(raw in_interrupt())
+        && raw current_locks() == boot && raw interrupt_locks() == device
+        && raw clear_mark(boot, 1000i64);
+};
+
+pub func:recovered = bool(bool:high) never fails {
+    pass raw retire_locks() && raw absent() && !(raw retire_locks())
+        && raw installed(high) && raw retire_locks() && raw absent()
+        && raw slab_drain();
+};
+
+// Publish CR3 and the free heads even on failure. Otherwise the host
+// would try to read a page table at zero instead of finding the leak.
+pub func:capture = bool() never fails {
+    pass raw inventory();
+};
+
+pub func:leak = NIL() never fails {
+    if (raw prepare_locks()) {
+        discard(raw test_range(7i64, raw current_locks(), raw interrupt_locks()));
+    }
+    pass NIL;
+};

@@ -10,6 +10,10 @@ define ptr addrspace(256) @cpu_current_thread() alwaysinline {
   ret ptr addrspace(256) inttoptr (i64 48 to ptr addrspace(256))
 }
 
+define ptr addrspace(256) @cpu_held_locks() alwaysinline {
+  ret ptr addrspace(256) inttoptr (i64 56 to ptr addrspace(256))
+}
+
 define ptr addrspace(256) @cpu_panic_flag() alwaysinline {
   ret ptr addrspace(256) inttoptr (i64 64 to ptr addrspace(256))
 }
@@ -28,4 +32,8 @@ define i32 @cpu_trail_sites_count() alwaysinline {
 
 define ptr addrspace(256) @cpu_number() alwaysinline {
   ret ptr addrspace(256) inttoptr (i64 104 to ptr addrspace(256))
+}
+
+define ptr addrspace(256) @cpu_interrupt_locks() alwaysinline {
+  ret ptr addrspace(256) inttoptr (i64 128 to ptr addrspace(256))
 }

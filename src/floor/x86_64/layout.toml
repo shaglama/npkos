@@ -59,7 +59,8 @@ name = "held_locks"
 offset = 0x38
 width = 8
 count = 1
-purpose = "Address of the list of held locks"
+purpose = "Active lock list, zero before installation and on dedicated fault stacks"
+ir = true
 
 [[Cpu.fields]]
 name = "panic_flag"
@@ -108,10 +109,18 @@ count = 1
 purpose = "Top of this processor's device interrupt stack"
 
 [[Cpu.fields]]
-name = "before_task_state"
+name = "interrupt_locks"
 offset = 0x80
+width = 8
+count = 1
+purpose = "Lock list shared by nested device interrupts on this processor"
+ir = true
+
+[[Cpu.fields]]
+name = "before_task_state"
+offset = 0x88
 width = 1
-count = 896
+count = 888
 purpose = "Space for per-processor state"
 
 [[Cpu.fields]]

@@ -55,6 +55,8 @@ fixed int64:OP_INVALIDATE_ALL = 42i64;
 fixed int64:OP_INSTALL_PAT = 43i64;
 fixed int64:OP_INSTALL_STACKS = 44i64;
 pub fixed int64:OP_SPIN_UNLOCK = 45i64;
+pub fixed int64:OP_HELD_LOCKS = 46i64;
+pub fixed int64:OP_INSTALL_LOCKS = 47i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 

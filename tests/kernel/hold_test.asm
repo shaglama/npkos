@@ -27,12 +27,18 @@ test_sys6:
         mov     eax, 1
         ret
 .fire:  mov     [rel context], rdx
+        mov     [rel returning], rcx
         int     240
         mov     qword [rel context], 0
-        mov     eax, 1
+        xor     eax, eax
+        cmp     qword [rel returning], 0
+        sete    al
         ret
 
 test_flush:
+        mov     rax, [rel returning]
+        test    rax, rax
+        jnz     .during_return
         cmp     byte [rel armed], 0
         je      observe_flush
         push    rdi
@@ -42,8 +48,22 @@ test_flush:
         int     240
         mov     qword [rel context], 0
         ret
+.during_return:
+        ; The drain has the interrupted list back but still runs on the
+        ; device stack. This INT must switch lists without resetting RSP.
+        cmp     qword [gs:CPU_INTERRUPT_DEPTH], 0
+        jne     observe_flush
+        cmp     rax, [gs:CPU_HELD_LOCKS]
+        jne     observe_flush
+        int     242
+        cmp     rax, [gs:CPU_HELD_LOCKS]
+        jne     observe_flush
+        mov     qword [rel returning], 0
+        jmp     observe_flush
 
 test_trap:
+        cmp     esi, 242
+        je      .fresh
         cmp     esi, 240
         je      .outer
         cmp     esi, 241
@@ -64,9 +84,21 @@ test_trap:
         pop     rbp
         mov     eax, 1
         ret
+.fresh: cmp     qword [gs:CPU_INTERRUPT_DEPTH], 1
+        jne     .bad
+        mov     rax, [gs:CPU_HELD_LOCKS]
+        test    rax, rax
+        jz      .bad
+        cmp     rax, [gs:CPU_INTERRUPT_LOCKS]
+        jne     .bad
+        cmp     rax, [rel returning]
+        je      .bad
+        mov     eax, 1
+        ret
 .bad:   xor     eax, eax
         ret
 
         section .bss nobits alloc noexec write align=8
 context: resq   1
+returning: resq 1
 armed:   resb   1

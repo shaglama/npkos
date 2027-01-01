@@ -57,6 +57,8 @@ Keep [heap storage](src/nucleus/heap.npk) private. An owner may write only the b
 
 Use `spin_take` and `spin_give` as a pair. They count lock depth while interrupts are masked. The outer interrupt return uses the interrupt stack until cleanup finishes. The queue and lock depth will need per-CPU storage before another CPU can use them.
 
+Install the [boot and device lock lists](src/nucleus/lock_context.npk) after `prepare_blocks` with IF clear. Keep [list access](src/nucleus/lock_list.npk) private to the nucleus. A zero `current_locks()` forbids taking a guard. Device interrupts share one list across nesting. On the outer return the interrupted list is active again before deferred cleanup. Dedicated fault stacks have no active list. Run `scripts/boot-test.py 'held lock lists' 'area holds'` for these transitions.
+
 While a private root is active, finish its gather before accessing changed addresses or reusing loaned pages. `inactive_finish` is only for edits made while the root is inactive. The editor owns pages from `table_fresh`. Only supervisor mappings can be global.
 
 Create and free areas on the boot CPU with the kernel root active. Retain the whole `Area` until its last use. The view from `area_of` neither authorizes a release nor keeps the area alive. For a device, `address` can be unaligned. Access only `length` bytes through the door. The page count includes both partial ends.

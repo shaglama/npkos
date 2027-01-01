@@ -170,9 +170,11 @@ Device → its driver's state → its registers, its interrupts, its DMA memory
 
 ## Locks
 
-Two kinds. A **spin lock**, `Lock<T>`, is for a few hundred instructions without waiting. A **sleeping lock**, `SleepLock<T>`, may be held while the thread waits for a disk.
+[Boot](../src/nucleus/lock_context.npk) allocates two 512-byte lists from the lock slabs after the frame allocator starts. Each [list](../src/nucleus/lock_list.npk) has a 32-byte header and fifteen 32-byte entries. The header contains the occupied bits, highest level, saved interrupt flag and space for the pending owners in M2.11. The frame and slab allocators still use private [spin locks](../src/nucleus/spin.npk) independent of these lists.
 
-Every lock has a level, and a thread takes locks only in rising order. This is checked each time, in every build. It costs one comparison, and makes a deadlock between locks impossible.
+[Entry](../src/floor/x86_64/entry.asm) saves the active list at `%gs:0x38` in RBX and selects the device list from `%gs:0x80` only on the first device interrupt. Nested device vectors and ordinary exceptions retain that list. The four dedicated fault stacks hide the active list until return. On the outer return the interrupted list becomes active again. [The return hook](../src/nucleus/trap.npk) checks that the departing list holds no locks, then handles queued releases on the interrupt stack. A fresh device interrupt there must select the device list again without resetting the stack.
+
+Two kinds of guards are planned. A **spin lock**, `Lock<T>`, is for a few hundred instructions without waiting. A **sleeping lock**, `SleepLock<T>`, may be held while the thread waits for a disk. [M2.33](steps/02-memory.md#m233-spin-lock-guards) will check the level at each spin lock acquisition, in every build.
 
 | Levels | What | Rules |
 | :--- | :--- | :--- |
@@ -181,9 +183,9 @@ Every lock has a level, and a thread takes locks only in rising order. This is c
 | 5000 to 8999 | spin locks that interrupt handlers use | interrupts are off while one is held |
 | 9000 and up | heap, areas, holds, frames | interrupts are off. The slab lock can nest the frame lock for refill and reclamation. The frame lock is always last |
 
-The levels are constants in `src/kernel/levels.npk`, with gaps of ten. Taking a level below 5000 in an interrupt handler stops the kernel. Two locks of one level, such as the queues of two processors, are taken together by `lock_two`, which sorts them by address. `rename` locks up to four directories at a time, so these have four levels. A thread holds at most 15 locks.
+The planned levels in `src/kernel/levels.npk` have gaps of ten. Threads must acquire locks in rising order. Taking a level below 5000 in an interrupt handler stops the kernel. Two locks of one level, such as the queues of two processors, are taken together by `lock_two`, which sorts them by address. `rename` locks up to four directories at a time, so these have four levels. A thread holds at most 15 locks.
 
-The guards end with their block, in the reverse order. A thread that fails in the middle gives everything back.
+Guards normally end with their block in reverse order. A guard can move, so the list must also support release in any order. A thread that fails in the middle gives everything back.
 
 **Read much, written rarely.** Tables like mounts, routes and the names of devices are values that never change once they are published. A writer makes a new one and replaces the old one. A reader takes the current one without a lock, also inside of another reader, and doesn't wait while it has it (`Published<T>`, [M4.9](steps/04-all-processors.md)).
 

@@ -17,9 +17,10 @@ CPU_TRAIL_SITES_COUNT          equ     0x8
 CPU_NUMBER                     equ     0x68
 CPU_STACK_LIMIT                equ     0x70
 CPU_INTERRUPT_TOP              equ     0x78
-CPU_BEFORE_TASK_STATE          equ     0x80
+CPU_INTERRUPT_LOCKS            equ     0x80
+CPU_BEFORE_TASK_STATE          equ     0x88
 CPU_BEFORE_TASK_STATE_WIDTH    equ     0x1
-CPU_BEFORE_TASK_STATE_COUNT    equ     0x380
+CPU_BEFORE_TASK_STATE_COUNT    equ     0x378
 CPU_TASK_STATE                 equ     0x400
 CPU_TASK_STATE_WIDTH           equ     0x1
 CPU_TASK_STATE_COUNT           equ     0x68
