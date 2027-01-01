@@ -110,6 +110,8 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M4.13](steps/04-all-processors.md#m413-platform-timer-configuration-space-and-console) reads [HPET, MCFG and SPCR](../research/2027-01-01-platform.md) in the area tests. No new device mappings are authorized. The console and clock selection are unchanged.
 
+[M4.14](steps/04-all-processors.md#m414-processor-and-memory-locality) decodes SRAT and SLIT in the area tests. [Two-node and fallback guests](../research/2027-01-01-locality.md) check the results. Normal boot still runs only on the first processor.
+
 [M3.6](steps/03-threads-and-time.md#m36-the-processors-own-interrupt-controller-and-timer) starts the local APIC in its test kernel. [Both register interfaces](../research/2027-01-01-local-apic.md) delivered self interrupts with a nested spurious vector. Setup masks all local sources.
 
 [M3.24](steps/03-threads-and-time.md#m324-one-interrupt-at-a-deadline) adds local one-shot timers in the APIC test. The [strict timing check](../research/2027-01-01-local-timer.md) found late deliveries under nested KVM. The scheduler still uses IRQ0.

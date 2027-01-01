@@ -5,6 +5,7 @@ use "../formats/acpi.npk".{
 };
 use "../formats/madt.npk".{Item, Topology, decode_madt};
 use "../formats/platform.npk".{Hpet, Ecam, Console, decode_hpet, decode_mcfg, decode_spcr};
+use "../formats/locality.npk".{Affinity, Locality, decode_srat, locality};
 use "../nucleus/firmware.npk".{firmware_copy};
 use "./log.npk".{WARNING, log_put};
 use "./write.npk".{Buffer, new_buffer, put_text, put_hex};
@@ -114,4 +115,15 @@ pub func:read_platform = Platform(fixed uint8[]:root, uint8[]:scratch, int64:bit
     n = raw find_table(root, "SPCR", scratch);
     Console?:console = raw decode_spcr(scratch[0i64...n], bits);
     pass Platform{ timer: timer, windows: windows, console: console };
+};
+
+// Pass the successful MADT prefix. After SRAT decoding the scratch buffer
+// holds the SLIT. Keep both output slices alive for the whole view.
+pub func:read_locality = Locality(fixed uint8[]:root, uint8[]:scratch, fixed Item[]:items,
+    int64:bits, Affinity[]:out) never fails {
+    int64:n = raw find_table(root, "SRAT", scratch);
+    int64:count = raw decode_srat(scratch[0i64...n], items, bits, out);
+    int64:m = 0i64;
+    if (count != 0i64) { m = raw find_table(root, "SLIT", scratch); }
+    pass raw locality(out[0i64...count], scratch[0i64...m]);
 };

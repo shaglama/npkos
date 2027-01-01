@@ -107,6 +107,8 @@ The [ACPI reader](src/kernel/firmware.npk) follows the loader's root pointer or 
 
 The [platform tests](research/2027-01-01-platform.md) read the high precision event timer, PCI configuration ranges and serial console settings from firmware. They check the descriptions against Q35 guests and captured Lenovo and Sun records. Discovering a device leaves it untouched.
 
+A [two-node guest](research/2027-01-01-locality.md) checks which memory is near each processor and how far apart the nodes are in each direction. A second guest without locality tables uses one domain. These tests leave the allocator and scheduler unchanged.
+
 The first processor has all 256 interrupt gates. A test takes a breakpoint and resumes the interrupted code with its registers and error trail intact. On an unexpected exception the [panic report](src/kernel/exceptions.npk) names the exception, explains its error code, and prints the saved registers. The [stack trace](src/kernel/symbols.npk) gives function names and offsets for up to 16 kernel addresses, followed by any source lines from the interrupted error trail. The kernel then stops with `MachineFault`.
 
 Once the frame allocator is running, the boot processor [switches to six guarded stacks](src/nucleus/stacks.npk). A separate panic stack remains available. The [fault tests](tests/kernel/faults.asm) push past the ends of the normal and device interrupt stacks and check the reported stack name and registers.

@@ -287,4 +287,8 @@ The [host tests](../../tests/host/platform_test.npk) check every shorter prefix 
 
 **Must catch** accepting a wrapped matrix size or joining a disabled processor to an active domain.
 
-**State** open
+**State** done (#87)
+
+**As built** [The reader](../../src/kernel/firmware.npk) joins SRAT to enabled MADT processors by APIC ID. It falls back to one domain on missing or inconsistent affinity data. An unusable SLIT leaves the affinities intact. The [view](../../src/formats/locality.npk) borrows the affinity output and matrix bytes. Only the area test uses it.
+
+Both builds caught a wrapped matrix size and an assignment to a disabled slot. The [captures and boots](../../research/2027-01-01-locality.md) include asymmetric distances and the fallback. Allocation policy belongs to [M16](16-performance.md).

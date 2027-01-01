@@ -1,0 +1,223 @@
+mod:locality_test;
+
+use "../data/acpi/controllers.npk".{four_cpus};
+use "../data/acpi/domains.npk".{q35_srat, q35_slit, hp_apic, hp_srat, hp_slit};
+use "../../src/formats/acpi.npk".{Status, table_status};
+use "../../src/formats/madt.npk".{Item, CpuInfo, Availability, Topology, decode_madt};
+use "../../src/formats/locality.npk".{
+    Affinity, Locality, decode_srat, decode_slit, locality, cpu_domain, memory_domain, distance
+};
+
+func:fixtures = bool(fixed uint8[]:a, fixed uint8[]:s, fixed uint8[]:d, bool:hp) never fails {
+    if (raw table_status(a) != Status.Valid || raw table_status(s) != Status.Valid
+        || raw table_status(d) != Status.Valid) { pass false; }
+    Item[40]:items = [];
+    Affinity[24]:out = [];
+    for (int64:i in 0i64...a.len) {
+        if (raw decode_madt(a[0i64...i], items[0i64...40i64]) != NIL) { pass false; }
+    }
+    Topology:t = raw decode_madt(a, items[0i64...40i64]) ??! Unreachable;
+    for (int64:i in 0i64...s.len) {
+        if (raw decode_srat(s[0i64...i], items[0i64...t.count], 36i64, out[0i64...24i64])
+            != 0i64) { pass false; }
+    }
+    for (int64:i in 0i64...d.len) {
+        if (raw decode_slit(d[0i64...i]) != 0i64) { pass false; }
+    }
+    int64:n = raw decode_srat(s, items[0i64...t.count], 36i64, out[0i64...24i64]);
+    Locality:l = raw locality(out[0i64...n], d);
+    if (hp) {
+        if (n != 22i64 || l.side != 4i64
+            || (raw memory_domain(l, 100000000hexu64) ?? 9u32) != 1u32
+            || (raw memory_domain(l, 1C0000000hexu64) ?? 9u32) != 2u32
+            || (raw memory_domain(l, 3BFFFFFFFhexu64) ?? 9u32) != 3u32
+            || raw memory_domain(l, 3C0000000hexu64) != NIL) { pass false; }
+    } else if (n != 7i64 || l.side != 2i64
+        || (raw memory_domain(l, 7FFFFFFhexu64) ?? 9u32) != 0u32
+        || (raw memory_domain(l, 8000000hexu64) ?? 9u32) != 1u32) { pass false; }
+    if (raw memory_domain(l, 0A0000hexu64) != NIL
+        || raw distance(l, l.side =>! uint32, 0u32) != NIL
+        || raw distance(l, 0u32, ~0u32) != NIL) { pass false; }
+    for (int64:i in 0i64...t.count) {
+        pick (items[i]) {
+            (Item.Cpu(c)) {
+                uint32?:domain = raw cpu_domain(l, c);
+                if (c.state != Availability.Enabled) {
+                    if (domain != NIL) { pass false; }
+                } else {
+                    uint32:want = c.id / 2u32;
+                    if (hp) {
+                        want = (c.id - 16u32) / 4u32;
+                        if (c.id >= 32u32) { want = 3u32 - (c.id - 32u32) / 4u32; }
+                    }
+                    if ((domain ?? 9u32) != want) { pass false; }
+                }
+            },
+            (*) { }
+        }
+    }
+    for (uint32:i in 0u32...(l.side =>! uint32)) {
+        for (uint32:j in 0u32...(l.side =>! uint32)) {
+            uint8:want = 10u8;
+            if (i != j) {
+                want = 16u8;
+                if (!hp && i == 0u32) { want = 23u8; }
+                if (!hp && i == 1u32) { want = 29u8; }
+            }
+            if ((raw distance(l, i, j) ?? 0u8) != want) { pass false; }
+        }
+    }
+    pass true;
+};
+
+func:disabled = bool() never fails {
+    uint8[350]:a = raw hp_apic();
+    uint8[544]:s = raw hp_srat();
+    Item[40]:items = [];
+    Topology:t = raw decode_madt(a[0i64...350i64], items[0i64...40i64]) ??! Unreachable;
+    Affinity[22]:out = [];
+    // Substitute disabled APIC 144 for enabled APIC 16, keeping the count.
+    s[131] = 144u8;
+    if (raw decode_srat(s[0i64...544i64], items[0i64...t.count], 36i64, out[0i64...22i64])
+        != 0i64) { pass false; }
+    for (Affinity:x in out) {
+        pick (x) { (Affinity.Empty) { }, (*) { pass false; } }
+    }
+    s[131] = 16u8;
+    pass raw decode_srat(s[0i64...544i64], items[0i64...t.count], 32i64,
+        out[0i64...22i64]) == 0i64;
+};
+
+func:matrix = bool() never fails {
+    uint8[48]:b = raw q35_slit();
+    b[45] = 255u8;
+    if (raw decode_slit(b[0i64...48i64]) != 2i64) { pass false; }
+    b[44] = 11u8;
+    if (raw decode_slit(b[0i64...48i64]) != 0i64) { pass false; }
+    b[44] = 10u8;
+    b[46] = 9u8;
+    if (raw decode_slit(b[0i64...48i64]) != 0i64) { pass false; }
+    b[46] = 255u8;
+    if (raw decode_slit(b[0i64...48i64]) != 2i64) { pass false; }
+    b[4] = 47u8;
+    if (raw decode_slit(b[0i64...47i64]) != 0i64) { pass false; }
+    b[4] = 44u8;
+    b[36] = 0u8;
+    if (raw decode_slit(b[0i64...44i64]) != 0i64) { pass false; }
+    b[40] = 1u8; // 2^32 squared would wrap to zero matching an empty payload.
+    pass raw decode_slit(b[0i64...44i64]) == 0i64;
+};
+
+func:changes = bool() never fails {
+    uint8[144]:a = raw four_cpus();
+    uint8[272]:s = raw q35_srat();
+    Item[12]:items = [];
+    Topology:t = raw decode_madt(a[0i64...144i64], items[0i64...12i64]) ??! Unreachable;
+    Affinity[8]:out = [];
+    if (raw decode_srat(s[0i64...272i64], items[0i64...t.count], 36i64,
+        out[0i64...6i64]) != 0i64) { pass false; }
+    // Wrong type length, duplicate or missing CPU, zero length, overlap,
+    // address above the physical maximum and a partial final record.
+    int64[9]:offsets = [49i64, 67i64, 68i64, 130i64, 162i64, 207i64, 233i64, 233i64, 233i64];
+    uint8[9]:bad = [15u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 1u8, 41u8];
+    for (int64:i in 0i64...9i64) {
+        int64:at = offsets[i];
+        uint8:saved = s[at];
+        s[at] = bad[i];
+        if (raw decode_srat(s[0i64...272i64], items[0i64...t.count], 36i64,
+            out[0i64...8i64]) != 0i64) { pass false; }
+        s[at] = saved;
+    }
+    s[232] = 255u8;
+    int64:n = raw decode_srat(s[0i64...272i64], items[0i64...t.count], 36i64, out[0i64...8i64]);
+    uint8[60]:d = raw hp_slit();
+    Locality:l = raw locality(out[0i64...n], d[0i64...59i64]);
+    pass n == 7i64 && l.side == 0i64 && raw distance(l, 0u32, 1u32) == NIL
+        && (raw memory_domain(l, 8000000hexu64) ?? 9u32) == 1u32;
+};
+
+func:wide = bool() never fails {
+    uint8[272]:s = raw q35_srat();
+    uint8[128]:b = [];
+    for (int64:i in 0i64...64i64) { b[i] = s[i]; }
+    b[4] = 128u8;
+    b[5] = 0u8;
+    b[8] = 3u8;
+    b[50] = 9u8;
+    b[51] = 1u8;
+    b[57] = 1u8;
+    b[59] = 128u8;
+    b[64] = 2u8;
+    b[65] = 24u8;
+    b[71] = 1u8;
+    b[72] = 1u8; // Same low byte as the local APIC ID.
+    b[75] = 128u8;
+    b[76] = 1u8;
+    b[83] = 255u8;
+    b[88] = 1u8;
+    b[89] = 40u8;
+    b[93] = 1u8;
+    for (int64:i in 96i64...104i64) { b[i] = 255u8; }
+    b[104] = 1u8;
+    b[116] = 7u8;
+    CpuInfo:c = CpuInfo{ acpi_id: 3u32, id: 1u32, state: Availability.Enabled, extended: false };
+    CpuInfo:d = CpuInfo{ acpi_id: 4u32, id: 80000001hexu32,
+        state: Availability.Enabled, extended: true };
+    CpuInfo:off = CpuInfo{ acpi_id: 5u32, id: 1u32, state: Availability.Disabled, extended: false };
+    Item[3]:items = [Item.Cpu(off), Item.Cpu(c), Item.Cpu(d)];
+    Affinity[3]:out = [];
+    uint8[48]:m = raw q35_slit();
+    int64:n = raw decode_srat(b[0i64...128i64], items[0i64...3i64], 64i64, out[0i64...3i64]);
+    if (n != 3i64) { pass false; }
+    {
+        Locality:l = raw locality(out[0i64...n], m[0i64...48i64]);
+        if (l.side != 0i64 || raw cpu_domain(l, off) != NIL
+            || (raw cpu_domain(l, c) ?? 0u32) != 80000109hexu32
+            || (raw cpu_domain(l, d) ?? 0u32) != 1000000hexu32
+            || (raw memory_domain(l, ~0u64) ?? 0u32) != 1000000hexu32) { pass false; }
+    }
+    pick (out[1]) {
+        (Affinity.Cpu(id, domain, clock)) { if (clock != 0FF000000hexu32) { pass false; } },
+        (*) { pass false; }
+    }
+    pick (out[2]) {
+        (Affinity.Memory(bank)) { if (!bank.hot || !bank.persistent) { pass false; } },
+        (*) { pass false; }
+    }
+    b[104] = 2u8;
+    if (raw decode_srat(b[0i64...128i64], items[0i64...3i64], 64i64, out[0i64...3i64])
+        != 0i64) { pass false; }
+    b[104] = 1u8;
+    d.state = Availability.OnlineCapable;
+    items[2] = Item.Cpu(d);
+    pass raw decode_srat(b[0i64...128i64], items[0i64...3i64], 64i64, out[0i64...3i64]) == 0i64;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    uint8[144]:a = raw four_cpus();
+    uint8[272]:s = raw q35_srat();
+    uint8[48]:d = raw q35_slit();
+    uint8[350]:h = raw hp_apic();
+    uint8[544]:r = raw hp_srat();
+    uint8[60]:m = raw hp_slit();
+    if (!(raw fixtures(a[0i64...144i64], s[0i64...272i64], d[0i64...48i64], false))) {
+        exit 1i32;
+    }
+    if (!(raw fixtures(h[0i64...350i64], r[0i64...544i64], m[0i64...60i64], true))) {
+        exit 2i32;
+    }
+    if (!(raw disabled())) { exit 3i32; }
+    if (!(raw matrix())) { exit 4i32; }
+    if (!(raw changes())) { exit 5i32; }
+    if (!(raw wide())) { exit 6i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+};

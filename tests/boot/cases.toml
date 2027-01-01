@@ -1907,6 +1907,34 @@ status = 0
 checks = ["platform tables", "kernel root and free lists"]
 
 [[case]]
+name = "ACPI locality on two nodes with asymmetric distances"
+kernel = "areas_test"
+command = "locality split"
+memory = "256M"
+cpus = 4
+sockets = 2
+options = [
+    "-object", "memory-backend-ram,size=128M,id=ram0",
+    "-object", "memory-backend-ram,size=128M,id=ram1",
+    "-numa", "node,nodeid=0,memdev=ram0,cpus=0-1",
+    "-numa", "node,nodeid=1,memdev=ram1,cpus=2-3",
+    "-numa", "dist,src=0,dst=1,val=23",
+    "-numa", "dist,src=1,dst=0,val=29",
+]
+status = 0
+checks = ["processor and memory domains", "kernel root and free lists"]
+
+[[case]]
+name = "ACPI locality falls back to a single domain"
+kernel = "areas_test"
+command = "locality"
+memory = "256M"
+cpus = 4
+sockets = 2
+status = 0
+checks = ["processor and memory domains", "kernel root and free lists"]
+
+[[case]]
 name = "ACPI directory absent"
 kernel = "areas_test"
 command = "absent"

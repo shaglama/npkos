@@ -74,6 +74,8 @@ The [MADT decoder](../src/formats/madt.npk) keeps firmware order and full proces
 
 The [platform reader](../src/formats/platform.npk) checks each register bank and PCI configuration range against the processor's physical address width or the 16-bit port space. Each ECAM range starts at the first bus actually described. A conflict invalidates the entire allocation list. The timer and console remain independent. The area test kernel uses the descriptions only for comparison.
 
+The [locality decoder](../src/formats/locality.npk) joins SRAT to enabled MADT processors by APIC ID. Every enabled CPU needs exactly one record. Memory affinities describe disjoint intervals within the physical address width. They cannot add usable RAM. An absent or invalid SRAT selects one domain. An unusable SLIT leaves valid affinities intact. Distances are directional and need no symmetry.
+
 Each class has 64 chains of live descriptors indexed by slot number and a free list. One release puts the slot number into a ring and makes the number displaced from the ring eligible for reuse. The last 256 releases per class stay in the image even when an empty class returns its descriptor frames. A generation shared across classes distinguishes successive owners of the same address. Looking up an interior byte gives only the extent and purpose.
 
 Each page table records its number of present entries in the first kind-specific word of its [frame record](../src/nucleus/buddy.npk). The boot processor counts after the last early grant. An edit builds any new levels before attaching them. A removal detaches empty tables into a batch, stopping at the first surviving sibling. Completion reclaims those tables and detached owned pages immediately on an inactive root.

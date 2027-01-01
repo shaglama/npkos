@@ -357,6 +357,8 @@ Match `Item.Cpu` by ACPI UID or APIC ID only after checking availability. Only `
 
 Call [read_platform](../src/kernel/firmware.npk) with the directory prefix, scratch bytes, `cpu.physical_bits` and an `Ecam?[]`. Only the first `windows` slots are usable, at most 1,024. An address already includes the first bus offset. For bus `b` in that interval add `(b - first) * 1048576` bytes. Check the optional timer and console separately. The console's `stride` and `width` are in bytes. No description authorizes I/O.
 
+For [locality](../src/formats/locality.npk), pass the exact MADT item prefix to [read_locality](../src/kernel/firmware.npk) with the directory, scratch space, physical width and an `Affinity[]`. The view borrows both output arrays. Keep them unchanged until the last lookup. Empty entries select domain zero. With entries but no usable matrix, `side` is zero and `distance` gives `NIL`. A returned 255 means unreachable. Check `cpu_domain` only for processors from that MADT and `memory_domain` only for known RAM.
+
 ## An error becomes a number
 
 ```nitpick
