@@ -23,8 +23,10 @@ Each table has a header of 36 bytes with its length and a checksum. A table with
 Parse into plain values:
 
 - `APIC`: processors (types 0 and 9), I/O controllers (1), overrides of old interrupt lines (2), NMI lines (4 and 10), another address of the local controller (5),
-- `FACP`: the reset register and its value, which a restart after a panic now tries first, the ports for power, the timer,
+- `FACP`: the reset register and its value, which a restart after a panic now tries first, the ports for power, the timer and the optional `CENTURY` index at offset 108,
 - `HPET`, `MCFG` (where the PCI configuration is), `SPCR` (which serial port is the console), `SRAT` and `SLIT` (which memory is near which processor).
+
+For [M3.23](03-threads-and-time.md#m323-civil-time-and-the-battery-clock) keep the two-digit year window if `CENTURY` is absent, zero, outside the supported CMOS bank or overlaps a time or control register.
 
 `DMAR` and `IVRS` come with [M13.1](13-linux-drivers.md). The code in ACPI's own language, AML, comes with [M18.2](18-real-machines.md).
 

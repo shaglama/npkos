@@ -490,7 +490,11 @@ Serialize ports `0x70` and `0x71` in the nucleus. Preserve the NMI mask policy. 
 
 **Must catch** treating 12 AM as noon or accepting the mixed fields from a midnight update.
 
-**State** in work (m3.23/civil-time)
+**State** done (#83)
+
+**As built** The [sampler](../../src/formats/rtc_sample.npk) requires two matching snapshots under one [port claim](../../src/nucleus/rtc.npk). The boot processor reads the RTC as UTC in 1970 through 2069 until [M4.1](04-all-processors.md#m41-the-firmwares-tables) supplies century information. A failed read leaves wall time unavailable. The [calendar](../../src/formats/calendar.npk) applies the offset in signed seconds and normalized nanoseconds. Only the clock test can change it after installation.
+
+The [host oracle](../../scripts/calendar-oracle.py) checked 100,312 dates per level. The [register model](../../tests/host/rtc_test.npk) caught both a 12 AM conversion to noon and a torn snapshot during rollover. Both faults were removed. The [guest](../../tests/kernel/clock_test.npk) moved wall time back across 1970 without changing a monotonic deadline. See the [commands and results](../../research/2027-01-01-civil-time.md).
 
 ### M3.24 One interrupt at a deadline
 

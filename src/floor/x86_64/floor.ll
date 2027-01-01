@@ -72,7 +72,8 @@ declare i64 @boot_root()
                       { i64, i64, ptr, ptr, ptr, ptr, i64, i64, i64, ptr, ptr, i64 },
                       i64, [7 x i64], i64, ; clock stage, basis and atomic maximum
                       [48 x i8], [5 x i64], ; local APIC page owner, state and counters
-                      [8 x i64], ptr } ; one-shot timer and expiry callback
+                      [8 x i64], ptr, ; one-shot timer and expiry callback
+                      i64, [3 x i64] } ; civil clock claim and optional UTC offset
 @kernel_state = dso_local global %KernelState zeroinitializer, align 8
 
 ; ---- start and stop ---------------------------------------------------------------

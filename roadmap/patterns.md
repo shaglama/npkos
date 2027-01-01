@@ -303,6 +303,12 @@ pass raw after_ns(m.time, delay);
 
 Keep the resulting instant. `deadline_tick(target)` checks the source again and gives an optional absolute tick. Handle a failed conversion or a target already due. `Offline`, `Stalled` and `Saturated` cannot establish elapsed time. Bound every wait independently of the source. The [boot test](../tests/kernel/clock_test.npk) also reads the clock from IRQ0.
 
+## Reading wall time
+
+Call `wall_time()` through [kernel time](../src/kernel/time.npk) on the boot processor outside interrupts. A missing reading gives `NIL`. The [compiler example](../tests/accept/clock.npk) converts a successful reading with `from_unix`. Keep the nanosecond fraction with its second. Half a second before the epoch is second −1 plus 500,000,000 nanoseconds.
+
+Normal boot calls `start_wall()` after clock installation, with IF clear and the scheduler timer idle. It can fail without stopping boot. The [clock test](../tests/kernel/clock_test.npk) can also call `set_wall`. An invalid adjustment preserves the old offset. Use [monotonic time](#reading-monotonic-time) for elapsed intervals and deadlines.
+
 ## Numbers from outside
 
 `+` stops the kernel when a sum doesn't fit. In `tbb64` it becomes the marker `ERR` instead, and stays that through all further steps. Compiled, this is an addition and a few comparisons.

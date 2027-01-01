@@ -122,7 +122,7 @@ The runners of CI have no KVM that we could rely on. QEMU's emulated processor f
 
 ## D23: The kernel's own words for time are nanoseconds since boot
 
-[Instant](../src/formats/clock.npk) holds unsigned 64-bit nanoseconds, enough for about 584 years. Every value is finite. A delay that would overflow must fail, and waits without a deadline need a separate representation. The time of day will add an offset. The Linux interface will convert to units such as `jiffies` in `/proc` and the fields of `timespec`.
+[Instant](../src/formats/clock.npk) holds unsigned 64-bit nanoseconds, enough for about 584 years. Every value is finite. A delay that would overflow must fail, and waits without a deadline need a separate representation. [Wall time](architecture.md#civil-time) adds an offset in signed seconds and nanoseconds. A wall clock adjustment leaves every monotonic deadline intact. The Linux interface will convert to units such as `jiffies` in `/proc` and the fields of `timespec`.
 
 ## D24: The page size is 4 KiB, huge pages are an improvement
 

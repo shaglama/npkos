@@ -266,6 +266,12 @@ The [local timer](../src/nucleus/apic_timer.npk) in the APIC test kernel holds o
 
 The [journal](../src/nucleus/journal.npk) keeps its 256-byte record. Nonnegative stamps count early IRQ0 deliveries. Negative stamps hold the complement of elapsed microseconds, which fit in 55 bits even at the last nanosecond. Each record carries its own units. The log uses the last good time during a stall and stays on the early format if calibration fails. See [the measurements](../research/2027-01-01-monotonic.md).
 
+## Civil time
+
+The [battery clock](../src/nucleus/rtc.npk) seeds an optional UTC offset after the monotonic clock starts. The boot processor holds a single claim with IF clear for each read or update. It waits for two [matching samples](../src/formats/rtc_sample.npk) before associating the RTC second with a fresh monotonic instant. A missing or unstable RTC leaves the monotonic clock running. The [device notes](../research/2027-01-01-civil-time.md) explain the NMI policy, update checks and provisional century window.
+
+The [calendar](../src/formats/calendar.npk) keeps signed seconds and a nonnegative fraction below one billion nanoseconds. A conversion first shifts the origin to year one so that division rounds down even before the Unix epoch. Subtracting the monotonic sample from a civil time gives a normalized offset. Reading wall time adds that offset to a fresh healthy sample. Changing the offset cannot change the counter basis, published maximum or deadline conversions.
+
 ## Errors and numbers
 
 - Errors that a program can see are named as in the manual pages: `ENOENT`, `EINVAL`. They are declared in one file, and code of any layer above the nucleus uses them directly. One function turns an error into its number.
