@@ -1,0 +1,143 @@
+mod:copy_probe;
+
+use "../kernel/errors.npk".{EFAULT};
+use "./tables.npk".{PAGE, WINDOW};
+use "./pat.npk".{Cache};
+use "./edits.npk".{
+    Tree, Rights, private_root, program_root, table_drop, table_fresh, table_change,
+    table_remove, start_private, stop_private
+};
+use "./table_probe.npk".{available};
+use "./testing.npk".{test_range};
+use "./spin.npk".{spin_take, spin_give};
+use "./program_memory.npk".{Outside, outside, copy_in_now, copy_out_now};
+
+fixed uint64:STOP = 7FFFFFFFF000hexu64;
+
+func:rejected = bool(uint64:at, uint64:n) never fails {
+    Result<Outside>:r = outside(at, n);
+    if (r.is_error) { pass r.err == EFAULT; }
+    pass false;
+};
+
+pub func:ranges = bool() never fails {
+    Result<Outside>:whole = outside(0u64, STOP);
+    pass !whole.is_error && raw rejected(STOP, 0u64) && raw rejected(STOP - 1u64, 2u64)
+        && raw rejected(1u64, ~0u64) && raw rejected(PAGE, WINDOW)
+        && raw rejected(WINDOW, 1u64) && raw rejected(~0u64, 2u64);
+};
+
+func:rights = Rights(bool:user, bool:write) never fails {
+    pass Rights{ read: true, write: write, run: false, user: user,
+        global_page: false, cache: Cache.WriteBack };
+};
+
+func:denied = bool() never fails {
+    Outside:o = outside(0u64, 1u64) ?! Unreachable;
+    uint8[1]:bytes = [91u8];
+    pass raw copy_in_now(@o, bytes[0i64...1i64]) == 1i64 && bytes[0] == 91u8
+        && raw copy_out_now(@o, bytes[0i64...1i64]) == 1i64;
+};
+
+// Test with a present supervisor mapping at the very address a
+// program could name. Check both transitions back to the kernel.
+pub func:other_roots = bool() never fails {
+    uint64:free = raw available();
+    Tree:t = raw private_root(3i64);
+    if (!(raw denied()) || !(raw start_private(@t))) { pass false; }
+    bool:ok = (raw table_fresh(@t, 0u64, raw rights(false, true))).ok && raw denied();
+    drop stop_private(@t);
+    drop table_drop(@t);
+    pass ok && raw denied() && raw available() == free;
+};
+
+func:exclusion = bool(Tree->:t) never fails {
+    Rights:a = raw rights(false, true);
+    if ((raw table_fresh(t, PAGE, a)).ok || (raw table_change(t, 0u64, a)).ok) { pass false; }
+    atomic<int64>:word = 0i64;
+    bool:enabled = raw spin_take(@word);
+    bool:ok = raw denied();
+    drop spin_give(@word, enabled);
+    Outside:o = outside(0u64, 1u64) ?! Unreachable;
+    uint8[2]:bytes = [92u8, 93u8];
+    pass ok && raw copy_out_now(@o, bytes[0i64...2i64]) == 2i64
+        && raw copy_in_now(@o, bytes[0i64...2i64]) == 2i64 && bytes[0] == 92u8 && bytes[1] == 93u8
+        && raw copy_in_now(@o, bytes[0i64...1i64]) == 0i64 && bytes[0] == 0u8;
+};
+
+func:edges = bool(Tree->:t) never fails {
+    Outside:empty = outside(PAGE, 0u64) ?! Unreachable;
+    uint8[2]:bytes = [97u8, 0u8];
+    if (raw copy_in_now(@empty, bytes[0i64...0i64]) != 0i64
+        || raw copy_out_now(@empty, bytes[0i64...0i64]) != 0i64
+        || !(raw table_fresh(t, STOP - PAGE, raw rights(true, true))).ok) { pass false; }
+    Outside:last = outside(STOP - 1u64, 1u64) ?! Unreachable;
+    pass raw copy_out_now(@last, bytes[0i64...1i64]) == 0i64
+        && raw copy_in_now(@last, bytes[1i64...2i64]) == 0i64 && bytes[1] == 97u8;
+};
+
+// Warm both translations before revoking write access or removing
+// the second page. Check the unchanged suffix in both address spaces.
+func:cross = bool(Tree->:t, int64:which) never fails {
+    if (!(raw table_fresh(t, PAGE, raw rights(true, true))).ok) { pass false; }
+    Outside:o = outside(PAGE - 5u64, 16u64) ?! Unreachable;
+    uint8[16]:source = [];
+    uint8[16]:into = [];
+    for (int64:i in 0i64...16i64) { source[i] = 37u8; into[i] = 42u8; }
+    if (raw copy_out_now(@o, source[0i64...16i64]) != 0i64) { pass false; }
+    if (which == 3i64 && !(raw table_change(t, PAGE, raw rights(true, false))).ok) {
+        pass false;
+    }
+    if (which == 4i64 && !(raw table_remove(t, PAGE)).ok) { pass false; }
+    for (int64:i in 0i64...16i64) { source[i] = (i + 1i64) =>! uint8; }
+    int64:out_left = raw copy_out_now(@o, source[0i64...16i64]);
+    int64:read_left = raw copy_in_now(@o, into[0i64...16i64]);
+    int64:write_left = 0i64;
+    int64:missing = 0i64;
+    if (which != 2i64) { write_left = 11i64; }
+    if (which == 4i64) { missing = 11i64; }
+    if (out_left != write_left || read_left != missing) { pass false; }
+    for (int64:i in 0i64...16i64) {
+        uint8:expected = (i + 1i64) =>! uint8;
+        if (source[i] != expected) { pass false; }
+        if (i >= 5i64 && which == 3i64) { expected = 37u8; }
+        if (i >= 5i64 && which == 4i64) { expected = 42u8; }
+        if (into[i] != expected) { pass false; }
+    }
+    pass true;
+};
+
+func:all_prefixes = bool() never fails {
+    uint8[34]:bytes = [];
+    for (int64:n in 0i64...33i64) {
+        Outside:o = outside(PAGE - (n =>! uint64), 32u64) ?! Unreachable;
+        for (int64:i in 0i64...34i64) { bytes[i] = (n + i) =>! uint8; }
+        if (raw copy_out_now(@o, bytes[1i64...33i64]) != 32i64 - n) { pass false; }
+        for (int64:i in 0i64...34i64) { bytes[i] = 255u8; }
+        if (raw copy_in_now(@o, bytes[1i64...33i64]) != 32i64 - n) { pass false; }
+        for (int64:i in 0i64...34i64) {
+            uint8:expected = 255u8;
+            if (i > 0i64 && i <= n) { expected = (n + i) =>! uint8; }
+            if (bytes[i] != expected) { pass false; }
+        }
+    }
+    pass true;
+};
+
+pub func:exercise = bool(int64:which) never fails {
+    uint64:free = raw available();
+    Tree:t = raw program_root();
+    if (!(raw start_private(@t))) { pass false; }
+    bool:ok = false;
+    if ((raw table_fresh(@t, 0u64, raw rights(true, true))).ok) {
+        if (which == 0i64) { ok = raw exclusion(@t); }
+        else if (which == 1i64) { ok = raw edges(@t); }
+        else if (which == 5i64) { ok = raw all_prefixes(); }
+        else if (which == 6i64) {
+            ok = raw test_range(0i64, 0u64, 0u64) && raw test_range(1i64, 0u64, 0u64);
+        } else { ok = raw cross(@t, which); }
+    }
+    drop stop_private(@t);
+    drop table_drop(@t);
+    pass ok && raw denied() && raw available() == free;
+};

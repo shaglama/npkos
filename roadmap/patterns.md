@@ -397,6 +397,19 @@ Keep the `Result` in a local, and read `.err` and `.value` only in the branches 
 
 Run `scripts/abi.py add errno.h 'E*'` to refresh [the numbers](../abi/errnos.toml), then `scripts/abi.py` and `scripts/abi.py --check`. Extend the kernel test separately when adding a name. Keep the translation of nucleus errors in the generator.
 
+## Copying program bytes
+
+Use [outside](../src/nucleus/program_memory.npk) to check the entire interval, including its exclusive end. Use a slice of at most that size. The result counts **bytes left** in the slice. On a short transfer only the prefix is usable. A successful check does not pin the pages or guarantee a coherent snapshot.
+
+```npk
+func:read_bytes = int64(uint64:at, uint8[]:into) {
+    Outside:o = relay outside(at, into.len =>! uint64);
+    pass raw copy_in_now(@o, into);
+};
+```
+
+[The reverse direction](../tests/accept/program_copy.npk) takes a `fixed uint8[]`. Both calls refuse a nonempty transfer in interrupt context, under a spin lock or outside a program root by returning the whole count. Neither waits. Only the [copy probe](../src/nucleus/copy_probe.npk) can create a program root today. It uses the boot CPU with interrupts masked. The editor finishes each invalidation before another copy can begin.
+
 ## An operation of the machine
 
 See `read_msr` in [door.npk](../src/nucleus/door.npk) and [floor.ll](../src/floor/x86_64/floor.ll). The operation number, the switch label and the Nitpick wrapper belong together. `scripts/check-repo.py` compares the numbers and names. The value travels through a pointer because it can be negative ([N11](../research/findings.md#n11-a-machine-operation-cannot-return-a-number-below-zero)).

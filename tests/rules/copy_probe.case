@@ -1,0 +1,4 @@
+// only copy_test may import the program copy probes
+// check imports
+// file src/kernel/start.npk
+use "../nucleus/copy_probe.npk".{exercise}; // refused

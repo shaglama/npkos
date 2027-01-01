@@ -1,0 +1,4 @@
+// only the copy probe may create a program root
+// check imports
+// file src/nucleus/other.npk
+use "./edits.npk".{program_root}; // refused

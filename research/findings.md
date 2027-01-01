@@ -776,3 +776,18 @@ explicitly. Removing both from the arm still compiled, but the two panic
 boots returned 70 through the wildcard instead of 1 at both levels.
 Keep these arms until the compiler includes possible values of a dynamic
 raise in its required set.
+
+## N36 A fixed slice at the door
+
+The pinned compiler deliberately requires an explicit cast when passing a
+read-only slice to `sys`. The operation number alone gives the compiler
+no way to tell which register points to output.
+
+To reproduce on x86-64 with `.tools/npk/npkc tests/accept/program_copy.npk --extra-picky=no-wildx -o build/program_copy.ll`,
+change the source argument in [copy_out_now](../src/nucleus/program_memory.npk).
+Using `@source[0]` gives `NITPICK-TYPE-071`. Using `source.ptr` gives
+`NITPICK-TYPE-106`. The accepted form is `source.ptr =>! uint8->`.
+The IR extracts the pointer and count from the same slice. The [assembly](../src/floor/x86_64/copy.asm)
+uses this pointer only as the source and retains nothing after return.
+Keep the cast at this one call until the door can express a read-only
+pointer. The public argument remains `fixed uint8[]`.

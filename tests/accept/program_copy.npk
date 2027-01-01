@@ -1,0 +1,13 @@
+mod:program_copy;
+
+use "../../src/nucleus/program_memory.npk".{Outside, outside, copy_in_now, copy_out_now};
+
+func:read_bytes = int64(uint64:at, uint8[]:into) {
+    Outside:o = relay outside(at, into.len =>! uint64);
+    pass raw copy_in_now(@o, into);
+};
+
+func:write_bytes = int64(uint64:at, fixed uint8[]:source) {
+    Outside:o = relay outside(at, source.len =>! uint64);
+    pass raw copy_out_now(@o, source);
+};

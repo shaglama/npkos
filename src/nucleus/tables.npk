@@ -294,7 +294,7 @@ func:switch_root = bool(Processor->:cpu, Root:r) never fails {
     if (raw has(cpu, Feature.Smep)) { control = control | (1i64 << 20i64); }
     if (raw has(cpu, Feature.Umip)) { control = control | (1i64 << 11i64); }
     if (!(raw configure(cpu))) { pass false; }
-    drop install_root(r.physical, control);
+    drop install_root(r.physical, control, false);
     pass true;
 };
 

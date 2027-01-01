@@ -1,0 +1,44 @@
+mod:copy_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/errors.npk".{EFAULT};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/nucleus/physical.npk".{prepare_memory};
+use "../../src/nucleus/tables.npk".{build_root, activate};
+use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
+use "../../src/nucleus/copy_probe.npk".{ranges, other_roots, exercise};
+use "../../src/formats/reservations.npk".{Plan};
+
+func:main = int32(cstring[]:_~argv) {
+    Processor:cpu = raw boot_processor();
+    if (raw prepare_blocks() || raw prepare_memory(@cpu) != Plan.Ready
+        || raw build_root(@cpu) == NIL || !(raw activate(@cpu)) || !(raw prepare_frames())
+        || !(raw prepare_blocks())) { exit 2i32; }
+    Checks:t = raw checks_start();
+    drop check(@t, "both ends and overflow", raw ranges());
+    drop check(@t, "no copy through kernel or private roots", raw other_roots());
+    drop check(@t, "user leaves and spin exclusion", raw exercise(0i64));
+    drop check(@t, "empty and last byte", raw exercise(1i64));
+    drop check(@t, "two writable pages", raw exercise(2i64));
+    drop check(@t, "read-only second page", raw exercise(3i64));
+    drop check(@t, "removed second page", raw exercise(4i64));
+    drop check(@t, "first fault at each byte", raw exercise(5i64));
+    drop check(@t, "kernel operand faults reach trap dispatch", raw exercise(6i64));
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable, EFAULT) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};
