@@ -213,6 +213,8 @@ Host tests are programs in `tests/host/`. `host-test.sh` compiles each with `npk
 
 With `--check` it only says which files are out of date. That is part of stage 1, but only for files that changed, because it compiles.
 
+Keep manually acknowledged errors from dynamic raises outside the generated region while [N35](../../research/findings.md#n35-raising-an-error-through-a-parameter) is open. Exclude those identities from generation to avoid duplicate arms. The [errno test](../../tests/kernel/errno_test.npk) needs `Restart` and `FrameBadGive` even when `--reach` omits them.
+
 **Done when** removing a name, adding one that isn't needed, and a new error in a module are all repaired by the script; and the script is idempotent.
 
 **Must catch** two errors with the same name in two modules: the script has to use the module's name, or stop with a clear message.
