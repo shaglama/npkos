@@ -48,7 +48,7 @@ Keep `pick_next`, `became_ready` and `tick` in safe code. Pass in charged time a
 
 **Must catch** adding the currently running thread a second time on yield.
 
-**State** open
+**State** in work (m3.2/ready-queue)
 
 ### M3.3 Waiting
 
