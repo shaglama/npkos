@@ -458,7 +458,7 @@ Publish monotonic time with an atomic maximum. A backwards sample must neither w
 
 **Must catch** waiting forever on a missing PIT. A constant input must hit the independent iteration bound.
 
-**State** open
+**State** in work (m3.22/counter-calibration)
 
 ### M3.23 Civil time and the battery clock
 
