@@ -254,7 +254,7 @@ Refuse retirement with occupied entries, a dying chain, a live reservation or an
 
 **Must catch** the second context overwrites the first context's armed block.
 
-**State** open
+**State** in work (m3.14/thread-contexts)
 
 ### M3.15 Stacks and panic bounds
 
