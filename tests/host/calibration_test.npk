@@ -2,7 +2,7 @@ mod:calibration_test;
 
 use "../../src/formats/calibration.npk".{
     Frequency, Survey, Source, Edge, Observation, POLLS, MAX_CYCLES, PIT_TICKS,
-    crystal, initial, batch, poll_edge, agrees
+    crystal, initial, batch, poll_edge, agrees, survey_pit
 };
 
 func:frozen = Observation(int64:_~attempt) never fails {
@@ -25,6 +25,11 @@ func:transition = Observation(int64:attempt) never fails {
     pass Observation{ high: attempt >= 3i64, tick: 110u64 + (attempt =>! uint64) * 10u64 };
 };
 
+func:paused = Observation(int64:i) never fails {
+    if (i == 3i64) { pass Observation{ high: true, tick: 147u64 }; }
+    pass raw transition(i);
+};
+
 func:bounds = bool() never fails {
     Edge:stuck = raw poll_edge(77u64, 77u64, frozen);
     Edge:late = raw poll_edge(77u64, 77u64, expired);
@@ -32,7 +37,9 @@ func:bounds = bool() never fails {
     Edge:reverse = raw poll_edge(77u64, 77u64, backwards);
     // Write at 105, reads at 115, 125 and 135. The edge falls at 130.
     Edge:live = raw poll_edge(100u64, 110u64, transition);
-    if (live.polls != 3i64 || (live.elapsed ?? 0u64) != 25u64
+    // The load takes 15 extra ticks and the high read takes seven.
+    if ((raw poll_edge(85u64, 110u64, paused)).excess != 22u64) { pass false; }
+    if (live.polls != 3i64 || live.excess != 0u64 || (live.elapsed ?? 0u64) != 25u64
         || (raw poll_edge(~0u64, 0u64, transition)).polls != 0i64) { pass false; }
     pass stuck.elapsed == NIL && stuck.polls == POLLS
         && late.elapsed == NIL && late.polls == 1i64
@@ -99,12 +106,32 @@ func:retries = bool() never fails {
         && good.source == Source.Pit && good.batches == 10i64;
 };
 
+// Only every tenth interval has a small enough uncertainty. The
+// other 27 agree perfectly with one another at the wrong frequency.
+func:noisy = Edge(uint8:skip, int64:i) never fails {
+    if (i >= 30i64) { !!! Unreachable; }
+    if (i % 10i64 == 9i64 && i >= (skip => int64)) {
+        pass Edge{ elapsed: 100000000u64, polls: 2i64, excess: 100000u64 };
+    }
+    pass Edge{ elapsed: 90000000u64, polls: 2i64, excess: 90001u64 };
+};
+
+func:brackets = bool() never fails {
+    Survey:s = raw initial(true, true, false, NIL);
+    Survey:good = raw survey_pit(s, 0u8, noisy);
+    Survey:short = raw survey_pit(s, 10u8, noisy);
+    pass good.source == Source.Pit && good.batches == 1i64
+        && (good.rate ??! Unreachable).numerator == 119318200000000u64
+        && short.source == Source.Unstable && short.rate == NIL;
+};
+
 func:main = int32(cstring[]:_~argv) {
     if (!(raw bounds())) { exit 1i32; }
     if (!(raw leaves())) { exit 2i32; }
     if (!(raw selection())) { exit 3i32; }
     if (!(raw medians())) { exit 4i32; }
     if (!(raw retries())) { exit 5i32; }
+    if (!(raw brackets())) { exit 6i32; }
     exit 0i32;
 };
 

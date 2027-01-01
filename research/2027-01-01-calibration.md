@@ -63,6 +63,40 @@ The counter 2 survey in those boots grouped consecutive intervals in threes.
 A pause around one edge could spoil the whole batch. The log records the failed
 agreement check but does not identify which instruction was delayed.
 
+The [survey](../src/formats/calibration.npk) now records the shortest poll in each
+interval. It measures how much longer the final count write took than one such
+poll, and how much longer the last low and first high observations together
+took than two. Each excess has a floor of zero. This estimates extra delay on
+either side of the interval. It cannot bound a systematic bias in every access.
+
+If the sum exceeds a thousandth of the elapsed ticks, the survey spends the
+attempt but omits the interval from its batch. It still requires three samples
+with a spread within a thousandth of their median. It still takes at most 30
+intervals. A missing edge ends the survey immediately.
+
+The [host model](../tests/host/calibration_test.npk) supplies 27 matching but
+delayed samples and three clean ones at a different rate. The clean samples
+are exactly at the delay limit. With the first of them removed, the survey has
+to refuse the other two. Temporarily accepting every sample failed the test at
+both optimization levels. Removing the iteration bound separately timed out
+on the fixed input after three seconds at each level. Both faults were removed.
+
+On 2027-01-01 on the same host, the following checks passed all 100 boots per
+emulated CPU and all 30 KVM boots with the filter in place.
+
+```sh
+source build/ci-qemu/env
+for level in O0 O2; do
+    scripts/build.sh "-$level" src/npkos.npk
+    scripts/build.sh "-$level" tests/kernel/clock_test.npk
+done
+for cpu in max qemu64; do
+    scripts/boot-test.py --cpu "$cpu" --repeat 5 'npkos starts' \
+        'log truncates a long command line' 'counter calibration'
+done
+scripts/boot-test.py --kvm --repeat 3 'counter calibration'
+```
+
 ## References
 
 The [Intel SDM, volume 2](https://cdrdv2-public.intel.com/789581/325383-sdm-vol-2abcd.pdf) gives the ratio and crystal frequency in CPUID leaf 15H and describes ordering for RDTSC. The door fences both sides of RDTSC. Calibration adds serializing CPUID instructions around the read so it can run without assuming a particular vendor's LFENCE configuration.
