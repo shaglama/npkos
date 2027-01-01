@@ -470,8 +470,8 @@ func:shortage = bool() never fails {
         lists[i] = raw slab_take(SlabKind.Locks, 512u64);
         if (lists[i] == 0u64) { pass false; }
     }
-    if (raw new_context(@t) != NIL || !(raw slab_give(SlabKind.Locks, lists[5], true))
-        || raw new_context(@t) != NIL || raw slab_take(SlabKind.Locks, 512u64) != lists[5]) {
+    if (raw new_context(@t, "reserve") != NIL || !(raw slab_give(SlabKind.Locks, lists[5], true))
+        || raw new_context(@t, "reserve") != NIL || raw slab_take(SlabKind.Locks, 512u64) != lists[5]) {
         pass false;
     }
     for (uint64:v in lists) {
@@ -539,10 +539,10 @@ pub func:contexts = bool() never fails {
     Threads:t = raw thread_table(slots[0i64...2i64], 1u64);
     uint64:device = raw interrupt_locks();
     Context:a = raw adopt_boot(@t) ??! Unreachable;
-    Context:trial = raw new_context(@t) ??! Unreachable;
-    if (raw adopt_boot(@t) != NIL || raw new_context(@t) != NIL
+    Context:trial = raw new_context(@t, "reserve") ??! Unreachable;
+    if (raw adopt_boot(@t) != NIL || raw new_context(@t, "reserve") != NIL
         || !(raw retire_context(@t, trial)) || raw retire_context(@t, trial)) { pass false; }
-    Context:b = raw new_context(@t) ??! Unreachable;
+    Context:b = raw new_context(@t, "reserve") ??! Unreachable;
     if (a.slot == b.slot || a.locks == b.locks || device == b.locks || b.locks % 512u64 != 0u64
         || raw slab_size(SlabKind.Tokens, b.slot) != 32u64 || raw heap_extent(b.slot) != 0u64
         || raw retire_context(@t, trial) || raw let_go(b.slot, true)

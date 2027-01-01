@@ -2,7 +2,8 @@ mod:stacks;
 
 use "./areas.npk".{Area, Purpose, area_new, area_free};
 use "./door.npk".{
-    KernelState, kernel_state, install_stacks, interrupts_save, interrupts_restore, address_of
+    KernelState, ThreadRange, kernel_state, install_stacks, interrupts_save,
+    interrupts_restore, address_of
 };
 use "./percpu.npk".{in_interrupt, cpu_number};
 
@@ -43,4 +44,75 @@ pub func:enter_stacks = NIL(func int32() never fails:resume) never fails {
     s.stack_stage.store(2i64);
     drop install_stacks(@bases[0], resume, stage);
     !!! Unreachable;
+};
+
+// A thread enters below this header. Keep the owner and the bounded
+// name in the mapping itself, at a fixed address until reclamation.
+struct:Header = { Area:item; ThreadRange:bounds; };
+fixed uint64:HEADER = 96u64;
+fixed uint64:PAGE = 4096u64;
+fixed uint64:PAGES = (32768u64 + 8192u64 + HEADER + PAGE - 1u64) / PAGE;
+
+func:header = Header->(uint64:top) never fails {
+    pass #wild_ptr<Header>(top =>! int64) =>! Header->;
+};
+
+pub func:new_stack = uint64(string:name) never fails {
+    if (#size_of<Header> != 96i64 || #size_of<ThreadRange> != 56i64) { !!! Unreachable; }
+    if (name.len < 1i64 || name.len > 32i64) { pass 0u64; }
+    uint8[32]:label = [];
+    fixed uint8[]:bytes = string_bytes(name);
+    for (int64:i in 0i64...bytes.len) {
+        // Names appear verbatim on the emergency serial console.
+        if (bytes[i] < 32u8 || bytes[i] > 126u8) { pass 0u64; }
+        label[i] = bytes[i];
+    }
+    Area?:item = raw area_new(PAGES, Purpose.Stack);
+    if (item == NIL) { pass 0u64; }
+    Area:a = item ??! Unreachable;
+    uint64:stop = a.address + a.length;
+    uint64:top = stop - HEADER;
+    Header->:h = raw header(top);
+    <-h = Header{ item: a, bounds: ThreadRange{
+        base: a.address, top: top, stop: stop, name: label
+    } };
+    pass top;
+};
+
+// One writer on the boot processor, IF clear. An NMI or panic reader
+// runs to completion before the writer resumes. Never overwrite a
+// published copy. A reader sees either side of each atomic store.
+func:position = int64(KernelState->:s, int64:mask, uint64:top) never fails {
+    for (int64:i in 0i64...2i64) {
+        if ((mask & (1i64 << i)) != 0i64 && s.thread_ranges[i].top == top) { pass i; }
+    }
+    pass -1i64;
+};
+
+pub func:publish_stack = bool(uint64:top) never fails {
+    KernelState->:s = raw kernel_state();
+    int64:mask = s.stack_mask.load();
+    if (mask == 3i64 || raw position(s, mask, top) >= 0i64) { pass false; }
+    int64:i = mask & 1i64;
+    Header->:h = raw header(top);
+    s.thread_ranges[i] = h.bounds;
+    s.stack_mask.store(mask | (1i64 << i));
+    pass true;
+};
+
+pub func:withdraw_stack = bool(uint64:top) never fails {
+    KernelState->:s = raw kernel_state();
+    int64:mask = s.stack_mask.load();
+    int64:i = raw position(s, mask, top);
+    if (i < 0i64) { pass false; }
+    s.stack_mask.store(mask & ~(1i64 << i));
+    pass true;
+};
+
+pub func:free_stack = bool(uint64:top) never fails {
+    KernelState->:s = raw kernel_state();
+    if (raw position(s, s.stack_mask.load(), top) >= 0i64) { pass false; }
+    Header->:h = raw header(top);
+    Area:a = h.item;
+    pass raw area_free(a);
 };

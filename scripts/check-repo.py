@@ -330,7 +330,7 @@ def check_imports(name, module):
             boot = name == "src/npkos.npk" and re.match(r"\s*\.\s*\{prepare_locks\};", after)
             probes = ("src/nucleus/list_probe.npk", "src/nucleus/hold_probe.npk",
                       "src/nucleus/lock_probe.npk", "src/nucleus/shared/ref_probe.npk",
-                      "src/nucleus/reserve_probe.npk")
+                      "src/nucleus/reserve_probe.npk", "src/nucleus/thread_stack_probe.npk")
             probe = name in probes and re.match(
                 r"\s*\.\s*\{prepare_locks, retire_locks\};", after
             )
@@ -340,16 +340,30 @@ def check_imports(name, module):
             if public or not (boot or probe or contexts):
                 complain(name, line, "only boot and thread code may install lock lists")
         if target == ROOT / NUCLEUS / "threads.npk":
-            if public or name != "src/nucleus/reserve_probe.npk":
+            probe = name == "src/nucleus/thread_stack_probe.npk" and re.match(
+                r"\s*\.\s*\{Context, adopt_boot, new_context, retire_context, "
+                r"show_context, leave_context\};", after
+            )
+            if public or not (name == "src/nucleus/reserve_probe.npk" or probe):
                 complain(name, line, "only reserve_probe may select contexts on the boot stack")
+        if target == ROOT / NUCLEUS / "thread_stack_probe.npk":
+            if public or name != "tests/kernel/thread_stacks.npk":
+                complain(name, line, "only thread_stacks may import the thread stack probes")
+        if target == ROOT / NUCLEUS / "unwind.npk" and re.search(r"\bwalk\b", after):
+            if public or name != "src/nucleus/thread_stack_probe.npk":
+                complain(name, line, "only the thread stack probe may walk synthetic frames")
         if target == ROOT / NUCLEUS / "list_probe.npk":
             if public or name != "tests/kernel/lock_lists.npk":
                 complain(name, line, "only lock_lists may import the lock list probes")
         if target == ROOT / NUCLEUS / "stacks.npk":
-            if public or name not in (
+            boot = name in (
                 "src/npkos.npk", "tests/support/guarded.npk", "src/nucleus/stack_probe.npk",
-            ):
-                complain(name, line, "only boot code can abandon the initial stack")
+            ) and re.match(r"\s*\.\s*\{enter_stacks\};", after)
+            contexts = name == "src/nucleus/threads.npk" and re.match(
+                r"\s*\.\s*\{new_stack, free_stack, publish_stack, withdraw_stack\};", after
+            )
+            if public or not (boot or contexts):
+                complain(name, line, "only boot and thread code may manage stacks")
         if target == ROOT / NUCLEUS / "external.npk":
             if public or name not in (
                 "src/nucleus/areas.npk", "src/nucleus/edits.npk", "src/nucleus/external_probe.npk",
@@ -372,6 +386,7 @@ def check_imports(name, module):
                 "src/nucleus/hold_probe.npk", "src/nucleus/list_probe.npk",
                 "src/nucleus/lock_probe.npk", "src/nucleus/page_probe.npk",
                 "src/nucleus/shared/ref_probe.npk", "src/nucleus/reserve_probe.npk",
+                "src/nucleus/thread_stack_probe.npk",
             ):
                 complain(name, line, "only memory tests may use the shared probes")
         if target == ROOT / NUCLEUS / "pat_probe.npk":

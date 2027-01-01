@@ -258,7 +258,7 @@ Refuse retirement with occupied entries, a dying chain, a live reservation or an
 
 **As built** [Contexts](../../src/nucleus/threads.npk) use M3.1 keys. The boot slot stays in kernel state. Each additional context takes a lock list and a 32-byte token slot. Failed construction returns the list and aborts the key. The [processor layout](../../src/floor/x86_64/layout.toml) keeps the active heap slot at `%gs:0x88`. [Token cleanup](../../src/nucleus/tokens.npk) requires both the exact slot and a live owner in the active list.
 
-Only [reserve_test](../../tests/kernel/reserve_test.npk) selects contexts on the boot stack. It alternates two armed 96-byte requests across interrupts and checks their actual addresses. The low-memory case exhausts each allocation in turn. Retirement accepts an unpublished or ended context after checking the stack claim, list and slot. M3.15 must include the stack area in rollback and reclamation. M3.16 must install the slot pointer with the list in the real switch.
+Only [reserve_test](../../tests/kernel/reserve_test.npk) selects contexts on the boot stack. It alternates two armed 96-byte requests across interrupts and checks their actual addresses. The low-memory case exhausts each allocation in turn. Retirement accepts an unpublished or ended context after checking the stack claim, list and slot. [M3.15](#m315-stacks-and-panic-bounds) includes the stack area in rollback and reclamation. M3.16 must install the slot pointer with the list in the real switch.
 
 ### M3.15 Stacks and panic bounds
 
@@ -274,7 +274,13 @@ Store a bounded, owned name and usable bounds in stable storage. Keep a lock-fre
 
 **Must catch** retiring the old bounds before moving RSP loses the interrupted trace.
 
-**State** open
+**State** done (#62)
+
+**As built** Each [new context](../../src/nucleus/threads.npk) owns an [eleven-page mapping](../../src/nucleus/stacks.npk) between guards. The 96-byte header starts at the initial stack top. It holds the full area owner, bounds and a copy of 1–32 printable ASCII bytes. Leave 8 KiB above the mapping base for the floor. Boot keeps its own stack and has `top == 0` in its context.
+
+With IF clear, call `show_context` for the incoming thread after dispatch and before moving RSP. Call `leave_context` for the outgoing one on the new stack. A two-bit mask publishes independent copies in kernel state. The [reader](../../src/nucleus/unwind.npk) runs on the same processor as the suspended writer. This storage must become per-CPU before parallel switches. The floor saves RSP at `%gs:0x90` on entry to the panic path for checks without a trap frame.
+
+The [probe](../../src/nucleus/thread_stack_probe.npk) uses synthetic frames and samples the handover through vector 2 on IST1. It checks each allocation boundary, both guards, name ownership and the final frame inventory. [M3.16](#m316-switching-stacks-voluntarily) will run code on these stacks.
 
 ### M3.16 Switching stacks voluntarily
 

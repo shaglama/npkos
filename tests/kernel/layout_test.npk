@@ -36,6 +36,7 @@ func:main = int32(cstring[]:_~argv) {
     if (!(raw field_matches(cpu, @blocks[1i64], 20i64))) { !!! DoorMismatch; }
     if (!(raw field_matches(cpu, @cpu.interrupt_locks, 21i64))) { !!! DoorMismatch; }
     if (!(raw field_matches(cpu, @cpu.heap_slot, 22i64))) { !!! DoorMismatch; }
+    if (!(raw field_matches(cpu, @cpu.panic_rsp, 23i64))) { !!! DoorMismatch; }
 
     Uart:console = raw uart_console();
     drop uart_write(@console, "processor layout fine\n");

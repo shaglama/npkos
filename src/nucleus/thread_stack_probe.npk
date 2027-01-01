@@ -1,0 +1,212 @@
+mod:thread_stack_probe;
+
+// This kernel stays on the original stack. Test thread stacks contain
+// synthetic frame pairs and are never used for execution.
+use "./door.npk".{KernelState, kernel_state, store8, store64, address_of};
+use "./layout.npk".{Frame};
+use "./testing.npk".{test_range};
+use "./tables.npk".{PAGE, Mapping, lookup};
+use "./table_probe.npk".{available, inventory};
+use "./buddy.npk".{Record, Zone, record, frames_take, frames_give, free_count};
+use "./areas.npk".{area_drain, area_of, View, Purpose};
+use "./slabs.npk".{slab_drain};
+use "./lock_context.npk".{prepare_locks, retire_locks};
+use "./threads.npk".{Context, adopt_boot, new_context, retire_context, show_context, leave_context};
+use "./unwind.npk".{stack_top, stack_guard, thread_label, walk};
+use "../structures/thread_state.npk".{
+    ThreadSlot, ThreadKey, Threads, Action, Change, thread_table, thread_reserve, thread_change
+};
+
+pub func:start = bool() never fails { pass raw prepare_locks(); };
+
+func:drain = bool() never fails {
+    pass raw retire_locks() && raw slab_drain() && raw area_drain();
+};
+
+// From a cold pool the boot lists, token slab, two page tables,
+// eleven payload frames and one area descriptor frame need 16 grants.
+func:attempt = bool(uint64:grants) never fails {
+    if (!(raw start())) { pass grants == 0u64; }
+    ThreadSlot?[2]:slots = [];
+    Threads:t = raw thread_table(slots[0i64...2i64], 1u64);
+    if (raw adopt_boot(@t) == NIL) { pass false; }
+    Context?:c = raw new_context(@t, "pressure");
+    if ((c != NIL) != (grants == 16u64)) { pass false; }
+    if (c != NIL && !(raw retire_context(@t, c ??! Unreachable))) { pass false; }
+    ThreadKey:k = raw thread_reserve(@t) ??! Unreachable;
+    pass raw thread_change(@t, k, Action.Abort, NIL, 0i64) == Change.Applied && raw drain();
+};
+
+func:return_one = uint32(uint32:n) never fails {
+    Record->:r = raw record(n => uint64);
+    uint32:next = r.first =>! uint32;
+    r.first = 0u64;
+    drop frames_give(n, 0i64);
+    pass next;
+};
+
+pub func:pressure = bool() never fails {
+    if (!(raw drain())) { pass false; }
+    uint64:before = raw available();
+    uint32:held = 0u32;
+    for (uint64:i in 512u64...before) {
+        uint32:n = raw frames_take(0i64, Zone.Any);
+        if (n == 0u32) { pass false; }
+        Record->:r = raw record(n => uint64);
+        r.first = held => uint64;
+        held = n;
+    }
+    for (uint64:i in 0u64...17u64) {
+        if (!(raw attempt(i)) || raw free_count() != 512u64 + i
+            || raw available() != 512u64 + i) { pass false; }
+        held = raw return_one(held);
+    }
+    for (uint64:i in 529u64...before) { held = raw return_one(held); }
+    pass held == 0u32 && raw free_count() == before && raw available() == before && raw start();
+};
+
+fixed string:SECOND = "01234567890123456789012345678901";
+
+func:base = uint64(uint64:top) never fails { pass top + 96u64 - 11u64 * PAGE; };
+
+func:prepare = bool(uint64:top) never fails {
+    uint64:first = raw base(top);
+    View:v = raw area_of(first) ??! Unreachable;
+    if (top % 16u64 != 0u64 || v.address != first || v.pages != 11u64 || v.what != Purpose.Stack
+        || raw lookup(first - PAGE) != NIL || raw lookup(first + v.length) != NIL) { pass false; }
+    for (uint64:i in 0u64...11u64) {
+        Mapping:m = raw lookup(first + i * PAGE) ??! Unreachable;
+        if (!m.writable || m.executable || m.size != PAGE) { pass false; }
+    }
+    drop store64(first =>! int64, top - 16u64);
+    drop store64((first + 8u64) =>! int64, 101u64);
+    drop store64((top - 16u64) =>! int64, 0u64);
+    drop store64((top - 8u64) =>! int64, 201u64);
+    pass true;
+};
+
+func:label = bool(uint64:v, bool:guard, string:expected) never fails {
+    uint8[32]:name = raw thread_label(v, guard);
+    fixed uint8[]:bytes = string_bytes(expected);
+    for (int64:i in 0i64...name.len) {
+        uint8:b = 0u8;
+        if (i < bytes.len) { b = bytes[i]; }
+        if (b != name[i]) { pass false; }
+    }
+    pass true;
+};
+
+func:chain = bool(uint64:rsp, uint64:rbp, uint64:first, uint64:second) never fails {
+    Frame[1]:frames = [];
+    Frame->:f = @frames[0];
+    f.rsp = rsp;
+    f.rbp = rbp;
+    f.rip = 17u64;
+    uint64[16]:sites = raw walk(f);
+    pass sites[0] == 17u64 && sites[1] == first && sites[2] == second && sites[3] == 0u64;
+};
+
+// The guard begins after the header. Only a complete pair below
+// the first header byte belongs to the interrupted frame chain.
+func:visible = bool(uint64:top, string:name) never fails {
+    uint64:first = raw base(top);
+    uint64:stop = top + 96u64;
+    pass raw stack_top(first) == top && raw stack_top(top - 1u64) == top
+        && raw stack_top(first - 1u64) == 0u64 && raw stack_top(top) == 0u64
+        && raw stack_top(stop) == 0u64 && raw label(first, false, name)
+        && raw label(top - 1u64, false, name) && raw label(top, false, "")
+        && raw label(first - PAGE, true, name) && raw label(first - 1u64, true, name)
+        && raw label(stop, true, name) && raw label(stop + PAGE - 1u64, true, name)
+        && raw label(first - PAGE - 1u64, true, "") && raw label(stop + PAGE, true, "")
+        && raw label(stop - 1u64, true, "") && raw label(first, true, "")
+        && raw (raw stack_guard(first - 1u64)).eq("thread")
+        && raw (raw stack_guard(stop)).eq("thread")
+        && raw chain(first, first, 100u64, 200u64)
+        && raw chain(top - 16u64, top - 16u64, 200u64, 0u64)
+        && raw chain(first, top - 8u64, 0u64, 0u64)
+        && raw chain(first, first + 1u64, 0u64, 0u64)
+        && raw chain(first + 8u64, first, 0u64, 0u64);
+};
+
+// Reached from the dedicated NMI stack on each side of publication.
+pub func:inspect = NIL(Frame->:f) never fails {
+    KernelState->:s = raw kernel_state();
+    int64:mask = s.stack_mask.load();
+    int64:count = (mask & 1i64) + ((mask >> 1i64) & 1i64);
+    if (f.rdx != 0u64) { count -= 1i64; }
+    if (f.rcx != 0u64) { count -= 1i64; }
+    if (count == 0i64 && raw stack_top(raw address_of(f) =>! uint64) != 0u64
+        && (f.rdx == 0u64 || raw visible(f.rdx, "worker"))
+        && (f.rcx == 0u64 || raw visible(f.rcx, SECOND))) { f.rax = 1u64; }
+    pass NIL;
+};
+
+func:absent = bool(uint64:top) never fails {
+    uint64:first = raw base(top);
+    pass raw stack_top(first) == 0u64 && raw label(first, false, "")
+        && raw label(first - 1u64, true, "") && raw label(top + 96u64, true, "")
+        && raw chain(first, first, 0u64, 0u64);
+};
+
+// Follow a link out of the low frame while both ranges are live.
+// Even a pointer into the other stack's valid high frame must stop.
+func:bad_links = bool(uint64:a, uint64:b) never fails {
+    uint64:first = raw base(a);
+    uint64[4]:targets = [first - 16u64, a, a + 96u64, b - 16u64];
+    for (uint64:v in targets) {
+        drop store64(first =>! int64, v);
+        if (!(raw chain(first, first, 100u64, 0u64))) { pass false; }
+    }
+    drop store64(first =>! int64, a - 16u64);
+    pass true;
+};
+
+func:dispatch = bool(Threads->:t, Context:a, Context:b, Action:why) never fails {
+    pass raw thread_change(t, a.key, why, b.key, 0i64) == Change.Applied;
+};
+
+func:retired = bool(Threads->:t, Context:c) never fails {
+    pass raw retire_context(t, c) && !(raw retire_context(t, c))
+        && raw lookup(raw base(c.top)) == NIL && raw absent(c.top)
+        && raw thread_change(t, c.key, Action.Collect, NIL, 0i64) == Change.Applied;
+};
+
+pub func:handover = bool() never fails {
+    ThreadSlot?[3]:slots = [];
+    Threads:t = raw thread_table(slots[0i64...3i64], 1u64);
+    Context:boot = raw adopt_boot(@t) ??! Unreachable;
+    if (raw new_context(@t, "") != NIL || raw new_context(@t, "bad\nname") != NIL
+        || raw new_context(@t, "012345678901234567890123456789012") != NIL) { pass false; }
+    uint8[6]:source = [119u8, 111u8, 114u8, 107u8, 101u8, 114u8];
+    int64:at = raw address_of(@source[0]);
+    Context:a = raw new_context(@t, string_from_bytes(#wild_ptr<uint8>(at), 6i64)) ??! Unreachable;
+    drop store8(at, 120u8);
+    Context:b = raw new_context(@t, SECOND) ??! Unreachable;
+    if (a.top >= b.top || !(raw prepare(a.top)) || !(raw prepare(b.top))
+        || !(raw absent(a.top)) || !(raw absent(b.top)) || raw show_context(@t, a)
+        || raw thread_change(@t, a.key, Action.Publish, NIL, 0i64) != Change.Applied
+        || raw thread_change(@t, b.key, Action.Publish, NIL, 0i64) != Change.Applied) {
+        pass false;
+    }
+    if (!(raw test_range(3i64, 0u64, 0u64)) || !(raw dispatch(@t, boot, a, Action.Yield))
+        || !(raw show_context(@t, a))
+        || !(raw test_range(3i64, a.top, 0u64)) || !(raw leave_context(@t, boot))
+        || !(raw test_range(3i64, a.top, 0u64)) || raw show_context(@t, a)) { pass false; }
+
+    // Just before changing RSP a fault still needs a. Immediately
+    // afterwards a dedicated handler can still need either range.
+    if (!(raw dispatch(@t, a, b, Action.Exit)) || !(raw test_range(3i64, a.top, 0u64))
+        || !(raw show_context(@t, b)) || !(raw test_range(3i64, a.top, b.top))
+        || !(raw bad_links(a.top, b.top)) || raw retire_context(@t, a)
+        || !(raw test_range(3i64, a.top, b.top)) || !(raw leave_context(@t, a))
+        || !(raw absent(a.top)) || !(raw test_range(3i64, 0u64, b.top))
+        || !(raw retired(@t, a)) || !(raw test_range(3i64, 0u64, b.top))) { pass false; }
+    pass raw dispatch(@t, b, boot, Action.Exit) && raw show_context(@t, boot)
+        && raw test_range(3i64, 0u64, b.top) && raw leave_context(@t, b)
+        && raw test_range(3i64, 0u64, 0u64) && raw absent(b.top) && raw retired(@t, b);
+};
+
+pub func:recovered = bool() never fails {
+    bool:ok = raw drain() && raw available() == raw free_count();
+    pass raw inventory() && ok;
+};

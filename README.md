@@ -63,6 +63,8 @@ The [thread table](src/structures/thread_state.npk) checks which thread can run 
 
 A [test kernel](tests/kernel/reserve_test.npk) alternates between two [thread contexts](src/nucleus/threads.npk) on the boot stack. Each has its own lock list and can reserve a heap block. The test asks for two blocks of the same size, allocates a third in an interrupt and verifies that each context gets the address it reserved.
 
+Each new context gets a [guarded stack](src/nucleus/stacks.npk). A [test](tests/kernel/thread_stacks.npk) builds synthetic call frames on two stacks and checks the panic unwinder through the NMI gate. During the simulated switch either stack can be traced, and a frame on one cannot lead into the other.
+
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 
 [A live test](tests/kernel/flush_test.npk) switches to a private root and repeats the 50,000 edits. It reads through the new mappings and checks that a removed page faults and a page made read-only refuses a write. The kernel holds removed pages and empty tables until the processor has invalidated the old translations.

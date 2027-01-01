@@ -5,6 +5,7 @@ use "./lock_context.npk".{boot_context, boot_slot, new_list, give_list, install,
 use "./lock_list.npk".{active_slot, slot_at, current_locks, interrupt_locks};
 use "./slabs.npk".{SlabKind, slab_take, slab_size, slab_give};
 use "./preempt.npk".{preempt_depth};
+use "./stacks.npk".{new_stack, free_stack, publish_stack, withdraw_stack};
 use "../structures/thread_state.npk".{
     Threads, ThreadKey, ThreadSlot, Phase, Change, Action, running_thread,
     thread_reserve, thread_change, thread_view
@@ -12,7 +13,12 @@ use "../structures/thread_state.npk".{
 
 // A view within one thread table. Validate the generation and phase before
 // following either address. Only the boot pair outlives its table.
-pub struct:Context = { sealed ThreadKey:key; sealed uint64:locks; sealed uint64:slot; };
+pub struct:Context = {
+    sealed ThreadKey:key;
+    sealed uint64:locks;
+    sealed uint64:slot;
+    sealed uint64:top;       // zero for the independent boot stack
+};
 
 pub func:adopt_boot = Context?(Threads->:t) never fails {
     if (!(raw boot_context()) || raw running_thread(t) != NIL
@@ -21,13 +27,13 @@ pub func:adopt_boot = Context?(Threads->:t) never fails {
     if (fresh == NIL) { pass NIL; }
     ThreadKey:k = fresh ??! Unreachable;
     if (raw thread_change(t, k, Action.Boot, NIL, 0i64) != Change.Applied) { !!! Unreachable; }
-    pass Context{ key: k, locks: raw current_locks(), slot: raw active_slot() };
+    pass Context{ key: k, locks: raw current_locks(), slot: raw active_slot(), top: 0u64 };
 };
 
 // The compiler returns the exact address of a HeapSlot as a token. Use the
 // 32-byte token class so neither a heap return nor a 48-byte area token
 // can claim its storage. The slot stays put through cancellation and reuse.
-pub func:new_context = Context?(Threads->:t) never fails {
+pub func:new_context = Context?(Threads->:t, string:name) never fails {
     if (#size_of<HeapSlot> != 32i64) { !!! Unreachable; }
     if (!(raw boot_context()) || raw running_thread(t) == NIL) { pass NIL; }
     ThreadKey?:fresh = raw thread_reserve(t);
@@ -39,12 +45,41 @@ pub func:new_context = Context?(Threads->:t) never fails {
         if (v != 0u64) {
             HeapSlot->:p = raw slot_at(v);
             <-p = HeapSlot{ owner: 0u64, block: 0u64, bytes: 0u64, armed: false };
-            pass Context{ key: k, locks: locks, slot: v };
+            uint64:top = raw new_stack(name);
+            if (top != 0u64) { pass Context{ key: k, locks: locks, slot: v, top: top }; }
+            drop give_slot(v);
         }
         drop give_list(locks);
     }
     if (raw thread_change(t, k, Action.Abort, NIL, 0i64) != Change.Applied) { !!! Unreachable; }
     pass NIL;
+};
+
+func:give_slot = NIL(uint64:v) never fails {
+    KernelState->:s = raw kernel_state();
+    if (!(raw slab_give(SlabKind.Tokens, v, s.poison.load() != 0i64))) { !!! Unreachable; }
+    pass NIL;
+};
+
+// After dispatch and before changing RSP. Boot bounds are already visible.
+pub func:show_context = bool(Threads->:t, Context:c) never fails {
+    if (!(raw boot_context())) { pass false; }
+    ThreadSlot?:v = raw thread_view(t, c.key);
+    if (v == NIL || (v ??! Unreachable).phase != Phase.Running) { pass false; }
+    pass c.top == 0u64 || raw publish_stack(c.top);
+};
+
+// On the incoming stack only. Acknowledging Leave allows reuse, so the
+// panic path must have stopped advertising this range before that point.
+pub func:leave_context = bool(Threads->:t, Context:c) never fails {
+    if (!(raw boot_context())) { pass false; }
+    ThreadSlot?:v = raw thread_view(t, c.key);
+    if (v == NIL) { pass false; }
+    ThreadSlot:r = v ??! Unreachable;
+    if (!r.busy || r.phase == Phase.Running) { pass false; }
+    if (c.top != 0u64 && !(raw withdraw_stack(c.top))) { pass false; }
+    if (raw thread_change(t, c.key, Action.Leave, NIL, 0i64) != Change.Applied) { !!! Unreachable; }
+    pass true;
 };
 
 pub func:resources_idle = bool(Threads->:t, Context:c) never fails {
@@ -66,12 +101,11 @@ pub func:retire_context = bool(Threads->:t, Context:c) never fails {
     if (v == NIL) { pass false; }
     ThreadSlot:r = v ??! Unreachable;
     if (r.busy || (r.phase != Phase.Reserved && r.phase != Phase.Ended)
-        || !(raw resources_idle(t, c))) { pass false; }
+        || !(raw resources_idle(t, c)) || !(raw free_stack(c.top))) { pass false; }
     Action:a = Action.Abort;
     if (r.phase == Phase.Ended) { a = Action.Reap; }
     if (raw thread_change(t, c.key, a, NIL, 0i64) != Change.Applied) { !!! Unreachable; }
-    KernelState->:s = raw kernel_state();
-    if (!(raw slab_give(SlabKind.Tokens, c.slot, s.poison.load() != 0i64))) { !!! Unreachable; }
+    drop give_slot(c.slot);
     drop give_list(c.locks);
     pass true;
 };
