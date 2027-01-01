@@ -133,6 +133,8 @@ The [kernel log](src/kernel/log.npk) holds the last 1,024 messages. A [test](tes
 
 The serial driver uses a [range of eight ports](src/nucleus/ports.npk) granted once by the kernel. The panic handler can take over the console even if the driver failed during setup.
 
+The first [Linux ABI definitions](src/linux/abi) cover `stat`, `sigaction`, `termios2` and `clone_args` on x86-64. [Host tests](tests/host/abi_test.npk) check the bytes produced for each structure. Running Linux programs in this kernel is still ahead.
+
 ## Try it
 
 You need Linux on x86-64 with git, curl, Python 3.11 or newer, QEMU, NASM, and LLVM **20.1.8** in `/usr/lib/llvm-20/bin`. Set `LLVM_BIN` if yours is in another directory.
@@ -157,6 +159,8 @@ The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messag
 
 `scripts/test.sh` runs all checks. CI runs the same script on every pull request. The [compiler tests](scripts/compile-test.py) check which uses of the [kernel guards](src/nucleus/lock.npk) compile and which must fail at a particular source line.
 
+The [ABI check](scripts/abi.py) needs a C compiler (`cc` or set `CC`) and Linux userspace headers. On Ubuntu the packages are `gcc` and `linux-libc-dev`.
+
 The [ACPI-off test](research/2027-01-01-acpi.md) needs SeaBIOS 1.17.0. Its [setup script](scripts/acpi-bios.sh) copies a matching system ROM or uses curl, `dpkg-deb` and tar to extract it from a verified Ubuntu package. It caches the ROM in `.tools/bin/`. Other boots use QEMU's default firmware.
 
 [Repository checks](scripts/sharing.py) cover rules for sharing an object across threads. They follow a shared trait to the types that implement it and check how each one protects its fields. A [test kernel](tests/kernel/ref_test.npk) uses [counted owners](src/nucleus/ref.npk) for 3,000 lookups across two locks. It also releases a chain of 100,000 objects without growing the stack. Cleanup waits for the last spin guard and the outermost interrupt to finish.
@@ -167,7 +171,8 @@ The [ACPI-off test](research/2027-01-01-acpi.md) needs SeaBIOS 1.17.0. Its [setu
 | :--- | :--- |
 | [src/floor/](src/floor/x86_64) | What Nitpick cannot say: the first instructions after the boot loader, and the few functions that the compiler expects under every program, in assembly and LLVM IR |
 | [src/nucleus/](src/nucleus) | The only Nitpick code that may use raw pointers and the machine's instructions. It gives the rest of the kernel a safe way to use them |
-| [src/kernel/](src/kernel), [src/drivers/](src/drivers) | Everything else. [A check](scripts/check-repo.py) refuses raw pointers here |
+| [src/kernel/](src/kernel), [src/drivers/](src/drivers) | Kernel services and device drivers. [A check](scripts/check-repo.py) refuses raw pointers here |
+| [abi/](abi), [src/linux/](src/linux) | Linux interface descriptions and their Nitpick definitions |
 | [tests/](tests) | Small kernels, the output expected from each boot, and tests that run on Linux |
 | [roadmap/](roadmap/README.md) | The plan: architecture, decisions, code patterns, and what to do next |
 | [research/](research) | Measurements and experiments, and [what npkos found out about Nitpick](research/findings.md) |

@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Generate x86-64 Linux ABI records and check them against userspace headers."""
+
+import argparse
+import fnmatch
+import os
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parent.parent
+SOURCE = ROOT / "abi"
+OUTPUT = ROOT / "src/linux/abi"
+MARK = "# Constants from scripts/abi.py add"
+TARGET = """#if !defined(__linux__) || !defined(__x86_64__) || !defined(__LP64__)
+#error expected x86-64 Linux with the LP64 ABI
+#endif
+"""
+# C spelling, Nitpick representation, natural alignment and width in bytes.
+TYPES = {
+    "u8": ("unsigned char", "uint8", 1),
+    "u16": ("unsigned short", "uint16", 2),
+    "u32": ("unsigned int", "uint32", 4),
+    "u64": ("unsigned long long", "uint64", 8),
+    "long": ("long", "int64", 8),
+    "ulong": ("unsigned long", "uint64", 8),
+    "handler": ("__sighandler_t", "uint64", 8),
+    "restorer": ("__sigrestore_t", "uint64", 8),
+}
+
+
+def include(header):
+    if not re.fullmatch(r"(?:[a-z0-9_-]+/)*[a-z0-9_-]+\.h", header):
+        sys.exit(f"invalid header {header!r}")
+    # The ioctl numbers include sizeof(struct termios2).
+    before = "#include <asm/termbits.h>\n" if header == "asm/ioctls.h" else ""
+    return before + f"#include <{header}>\n"
+
+
+def cc(source, *args):
+    command = [os.environ.get("CC", "cc"), "-std=gnu11", "-Wall", "-Werror", *args, "-x", "c", "-"]
+    run = subprocess.run(command, input=source, stdout=subprocess.PIPE, text=True, check=True)
+    return run.stdout
+
+
+def integer(name):
+    # The signal dispositions are function pointer constants in the headers.
+    if name in ("SIG_IGN", "SIG_DFL", "SIG_ERR"):
+        return f"(__int128)(unsigned long)({name})"
+    return f"(__int128)({name})"
+
+
+def add(args):
+    header = args.header
+    prefix = TARGET + include(header)
+    macros = re.findall(r"^#define ([A-Z][A-Z0-9_]*) ", cc(prefix, "-dM", "-E"), re.M)
+    names = set()
+    for pattern in args.pattern:
+        found = fnmatch.filter(macros, pattern)
+        if not found:
+            sys.exit(f"{header} has no macros matching {pattern!r}")
+        names.update(found)
+
+    area = args.area
+    if not area:
+        matches = [p.stem for p in SOURCE.glob("*.toml")
+                   if header in tomllib.loads(p.read_text()).get("constants", {})]
+        if len(matches) != 1:
+            sys.exit("choose an ABI file with --area NAME")
+        area = matches[0]
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", area):
+        sys.exit(f"invalid ABI area {area!r}")
+    path = SOURCE / f"{area}.toml"
+    text = path.read_text() if path.exists() else ""
+    data = tomllib.loads(text)
+    constants = data.setdefault("constants", {})
+    if constants and MARK not in text:
+        sys.exit(f"{path} needs {MARK} before its constants")
+
+    # Let C evaluate aliases, shifts and sizeof without including libc headers.
+    program = prefix + "int printf(const char *, ...);\nint main(void) {\n"
+    for name in sorted(names):
+        value = integer(name)
+        program += f"""
+    _Static_assert({value} >= -9223372036854775807LL - 1 && {value} <= 18446744073709551615ULL,
+                   "{name} needs more than 64 bits");
+    if ({value} < 0) printf("{name} = %lld\\n", (long long)({name}));
+    else printf("{name} = %llu\\n", (unsigned long long)({name}));
+"""
+    (ROOT / "build").mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=ROOT / "build") as tmp:
+        exe = Path(tmp) / "values"
+        cc(program + "}\n", "-o", exe)
+        values = tomllib.loads(subprocess.check_output([exe], text=True))
+    constants.setdefault(header, {}).update(values)
+    lines = [text.partition(MARK)[0].rstrip(), "", MARK]
+    for key, group in sorted(constants.items()):
+        lines += ["", f'[constants."{key}"]']
+        lines.extend(f"{name} = {number}" for name, number in sorted(group.items()))
+    updated = "\n".join(lines).lstrip() + "\n"
+    if tomllib.loads(updated) != data:
+        sys.exit(f"{path} needs all structure descriptions before {MARK}")
+    path.write_text(updated)
+    print(f"{path.name} received {len(names)} constants from {header}")
+
+
+def structure(name, spec, checks):
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", name) or set(spec) != {"header", "fields"}:
+        sys.exit(f"invalid structure {name!r}")
+    title = "".join(word.capitalize() for word in name.split("_"))
+    fields, writes = [], []
+    at, alignment, gaps = 0, 1, 0
+
+    def align(width):
+        nonlocal at, gaps
+        need = -at % width
+        if need:
+            fields.append(f"    uint8[{need}]:gap{gaps};")
+            at += need
+            gaps += 1
+
+    if not isinstance(spec["fields"], list) or not spec["fields"]:
+        sys.exit(f"{name} needs fields")
+    for entry in spec["fields"]:
+        match = re.fullmatch(r"([a-z_]\w*):(\w+)(?:\[([1-9]\d*)\])?(?::([a-z]\w*))?", entry, re.A)
+        if not match or match[2] not in TYPES:
+            sys.exit(f"bad field {name}.{entry}")
+        member, kind, count, alias = match.groups()
+        ctype, npk, width = TYPES[kind]
+        suffix = f"[{count}]" if count else ""
+        size = width * int(count or 1)
+        align(width)
+        alignment = max(alignment, width)
+        ref = f"((struct {name} *)0)->{member}"
+        checks += [
+            f"__builtin_offsetof(struct {name}, {member}) == {at}",
+            f"sizeof({ref}) == {size}",
+            f"__builtin_types_compatible_p(__typeof__({ref}), {ctype}{suffix})",
+        ]
+        field = alias or member
+        if alias == "gap":
+            field = f"gap{gaps}"
+            gaps += 1
+        else:
+            value = f"v.{field}"
+            if count:
+                value += "[i]"
+            if npk != "uint64":
+                value += " =>! uint64"
+            offset = f"{at}i64"
+            if count:
+                offset += " + i" if width == 1 else f" + i * {width}i64"
+            call = f"drop put_le(dst, {offset}, {width}i64, {value});"
+            if count:
+                writes += [f"    for (int64:i in 0i64...{count}i64) {{", "        " + call, "    }"]
+            else:
+                writes.append("    " + call)
+        fields.append(f"    {npk}{suffix}:{field};")
+        at += size
+    align(alignment)
+    checks += [f"sizeof(struct {name}) == {at}", f"_Alignof(struct {name}) == {alignment}"]
+    return [
+        "", f"pub struct:{title} = {{", *fields, "};", "",
+        f"pub func:{name}_bytes = uint8[{at}]({title}:v) never fails {{",
+        f"    uint8[{at}]:out = [];", f"    uint8[]:dst = out[0i64...{at}i64];",
+        *writes, "    pass out;", "};",
+    ]
+
+
+def render(path, check):
+    data = tomllib.loads(path.read_text())
+    if not data or data.keys() - {"struct", "constants"}:
+        sys.exit(f"{path} needs struct or constants tables")
+    lines = [f"mod:{path.stem};", "", f"// Generated by scripts/abi.py from abi/{path.name}."]
+    if data.get("struct"):
+        lines += ['use "../encode.npk".{put_le};']
+    sources = {}
+    for name, spec in data.get("struct", {}).items():
+        checks = []
+        lines += structure(name, spec, checks)
+        code = sources.setdefault(spec["header"], [])
+        code.extend(f'_Static_assert({expr}, "{expr}");' for expr in checks)
+
+    seen = set()
+    for header, constants in data.get("constants", {}).items():
+        code = sources.setdefault(header, [])
+        lines += ["", f"// {header}"]
+        for name, value in sorted(constants.items()):
+            if not re.fullmatch("[A-Z][A-Z0-9_]*", name) or name in seen:
+                sys.exit(f"{path} has an invalid or repeated constant {name!r}")
+            if type(value) is not int or not -(2**63) <= value < 2**64:
+                sys.exit(f"{name} must fit int64 or uint64")
+            seen.add(name)
+            if value < 0:
+                literal = str(value) if value > -(2**63) else f"~{2**63 - 1}"
+                lines.append(f"pub fixed int64:LINUX_{name} = {literal}i64;")
+                expected = f"-(__int128){-value}ULL"
+            else:
+                literal = str(value) if value < 2**63 else f"~{2**64 - 1 - value}"
+                lines.append(f"pub fixed uint64:LINUX_{name} = {literal}u64;")
+                expected = f"{value}ULL"
+            code += [f"#ifdef {name}",
+                     f'_Static_assert({integer(name)} == {expected}, "{name}");',
+                     "#else", f'#pragma message("missing {header} {name}")', "#endif"]
+    for header, code in sources.items():
+        c = TARGET + include(header) + "\n".join(code) + "\n"
+        if check:
+            cc(c, "-fsyntax-only")
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    command = parser.add_subparsers().add_parser("add", help="read integer constants from C")
+    command.add_argument("header")
+    command.add_argument("pattern", nargs="+")
+    command.add_argument("--area", help="TOML file stem, needed for a new header")
+    args = parser.parse_args()
+    if hasattr(args, "header"):
+        if args.check:
+            parser.error("use --check separately from add")
+        return add(args)
+    generated = {OUTPUT / p.with_suffix(".npk").name: render(p, args.check)
+                 for p in sorted(SOURCE.glob("*.toml"))}
+    if not generated:
+        sys.exit("no ABI descriptions")
+    for path in OUTPUT.glob("*.npk"):
+        if path not in generated:
+            sys.exit(f"{path} has no ABI description")
+    for path, text in generated.items():
+        if args.check:
+            if not path.is_file() or path.read_text() != text:
+                sys.exit(f"{path} is stale, run scripts/abi.py")
+        else:
+            OUTPUT.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+    print(f"ABI {'checked' if args.check else 'generated'} for {len(generated)} files")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, tomllib.TOMLDecodeError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

@@ -1,0 +1,24 @@
+[struct.sigaction]
+header = "asm/signal.h"
+fields = ["sa_handler:handler", "sa_flags:ulong", "sa_restorer:restorer", "sa_mask:ulong"]
+
+# Constants from scripts/abi.py add
+
+[constants."asm/signal.h"]
+SA_EXPOSE_TAGBITS = 2048
+SA_NOCLDSTOP = 1
+SA_NOCLDWAIT = 2
+SA_NODEFER = 1073741824
+SA_NOMASK = 1073741824
+SA_ONESHOT = 2147483648
+SA_ONSTACK = 134217728
+SA_RESETHAND = 2147483648
+SA_RESTART = 268435456
+SA_RESTORER = 67108864
+SA_SIGINFO = 4
+SA_UNSUPPORTED = 1024
+SIG_BLOCK = 0
+SIG_DFL = 0
+SIG_IGN = 1
+SIG_SETMASK = 2
+SIG_UNBLOCK = 1

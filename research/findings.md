@@ -729,3 +729,19 @@ Returning `id` compiles. Returning `id` with `Row.Cpu(id, _, _)` gives
 `NITPICK-RESOLVE-001` for a repeated name. [Locality](../src/formats/locality.npk)
 uses distinct names. A discard should be repeatable and the frontend
 should reject reading it as a value.
+
+## N34 Linux constants in the prelude
+
+On 2027-01-01, `.tools/npk/npkc build/abi/flags.npk --extra-picky=no-wildx -o build/abi/flags.ll`
+with compiler `2ab8d2c4` gave `NITPICK-RESOLVE-001` on the second line.
+
+```nitpick
+mod:flags;
+pub fixed uint64:O_CREAT = 64u64;
+```
+
+The prelude reserves this name and other file flags and mode bits even in a
+module that imports nothing. `LINUX_O_CREAT` compiles. [The generator](../scripts/abi.py)
+uses that prefix for every macro so a later addition to the prelude cannot
+take over the original header name. A freestanding prelude without Linux
+bindings would allow the original spellings.

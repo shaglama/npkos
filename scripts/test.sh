@@ -14,6 +14,7 @@ echo "[1/7] Rules of the repository, and the plan"
 scripts/check-repo.py
 scripts/roadmap.py
 scripts/layout.py --check
+scripts/abi.py --check
 
 echo "[2/7] Pinned tools"
 for tool in nasm qemu-system-x86_64; do
