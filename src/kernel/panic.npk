@@ -1,7 +1,7 @@
 mod:panic;
 
 // Keep the floor entry points in every kernel that imports panic.
-use "../nucleus/lock_error.npk".{LockOrder, Order, order_details};
+use "../nucleus/lock_error.npk".{LockOrder, InvalidLockPair, Order, order_details};
 use "./write.npk".{put_number};
 use "./startup.npk".{boot_ready};
 use "../nucleus/trap.npk".{trap_handle, fault_reported};
@@ -35,6 +35,7 @@ func:name = string(Error:e) never fails {
         (EarlyClosed)       { pass "EarlyClosed"; },
         (FrameBadGive)      { pass "FrameBadGive"; },
         (LockOrder)         { pass "LockOrder"; },
+        (InvalidLockPair)   { pass "InvalidLockPair"; },
         (*)                 { pass "another error"; }
     }
 };
@@ -54,6 +55,18 @@ pub func:panic = NIL(Error:e) never fails {
     drop emergency_text(@console, raw name(e));
     drop emergency_text(@console, "\n");
     pick (e) {
+        (InvalidLockPair) {
+            Order:levels = raw order_details();
+            if (levels.held == levels.wanted) {
+                drop emergency_text(@console, "  repeated lock at level ");
+            } else {
+                drop emergency_text(@console, "  different levels ");
+                drop put_number(@console.line, levels.held);
+                drop emergency_text(@console, " and ");
+            }
+            drop put_number(@console.line, levels.wanted);
+            drop emergency_text(@console, "\n");
+        },
         (LockOrder) {
             Order:levels = raw order_details();
             drop emergency_text(@console, "  held ");

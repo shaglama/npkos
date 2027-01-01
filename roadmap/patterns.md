@@ -98,6 +98,8 @@ func:read_next = int64(Lock<Table>->:table, int64:number, uint8[]:into) {
 };
 ```
 
+For two distinct locks at one level, see [the exchange example](../tests/accept/paired.npk). The first argument supplies `left_data(@h)` and the second supplies `right_data(@h)`. Both pointers must end before the paired guard can move. When both requests name one lock, take it once with `lock_take`.
+
 ## A function for the state
 
 Changes to a list or to several fields go into a function that takes a pointer to the state. The compiler follows a pointer only a few steps deep, and refuses when it loses track (`NITPICK-BORROW-015`). A parameter starts the count again.

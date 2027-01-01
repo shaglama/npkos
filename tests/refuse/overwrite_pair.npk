@@ -1,0 +1,12 @@
+// NITPICK-BORROW-016
+mod:overwrite_pair;
+
+use "../../src/nucleus/lock.npk".{Lock, HeldPair, lock_two, right_data};
+
+func:replace = int64(Lock<int64>->:a, Lock<int64>->:b) never fails {
+    HeldPair<int64>:h = raw lock_two(a, b);
+    int64->:p = raw right_data(@h);
+    HeldPair<int64>->:alias = @h;
+    <-alias = raw lock_two(b, a); // refused
+    pass <-p;
+};

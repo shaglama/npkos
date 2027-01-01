@@ -136,12 +136,13 @@ The [area registry](../src/nucleus/areas.npk) queues all compiler returns of are
 
 Each full gather of eight pages shares a global flush. On [restoring the kernel root](../src/nucleus/edits.npk), the final gather must flush global mappings even for one page because the previous root may have private global translations. If cleanup still has to wait, the switch performs its own global flush. Detached frames can return after their own flush. The registry waits for the final flush before retiring descriptors or releasing token slots.
 
-Only the test kernel creates area holds today. The following owner types are planned. The queue and spin depth currently belong to the boot CPU. Non-maskable handlers cannot release owners.
+Only the test kernel creates area holds today. The nucleus provides locks and both kinds of spin guard. `Kept`, `Ref` and `Page` are planned. The queue and spin depth currently belong to the boot CPU. Non-maskable handlers cannot release owners.
 
 | Type | Is | Goes into |
 | :--- | :--- | :--- |
 | `Lock<T>` | a `T` that only the holder of the lock can reach | fields |
-| `Held<T>` | the right to use it until the end of the block | locals |
+| `Held<T>` | the right to use one protected value until the guard ends | locals |
+| `HeldPair<T>` | the right to use both protected values until the guard ends | locals |
 | `Kept<T>` | one of the owners of a shared `T` | fields and lists |
 | `Ref<T>` | the same; only through this one is the `T` reached | locals and parameters |
 | `Page` | one frame, or 2ⁿ, that only this value owns | anywhere |
@@ -152,7 +153,7 @@ Only the test kernel creates area holds today. The following owner types are pla
 
 - A type with `impl:X:Shared` has only `fixed` fields, atomics and locks. Everything that changes is behind a lock.
 - A shared type's accessor follows a fixed form inside the nucleus. It ties the pointer's lifetime to the reference it comes from.
-- A local of type `Ref` or `Held` is never assigned a second time.
+- A local of type `Ref`, `Held` or `HeldPair` is never assigned a second time.
 
 Rules that a reviewer has to know:
 
@@ -183,7 +184,9 @@ A [spin lock](../src/nucleus/lock.npk), `Lock<T>`, is for a few hundred instruct
 | 5000 to 8999 | spin locks that interrupt handlers use | interrupts are off while one is held |
 | 9000 and up | heap, areas, holds, frames | interrupts are off. The slab lock can nest the frame lock for refill and reclamation. The frame lock is always last |
 
-Acquisition requires strictly rising levels. Taking a level below 5000 in a device interrupt, taking a sixteenth guard or trying to lock on a dedicated fault stack stops the kernel. The report includes the highest level held and the level requested. [M2.34](steps/02-memory.md#m234-two-locks-at-the-same-level) will add `lock_two` for pairs such as two processors' queues. Leave gaps of ten when assigning levels. A future `rename` can need four directory levels.
+Every new guard requires a strictly higher level. Taking a level below 5000 in a device interrupt, taking a sixteenth lock or trying to lock on a dedicated fault stack stops the kernel. The report includes the highest level held and the level requested. Leave gaps of ten when assigning levels. A future `rename` can need four directory levels.
+
+[Paired acquisition](steps/02-memory.md#m234-two-locks-at-the-same-level) takes two distinct locks at one level, such as two processors' queues. `lock_two(@a, @b)` checks that two slots are free before taking either word. It acquires in increasing address order to prevent two callers from waiting on each other. Only the second acquisition inside that call may match the current highest level. The single `HeldPair<T>` owns two holds and borrows both locks. Its accessors follow argument order, so `left_data` always gives access to `a`.
 
 Each `Held<T>` owns a [hold](../src/nucleus/hold.npk) naming an entry. [Cleanup](../src/nucleus/unlock.npk) requires an occupied slot at its exact start in the current list. Guards can end in any order. If the top level ends, the occupied bits identify which levels to check for the new highest. The last interrupt-masking guard restores the original IF even if lower levels remain. The last guard on the processor lets pending area returns proceed. The [repository check](../scripts/check-repo.py) confines guards to the nucleus and compiler tests while [N21](../research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed) remains open.
 

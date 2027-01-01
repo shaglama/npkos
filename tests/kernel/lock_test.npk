@@ -1,6 +1,6 @@
 mod:lock_test;
 
-use "../../src/nucleus/lock_error.npk".{LockOrder};
+use "../../src/nucleus/lock_error.npk".{LockOrder, InvalidLockPair};
 use "./check.npk".{Checks, checks_start, check, checks_finish};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/kernel/processor.npk".{boot_processor};
@@ -14,7 +14,7 @@ use "../../src/nucleus/physical.npk".{prepare_memory};
 use "../../src/nucleus/tables.npk".{build_root, activate};
 use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
 use "../../src/nucleus/lock_probe.npk".{
-    start, failure, orders, capacity, slots, interleave, deferred, stop, misuse, Planned
+    start, failure, orders, capacity, pairs, slots, interleave, deferred, stop, misuse, Planned
 };
 use "../../src/formats/reservations.npk".{Plan};
 
@@ -31,6 +31,7 @@ func:main = int32(cstring[]:_~argv) {
     if (ok) { ok = raw orders(false); drop check(@t, "24 orders with IF clear", ok); }
     if (ok) { ok = raw orders(true); drop check(@t, "24 orders with IF set", ok); }
     if (ok) { ok = raw capacity(); drop check(@t, "fifteen guards and slot reuse", ok); }
+    if (ok) { ok = raw pairs(); drop check(@t, "paired locks in both orders", ok); }
     if (ok) { ok = raw slots(); drop check(@t, "only live entries release guards", ok); }
     if (ok) { ok = raw interleave(); drop check(@t, "interrupt and interrupted guards", ok); }
     if (ok) { ok = raw deferred(); drop check(@t, "drain after the last guard", ok); }
@@ -43,7 +44,7 @@ func:failsafe = int32(Error:e) {
     pick (e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
-         LockOrder, Planned, HeapBadHold, WildLeak, EarlyClosed, FrameBadGive,
+         LockOrder, InvalidLockPair, Planned, HeapBadHold, WildLeak, EarlyClosed, FrameBadGive,
          DoorMismatch, PortUnavailable) { exit 1i32; },
         (*) { exit 1i32; }
     }

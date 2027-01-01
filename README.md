@@ -69,7 +69,7 @@ A [test kernel](tests/kernel/interrupt_stack.npk) enters device vectors with sof
 
 The boot processor keeps separate [lists of held locks](src/nucleus/lock_context.npk) for boot code and device interrupts. Nested device interrupts share the handler's list. A [test kernel](tests/kernel/lock_lists.npk) marks entries to check that the right list survives each return.
 
-The nucleus uses those entries for [spin lock guards](src/nucleus/lock.npk). The compiler releases a guard when its owner leaves scope, including on error. Each acquisition checks the level. Interrupts stay masked until the last guard that requires it ends. A [test kernel](tests/kernel/lock_test.npk) releases four guards in all 24 orders.
+The nucleus uses those entries for [spin lock guards](src/nucleus/lock.npk). The compiler releases a guard when its owner leaves scope, including on error. Each acquisition checks the level. Interrupts stay masked until the last guard that requires it ends. For two locks at one level, `lock_two` acquires the lower address first and gives the caller the values in argument order. A [test kernel](tests/kernel/lock_test.npk) checks both argument orders and releases four single guards in all 24 orders.
 
 The [timer test](tests/kernel/ticks.npk) enables the first hardware interrupt. It counts 4,000 ticks while checking a running sum and the source lines of errors raised in the interrupted code. A separate count checks the interrupt controller on every tick.
 

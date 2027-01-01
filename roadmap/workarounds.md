@@ -21,6 +21,7 @@ Add a line with each new detour, in the same pull request. The findings have the
 | W16 | The host test supplies slices of lists to a separate function that builds the map | `tests/host/memory_map_test.npk` | buffer setup in the test | [N16](../research/findings.md#n16-reading-a-field-can-load-the-whole-structure-in-llvm-ir) is resolved and large inline arrays compile efficiently at both levels |
 | W17 | The door provides an atomic release store for spin locks | `src/nucleus/spin.npk` and `floor.ll` | one machine operation and a check of the linked IR | a Nitpick intrinsic can express the release store ([N20](../research/findings.md#n20-atomic-stores-and-spin-locks)) |
 | W18 | Bind each local lock and guard once. Keep an atomic field in the guard to prevent replacement through a pointer | [The checker](../scripts/check-repo.py) and [guards](../src/nucleus/lock.npk) | An extra field and a rule about named bindings | [N21](../research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed) is resolved for direct assignments and aliases |
+| W19 | Read the two slot addresses into scalar locals before returning a paired guard | [lock.npk](../src/nucleus/lock.npk) | Two bindings | the compiler accepts direct field reads in [N22](../research/findings.md#n22-a-copied-number-can-make-a-returned-borrow-fail) |
 
 ## Planned
 

@@ -3,6 +3,7 @@ mod:lock_error;
 use "./door.npk".{KernelState, kernel_state};
 
 pub error:LockOrder;
+pub error:InvalidLockPair;
 pub struct:Order = { int64:held; int64:wanted; };
 
 // The panic stack reads these even if the log writer was interrupted.

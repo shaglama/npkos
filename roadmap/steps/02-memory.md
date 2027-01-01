@@ -799,7 +799,13 @@ In disposable builds, restoring IF on the first masking release failed the 24 or
 
 **Must catch** acquiring the larger address first when it is the first argument.
 
-**State** in work (m2.34/paired-locks)
+**State** done (#48)
+
+**As built** [`lock_two`](../../src/nucleus/lock.npk) checks for distinct words, equal levels and room for both entries. It takes the lower word first. Each word uses the single acquisition path with its own slot, preemption count and cleanup. Only the second acquisition may match the highest level. The [accessors](../../tests/accept/paired.npk) follow argument order. The compiler checks both lifetimes. The repository guards `HeldPair` bindings against reassignment. [N22](../../research/findings.md#n22-a-copied-number-can-make-a-returned-borrow-fail) explains the scalar copies in the constructor.
+
+[The probes](../../src/nucleus/lock_probe.npk) check both entry addresses in acquisition order and inspect both words through [assembly](../../tests/kernel/lock_test.asm). They cover both starting IF states at levels 4999 and 5000, error exits, a higher guard that outlives a pair, a pair in an interrupt and the last two slots. Repeated addresses and unequal levels give `InvalidLockPair`. Order and capacity violations give `LockOrder`.
+
+In disposable builds, acquiring in argument order and swapping the protected pointers each failed the pair test at both memory sizes. Omitting the capacity check reported the first word as held when only one slot was free. Allowing equal levels on the first acquisition lost the expected panic. Each fault failed at both optimization levels under KVM and emulation.
 
 ### M2.35 Interrupt contention and the cost of a spin guard
 

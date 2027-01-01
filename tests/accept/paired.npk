@@ -1,0 +1,19 @@
+mod:paired;
+
+use "../../src/nucleus/lock.npk".{Lock, HeldPair, lock_two, left_data, right_data};
+
+func:finish = NIL(move HeldPair<int64>:_~h) never fails { pass NIL; };
+
+func:exchange = int64(Lock<int64>->:a, Lock<int64>->:b) never fails {
+    HeldPair<int64>:h = raw lock_two(a, b);
+    {
+        int64->:left = raw left_data(@h);
+        int64->:right = raw right_data(@h);
+        int64:saved = <-left;
+        <-left = <-right;
+        <-right = saved;
+    }
+    drop finish(move(h));
+    HeldPair<int64>:again = raw lock_two(b, a);
+    pass <-(raw left_data(@again));
+};

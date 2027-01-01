@@ -1,7 +1,7 @@
 mod:lock;
 
 use "./door.npk".{KernelState, kernel_state, address_of, interrupts_save, relax};
-use "./lock_error.npk".{LockOrder};
+use "./lock_error.npk".{LockOrder, InvalidLockPair};
 use "./lock_list.npk".{LockList, LockEntry, current_locks, list_at};
 use "./preempt.npk".{pin_cpu};
 use "./percpu.npk".{in_interrupt};
@@ -20,6 +20,19 @@ pub struct:Held<T> = {
     hidden T->:value;
 };
 
+// One owner per word preserves the fifteen-lock limit. Both pointers
+// follow argument order even when the second word was acquired first.
+pub struct:HeldPair<T> = {
+    hidden Hold:low;
+    hidden Hold:high;
+    hidden atomic<int8>:marker;
+    hidden T->:left;
+    hidden T->:right;
+};
+
+enum:Step = { Single; First; Second; };
+struct:Slots = { uint64:low; uint64:high; };
+
 pub func:lock_new<T> = Lock<T>(int64:level, move T:value) never fails {
     pass Lock{ level: level, word: 0i64, value: move(value) };
 };
@@ -27,32 +40,87 @@ pub func:lock_new<T> = Lock<T>(int64:level, move T:value) never fails {
 pub func:lock_take<T> = Held<T>(Lock<T>->:item) never fails {
     // Do not load the protected value before acquiring the word (N16).
     int64->:level = @item.level;
-    uint64:slot = raw take(<-level, @item.word);
+    uint64:slot = raw take(<-level, @item.word, Step.Single);
     pass Held{ hold: raw hold_lock(slot), marker: 0i8, value: @item.value };
 };
 
+pub func:lock_two<T> = HeldPair<T>(Lock<T>->:a, Lock<T>->:b) never fails {
+    int64->:left = @a.level;
+    int64->:right = @b.level;
+    Slots:slots = raw take_pair(<-left, @a.word, <-right, @b.word);
+    // Reading the two numbers in the returned literal trips BORROW-001 (N22).
+    uint64:low = slots.low;
+    uint64:high = slots.high;
+    pass HeldPair{ low: raw hold_lock(low), high: raw hold_lock(high),
+        marker: 0i8, left: @a.value, right: @b.value };
+};
+
+func:check_owner = NIL(Hold->:item) never fails {
+    if ((raw hold_slot(item) & ~511u64) != raw current_locks()) { !!! Unreachable; }
+    pass NIL;
+};
+
 pub func:data<T> = T->(Held<T>->:h) never fails {
-    if ((raw hold_slot(@h.hold) & ~511u64) != raw current_locks()) { !!! Unreachable; }
+    drop check_owner(@h.hold);
     pass h.value;
 };
 
-func:reject = NIL(int64:held, int64:wanted) never fails {
+pub func:left_data<T> = T->(HeldPair<T>->:h) never fails {
+    drop check_owner(@h.low);
+    pass h.left;
+};
+
+pub func:right_data<T> = T->(HeldPair<T>->:h) never fails {
+    drop check_owner(@h.high);
+    pass h.right;
+};
+
+func:record_levels = NIL(int64:held, int64:wanted) never fails {
     discard(raw interrupts_save());
     KernelState->:s = raw kernel_state();
     s.order_held = held;
     s.order_wanted = wanted;
+    pass NIL;
+};
+
+func:reject = NIL(int64:held, int64:wanted) never fails {
+    drop record_levels(held, wanted);
     !!! LockOrder; // at: order
 };
 
-func:take = uint64(int64:level, atomic<int64>->:word) never fails {
+func:in_order = Slots(int64:level, atomic<int64>->:low, atomic<int64>->:high) never fails {
+    uint64:first = raw take(level, low, Step.First);
+    uint64:second = raw take(level, high, Step.Second);
+    pass Slots{ low: first, high: second };
+};
+
+func:take_pair = Slots(int64:left, atomic<int64>->:a,
+                       int64:right, atomic<int64>->:b) never fails {
+    uint64:x = raw address_of(a) =>! uint64;
+    uint64:y = raw address_of(b) =>! uint64;
+    if (left != right || x == y) {
+        drop record_levels(left, right);
+        !!! InvalidLockPair; // at: pair
+    }
+    if (x < y) { pass raw in_order(left, a, b); }
+    pass raw in_order(left, b, a);
+};
+
+func:take = uint64(int64:level, atomic<int64>->:word, Step:step) never fails {
     drop pin_cpu();
     uint64:v = raw current_locks();
     if (v == 0u64) { drop reject(0i64, level); }
     LockList->:l = raw list_at(v);
     int64->:highest = @l.highest;
     uint64->:used = @l.used;
-    if (level <= <-highest || level < FIRST_SPIN || level >= FIRST_ALLOCATOR
-        || (level < FIRST_INTERRUPT && raw in_interrupt()) || <-used == 7FFFhexu64) {
+    uint64:vacant = 7FFFhexu64 & ~(<-used);
+    // Only the immediate second acquisition can match a held level.
+    // Clearing the lowest free bit must leave room for the second word.
+    bool:ordered = level > <-highest;
+    if (step == Step.Second) { ordered = level == <-highest; }
+    if (!ordered || level < FIRST_SPIN || level >= FIRST_ALLOCATOR
+        || (level < FIRST_INTERRUPT && raw in_interrupt()) || vacant == 0u64
+        || (step == Step.First && (vacant & (vacant - 1u64)) == 0u64)) {
         drop reject(<-highest, level);
     }
 
