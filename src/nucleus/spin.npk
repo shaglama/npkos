@@ -1,16 +1,22 @@
 mod:spin;
 
-use "./door.npk".{interrupts_save, interrupts_restore, relax, OP_SPIN_UNLOCK, DoorMismatch};
+use "./door.npk".{
+    interrupts_save, interrupts_restore, relax, OP_SPIN_UNLOCK, DoorMismatch,
+    KernelState, PendingAreas, kernel_state
+};
+use "./deferred.npk".{finish_pending};
 
 // Its holder cannot be interrupted by a local user of the same lock.
 // Never acquire it from a non-maskable handler.
 pub func:spin_take = bool(atomic<int64>->:word) never fails {
     bool:enabled = raw interrupts_save();
     // Only another processor can hold the word. It cannot sleep.
-    // The only nesting here is slab lock followed by frame lock.
     while (word.compare_exchange(0i64, 1i64) != 0i64) unbounded {
         drop relax();
     }
+    KernelState->:s = raw kernel_state();
+    PendingAreas->:q = @s.pending_areas;
+    q.depth += 1u64;
     pass enabled;
 };
 
@@ -19,7 +25,12 @@ pub func:spin_give = NIL(atomic<int64>->:word, bool:enabled) never fails {
     // store paired with the acquiring compare_exchange in spin_take.
     Result<int64>:r = sys(OP_SPIN_UNLOCK, word);
     if (r.is_error) { !!! DoorMismatch; }
-    // Interrupts stay masked throughout the critical section.
+    // The final release can complete drops made under any inner
+    // lock. Restore IF only after the queue has had its chance.
+    KernelState->:s = raw kernel_state();
+    PendingAreas->:q = @s.pending_areas;
+    q.depth -= 1u64;
+    if (q.depth == 0u64 && q.count != 0u64) { discard(raw finish_pending(s, false)); }
     if (enabled) { drop interrupts_restore(true); }
     pass NIL;
 };

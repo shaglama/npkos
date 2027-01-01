@@ -11,7 +11,7 @@ PANIC_STACK     equ     16 * 1024
 ; Intel SDM 3A, section 7.14. The CPU saves SS, RSP, RFLAGS, CS and RIP. The stubs
 ; supply an error word if the CPU didn't, then the vector. The exchange leaves
 ; RDI in its own slot. Nothing touches %gs until the base is known.
-        extern  floor_trap
+        extern  floor_trap, floor_after_interrupt
 MSR_GS_BASE     equ     0xc0000101
 trap_entry:
         cld
@@ -61,14 +61,22 @@ trap_entry:
         inc     qword [gs:CPU_INTERRUPT_DEPTH]
         cmp     qword [gs:CPU_INTERRUPT_DEPTH], 1
         jne     .device
+        mov     rax, [gs:CPU_INTERRUPT_TOP]
+        sub     rax, INTERRUPT_STACK - RESERVE
+        cmp     r13, rax                        ; software INT during the return hook
+        je      .device
         mov     rsp, [gs:CPU_INTERRUPT_TOP]
-        lea     rax, [rsp - INTERRUPT_STACK + RESERVE]
         mov     [gs:CPU_STACK_LIMIT], rax
 .device:
         call    floor_trap
-        mov     rsp, r12
-        mov     [gs:CPU_STACK_LIMIT], r13
+        cli
         dec     qword [gs:CPU_INTERRUPT_DEPTH]
+        jnz     .back
+        ; Finish pending work on this stack. The interrupted stack
+        ; can have only the floor's reserve left.
+        call    floor_after_interrupt
+.back:  mov     rsp, r12
+        mov     [gs:CPU_STACK_LIMIT], r13
         jmp     .finish
 .exception:
         call    floor_trap

@@ -275,7 +275,9 @@ pub struct:SlabClass = {
 pub struct:PendingAreas = {
     uint64:head;
     uint64:count;
-    func NIL() never fails:finish;
+    func NIL(bool) never fails:finish;
+    uint64:depth;                               // spin locks on the boot CPU, with IF clear
+    bool:running;
 };
 
 // The floor checks the compiled size against its storage before returning

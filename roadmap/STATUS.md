@@ -34,7 +34,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M2.30](steps/02-memory.md#m230-deferred-area-release) queues area tokens and guarded heap returns under a private root. Run `scripts/boot-test.py 'area holds' 'heap storage'` for batched invalidation and cleanup without free memory.
 
-Start [M2.31](steps/02-memory.md#m231-releases-in-interrupts-and-under-locks) with nested interrupt and spin lock return paths. Handle interruptions of a registry operation and recursive cleanup before letting other modules create holds.
+[M2.31](steps/02-memory.md#m231-releases-in-interrupts-and-under-locks) keeps pending area returns through nested interrupts, spin locks and reentry into the table guard. The same two tests include the combined case and the checks for a recursive drain.
+
+Start [M2.10](steps/02-memory.md#m210-locks-that-end-by-themselves) with the refusal tests for lock guards. Check the forms in the prototype against the pinned compiler. Keep the slab and frame locks innermost.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

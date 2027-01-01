@@ -301,7 +301,7 @@ On 2026-12-31 on an Intel Xeon Gold 6146, `.tools/npk/npkc build/parameter.npk -
 
 [The stack switch](../src/nucleus/door.npk) gives `@resume` directly to `sys` and uses the generic `address_of` for the array of integer addresses. The floor loads the function pointer before it changes stacks.
 
-A function value can also be stored directly in a typed field. At pin `2ab8d2c4`, [PendingAreas](../src/nucleus/door.npk) has two integer fields and `func NIL() never fails:finish`. The emitted LLVM type is `{ i64, i64, ptr }`. [The root switch](../src/nucleus/edits.npk) copies the last field to a local function value and calls it at both optimization levels. Only a nonempty queue supplies a valid function.
+A function value can also be stored directly in a typed field. At pin `2ab8d2c4`, [PendingAreas](../src/nucleus/door.npk) originally had two integer fields and `func NIL() never fails:finish`. Its emitted LLVM type was `{ i64, i64, ptr }`. [The drain](../src/nucleus/deferred.npk) now uses `func NIL(bool) never fails` with a flag for a root switch. It copies the function to a local and calls it at both optimization levels. Only a nonempty queue supplies a valid function.
 
 ## N20 Atomic stores and spin locks
 

@@ -1145,7 +1145,10 @@ checks = [
     "overwrite releases only the first", "move transfers cleanup", "growing list releases all areas",
     "exact token and area", "allocation rollback", "one pending page and root flush",
     "eight pending pages and one flush", "seventeen pending pages and three flushes",
-    "colliding descriptors across batches", "root and free lists",
+    "colliding descriptors across batches", "outer interrupt return",
+    "last spin unlock with IF clear", "last spin unlock with IF set",
+    "interrupt during removal", "interrupt during drain", "interrupt and root switch under a lock",
+    "root and free lists",
 ]
 
 [[case]]
@@ -1160,7 +1163,10 @@ checks = [
     "overwrite releases only the first", "move transfers cleanup", "growing list releases all areas",
     "exact token and area", "allocation rollback", "one pending page and root flush",
     "eight pending pages and one flush", "seventeen pending pages and three flushes",
-    "colliding descriptors across batches", "root and free lists",
+    "colliding descriptors across batches", "outer interrupt return",
+    "last spin unlock with IF clear", "last spin unlock with IF set",
+    "interrupt during removal", "interrupt during drain", "interrupt and root switch under a lock",
+    "root and free lists",
 ]
 
 [[case]]

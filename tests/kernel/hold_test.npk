@@ -14,7 +14,7 @@ use "../../src/nucleus/tables.npk".{build_root, activate};
 use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
 use "../../src/nucleus/hold_probe.npk".{
     scope_exit, failure, overwrite, moved, collection, invalid_slots, rollback, recovered,
-    deferred, bad_hold, Planned
+    deferred, context, bad_hold, Planned
 };
 use "../../src/formats/reservations.npk".{Plan};
 
@@ -49,8 +49,15 @@ func:main = int32(cstring[]:_~argv) {
         drop check(@t, "seventeen pending pages and three flushes", ok);
     }
     if (ok) {
-        drop check(@t, "colliding descriptors across batches", raw deferred(65i64, 9u64));
+        ok = raw deferred(65i64, 9u64);
+        drop check(@t, "colliding descriptors across batches", ok);
     }
+    if (ok) { ok = raw context(0i64); drop check(@t, "outer interrupt return", ok); }
+    if (ok) { ok = raw context(1i64); drop check(@t, "last spin unlock with IF clear", ok); }
+    if (ok) { ok = raw context(2i64); drop check(@t, "last spin unlock with IF set", ok); }
+    if (ok) { ok = raw context(3i64); drop check(@t, "interrupt during removal", ok); }
+    if (ok) { ok = raw context(4i64); drop check(@t, "interrupt during drain", ok); }
+    if (ok) { drop check(@t, "interrupt and root switch under a lock", raw context(5i64)); }
     drop check(@t, "root and free lists", raw recovered());
     exit raw checks_finish(@t);
 };

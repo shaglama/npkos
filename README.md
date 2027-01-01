@@ -51,9 +51,9 @@ A [test kernel](tests/kernel/heap_test.npk) runs 200,000 operations twice, once 
 
 [Guarded kernel areas](src/nucleus/areas.npk) give a stack or a large table consecutive virtual pages even when the physical frames are scattered. The [test kernel](tests/kernel/areas_test.npk) checks that reads past either end fault, fills an entire region with unbacked device reservations and recovers every frame after 10,000 allocations and releases.
 
-A [test kernel](tests/kernel/hold_test.npk) gives each area a Nitpick owner. When a function returns or passes an error to its caller, the compiler releases the owner's area. This also works for a list of 200 owners. These [holds](src/nucleus/hold.npk) are still restricted to the boot processor outside interrupts and spin locks.
+A [test kernel](tests/kernel/hold_test.npk) gives each area a Nitpick owner. When a function returns or passes an error to its caller, the compiler releases the owner's area. This also works for a list of 200 owners. The boot processor can release these [holds](src/nucleus/hold.npk) from a nested device interrupt or while holding a spin lock.
 
-If a private page table is active, [the area registry](src/nucleus/areas.npk) queues compiler releases until the processor switches back to the kernel page table. Eight single-page areas can share the flush that the switch already needs. A test checks the frame records immediately after invalidation, before the allocator can reclaim them.
+[The area registry](src/nucleus/areas.npk) queues the work until the last interrupt and spin lock have ended and the kernel page table is active. Eight single-page areas can share the flush that the switch already needs. A test checks the frame records immediately after invalidation, before the allocator can reclaim them.
 
 The kernel [identifies the boot processor](src/nucleus/cpu.npk) and checks six required features. Try `scripts/run.sh clearcpuid=nx` to see the diagnostic for a missing feature. [The comparison with Linux](research/2026-12-31-processor.md) covers the processor identity, address sizes and 25 named features.
 

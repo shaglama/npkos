@@ -1,5 +1,6 @@
 mod:tables;
 
+use "./deferred.npk".{walk_done};
 use "./cpu.npk".{Processor, Feature, has, REQUIRED_COUNT};
 use "./pat.npk".{configure, Cache, cache_bits};
 use "./early.npk".{early_take, early_run};
@@ -179,7 +180,7 @@ pub func:lookup = Mapping?(uint64:virtual) never fails {
     Root->:saved = @state.root;
     Mapping?:found = NIL;
     if (stage >= 2i64) { found = raw walk(<-saved, virtual, stage == ACTIVE); }
-    state.early_busy.store(0i64);
+    drop walk_done(state);
     pass found;
 };
 
@@ -305,7 +306,7 @@ pub func:activate = bool(Processor->:cpu) never fails {
     Root->:r = @s.root;
     bool:ok = s.table_stage.load() == 2i64 && raw switch_root(cpu, <-r);
     if (ok) { s.table_stage.store(ACTIVE); }
-    s.early_busy.store(0i64);
+    drop walk_done(s);
     pass ok;
 };
 
@@ -343,6 +344,6 @@ pub func:back_records = bool() never fails {
     if (!(raw back_chunks(<-r, s.chunks[0i64...1024i64]))) { pass false; }
     if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { pass false; }
     s.frame_stage.store(FROZEN);
-    s.early_busy.store(0i64);
+    drop walk_done(s);
     pass true;
 };

@@ -15,12 +15,14 @@ rm -f "$out.elf"
 
 # What the assembly calls, and what LLVM may call by name. Everything else is private to the
 # image, so that LLVM can drop and inline it.
-entries=floor_start,floor_resume,floor_trap,floor_panic,floor_stack_exhausted,memcpy,memmove,memset,memcmp,bcmp
+entries=floor_start,floor_resume,floor_trap,floor_after_interrupt,floor_panic,floor_stack_exhausted,memcpy,memmove,memset,memcmp,bcmp
 # npkc omits noinline from IR (N15). Keep token cleanup out of the
 # ordinary free path. In the test images preserve the two stack sizes,
 # the register dump's breakpoint and the trace's three Nitpick callers.
 attributes=(-force-attribute=noredzone -force-attribute=npk.tokens.return_token:noinline)
 case "$2" in
+    */hold_test.npk) entries+=,npk.hold_probe.interrupted ;;
+    */heap_test.npk) entries+=,npk_dalloc ;;
     */interrupts.npk) entries+=,npk.interrupts.inspect ;;
     */stack_areas.npk) entries+=,npk.stack_probe.bounds ;;
     */ticks.npk) entries+=,npk.ticks.inside ;;

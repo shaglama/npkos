@@ -2,12 +2,17 @@ mod:hold_probe;
 
 use "./hold.npk".{Hold, hold_slot};
 use "./tokens.npk".{hold_area, held_address, let_go};
-use "./areas.npk".{Purpose, View, area_of, area_drain, area_new};
+use "./areas.npk".{Area, Purpose, View, area_of, area_drain, area_new, area_free};
 use "./slabs.npk".{SlabKind, slab_size, slab_take, slab_give, slab_drain};
 use "./tables.npk".{PAGE, Mapping, lookup};
 use "./testing.npk".{test_range};
 use "../formats/frame_map.npk".{RECORDS};
-use "./door.npk".{store64, load64};
+use "./door.npk".{
+    KernelState, PendingAreas, kernel_state, store64, load64, interrupts_save,
+    interrupts_restore, address_of
+};
+use "./percpu.npk".{in_interrupt};
+use "./spin.npk".{spin_take, spin_give};
 use "./edits.npk".{Tree, Rights, private_root, start_private, stop_private, table_drop, table_fresh};
 use "./pat.npk".{Cache};
 use "./table_probe.npk".{available, inventory};
@@ -221,6 +226,125 @@ pub func:deferred = bool(int64:n, uint64:flushes) never fails {
     }
     drop table_drop(@other);
     pass ok && raw empty() && raw available() == before;
+};
+
+struct:Trial = {
+    hidden List<Hold>:items;
+    uint64[8]:addresses;
+    int64:seen;
+};
+
+func:consume_eight = NIL(Trial->:t) never fails {
+    for (int64:i in 0i64...8i64) {
+        Hold:h = raw list_pop(@t.items);
+        if (raw held_address(@h) != t.addresses[7i64 - i]) { !!! Unreachable; }
+    }
+    pass NIL;
+};
+
+// The table guard can belong to the interrupted code. Check the
+// retained mappings directly instead of starting a nested walk.
+func:pending = bool(Trial->:t) never fails {
+    KernelState->:s = raw kernel_state();
+    PendingAreas->:q = @s.pending_areas;
+    if (q.count != 8u64 || t.items.count != 0i64) { pass false; }
+    for (int64:i in 0i64...8i64) {
+        if (raw load64(t.addresses[i] =>! int64) != (i + 1i64) =>! uint64) { pass false; }
+    }
+    pass true;
+};
+
+// Both handlers run on the interrupt stack. The inner one drops the
+// owners. The outer one must see all eight still awaiting release.
+pub func:interrupted = NIL(Trial->:t, int64:depth) never fails {
+    if (!(raw in_interrupt()) || raw interrupts_save()) { !!! Unreachable; }
+    if (depth == 2i64 && t.seen == 0i64) { drop consume_eight(t); }
+    else if (depth != 1i64 || t.seen != 1i64) { !!! Unreachable; }
+    if (!(raw pending(t))) { !!! Unreachable; }
+    t.seen += 1i64;
+    pass NIL;
+};
+
+func:under_locks = bool(Trial->:t, bool:enabled) never fails {
+    atomic<int64>[2]:words = [];
+    drop interrupts_restore(enabled);
+    bool:first = raw spin_take(@words[0i64]);
+    bool:second = raw spin_take(@words[1i64]);
+    drop consume_eight(t);
+    bool:ok = raw pending(t) && first == enabled && !second;
+    drop spin_give(@words[1i64], second);
+    ok = ok && raw pending(t) && !(raw interrupts_save());
+    drop spin_give(@words[0i64], first);
+    bool:after = raw interrupts_save();
+    pass ok && after == enabled;
+};
+
+// The observer can interrupt ordinary area destruction or a drain.
+// The armed address is valid only until the synchronous flush returns.
+func:reenter = bool(Trial->:t, bool:draining) never fails {
+    uint64:first = 0u64;
+    if (draining) {
+        Hold:h = raw make(1u64);
+        first = raw held_address(@h);
+        if (!(raw test_range(10i64, raw address_of(t) =>! uint64, 0u64))) { !!! Unreachable; }
+    } else {
+        Area:a = (raw area_new(1u64, Purpose.Heap)) ??! Unreachable;
+        first = a.address;
+        if (!(raw test_range(10i64, raw address_of(t) =>! uint64, 0u64))
+            || !(raw area_free(a))) { !!! Unreachable; }
+    }
+    pass t.seen == 2i64 && raw test_range(11i64, first, 0u64) && raw gone(first);
+};
+
+// Neither leaving the interrupt nor restoring the kernel root
+// releases the outer lock. The root still needs its own flush here.
+func:combined = bool(Trial->:t) never fails {
+    Tree:other = raw private_root(3i64);
+    if (other.root == 0u64) { pass false; }
+    atomic<int64>[1]:words = [];
+    drop interrupts_restore(true);
+    bool:enabled = raw spin_take(@words[0i64]);
+    if (!(raw start_private(@other))) { !!! Unreachable; }
+    bool:ok = raw test_range(9i64, raw address_of(t) =>! uint64, 0u64)
+        && t.seen == 2i64 && raw pending(t) && raw test_range(3i64, 0u64, 0u64);
+    drop stop_private(@other);
+    ok = ok && raw pending(t) && raw test_range(3i64, ~0u64, 1u64) && !(raw interrupts_save());
+    drop spin_give(@words[0i64], enabled);
+    bool:after = raw interrupts_save();
+    drop table_drop(@other);
+    pass ok && enabled && after && raw test_range(3i64, ~0u64, 1u64);
+};
+
+func:exercise = bool(int64:which) never fails {
+    Trial:t = Trial{ items: raw list_init::<Hold>(8i64), addresses: [], seen: 0i64 };
+    for (int64:i in 0i64...8i64) {
+        Hold:h = raw make(1u64);
+        t.addresses[i] = raw held_address(@h);
+        drop store64(t.addresses[i] =>! int64, (i + 1i64) =>! uint64);
+        drop list_push(@t.items, move(h));
+    }
+    if (!(raw test_range(6i64, 0u64, 0u64))) { pass false; }
+    bool:ok = false;
+    if (which == 0i64) {
+        ok = raw test_range(9i64, raw address_of(@t) =>! uint64, 0u64)
+            && t.seen == 2i64 && !(raw in_interrupt());
+    } else if (which < 3i64) {
+        ok = raw under_locks(@t, which == 2i64);
+    } else if (which == 5i64) {
+        ok = raw combined(@t);
+    } else {
+        ok = raw reenter(@t, which == 4i64);
+    }
+    if (which < 3i64) { ok = ok && raw test_range(3i64, ~0u64, 1u64); }
+    for (int64:i in 0i64...8i64) {
+        ok = ok && raw gone(t.addresses[i]) && raw test_range(4i64, t.addresses[i], 0u64);
+    }
+    pass ok && !(raw interrupts_save());
+};
+
+pub func:context = bool(int64:which) never fails {
+    uint64:before = raw available();
+    pass raw exercise(which) && raw empty() && raw available() == before;
 };
 
 pub func:bad_hold = NIL(string:test) never fails {

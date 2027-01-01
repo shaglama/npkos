@@ -130,11 +130,13 @@ A [hold](../src/nucleus/hold.npk) wraps one hidden Nitpick string. Its data poin
 
 [The dispatcher](../src/nucleus/tokens.npk) tries an ordinary heap return first. Otherwise it checks for an occupied 48-byte token slot before inspecting its contents. The area token contains a kind, a reserved link and a ticket with the address, page count, length and serial. The registry keeps the whole area owner and the exact slot that can return it. The slab lock is free during unmapping. Only after invalidation may the token slot be reused.
 
-Under a private root the [area registry](../src/nucleus/areas.npk) accepts compiler returns for both tokens and guarded heap allocations. A queued descriptor stays on its live chain and refuses another return. It also supplies a separate queue link, so no allocation is needed. The ordinary heap count includes pending guarded heap blocks until the drain.
+The [area registry](../src/nucleus/areas.npk) queues all compiler returns of area tokens and guarded heap allocations. A queued descriptor stays on its live chain and refuses another return. It also supplies a separate queue link, so no allocation is needed. The ordinary heap count includes pending guarded heap blocks until the drain.
 
-[Restoring the kernel root](../src/nucleus/edits.npk) drains the list with interrupts masked. Each full gather of eight pages shares a global flush. The final gather always flushes global mappings, even for one page, because the previous root may have private global translations. Detached frames can return after their own flush. The registry waits for the final flush before retiring descriptors or releasing token slots.
+[Cleanup](../src/nucleus/deferred.npk) runs immediately when the kernel root is active and the boot CPU is outside interrupts, spin locks and the table guard. Otherwise the last exit checks the queue. The outermost interrupt return still has the interrupt stack available. The last spin unlock checks for work before restoring IF. A drain detaches a whole list at once. An interruption can add more entries for the next pass without recursing.
 
-Today only the hold test creates these owners. [M2.31](steps/02-memory.md#m231-releases-in-interrupts-and-under-locks) must cover interrupts and spin locks before the following types can use them.
+Each full gather of eight pages shares a global flush. On [restoring the kernel root](../src/nucleus/edits.npk), the final gather must flush global mappings even for one page because the previous root may have private global translations. If cleanup still has to wait, the switch performs its own global flush. Detached frames can return after their own flush. The registry waits for the final flush before retiring descriptors or releasing token slots.
+
+Only the test kernel creates area holds today. The following owner types are planned. The queue and spin depth currently belong to the boot CPU. Non-maskable handlers cannot release owners.
 
 | Type | Is | Goes into |
 | :--- | :--- | :--- |

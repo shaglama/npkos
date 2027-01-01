@@ -128,7 +128,7 @@ def check_imports(name, text):
             if not re.match(r"\s*\.\s*(?:DoorMismatch|\{\s*DoorMismatch\s*,?\s*\})\s*;", after):
                 complain(name, line, "only DoorMismatch may leave the nucleus through door.npk")
         if target.parent == ROOT / NUCLEUS and target.name in (
-            "buddy.npk", "slabs.npk", "heap.npk", "spin.npk", "edits.npk", "areas.npk", "pat.npk",
+            "buddy.npk", "slabs.npk", "heap.npk", "spin.npk", "deferred.npk", "edits.npk", "areas.npk", "pat.npk",
         ):
             if match[1] or not name.startswith(NUCLEUS):
                 complain(name, line, f"{target.name} is private to the nucleus")
