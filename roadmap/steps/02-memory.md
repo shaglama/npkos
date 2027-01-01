@@ -747,7 +747,15 @@ In disposable builds, forcing a drain at the inner interrupt return stopped the 
 
 **Must catch** restoring the interrupted list after the inner interrupt.
 
-**State** open
+**State** done (#46)
+
+**As built** [Boot](../../src/nucleus/lock_context.npk) installs a pair of zeroed 512-byte slabs before leaving the original stack. The [header and entries](../../src/nucleus/lock_list.npk) are private to the nucleus. The active list is at `%gs:0x38` and the device list at `%gs:0x80`. Installation and removal need the boot CPU with IF clear. Only the tests remove the pair.
+
+[Entry](../../src/floor/x86_64/entry.asm) saves the interrupted pointer in RBX across the outer handler. Nested device interrupts keep the handler's list. Dedicated entries save and clear the pointer. [Return](../../src/nucleus/trap.npk) checks the outgoing interrupt list for live locks and restores the interrupted context before cleanup. A fresh interrupt during cleanup switches lists on the same stack.
+
+[The probes](../../src/nucleus/list_probe.npk) mark entries until M2.33 supplies real guards. They exercise both allocation failures, occupied lists, both initial IF states, a breakpoint, the NMI entry via `int 2`, a leaked interrupt entry and reuse after poisoning. The host checks the final frame records. [The area test](../../tests/kernel/hold_test.asm) interrupts a flush during return cleanup.
+
+In disposable builds, restoring the boot list at the inner return failed both memory sizes at both levels under KVM and emulation. Skipping the fresh switch during cleanup failed the same four area boots on each backend. Omitting the outgoing list check lost the expected panic. The probes also caught a missing rollback and a visible list on NMI entry. A failed probe still publishes the root and free heads for the host inventory.
 
 ### M2.33 Spin lock guards
 

@@ -1,0 +1,52 @@
+mod:lock_lists;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/nucleus/physical.npk".{prepare_memory};
+use "../../src/nucleus/tables.npk".{build_root, activate};
+use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
+use "../../src/nucleus/list_probe.npk".{
+    cold, shortage, installed, busy, interrupt, recovered, capture, leak
+};
+use "../../src/formats/reservations.npk".{Plan};
+
+func:main = int32(cstring[]:_~argv) {
+    Processor:cpu = raw boot_processor();
+    bool:ok = raw cold();
+    if (raw prepare_memory(@cpu) != Plan.Ready || raw build_root(@cpu) == NIL
+        || !(raw activate(@cpu)) || !(raw prepare_frames()) || !(raw prepare_blocks())) {
+        exit 2i32;
+    }
+    if (raw word_is("leak")) { drop leak(); exit 2i32; }
+    bool:high = raw word_is("high");
+    Checks:t = raw checks_start();
+    drop check(@t, "no context before slabs", ok);
+    if (ok && !high) {
+        ok = raw shortage();
+        drop check(@t, "neither list published on allocation failure", ok);
+    }
+    if (ok) { ok = raw installed(high); drop check(@t, "two initialized lock lists", ok); }
+    if (ok) { ok = raw busy(); drop check(@t, "keep both lists while busy", ok); }
+    if (ok) { ok = raw interrupt(false); drop check(@t, "nested return with IF clear", ok); }
+    if (ok) { ok = raw interrupt(true); drop check(@t, "nested return with IF set", ok); }
+    if (ok) { drop check(@t, "reuse after poison", raw recovered(high)); }
+    drop check(@t, "root and free lists", raw capture());
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

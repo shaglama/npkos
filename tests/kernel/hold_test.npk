@@ -53,6 +53,7 @@ func:main = int32(cstring[]:_~argv) {
         drop check(@t, "colliding descriptors across batches", ok);
     }
     if (ok) { ok = raw context(0i64); drop check(@t, "outer interrupt return", ok); }
+    if (ok) { ok = raw context(6i64); drop check(@t, "interrupt during return cleanup", ok); }
     if (ok) { ok = raw context(1i64); drop check(@t, "last spin unlock with IF clear", ok); }
     if (ok) { ok = raw context(2i64); drop check(@t, "last spin unlock with IF set", ok); }
     if (ok) { ok = raw context(3i64); drop check(@t, "interrupt during removal", ok); }

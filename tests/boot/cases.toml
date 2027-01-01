@@ -1134,6 +1134,43 @@ serial = """
 """
 
 [[case]]
+name = "held lock lists in low memory"
+kernel = "lock_lists"
+command = "low poison"
+memory = "128M"
+module = true
+status = 0
+checks = [
+    "no context before slabs", "neither list published on allocation failure",
+    "two initialized lock lists", "keep both lists while busy",
+    "nested return with IF clear", "nested return with IF set", "reuse after poison",
+    "root and free lists",
+]
+
+[[case]]
+name = "held lock lists in high memory"
+kernel = "lock_lists"
+command = "high poison"
+memory = "6G"
+module = true
+status = 0
+checks = [
+    "no context before slabs", "two initialized lock lists", "keep both lists while busy",
+    "nested return with IF clear", "nested return with IF set", "reuse after poison",
+    "root and free lists",
+]
+
+[[case]]
+name = "held lock lists with an unfinished interrupt guard"
+kernel = "lock_lists"
+command = "leak"
+status = 1
+serial = """
+panic: Unreachable
+  at ../../src/nucleus/trap.npk:{at: src/nucleus/trap.npk#held}
+"""
+
+[[case]]
 name = "area holds in low memory"
 kernel = "hold_test"
 command = "poison"
@@ -1145,7 +1182,7 @@ checks = [
     "overwrite releases only the first", "move transfers cleanup", "growing list releases all areas",
     "exact token and area", "allocation rollback", "one pending page and root flush",
     "eight pending pages and one flush", "seventeen pending pages and three flushes",
-    "colliding descriptors across batches", "outer interrupt return",
+    "colliding descriptors across batches", "outer interrupt return", "interrupt during return cleanup",
     "last spin unlock with IF clear", "last spin unlock with IF set",
     "interrupt during removal", "interrupt during drain", "interrupt and root switch under a lock",
     "root and free lists",
@@ -1163,7 +1200,7 @@ checks = [
     "overwrite releases only the first", "move transfers cleanup", "growing list releases all areas",
     "exact token and area", "allocation rollback", "one pending page and root flush",
     "eight pending pages and one flush", "seventeen pending pages and three flushes",
-    "colliding descriptors across batches", "outer interrupt return",
+    "colliding descriptors across batches", "outer interrupt return", "interrupt during return cleanup",
     "last spin unlock with IF clear", "last spin unlock with IF set",
     "interrupt during removal", "interrupt during drain", "interrupt and root switch under a lock",
     "root and free lists",

@@ -3,6 +3,7 @@ mod:trap;
 use "./door.npk".{OP_TEST_TRAP, panic_stage, kernel_state};
 use "./deferred.npk".{finish_pending};
 use "./layout.npk".{Frame};
+use "./lock_list.npk".{locks_clear};
 use "./pic.npk".{pic_handle};
 
 // True permits a return through IRET. Otherwise the floor restores the interrupted
@@ -22,7 +23,8 @@ pub func:fault_reported = bool() never fails {
 
 // The outer handler has finished. The floor still lends us the
 // interrupt stack and keeps IF clear until IRET restores the caller.
-func:interrupt_return = NIL() never fails {
+func:interrupt_return = NIL(uint64:departing) never fails {
+    if (departing != 0u64 && !(raw locks_clear(departing))) { !!! Unreachable; } // at: held
     discard(raw finish_pending(raw kernel_state(), false));
     pass NIL;
 };

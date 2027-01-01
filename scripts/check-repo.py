@@ -217,7 +217,8 @@ def check_imports(name, text):
             if not re.match(r"\s*\.\s*(?:DoorMismatch|\{\s*DoorMismatch\s*,?\s*\})\s*;", after):
                 complain(name, line, "only DoorMismatch may leave the nucleus through door.npk")
         if target.parent == ROOT / NUCLEUS and target.name in (
-            "buddy.npk", "slabs.npk", "heap.npk", "spin.npk", "deferred.npk", "edits.npk", "areas.npk", "pat.npk",
+            "buddy.npk", "slabs.npk", "heap.npk", "spin.npk", "deferred.npk", "lock_list.npk",
+            "edits.npk", "areas.npk", "pat.npk",
         ):
             if match[1] or not name.startswith(NUCLEUS):
                 complain(name, line, f"{target.name} is private to the nucleus")
@@ -243,6 +244,14 @@ def check_imports(name, text):
             if not (allocator and (not match[1] or re.match(r"\s*\.\s*\{Area, Purpose, Ticket\};", after))
                     or reader and not match[1] and re.match(r"\s*\.\s*\{Area\};", after)):
                 complain(name, line, "only the area allocator may issue owners")
+        if target == ROOT / NUCLEUS / "lock_context.npk":
+            boot = name == "src/npkos.npk" and re.match(r"\s*\.\s*\{prepare_locks\};", after)
+            probes = ("src/nucleus/list_probe.npk", "src/nucleus/hold_probe.npk")
+            if match[1] or not (boot or name in probes):
+                complain(name, line, "only boot code may install lock lists")
+        if target == ROOT / NUCLEUS / "list_probe.npk":
+            if match[1] or name != "tests/kernel/lock_lists.npk":
+                complain(name, line, "only lock_lists may import the lock list probes")
         if target == ROOT / NUCLEUS / "stacks.npk":
             if match[1] or name not in (
                 "src/npkos.npk", "tests/support/guarded.npk", "src/nucleus/stack_probe.npk",
@@ -267,7 +276,7 @@ def check_imports(name, text):
                 "tests/kernel/table_test.npk", "src/nucleus/flush_probe.npk",
                 "src/nucleus/area_probe.npk", "src/nucleus/stack_probe.npk",
                 "src/nucleus/slab_probe.npk", "src/nucleus/heap_probe.npk",
-                "src/nucleus/hold_probe.npk",
+                "src/nucleus/hold_probe.npk", "src/nucleus/list_probe.npk",
             ):
                 complain(name, line, "only memory tests may use the shared probes")
         if target == ROOT / NUCLEUS / "pat_probe.npk":

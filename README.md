@@ -67,6 +67,8 @@ Once the frame allocator is running, the boot processor [switches to six guarded
 
 A [test kernel](tests/kernel/interrupt_stack.npk) enters device vectors with software interrupts. A 20 KiB handler runs on the processor's own stack even when the interrupted code has only 16 KiB left. A 40 KiB handler stops with `StackExhausted`. The main kernel leaves devices masked.
 
+The boot processor keeps separate [lists of held locks](src/nucleus/lock_context.npk) for boot code and device interrupts. Nested device interrupts share the handler's list. A [test kernel](tests/kernel/lock_lists.npk) marks entries to check that the right list survives each return. The `Lock<T>` guards that will use the entries are still planned.
+
 The [timer test](tests/kernel/ticks.npk) enables the first hardware interrupt. It counts 4,000 ticks while checking a running sum and the source lines of errors raised in the interrupted code. A separate count checks the interrupt controller on every tick.
 
 The [kernel log](src/kernel/log.npk) holds the last 1,024 messages. A [test](tests/kernel/log_test.npk) checks every byte of 20,000 messages from the main loop and the timer interrupt handler. The clock counts delivered timer interrupts, so it reads zero during early boot.

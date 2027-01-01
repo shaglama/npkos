@@ -12,7 +12,7 @@ declare i32 @main({ ptr, i64 })
 declare i32 @npk_failsafe(i32)
 declare { i32 } @"npk.pic.initialize"()
 declare { i8, i32 } @"npk.startup.boot_ready"()
-declare { i32 } @npk.trap.interrupt_return()
+declare { i32 } @npk.trap.interrupt_return(i64)
 declare { i8, i32 } @"npk.trap.trap_handle"(ptr, i64)
 declare { i32 } @"npk.exceptions.report"(ptr, i64, i64)
 declare void @floor_panic_stack(i32, ptr, i64, i64) noreturn
@@ -20,6 +20,8 @@ declare void @floor_panic_stack(i32, ptr, i64, i64) noreturn
 declare ptr addrspace(256) @cpu_number()
 declare ptr addrspace(256) @cpu_interrupt_depth()
 declare ptr addrspace(256) @cpu_current_thread()
+declare ptr addrspace(256) @cpu_held_locks()
+declare ptr addrspace(256) @cpu_interrupt_locks()
 declare ptr addrspace(256) @cpu_panic_flag()
 declare ptr addrspace(256) @cpu_trail_count()
 declare ptr addrspace(256) @cpu_trail_sites()
@@ -107,8 +109,8 @@ halt:
 
 ; ---- traps ------------------------------------------------------------------------
 
-define void @floor_after_interrupt() {
-  call { i32 } @npk.trap.interrupt_return()
+define void @floor_after_interrupt(i64 %departing) {
+  call { i32 } @npk.trap.interrupt_return(i64 %departing)
   ret void
 }
 
@@ -407,6 +409,8 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 43, label %install_pat
     i64 44, label %install_stacks
     i64 45, label %spin_unlock
+    i64 46, label %held_locks
+    i64 47, label %install_locks
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -665,6 +669,22 @@ current_thread:
   %running = load volatile i64, ptr addrspace(256) %thread_slot
   %thread_out = inttoptr i64 %a to ptr
   store i64 %running, ptr %thread_out
+  ret i64 0
+held_locks:
+  %active_slot = call ptr addrspace(256) @cpu_held_locks()
+  %device_slot = call ptr addrspace(256) @cpu_interrupt_locks()
+  %device_list = icmp ne i64 %b, 0
+  %which_slot = select i1 %device_list, ptr addrspace(256) %device_slot, ptr addrspace(256) %active_slot
+  %list = load volatile i64, ptr addrspace(256) %which_slot
+  %list_out = inttoptr i64 %a to ptr
+  store i64 %list, ptr %list_out
+  ret i64 0
+install_locks:
+  ; Only the boot CPU, with IF clear. Dedicated entries hide the active list.
+  %device_target = call ptr addrspace(256) @cpu_interrupt_locks()
+  %active_target = call ptr addrspace(256) @cpu_held_locks()
+  store volatile i64 %b, ptr addrspace(256) %device_target
+  store volatile i64 %a, ptr addrspace(256) %active_target
   ret i64 0
 test_trap:
   %has_trap = icmp ne ptr @test_trap, null

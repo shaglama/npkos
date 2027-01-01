@@ -61,6 +61,14 @@ trap_entry:
         inc     qword [gs:CPU_INTERRUPT_DEPTH]
         cmp     qword [gs:CPU_INTERRUPT_DEPTH], 1
         jne     .device
+        ; RBX survives the handler and nested traps. Switch lists even
+        ; on a fresh interrupt while the return hook still uses this stack.
+        mov     rbx, [gs:CPU_HELD_LOCKS]
+        test    rbx, rbx                        ; early boot or a dedicated entry
+        jz      .stack
+        mov     rax, [gs:CPU_INTERRUPT_LOCKS]
+        mov     [gs:CPU_HELD_LOCKS], rax
+.stack:
         mov     rax, [gs:CPU_INTERRUPT_TOP]
         sub     rax, INTERRUPT_STACK - RESERVE
         cmp     r13, rax                        ; software INT during the return hook
@@ -72,8 +80,10 @@ trap_entry:
         cli
         dec     qword [gs:CPU_INTERRUPT_DEPTH]
         jnz     .back
-        ; Finish pending work on this stack. The interrupted stack
-        ; can have only the floor's reserve left.
+        ; Check the departing list and finish pending work in the restored
+        ; context. The interrupted stack can have only the floor's reserve left.
+        mov     rdi, [gs:CPU_HELD_LOCKS]
+        mov     [gs:CPU_HELD_LOCKS], rbx
         call    floor_after_interrupt
 .back:  mov     rsp, r12
         mov     [gs:CPU_STACK_LIMIT], r13
@@ -105,11 +115,16 @@ trap_entry:
         shr     rdx, 32
         wrmsr
 .limit: lfence
+        ; Dedicated handlers cannot borrow either lock context. An NMI
+        ; can land on either side of a device handler's list switch.
+        mov     rbx, [gs:CPU_HELD_LOCKS]
+        mov     qword [gs:CPU_HELD_LOCKS], 0
         mov     r13, [gs:CPU_STACK_LIMIT]
         mov     rax, [rdi + FRAME_SIZE + 8]
         mov     [gs:CPU_STACK_LIMIT], rax
         call    floor_trap
         mov     [gs:CPU_STACK_LIMIT], r13
+        mov     [gs:CPU_HELD_LOCKS], rbx
 .finish:
         test    r15d, r15d
         jz      .restore
