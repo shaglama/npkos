@@ -1,0 +1,84 @@
+mod:bits;
+
+use "./word.npk".{bit_position};
+
+pub struct:Bits = {
+    hidden List<uint64>:words;
+    sealed int64:length;
+};
+
+pub func:bits_new = Bits() never fails {
+    // list_init(0) would allocate one element.
+    List<uint64>[1]:vacant = [];
+    pass Bits{ words: move(vacant[0i64]), length: 0i64 };
+};
+
+// ListLen and the host heap admit at most 2^47 bytes. A kernel reservation
+// can decline a smaller block. Check before rounding up to a whole word.
+pub func:bits_room = int64?(Bits->:b, int64:size) never fails {
+    if (size < 0i64 || size > 1125899906842624i64) { pass NIL; }
+    int64:words = (size + 63i64) / 64i64;
+    if (words <= b.words.count) { pass 0i64; }
+    pass words * 8i64;
+};
+
+// Reserve the physical words separately. Ids can wait for its second
+// block before exposing any of the new bits, even in a partial word.
+pub func:bits_grow = bool(Bits->:b, int64:size) never fails {
+    int64:bytes = raw bits_room(b, size) ?? 0i64;
+    if (bytes == 0i64) { pass false; }
+    int64:count = bytes / 8i64;
+    List<uint64>:words = raw list_init::<uint64>(count);
+    for (int64:i in 0i64...b.words.count) { drop list_push(@words, b.words[i]); }
+    for (int64:i in b.words.count...count) { drop list_push(@words, 0u64); }
+    b.words = move(words);
+    pass true;
+};
+
+pub func:bits_extend = bool(Bits->:b, int64:size) never fails {
+    if (size < b.length || size > b.words.count * 64i64) { pass false; }
+    b.length = size;
+    pass true;
+};
+
+func:offset = uint64(int64:i) never fails { pass (i % 64i64) =>! uint64; };
+
+pub func:bits_read = bool?(Bits->:b, int64:i) never fails {
+    if (i < 0i64 || i >= b.length) { pass NIL; }
+    pass (b.words[i / 64i64] & (1u64 << raw offset(i))) != 0u64;
+};
+
+pub func:bits_write = bool(Bits->:b, int64:i, bool:value) never fails {
+    if (i < 0i64 || i >= b.length) { pass false; }
+    int64:index = i / 64i64;
+    uint64:bit = 1u64 << raw offset(i);
+    if (value) { b.words[index] = b.words[index] | bit; }
+    else { b.words[index] = b.words[index] & ~bit; }
+    pass true;
+};
+
+func:search = int64?(Bits->:b, int64:from, uint64:invert) never fails {
+    if (from < 0i64 || from >= b.length) { pass NIL; }
+    int64:last = (b.length - 1i64) / 64i64;
+    uint64:tail = raw offset(b.length);
+    uint64:mask = ~0u64 << raw offset(from);
+    for (int64:i in (from / 64i64)...(last + 1i64)) {
+        uint64:candidates = (b.words[i] ^ invert) & mask;
+        // Inversion also sets the unused bits. Never shift by a whole word.
+        if (i == last && tail != 0u64) { candidates = candidates & ((1u64 << tail) - 1u64); }
+        if (candidates != 0u64) {
+            uint64:bit = candidates & (0u64 -% candidates);
+            pass i * 64i64 + (raw bit_position(bit) =>! int64);
+        }
+        mask = ~0u64;
+    }
+    pass NIL;
+};
+
+pub func:first_free = int64?(Bits->:b, int64:from) never fails {
+    pass raw search(b, from, ~0u64);
+};
+
+pub func:next_set = int64?(Bits->:b, int64:from) never fails {
+    pass raw search(b, from, 0u64);
+};

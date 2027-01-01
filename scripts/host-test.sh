@@ -13,13 +13,25 @@ for root in "${roots[@]}"; do
     out="build/host/${name%.npk}"
     mkdir -p "$(dirname "$out")"
     .tools/npk/npkc "$root" --extra-picky=no-wildx -o "$out.ll"
+    expected=$(sed -n 's|^// \(heap: .*\)$|\1|p' "$root")
     for level in O0 O2; do
         test_program="$out.$level"
         "$LLVM_BIN/opt" "-$level" "$out.ll" -o "$test_program.bc"
         "$LLVM_BIN/llc" "-$level" -filetype=obj -relocation-model=static \
             "$test_program.bc" -o "$test_program.o"
         "$LLVM_BIN/ld.lld" -static "$test_program.o" .tools/npk/npkrt.o -o "$test_program"
-        timeout 30 "$test_program" || die "$root at -$level failed with status $?"
+        if [[ -n $expected ]]; then
+            # The pinned runtime writes its allocation totals to stderr at exit.
+            NPK_HEAP_STATS=1 timeout 30 "$test_program" 2>"$test_program.heap" || {
+                status=$?
+                cat "$test_program.heap" >&2
+                die "$root at -$level failed with status $status"
+            }
+            actual=$(<"$test_program.heap")
+            [[ $actual == "$expected" ]] || die "$root at -$level expected $expected, got $actual"
+        else
+            timeout 30 "$test_program" || die "$root at -$level failed with status $?"
+        fi
         echo "ok  $level  $root"
     done
 done

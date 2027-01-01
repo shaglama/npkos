@@ -1,0 +1,143 @@
+mod:ids_test;
+
+use "../../src/structures/ids.npk".{
+    Ids, Full, MissingValue, ids_new, ids_room, ids_grow, ids_insert, ids_get, ids_remove, ids_next
+};
+
+// A failed second reservation is exactly the interval between the two grows.
+// Neither the new words nor their padding should supply an ID in that interval.
+func:owners = bool() never fails {
+    Ids<List<int64>>:ids = raw ids_new::<List<int64>>();
+    List<int64>:a = raw list_init::<int64>(1i64);
+    List<int64>:b = raw list_init::<int64>(2i64);
+    drop list_push(@a, 25i64);
+    drop list_push(@b, 75i64);
+    List<int64>?:item = move(a);
+    List<int64>?:other = move(b);
+    Result<int64>:empty = ids_insert(@ids, 0i64, @item);
+    if (empty.is_error) {
+        if (empty.err != Full || item == NIL) { pass false; }
+    } else { pass false; }
+
+    if ((raw ids_room(@ids, 1i64) ?? -1i64) != 8i64 || !(raw ids_grow(@ids, 1i64))
+        || (raw ids_room(@ids, 1i64) ?? -1i64) != 32i64 || !(raw ids_grow(@ids, 1i64))
+        || (ids_insert(@ids, 0i64, @item) ?! Unreachable) != 0i64 || item != NIL) { pass false; }
+
+    if ((raw ids_room(@ids, 131i64) ?? -1i64) != 24i64 || !(raw ids_grow(@ids, 131i64))
+        || (raw ids_room(@ids, 131i64) ?? -1i64) != 4192i64) { pass false; }
+    Result<int64>:refused = ids_insert(@ids, 0i64, @other);
+    if (refused.is_error) {
+        if (refused.err != Full || other == NIL) { pass false; }
+    } else { pass false; }
+    if ((raw ids_next(@ids, 0i64) ?? -1i64) != 0i64 || ids.count != 1i64) { pass false; }
+    item = raw ids_remove(@ids, 0i64);
+    if (item == NIL || (ids_insert(@ids, 0i64, @item) ?! Unreachable) != 0i64) { pass false; }
+    if (!(raw ids_grow(@ids, 131i64)) || raw ids_grow(@ids, 131i64)
+        || (ids_insert(@ids, 130i64, @other) ?! Unreachable) != 130i64 || other != NIL) {
+        pass false;
+    }
+    List<int64>:first = raw ids_remove(@ids, 0i64) ??! Unreachable;
+    List<int64>:last = raw ids_remove(@ids, 130i64) ??! Unreachable;
+    if (first[0i64] != 25i64 || last[0i64] != 75i64 || ids.count != 0i64) { pass false; }
+    // One list leaves in a local. The table itself must drop the other.
+    item = move(last);
+    pass (ids_insert(@ids, 0i64, @item) ?! Unreachable) == 0i64;
+};
+
+func:model_test = bool() never fails {
+    Ids<int64>:ids = raw ids_new::<int64>();
+    // At 2^43 slots the 16-byte option fills the 2^47-byte limit.
+    // The next block is still the 2^40 bytes of bits, requested first.
+    if (raw ids_room(@ids, -1i64) != NIL || raw ids_room(@ids, 9223372036854775807i64) != NIL
+        || (raw ids_room(@ids, 8796093022208i64) ?? 0i64) != 1099511627776i64
+        || raw ids_room(@ids, 8796093022209i64) != NIL
+        || (raw ids_room(@ids, 0i64) ?? -1i64) != 0i64 || raw ids_grow(@ids, 0i64)
+        || raw ids_remove(@ids, 0i64) != NIL || raw ids_next(@ids, 0i64) != NIL) { pass false; }
+    if ((raw ids_room(@ids, 131i64) ?? -1i64) != 24i64 || !(raw ids_grow(@ids, 131i64))
+        || (raw ids_room(@ids, 131i64) ?? -1i64) != 2096i64 || !(raw ids_grow(@ids, 131i64))
+        || (raw ids_room(@ids, 131i64) ?? -1i64) != 0i64) { pass false; }
+    int64?:item = NIL;
+    Result<int64>:missing = ids_insert(@ids, 0i64, @item);
+    if (missing.is_error) {
+        if (missing.err != MissingValue) { pass false; }
+    } else { pass false; }
+    item = 1i64;
+    if ((ids_insert(@ids, -1i64, @item) ?| -1i64) != -1i64
+        || (ids_insert(@ids, 131i64, @item) ?| -1i64) != -1i64
+        || (item ?? -1i64) != 1i64 || ids.count != 0i64) { pass false; }
+    for (int64:i in 0i64...131i64) {
+        item = i;
+        if ((ids_insert(@ids, 0i64, @item) ?! Unreachable) != i || item != NIL) { pass false; }
+    }
+    item = 999i64;
+    if (raw ids_get(@ids, -1i64) != NIL || raw ids_remove(@ids, 131i64) != NIL
+        || raw ids_next(@ids, -1i64) != NIL || raw ids_next(@ids, 131i64) != NIL
+        || (ids_insert(@ids, 64i64, @item) ?| -1i64) != -1i64 || item == NIL
+        || (raw ids_remove(@ids, 3i64) ?? -1i64) != 3i64 || raw ids_remove(@ids, 3i64) != NIL
+        || (ids_insert(@ids, 4i64, @item) ?| -1i64) != -1i64 || item == NIL
+        || (ids_insert(@ids, 0i64, @item) ?! Unreachable) != 3i64 || item != NIL
+        || (raw ids_get(@ids, 130i64) ?? -1i64) != 130i64) { pass false; }
+    for (int64:i in 0i64...131i64) {
+        if (raw ids_remove(@ids, i) == NIL) { pass false; }
+    }
+    if (ids.count != 0i64) { pass false; }
+    int64[131]:model = [];
+    int64:count = 0i64;
+    uint64:state = 773u64;
+    for (int64:step in 1i64...1000001i64) {
+        state = state *% 6364136223846793005u64 +% 1u64;
+        int64:i = ((state >> 32u64) % 131u64) =>! int64;
+        uint64:op = (state >> 16u64) & 3u64;
+        if (op == 0u64) {
+            int64:want = i;
+            while (want < model.len && model[want] != 0i64) decreases model.len - want {
+                want += 1i64;
+            }
+            item = step;
+            int64:n = ids_insert(@ids, i, @item) ?| -1i64;
+            if (want == model.len) {
+                if (n != -1i64 || (item ?? 0i64) != step) { pass false; }
+            } else {
+                if (n != want || item != NIL) { pass false; }
+                model[n] = step;
+                count += 1i64;
+            }
+        } else if (op == 1u64) {
+            if ((raw ids_remove(@ids, i) ?? 0i64) != model[i]) { pass false; }
+            if (model[i] != 0i64) { count -= 1i64; }
+            model[i] = 0i64;
+        } else if (op == 2u64) {
+            int64:want = i;
+            while (want < model.len && model[want] == 0i64) decreases model.len - want {
+                want += 1i64;
+            }
+            int64?:found = raw ids_next(@ids, i);
+            if ((found ?? model.len) != want || (want == model.len && found != NIL)) { pass false; }
+        }
+        if (ids.count != count || (raw ids_get(@ids, i) ?? 0i64) != model[i]) { pass false; }
+    }
+    for (int64:i in 0i64...model.len) {
+        if ((raw ids_get(@ids, i) ?? 0i64) != model[i]) { pass false; }
+    }
+    pass true;
+};
+
+// The model uses 24 + 2096 bytes. Each owner run uses 8 + 16 for the two
+// payloads, 8 + 24 for words and 32 + 4192 for slots. At the high point only
+// the first word block is gone. A leaked payload raises the second peak.
+// heap: allocated=10680 peak_live=4272 count=14
+func:main = int32(cstring[]:_~argv) {
+    if (!(raw model_test())) { exit 1i32; }
+    if (!(raw owners()) || !(raw owners())) { exit 2i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, OutOfBounds, IntOverflow, RequiresViolated, DecreasesViolated,
+         Full, MissingValue, ShiftRange, LimitViolated, StackExhausted, MachineFault,
+         Unreachable, HeapOom, HeapBadRequest, WildLeak) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

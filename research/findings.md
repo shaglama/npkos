@@ -438,3 +438,20 @@ scripts/compile-test.py
 The generated `bad` calls `lock_take`, then `lose`, then `data`. Naming the pointer first in [the compiler case](../tests/refuse/drop_reference.npk) makes the move fail with `NITPICK-BORROW-013`. [The repository case](../tests/rules/inline_borrow.case) checks the inline form. Bind a returned pointer to a local before taking the address of a field through it.
 
 Two other limits affect the [reference API](../src/nucleus/ref.npk). Taking `@k.token` from a plain `Kept<T>:k` parameter gives `NITPICK-TYPE-085` because the parameter is lent. Pass the hold by value to `hold_slot` to read its length. Returning a guard taken through a local pointer to a shared object can give `NITPICK-BORROW-001`. Keep both pointer and guard with the [operation on the object](../src/nucleus/shared/ref_probe.npk).
+
+## N26 Moving a generic optional slot
+
+At pin `2ab8d2c4`, [the ID table](../src/structures/ids.npk) moves a `T?` through a pointer with `ids.slots[n] = move(<-item);`. With `T = List<int64>` the source becomes `NIL`. With `T = int64` it still contains the integer. Explicitly write `<-item = NIL;` after the move and clear vacated slots the same way on removal.
+
+On 2026-12-31 on an Intel Xeon Gold 6146, `scripts/host-test.sh` passed at both levels. Omitting the explicit clear in `ids_insert` made [the scalar test](../tests/host/ids_test.npk) return 1 at both levels. Running only its two `owners()` calls still returned zero.
+
+The compiler treats the pointer argument as a possible source of a view even for an integer. Add this function to a copy of [the acceptance case](../tests/accept/ids.npk) under `build/m225/` and compile it with `.tools/npk/npkc build/m225/ids.npk --extra-picky=no-wildx -o build/m225/ids.ll`.
+
+```nitpick
+func:add_one = int64(Ids<int64>->:ids) {
+    int64?:item = 12i64;
+    pass relay ids_insert(ids, 0i64, @item);
+};
+```
+
+The call gets `NITPICK-BORROW-002`. Declare the optional input in the same scope as the table, or pass both pointers down as in `transfer`. This keeps the possible source alive as long as the table.
