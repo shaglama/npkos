@@ -1,0 +1,16 @@
+mod:sleeping;
+
+use "../../src/nucleus/sleep_lock.npk".{SleepLock, SleepHeld, sleep_new, sleep_try, sleep_data};
+
+func:increment = int64(SleepLock<int64>->:item) never fails {
+    SleepHeld<int64>:h = raw sleep_try(item) ??! Unreachable;
+    int64->:p = raw sleep_data(@h);
+    <-p = <-p + 1i64;
+    pass <-p;
+};
+
+func:twice = int64() never fails {
+    SleepLock<int64>:item = raw sleep_new(1i64, 0i64);
+    discard(raw increment(@item));
+    pass raw increment(@item);
+};

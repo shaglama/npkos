@@ -1,0 +1,89 @@
+mod:sleep_lock;
+
+use "./door.npk".{
+    KernelState, Scheduler, Deferred, kernel_state, address_of, interrupts_save, interrupts_restore
+};
+use "./lock_list.npk".{LockList, LockEntry, current_locks, list_at, sleep_word};
+use "./lock_error.npk".{LockOrder};
+use "./percpu.npk".{in_interrupt, cpu_number};
+use "./preempt.npk".{preempt_depth};
+use "./hold.npk".{Hold, hold_slot};
+use "./tokens.npk".{hold_sleep};
+use "../kernel/levels.npk".{FIRST_SPIN};
+
+pub struct:SleepLock<T> = {
+    hidden int64:level;
+    hidden atomic<uint64>:owner;
+    hidden T:value;
+};
+pub struct:SleepHeld<T> = {
+    hidden Hold:hold;
+    hidden atomic<int8>:marker;
+    hidden T->:value;
+};
+
+pub func:sleep_new<T> = SleepLock<T>(int64:level, move T:value) never fails {
+    pass SleepLock{ level: level, owner: 0u64, value: move(value) };
+};
+
+func:reject = NIL(int64:held, int64:wanted) never fails {
+    KernelState->:s = raw kernel_state();
+    s.order_held = held;
+    s.order_wanted = wanted;
+    !!! LockOrder; // at: order
+};
+
+// IF is clear on the boot CPU. A busy word leaves both the list and
+// the serial untouched. The tag 110 lies above the wait tokens and
+// below the kernel window. The serial survives list and group reuse.
+func:claim = uint64(int64:level, atomic<uint64>->:word) never fails {
+    uint64:base = raw current_locks();
+    if (base == 0u64 || raw in_interrupt() || raw cpu_number() != 0i64) {
+        drop reject(0i64, level);
+    }
+    KernelState->:s = raw kernel_state();
+    Deferred->:d = @s.deferred;
+    LockList->:l = raw list_at(base);
+    int64->:highest = @l.highest;
+    uint64->:used = @l.used;
+    // A sleeping owner can park and can wake a peer. Leave room for
+    // the wait registry and ready queue guards taken together.
+    uint64:vacant = 7FFFhexu64 & ~(<-used);
+    if (level <= <-highest || level >= FIRST_SPIN || raw preempt_depth() != 0i64
+        || d.depth != 0u64 || vacant == 0u64) { drop reject(<-highest, level); }
+    uint64:rest = vacant & (vacant - 1u64);
+    if (rest == 0u64 || (rest & (rest - 1u64)) == 0u64) { drop reject(<-highest, level); }
+
+    uint64:i = 0u64;
+    while ((vacant & (1u64 << i)) == 0u64) decreases 15u64 - i { i += 1u64; }
+    Scheduler->:q = @s.scheduler;
+    if (q.sleep_serial >= (1u64 << 57u64) - 1u64) { !!! Unreachable; }
+    uint64:n = (6u64 << 61u64) | ((q.sleep_serial + 1u64) << 4u64) | i;
+    if (word.compare_exchange(0u64, n) != 0u64) { pass 0u64; }
+    q.sleep_serial += 1u64;
+    LockEntry->:entry = @l.entries[i =>! int64];
+    entry.level = level;
+    entry.word = raw address_of(word) =>! uint64;
+    entry.sleep_token = n;
+    <-used = <-used | (1u64 << i);
+    <-highest = level;
+    pass n;
+};
+
+pub func:sleep_try<T> = SleepHeld<T>?(SleepLock<T>->:item) never fails {
+    bool:enabled = raw interrupts_save();
+    int64->:level = @item.level;
+    uint64:n = raw claim(<-level, @item.owner);
+    drop interrupts_restore(enabled);
+    if (n == 0u64) { pass NIL; }
+    pass SleepHeld{ hold: raw hold_sleep(n), marker: 0i8, value: @item.value };
+};
+
+pub func:sleep_data<T> = T->(SleepHeld<T>->:h) never fails {
+    uint64:n = raw hold_slot(h.hold);
+    uint64:at = raw sleep_word(raw current_locks(), n);
+    if (at == 0u64) { !!! Unreachable; }
+    atomic<uint64>->:word = #wild_ptr<atomic<uint64>>(at =>! int64) =>! atomic<uint64>->;
+    if (word.load() != n) { !!! Unreachable; }
+    pass h.value;
+};

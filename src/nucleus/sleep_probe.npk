@@ -1,0 +1,201 @@
+mod:sleep_probe;
+
+use "../kernel/words.npk".{word_is};
+use "../kernel/job.npk".{Job};
+use "./door.npk".{interrupts_save, interrupts_restore, reschedule, poll_switch, requested};
+use "./sleep_lock.npk".{SleepLock, SleepHeld, sleep_new, sleep_try, sleep_data};
+use "./lock.npk".{Lock, Held, HeldPair, lock_new, lock_take, lock_two};
+use "./lock_context.npk".{prepare_locks, retire_locks};
+use "./lock_list.npk".{LockList, LockEntry, locks_clear, current_locks, list_at};
+use "./preempt.npk".{preempt_depth};
+use "./tokens.npk".{let_go};
+use "./frames.npk".{prepare_reserve};
+use "./heap.npk".{heap_live};
+use "./testing.npk".{processor_test};
+use "./jobs.npk".{Join, box_job, finished};
+use "./ref.npk".{Ref, Kept, Shared, none, keep, ref_new, ref_from};
+use "./wait.npk".{WaitList, Registration, wait_list};
+use "./switching.npk".{
+    begin_group, thread_start, run_next, yield_turn, end_group,
+    wait_begin, wait_sleep, wake_one
+};
+
+pub error:Planned;
+
+func:token = uint64() never fails {
+    LockList->:l = raw list_at(raw current_locks());
+    LockEntry->:entry = @l.entries[0];
+    pass entry.sleep_token;
+};
+
+func:abandon = NIL(SleepLock<int64>->:item, uint64->:prior) {
+    SleepHeld<int64>:h = raw sleep_try(item) ??! Unreachable;
+    <-prior = raw token();
+    int64->:p = raw sleep_data(@h);
+    <-p = 41i64;
+    fail Planned;
+};
+
+func:reuse = bool() never fails {
+    SleepLock<int64>:item = raw sleep_new(999i64, 0i64);
+    uint64:prior = 0u64;
+    Result<NIL>:r = abandon(@item, @prior);
+    if (r.is_error) {
+        if (r.err != Planned || !(raw locks_clear(raw current_locks()))) { pass false; }
+    } else { pass false; }
+    SleepHeld<int64>:next = raw sleep_try(@item) ??! Unreachable;
+    // Same word, list, level and slot. Only the token has changed.
+    if (prior == 0u64 || prior == raw token() || raw let_go(prior, true)
+        || raw let_go(raw current_locks() + 32u64, true)) { pass false; }
+    int64->:p = raw sleep_data(@next);
+    <-p = <-p + 1i64;
+    pass <-p == 42i64 && raw preempt_depth() == 0i64 && !(raw interrupts_save());
+};
+
+func:capacity = bool(bool:overflow) never fails {
+    SleepLock<int64>[14]:items = [
+        raw sleep_new(1i64, 0i64), raw sleep_new(2i64, 0i64), raw sleep_new(3i64, 0i64),
+        raw sleep_new(4i64, 0i64), raw sleep_new(5i64, 0i64), raw sleep_new(6i64, 0i64),
+        raw sleep_new(7i64, 0i64), raw sleep_new(8i64, 0i64), raw sleep_new(9i64, 0i64),
+        raw sleep_new(10i64, 0i64), raw sleep_new(11i64, 0i64), raw sleep_new(12i64, 0i64),
+        raw sleep_new(13i64, 0i64), raw sleep_new(14i64, 0i64)
+    ];
+    SleepHeld<int64>?[13]:held = [];
+    for (int64:i in 0i64...13i64) {
+        held[i] = raw sleep_try(@items[i]) ??! Unreachable;
+    }
+    if (overflow) { discard(raw sleep_try(@items[13])); pass false; }
+    Lock<int64>:a = raw lock_new(5000i64, 0i64);
+    Lock<int64>:b = raw lock_new(5000i64, 0i64);
+    drop interrupts_restore(true);
+    {
+        HeldPair<int64>:pair = raw lock_two(@a, @b);
+        held[5] = NIL;
+        if (raw interrupts_save() || raw preempt_depth() != 2i64) { pass false; }
+    }
+    if (!(raw interrupts_save()) || raw preempt_depth() != 0i64) { pass false; }
+    SleepHeld<int64>:top = raw sleep_try(@items[13]) ??! Unreachable;
+    pass <-(raw sleep_data(@top)) == 0i64;
+};
+
+pub func:interrupted = NIL() never fails {
+    SleepLock<int64>:item = raw sleep_new(10i64, 0i64);
+    discard(raw sleep_try(@item));
+    pass NIL;
+};
+
+func:levels = bool() never fails {
+    if (raw word_is("handler")) { discard(raw processor_test(1i64)); pass false; }
+    int64:level = 10i64;
+    if (raw word_is("zero")) { level = 0i64; }
+    if (raw word_is("high")) { level = 1000i64; }
+    SleepLock<int64>:item = raw sleep_new(level, 0i64);
+    if (raw word_is("spin")) {
+        Lock<int64>:gate = raw lock_new(1200i64, 0i64);
+        Held<int64>:guard = raw lock_take(@gate);
+        discard(raw sleep_try(@item));
+        pass false;
+    }
+    SleepHeld<int64>:h = raw sleep_try(@item) ??! Unreachable;
+    if (raw word_is("repeated")) { discard(raw sleep_try(@item)); pass false; }
+    if (raw word_is("lower")) {
+        SleepLock<int64>:lower = raw sleep_new(9i64, 0i64);
+        discard(raw sleep_try(@lower));
+        pass false;
+    }
+    pass <-(raw sleep_data(@h)) == 0i64;
+};
+
+struct:Counter = {
+    SleepLock<int64>:value;
+    fixed WaitList:event;
+    atomic<uint64>:ticket;
+    atomic<int64>:steps;
+};
+impl:Counter:Shared = { };
+func:counter = Counter->(Ref<Counter>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Counter>(r.place) =>! Counter->;
+};
+
+func:owner = NIL(Counter->:p) never fails {
+    SleepHeld<int64>:h = raw sleep_try(@p.value) ??! Unreachable;
+    int64->:v = raw sleep_data(@h);
+    <-v = 40i64;
+    p.ticket.store(raw token());
+    if (raw preempt_depth() != 0i64 || !(raw yield_turn()) || p.steps.load() != 1i64) {
+        !!! Unreachable;
+    }
+    // The local retry takes the outer interrupt return path while
+    // the owner still has a live pointer to the ordinary counter.
+    drop reschedule(true);
+    drop poll_switch();
+    if (raw requested() || p.steps.load() != 2i64) { !!! Unreachable; }
+    Registration:t = raw wait_begin(p.event);
+    if (!(raw wait_sleep(move(t))) || p.steps.load() != 3i64
+        || raw token() != p.ticket.load() || <-v != 40i64) { !!! Unreachable; }
+    <-v = <-v + 1i64;
+    pass NIL;
+};
+
+func:peer = NIL(Counter->:p) never fails {
+    for (int64:step in 0i64...3i64) {
+        for (int64:i in 0i64...32i64) {
+            if (raw sleep_try(@p.value) != NIL || !(raw locks_clear(raw current_locks()))) {
+                !!! Unreachable;
+            }
+        }
+        SleepLock<int64>:other = raw sleep_new(1i64, 0i64);
+        {
+            SleepHeld<int64>:h = raw sleep_try(@other) ??! Unreachable;
+            if (raw let_go(p.ticket.load(), true) || <-(raw sleep_data(@h)) != 0i64) {
+                !!! Unreachable;
+            }
+        }
+        p.steps.store(step + 1i64);
+        if (step == 2i64 && !(raw wake_one(p.event))) { !!! Unreachable; }
+        if (!(raw yield_turn())) { !!! Unreachable; }
+    }
+    SleepHeld<int64>:last = raw sleep_try(@p.value) ??! Unreachable;
+    int64->:v = raw sleep_data(@last);
+    <-v = <-v + 1i64;
+    pass NIL;
+};
+
+struct:Worker = { fixed Kept<Counter>:record; fixed bool:first; };
+impl:Worker:Job = {
+    func:run = NIL(Worker->:self) {
+        Ref<Counter>:r = raw ref_from(self.record);
+        Counter->:p = raw counter(@r);
+        if (self.first) { drop owner(p); }
+        else { drop peer(p); }
+        if (!(raw locks_clear(raw current_locks())) || !(raw interrupts_save())) { !!! Unreachable; }
+        drop interrupts_restore(true);
+        pass NIL;
+    };
+};
+
+func:start = Join(Ref<Counter>->:r, bool:first) never fails {
+    Worker:w = Worker{ record: raw keep(r), first: first };
+    pass raw thread_start("worker", box_job(move(w)) ?! Unreachable) ??! Unreachable;
+};
+
+func:trial = bool() never fails {
+    Ref<Counter>:r = raw ref_new(Counter{
+        value: raw sleep_new(1i64, 0i64), event: raw wait_list(), ticket: 0u64, steps: 0i64
+    });
+    Join:a = raw start(@r, true);
+    Join:b = raw start(@r, false);
+    if (!(raw run_next()) || !(raw finished(a)) || !(raw finished(b))) { pass false; }
+    Counter->:p = raw counter(@r);
+    SleepHeld<int64>:h = raw sleep_try(@p.value) ??! Unreachable;
+    pass <-(raw sleep_data(@h)) == 42i64 && !(raw end_group()) && !(raw retire_locks());
+};
+
+pub func:exercise_sleep = bool() never fails {
+    uint64:before = raw heap_live();
+    pass raw prepare_reserve() && raw prepare_locks() && raw levels() && raw reuse()
+        && raw capacity(raw word_is("full")) && raw locks_clear(raw current_locks())
+        && raw begin_group(2i64) && raw trial() && raw end_group()
+        && raw retire_locks() && raw heap_live() == before;
+};

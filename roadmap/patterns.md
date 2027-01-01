@@ -186,9 +186,26 @@ A pending turn can run a peer before the final `unpin_cpu`, `walk_done` or `inte
 - With a request pending and IF set, [`floor_poll`](../src/floor/x86_64/entry.asm) can enter the outer return path once through `int 0xfb`. Exclude this vector from device, timer and interprocessor assignments. It needs no controller acknowledgement. A real interrupt can consume the request first. Check IF in the saved frame too. A software interrupt can enter with IF clear.
 - On boot with IF clear, call `run_next()` to run ready workers. Call `idle_once()` only if an interrupt can wake the processor. It returns false if sleeping would be unsafe or there is work to do. On wake IF is clear again. Recheck the queue even if the interrupt did no work.
 
+## A sleeping guard
+
+Use a [sleeping lock](../src/nucleus/sleep_lock.npk) on the boot CPU after `prepare_locks`. The [compiler example](../tests/accept/sleeping.npk) expects a free lock. When a peer can own it, handle the busy case.
+
+```nitpick
+SleepHeld<int64>?:attempt = raw sleep_try(item);
+if (attempt == NIL) { pass false; }
+SleepHeld<int64>:h = move(attempt) ??! Unreachable;
+int64->:p = raw sleep_data(@h);
+<-p = <-p + 1i64;
+pass true;
+```
+
+- Keep levels strictly increasing from 1 through 999. Take sleeping locks before spin locks. Leave two list entries for the wait and ready queue guards. A busy attempt consumes no entry. Retrying on the same processor in a tight loop can keep the owner from running.
+- A [worker](../src/nucleus/sleep_probe.npk) can yield or park while it holds the guard. Keep both the guard and its borrowed data in the original thread. The producer that wakes it must be able to run without taking that lock.
+- Compiler cleanup releases the guard on return, including an error. End the guard before thread exit. Boot must drop its own guards before ending the group.
+
 ## A registered wait
 
-Create a [wait list](../src/nucleus/wait.npk) with `wait_list()` once per condition. A copy names the same list. The group reserves four links per context. In a worker, register first, check the condition under its own synchronization, then release any guard before sleeping. Here the [one-slot channel](../src/nucleus/wait_probe.npk) has a single reader and a single writer.
+Create a [wait list](../src/nucleus/wait.npk) with `wait_list()` once per condition. A copy names the same list. The group reserves four links per context. In a worker, register first, check the condition under its own synchronization, then release all spin guards before sleeping. Here the [one-slot channel](../src/nucleus/wait_probe.npk) has a single reader and a single writer.
 
 ```nitpick
 // A notification can arrive with the slot still full.

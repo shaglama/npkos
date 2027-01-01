@@ -1,0 +1,15 @@
+// NITPICK-BORROW-002
+mod:sleep_keep_guard;
+
+use "../../src/nucleus/sleep_lock.npk".{SleepLock, SleepHeld, sleep_new, sleep_try};
+
+struct:Box = { SleepHeld<int64>?:saved; };
+
+func:escape = NIL() never fails {
+    Box:box = Box{ saved: NIL };
+    {
+        SleepLock<int64>:item = raw sleep_new(10i64, 42i64);
+        box.saved = raw sleep_try(@item) ??! Unreachable; // refused
+    }
+    pass NIL;
+};

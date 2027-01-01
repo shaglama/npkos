@@ -1,0 +1,10 @@
+// NITPICK-TYPE-046
+mod:sleep_copy_guard;
+
+use "../../src/nucleus/sleep_lock.npk".{SleepLock, SleepHeld, sleep_try, sleep_data};
+
+func:duplicate = int64(SleepLock<int64>->:item) never fails {
+    SleepHeld<int64>:h = raw sleep_try(item) ??! Unreachable;
+    SleepHeld<int64>:other = h; // refused
+    pass <-(raw sleep_data(@other));
+};

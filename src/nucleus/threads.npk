@@ -2,7 +2,7 @@ mod:threads;
 
 use "./door.npk".{KernelState, Deferred, HeapSlot, kernel_state};
 use "./lock_context.npk".{boot_context, boot_slot, new_list, give_list, install, idle};
-use "./lock_list.npk".{active_slot, slot_at, current_locks, interrupt_locks};
+use "./lock_list.npk".{active_slot, slot_at, current_locks, interrupt_locks, can_pause};
 use "./slabs.npk".{SlabKind, slab_take, slab_size, slab_give};
 use "./preempt.npk".{preempt_depth};
 use "./stacks.npk".{new_stack, free_stack, publish_stack, withdraw_stack};
@@ -117,12 +117,12 @@ pub func:can_leave = bool(Context:from, Action:a) never fails {
     KernelState->:s = raw kernel_state();
     Deferred->:q = @s.deferred;
     if (q.depth != 0u64 || q.dropping || q.running || s.early_busy.load() != 0i64
-        || !(raw idle(from.locks))) {
+        || !(raw can_pause(from.locks))) {
         pass false;
     }
     if (a == Action.Exit) {
         HeapSlot->:p = raw slot_at(from.slot);
-        if (p.owner != 0u64) { pass false; }
+        if (p.owner != 0u64 || !(raw idle(from.locks))) { pass false; }
     }
     pass true;
 };

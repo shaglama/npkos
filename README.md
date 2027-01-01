@@ -107,6 +107,8 @@ The boot processor keeps separate [lists of held locks](src/nucleus/lock_context
 
 The nucleus uses those entries for [spin lock guards](src/nucleus/lock.npk). The compiler releases a guard when its owner leaves scope, including on error. Each acquisition checks the level. Interrupts stay masked until the last guard that requires it ends. For two locks at one level, `lock_two` acquires the lower address first and gives the caller the values in argument order. A [test kernel](tests/kernel/lock_test.npk) checks both argument orders and releases four single guards in all 24 orders.
 
+A [sleeping guard](src/nucleus/sleep_lock.npk) lets a worker keep a lock while another worker runs. Acquisition currently returns immediately if the lock is busy. In the [test](src/nucleus/sleep_probe.npk) a worker keeps a pointer to a protected counter across a yield, an interrupt return and a wait. Its peer can acquire the lock only after the guard drops.
+
 The [timer test](tests/kernel/ticks.npk) enables the first hardware interrupt. It counts 4,000 ticks while checking a running sum and the source lines of errors raised in the interrupted code. A separate count checks the interrupt controller on every tick.
 
 In the [lock test](src/nucleus/lock_probe.npk), the main loop and timer handler share a counter. The loop waits until the interrupt controller has a request pending, releases one guard and checks that the request still has to wait. The handler takes the counter lock after the last guard ends. A [separate KVM measurement](research/2026-12-31-spin-guards.md) covers both kinds of uncontended spin guard.
@@ -138,7 +140,7 @@ The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messag
 
 `scripts/test.sh` runs all checks. CI runs the same script on every pull request. The [compiler tests](scripts/compile-test.py) check which uses of the [kernel guards](src/nucleus/lock.npk) compile and which must fail at a particular source line.
 
-[Repository checks](scripts/sharing.py) cover rules for sharing an object across threads. They follow a shared trait to the types that implement it and check how each one protects its fields. A [test kernel](tests/kernel/ref_test.npk) uses [counted owners](src/nucleus/ref.npk) for 3,000 lookups across two locks. It also releases a chain of 100,000 objects without growing the stack. Cleanup waits for the last guard and the outermost interrupt to finish.
+[Repository checks](scripts/sharing.py) cover rules for sharing an object across threads. They follow a shared trait to the types that implement it and check how each one protects its fields. A [test kernel](tests/kernel/ref_test.npk) uses [counted owners](src/nucleus/ref.npk) for 3,000 lookups across two locks. It also releases a chain of 100,000 objects without growing the stack. Cleanup waits for the last spin guard and the outermost interrupt to finish.
 
 ## How it is made
 

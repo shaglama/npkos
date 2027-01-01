@@ -1,0 +1,11 @@
+// assign local SleepLock item only at its declaration
+mod:sleep_replace_lock;
+
+use "../../src/nucleus/sleep_lock.npk".{SleepLock, SleepHeld, sleep_new, sleep_try, sleep_data};
+
+func:replace = int64() never fails {
+    SleepLock<int64>:item = raw sleep_new(10i64, 42i64);
+    SleepHeld<int64>:h = raw sleep_try(@item) ??! Unreachable;
+    (item) = raw sleep_new(20i64, 17i64); // refused
+    pass <-(raw sleep_data(@h));
+};

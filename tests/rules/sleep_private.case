@@ -1,0 +1,4 @@
+// only the nucleus and compiler tests may import guards or references
+// check imports
+// file src/kernel/lock_client.npk
+use "../nucleus/sleep_lock.npk".{SleepHeld}; // refused

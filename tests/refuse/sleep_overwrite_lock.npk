@@ -1,0 +1,10 @@
+// NITPICK-BORROW-016
+mod:sleep_overwrite_lock;
+
+use "../../src/nucleus/sleep_lock.npk".{SleepLock, SleepHeld, sleep_new, sleep_try, sleep_data};
+
+func:replace = int64(SleepLock<int64>->:item) never fails {
+    SleepHeld<int64>:h = raw sleep_try(item) ??! Unreachable;
+    <-item = raw sleep_new(20i64, 17i64); // refused
+    pass <-(raw sleep_data(@h));
+};

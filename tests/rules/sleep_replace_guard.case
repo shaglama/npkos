@@ -1,0 +1,12 @@
+// assign local SleepHeld h only at its declaration
+mod:sleep_replace_guard;
+
+use "../../src/nucleus/sleep_lock.npk".{SleepLock, SleepHeld, sleep_try, sleep_data};
+
+func:replace = int64(SleepLock<int64>->:first, SleepLock<int64>->:second) never fails {
+    SleepHeld<int64>:h = raw sleep_try(first) ??! Unreachable;
+    int64->:p = raw sleep_data(@h);
+    h // This ends the first guard before the read.
+        = raw sleep_try(second) ??! Unreachable; // refused
+    pass <-p;
+};

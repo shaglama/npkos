@@ -1,6 +1,7 @@
 mod:wait;
 
 use "./door.npk".{KernelState, Scheduler, kernel_state, interrupts_save, interrupts_restore};
+use "../kernel/levels.npk".{FIRST_SPIN};
 use "./lock.npk".{Lock, Held, lock_take, data};
 use "./lock_list.npk".{LockList, current_locks, list_at};
 use "./schedule_error.npk".{SleepWithLock};
@@ -110,7 +111,7 @@ pub func:wait_list = WaitList() never fails {
 pub func:check_sleep = NIL() never fails {
     LockList->:l = raw list_at(raw current_locks());
     int64->:highest = @l.highest;
-    if (<-highest != 0i64) {
+    if (<-highest >= FIRST_SPIN) {
         KernelState->:s = raw kernel_state();
         s.order_held = <-highest;
         !!! SleepWithLock; // at: held

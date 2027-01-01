@@ -340,6 +340,7 @@ pub struct:Scheduler = {
     func NIL() never fails:arrived;
     func bool(uint64) never fails:cancel_wait;
     uint64:wait_serial;
+    uint64:sleep_serial;
 };
 
 // The floor checks the compiled size against its storage before returning

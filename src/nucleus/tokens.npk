@@ -5,7 +5,7 @@ use "./percpu.npk".{in_interrupt};
 use "./hold.npk".{Hold, hold_new, hold_slot};
 use "./cells.npk".{return_cell};
 use "./lock_list.npk".{current_locks, active_slot, slot_at};
-use "./unlock.npk".{give_guard};
+use "./unlock.npk".{give_guard, give_sleep};
 use "./tables.npk".{WINDOW, PAGE, AREAS};
 use "./frames.npk".{frame_of};
 use "./buddy.npk".{Record, record, frames_give, ALLOCATED};
@@ -59,6 +59,11 @@ pub func:hold_wait = Hold(uint64:serial) never fails {
     pass raw hold_new(WAIT_TAG | serial);
 };
 
+pub func:hold_sleep = Hold(uint64:n) never fails {
+    if ((n >> 61u64) != 6u64) { !!! Unreachable; }
+    pass raw hold_new(n);
+};
+
 pub func:hold_lock = Hold(uint64:slot) never fails { pass raw hold_new(slot); };
 pub func:hold_cell = Hold(uint64:slot) never fails { pass raw hold_new(slot); };
 
@@ -107,6 +112,7 @@ func:return_page = bool(uint64:slot, bool:poison) never fails {
 pub func:let_go = bool(uint64:v, bool:poison) never fails {
     uint64:base = raw current_locks();
     if (base != 0u64 && (v & ~511u64) == base) { pass raw give_guard(base, v); }
+    if ((v >> 61u64) == 6u64) { pass raw give_sleep(base, v); }
     if ((v >> 62u64) == 2u64) {
         KernelState->:s = raw kernel_state();
         Scheduler->:q = @s.scheduler;
