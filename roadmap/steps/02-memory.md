@@ -284,11 +284,11 @@ In disposable copies, the repository check caught all five examples as real sour
 
 **Do** `Kept<T>`, `Ref<T>`, `ref_new`, `ref_copy`, `ref_from`, `keep`, `owners`, `none`, as in the prototype, with cells in slabs of their own.
 
-When the last owner goes, the cell joins the thread's list of dying objects, whose head is in the header of its list of locks. If no spin lock is held and this is no interrupt, a loop takes them apart, one after the other. Otherwise that happens when the last spin lock ends. So a long chain needs no deep stack, and taking apart never happens under a spin lock. The list belongs to the thread, so nobody else sees it half done, even if the thread is interrupted or moves to another processor. An interrupt has a list, too, and hands it to a thread of the kernel (M3.10).
+When the last owner goes, the cell joins the thread's list of dying objects, whose head is in the header of its list of locks. If no spin lock is held and this is no interrupt, a loop takes them apart, one after the other. Otherwise that happens when the last spin lock ends. So a long chain needs no deep stack, and taking apart never happens under a spin lock. The list belongs to the thread, so nobody else sees it half done, even if the thread is interrupted or moves to another processor. An interrupt has a list, too, and hands it to a thread of the kernel (M3.32).
 
 Use a counter wide enough to represent 2³¹. A count that would exceed 2³¹ stops the kernel before it could wrap.
 
-Use [M2.23](#m223-rules-for-owners-and-shared-types) for the real accessors. Keep the zero-length member that ties the returned pointer to its owner. Give `Ref<T>` its own atomic marker even for a payload with no atomics ([N24](../../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object)). Replace the compile-only reference model with examples using the real types and retire its import exception. Before M3.10, drain the interrupt list at a safe point after the outermost interrupt. Guard the drain against recursive entry from destructors.
+Use [M2.23](#m223-rules-for-owners-and-shared-types) for the real accessors. Keep the zero-length member that ties the returned pointer to its owner. Give `Ref<T>` its own atomic marker even for a payload with no atomics ([N24](../../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object)). Replace the compile-only reference model with examples using the real types and retire its import exception. Before M3.32, drain the interrupt list at a safe point after the outermost interrupt. Guard the drain against recursive entry from destructors.
 
 **Done when** the prototype's 3,000 random lookups and 100,000-object chain return all blocks. An object losing its last owner under a lock lives until the last lock ends. Verify delayed destruction after an interrupt, count overflow and every reference misuse from the experiment, including dropping a reference with a live guard. Run the type checks on valid and invalid accessors.
 
@@ -609,7 +609,7 @@ In a temporary nucleus module the pinned compiler accepted reassigning a referen
 
 **Do** Keep 1/256 of RAM, at least 2 MiB and at most 64 MiB, for small slabs, reclaim and dying threads. Check the number of frames a request would leave under the allocator lock, including page tables for an area. Ordinary requests cannot cross that floor. Until reclaim exists, `reserve_check()` fails with `NoMemory` when it cannot continue. Never wait in an interrupt or under a spin lock.
 
-`heap_keep(size)` acquires a real block or fails. An owner releases an unused reservation. Only the intended next allocation of that size in that execution context may consume it. Until M3.1 distinguish the boot context from interrupts, then move this state with the thread. Handle nested attempts explicitly. For reallocation keep the old block intact until the replacement is secured.
+`heap_keep(size)` acquires a real block or fails. An owner releases an unused reservation. Only the intended next allocation of that size in that execution context may consume it. Until M3.14 distinguish the boot context from interrupts, then move this state with the thread. Handle nested attempts explicitly. For reallocation keep the old block intact until the replacement is secured.
 
 **Done when** on a 64 MiB guest fallible requests reach a refusal while 10,000 small shared objects can still be made. Inject an equal-size allocation in an interrupt between reserving and consuming. Check cancellation, failure and the return of every block.
 
@@ -619,7 +619,7 @@ In a temporary nucleus module the pinned compiler accepted reassigning a referen
 
 **As built** Normal boot calls `prepare_reserve` between `prepare_blocks` and `prepare_locks`. Low-level allocator tests can still exercise the last physical frame before that transition. The [buddy allocator](../../src/nucleus/buddy.npk) counts both zones together and checks every grant, including each new table and area descriptor. Only small compiler blocks and cells can refill slabs below the threshold.
 
-[heap_keep](../../src/nucleus/reserve.npk) returns a `KeptBlock` or `NoMemory`. The sole boot slot belongs to the active lock list until the owner drops, even if consumed. Call `arm(@k)` immediately before the compiler operation, then check `spent(@k)`. An interrupt leaves the attempt alone. A wrong size in the same context disarms it. [Cleanup](../../src/nucleus/tokens.npk) returns an unused slab block, run or guarded area. [M3.1](03-threads-and-time.md#m31-threads) needs to move both the slot and its token identity with the thread.
+[heap_keep](../../src/nucleus/reserve.npk) returns a `KeptBlock` or `NoMemory`. The sole boot slot belongs to the active lock list until the owner drops, even if consumed. Call `arm(@k)` immediately before the compiler operation, then check `spent(@k)`. An interrupt leaves the attempt alone. A wrong size in the same context disarms it. [Cleanup](../../src/nucleus/tokens.npk) returns an unused slab block, run or guarded area. [M3.14](03-threads-and-time.md#m314-a-lock-list-and-a-reservation-per-thread) must select a stable slot per thread so the token keeps its identity.
 
 The [64 MiB test](../../src/nucleus/reserve_probe.npk) reaches 512 free frames, keeps 10,000 shared objects live and checks rollback at each step of mapping a guarded area. Setting the minimum to zero produced `HeapOom` in `cell_new`. Both this guest and the 6 GiB guest finish with a [host inventory](../../scripts/frames.py).
 
@@ -773,7 +773,7 @@ Moving recycling before invalidation failed the single-page probe in both memory
 
 **Do** The end of a hold can come anywhere, including under a lock and in an interrupt. Extend the deferred area returns of M2.30 to these contexts. Keep the exact ownership checks even on reentry. Never wait or allocate during enqueue. Only the innermost locks (level 9000 and up) may be taken and none may be taken recursively. Guard against recursive draining and preserve interrupt state.
 
-Until there are threads, drain deferred work at the first safe point outside interrupts, spin locks and the table guard, with the kernel root active. From M3.10 on, hand work that can wait to a kernel thread.
+Until there are threads, drain deferred work at the first safe point outside interrupts, spin locks and the table guard, with the kernel root active. From M3.32 on, hand work that can wait to a kernel thread.
 
 **Done when** all M2.9 and M2.30 checks still pass. A drop in a nested interrupt or under a spin lock stays pending through the inner return. At the first safe point the mappings disappear, a batch of eight single pages has one flush and the host inventory agrees after draining. Cover guarded heap blocks as well as area tokens. Check interruptions of a registry operation and of a drain.
 
@@ -797,7 +797,7 @@ In disposable builds, forcing a drain at the inner interrupt return stopped the 
 
 **Read** [Locks](../architecture.md#locks), M1.6 and M2.31
 
-**Do** Store held locks in a 512-byte list with a 32-byte header and fifteen 32-byte entries. An entry has the level and the word's address, and the guard's hold points to it. The header has a bitmap of the entries in use, the highest level among them, and the interrupt flag from before the first lock that turned interrupts off. The list is in a slab of kind `locks`, one for each thread and one for the interrupts of each processor. The pointer at `%gs:0x38` says which is in use. Use the generated CPU offsets. Switch held-lock lists on interrupt entry and restore the interrupted list on return. Keep nesting and non-maskable entries distinct. Provide a boot context before M3.1 supplies real threads.
+**Do** Store held locks in a 512-byte list with a 32-byte header and fifteen 32-byte entries. An entry has the level and the word's address, and the guard's hold points to it. The header has a bitmap of the entries in use, the highest level among them, and the interrupt flag from before the first lock that turned interrupts off. The list is in a slab of kind `locks`, one for each thread and one for the interrupts of each processor. The pointer at `%gs:0x38` says which is in use. Use the generated CPU offsets. Switch held-lock lists on interrupt entry and restore the interrupted list on return. Keep nesting and non-maskable entries distinct. Provide a boot context before M3.14 supplies separate contexts.
 
 **Done when** a boot test sees separate live lists on the boot CPU and in a handler. A nested device interrupt keeps the handler list. The interrupted list returns intact. Test allocation failure and refuse to end a context with live locks.
 

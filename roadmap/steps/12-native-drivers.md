@@ -199,7 +199,7 @@ The parser is separate from USB, because Bluetooth, I²C and `uhid` use it as we
 
 **Do** Ports `0x60` and `0x64`, both channels, tests, translation off if possible, set 2 of the key codes with `e0` and `e1`. Mice with wheel and five buttons; touchpads in their simple mode as a mouse. Laptops still have their keyboard here. The controller also restarts a machine.
 
-The key combination for the functions of [M3.12](03-threads-and-time.md) works from here on.
+The key combination for the functions of [M3.34](03-threads-and-time.md#m334-panic-restart-and-diagnostic-snapshots) works from here on.
 
 **Done when** QEMU's default keyboard and mouse work without virtio and USB; a script sends every key.
 
@@ -390,7 +390,7 @@ Trying it costs money. The maintainer decides when.
 
 The page for calls to the hypervisor, its interrupt controller with pages for messages and events, the clock page; then the channels with their two rings. On top: disks, which speak the SCSI of [M12.5](#m125-scsi); the network, whose messages are RNDIS as in [M12.10](#m1210-network-and-serial-ports-over-usb); keyboard; and the services for shutting down, time and signs of life. The picture comes from the firmware.
 
-The second generation has no 8254 to count the processor's cycles against ([M3.5](03-threads-and-time.md)). If bit 8 of `edx` in leaf `0x40000003` is set, MSR `0x40000022` has the rate. Otherwise compare with MSR `0x40000020`, which counts 100 ns.
+The second generation has no 8254 to count the processor's cycles against ([M3.22](03-threads-and-time.md#m322-measuring-the-cycle-counter)). If bit 8 of `edx` in leaf `0x40000003` is set, MSR `0x40000022` has the rate. Otherwise compare with MSR `0x40000020`, which counts 100 ns.
 
 Azure's faster way past this network, straight to a card, isn't used in 1.0. The slow way works without it.
 

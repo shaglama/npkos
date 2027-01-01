@@ -22,3 +22,17 @@ All fields matched in each of the twelve comparisons. Counts below include only 
 QEMU 10.2.1 exposes `x2apic` on its emulated `max` CPU. Version 8.2.2 leaves it out. KVM can also add it to `qemu64` on this host, so the fixed serial test specifies `-x2apic` explicitly. The live comparison uses each model's defaults.
 
 The [decoder](../src/nucleus/cpu.npk) follows the CPUID entry in [Intel SDM volume 2A](https://cdrdv2-public.intel.com/671110/325383-sdm-vol-2abcd.pdf) and appendix E of [AMD APM volume 3](https://www.scs.stanford.edu/~zyedidia/docs/x86/amd-manual-v3.pdf). It uses the invariant TSC bit for both `constant_tsc` and `nonstop_tsc`. The three default models here did not expose that bit. This comparison covers those guest configurations only. Linux can also [suppress flags for features it cannot use](https://docs.kernel.org/arch/x86/cpuinfo.html).
+
+## Timer test configurations
+
+On 2026-12-31 on the same Xeon host, the pinned QEMU 8.2.2 ran the processor test with the PIT disabled. Repeat for `O0` and `O2`. Pair `qemu64` and `max` with `tcg,thread=multi`, and `host` with `kvm`. The debug exit for success gives shell status 1.
+
+```sh
+source build/ci-qemu/env
+level=O2 cpu=host accel=kvm
+qemu-system-x86_64 -nodefaults -no-user-config -display none -serial stdio -no-reboot \
+    -machine q35,pit=off -accel "$accel" -cpu "$cpu" -smp 1 -m 128M \
+    -device isa-debug-exit,iobase=0x501,iosize=4 -kernel "build/$level/processor_test.elf" -append cpuinfo
+```
+
+All six guests printed the CPU report. Only the KVM guest exposed `x2apic` and `tsc_deadline_timer` at either level. None reported `constant_tsc`. This checks the configurations for [M3.22](../roadmap/steps/03-threads-and-time.md#m322-measuring-the-cycle-counter) and [M3.24](../roadmap/steps/03-threads-and-time.md#m324-one-interrupt-at-a-deadline). The test never arms a timer.

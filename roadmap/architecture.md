@@ -158,7 +158,7 @@ Only the test kernel creates area holds today. The nucleus provides locks and bo
 | `Page` | exclusive access to 2ⁿ frames, with a borrowed slice | anywhere |
 | `SharedPage` | the same ownership after switching to copy access | anywhere |
 
-**The end of an object.** The last release reuses the atomic count as a link in the active lock list. A loop drains both the interrupted and device lists after the last guard, raw spin lock, interrupt and table walk. It masks interrupts while changing links and restores the caller's interrupt state for the actual drop. Dropping another owner extends the list. [M3.10](steps/03-threads-and-time.md#m310-work-for-later) will hand interrupt cleanup to a kernel thread. A final action that can wait, such as sending a last packet, belongs in an `Ending` job on a thread that can sleep.
+**The end of an object.** The last release reuses the atomic count as a link in the active lock list. A loop drains both the interrupted and device lists after the last guard, raw spin lock, interrupt and table walk. It masks interrupts while changing links and restores the caller's interrupt state for the actual drop. Dropping another owner extends the list. [M3.32](steps/03-threads-and-time.md#m332-memory-cleanup-by-a-worker) will hand interrupt cleanup to a kernel thread. A final action that can wait, such as sending a last packet, belongs in an `Ending` job on a thread that can sleep.
 
 [The owner checks](steps/02-memory.md#m223-rules-for-owners-and-shared-types) run on all Nitpick sources, including the [shared object probes](../src/nucleus/shared/ref_probe.npk).
 
@@ -166,7 +166,7 @@ Only the test kernel creates area holds today. The nucleus provides locks and bo
 - Each marked type has one private [typed accessor](patterns.md#a-shared-object) in its declaring module in the nucleus. It ties the pointer's lifetime to the reference it comes from.
 - Assign local locks, guards and references only at declaration. The checker also refuses whole stores through explicitly typed pointers to shared types and direct calls to their accessors. See [N24](../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object) for the limits of these checks.
 
-There are no single-thread exceptions today. [M3.1](steps/03-threads-and-time.md#m31-threads) plans to transfer each `Job` to `thread_start` by move. Any exception for a mutable job will need to identify the exact implementation and the entry function that gives only that thread access to `run`.
+There are no single-thread exceptions today. [M3.17](steps/03-threads-and-time.md#m317-starting-and-finishing-a-job) plans to transfer each `Job` to `thread_start` by move. Any exception for a mutable job will need to identify the exact implementation and the entry function that gives only that thread access to `run`.
 
 Rules that a reviewer has to know:
 
@@ -207,16 +207,19 @@ Each `Held<T>` owns a [hold](../src/nucleus/hold.npk) naming an entry. [Cleanup]
 
 ## Threads, interrupts and waiting
 
-- **Threads** have a stack of 32 KiB, and below it 8 KiB for code without a stack check and a guard page. A thread can be interrupted by another one whenever it holds no spin lock.
+The boot processor has one kernel context today. [M3](steps/03-threads-and-time.md) will add scheduling on that processor. [M4](steps/04-all-processors.md) will extend it to several.
+
+- **Threads** will own guarded areas with at least 32 KiB of checked stack and an 8 KiB floor reserve. The lock list and heap reservation stay at stable addresses across a switch. A ready thread may still have a busy stack. The incoming context releases that claim only after leaving the old stack.
+- **Preemption** will use the outer return hook to prepare a switch with IF clear. Assembly completes the handover on the thread stacks. No continuation can stay on the device stack. [M3.19](steps/03-threads-and-time.md#m319-deferred-switches-and-idle) keeps the request pending across guards, table edits and deferred cleanup.
 - **Interrupts** run with interrupts off. Each processor has a 32 KiB stack for device interrupts, including an 8 KiB reserve for the floor. The first handler switches stacks and nested handlers continue below it. The saved frame stays on the interrupted stack. A handler does the least possible: it quiets the device, and wakes a thread. The real work is in **interrupt threads**, which can take any lock and can wait.
 - **Processor features** come from the [boot processor table](../src/nucleus/cpu.npk) that `main` owns. The floor saves the two CPUID results it needs to enter long mode. Nitpick fills in the remaining fields once and applies `clearcpuid`. A capability says what the processor supports. Features such as XSAVE still need setup before use.
 - **At boot** the two legacy interrupt controllers use vectors 32 through 47. All inputs start masked. The [timer test](../tests/kernel/ticks.npk) unmasks only line 0 and the handler masks it again on the last tick. The [lock test](../src/nucleus/lock_probe.npk) masks the line after each delivery. It unmasks the line with two guards held and checks the pending request before and after dropping the first guard. The normal PIC handler counts and acknowledges each tick.
 - **The [log](../src/kernel/log.npk)** holds 1,024 messages in 256 KiB. On the boot processor a writer disables interrupts during publication. Each console reads by message number, outside the writer's lock. The [command line](../src/kernel/words.npk) sets the console threshold. Filtering preserves every stored record. A panic sends its report directly to the serial port regardless of that threshold.
 - **Double faults, NMIs, machine checks and debug exceptions** have their own stacks.
 - **Fault reports** run on the panic stack. The [unwinder](../src/nucleus/unwind.npk) follows at most 15 saved frame pointers above the interrupted kernel's stack pointer. The unwinder excludes the two-word headers on the normal and four dedicated fault stacks. The [report](../src/kernel/symbols.npk) names the saved instruction and the last byte of each call it can identify in the kernel's code.
-- **Waiting**: a thread puts itself on a `Waiters` list, looks at the condition again, and sleeps. So no wake-up is lost. Waiting can end by a wake-up, a deadline, or a signal, and the caller learns which.
-- **Deferred work** goes to threads of the kernel. Their functions are objects with a trait, `Job`, because Nitpick has no closures. `Ending`s that a program's thread has caused run on that thread before it returns, so a closed file is really closed.
-- **The scheduler** shares time fairly, by the published EEVDF algorithm, one queue per processor. Linux's real-time classes come before it.
+- **Waiting** will register a generation before checking the predicate. An intervening wake counts even before the switch. The planned wait-list and ready-queue guards use levels 8,000 and 8,500 in that order. Both can run in a device handler.
+- **Deferred work** will use `Job` objects on worker threads. A program thread will drain its own final actions before it returns, so the effects of closing a file are visible to the caller.
+- **Scheduling** starts with a FIFO and a bounded timer test. The planned fair policy uses EEVDF with explicit lag and service accounting. Deadline, FIFO and round-robin work take precedence within a common budget.
 
 [The boot processor](../src/nucleus/stacks.npk) moves from the initial image to six areas after the buddy lists are ready. The normal stack is 64 KiB, the interrupt stack 32 KiB and the four IST stacks 16 KiB each. These sizes include an 8 KiB reserve. The nucleus keeps the owners in kernel state and publishes all six before changing the first TSS entry. During the switch the unwinder accepts both sets. The [continuation](../src/npkos.npk) begins with only the new bounds. The original storage stays reserved in the kernel image. The panic stack is independent throughout.
 

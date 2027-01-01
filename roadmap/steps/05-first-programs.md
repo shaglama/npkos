@@ -44,7 +44,7 @@ From that the script writes Nitpick: `pub fixed` constants, and structures whose
 
 ### M5.3 Copying to and from a program
 
-**After** M2.3, M3.1, M5.2
+**After** M2.3, M3.16, M5.2
 
 **Files** `src/nucleus/program_memory.npk`, `src/floor/x86_64/copy.asm`, `tests/kernel/copy_test.npk`
 
@@ -70,7 +70,7 @@ Everything else happens with no spin lock held, because it may wait. The nucleus
 
 ### M5.4 Into the program and back
 
-**After** M1.4, M1.6, M3.1
+**After** M1.4, M1.6, M3.31
 
 **Files** `src/floor/x86_64/entry.asm`, `src/nucleus/enter.npk`, `tests/kernel/enter_test.{npk,asm}`
 
@@ -88,6 +88,8 @@ Everything else happens with no spin lock held, because it may wait. The nucleus
 - There are two more ways in that nobody should use. `CSTAR`, for `syscall` in 32-bit code on AMD's processors, leads to an entry that ends the program. The MSR with the selector for `sysenter` is 0, which makes that instruction a fault.
 
 A program can use vectors 3 and 4 itself (`int3`, `int 4`). All others with `int` give it a general protection fault.
+
+Before returning to the program, drain [final actions](03-threads-and-time.md#m331-final-actions) on the thread's own stack while waiting is still allowed. Complete the final frame checks after the drain. Exercise this on both return paths.
 
 The other registers a program sees: `fs` and `gs` bases are switched with the thread; `ds` and `es` are 0. `fsgsbase` is turned on if the processor has it. Then a program can change both bases without a call. So a switch saves those that the processor has, not those that `arch_prctl` was told.
 
@@ -235,7 +237,7 @@ npkos follows what Linux does with odd files, not what the ABI says about them. 
 
 ### M5.11 Random numbers
 
-**After** M1.13, M3.5, M5.5
+**After** M1.13, M3.22, M5.5
 
 **Files** `src/kernel/random.npk`, `src/structures/chacha.npk`, `src/linux/calls_first.npk`
 
@@ -275,7 +277,7 @@ Until there are files, the program is the first module of the boot loader. Use [
 
 ### M5.13 The first calls
 
-**After** M5.5, M5.12
+**After** M3.23, M5.5, M5.12
 
 **Files** `src/linux/{calls_first,calls_time}.npk`, `tests/linux/`
 
