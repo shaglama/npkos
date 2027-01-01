@@ -2,14 +2,27 @@ mod:preempt_probe;
 
 use "../kernel/job.npk".{Job};
 use "../kernel/pit.npk".{pit_start, pit_ticks, pit_finish};
-use "./switching.npk".{begin_group, thread_start, run_next, yield_turn, end_group};
+use "./switching.npk".{
+    begin_group, thread_start, run_next, yield_turn, idle_once, park, wake, end_group
+};
 use "./jobs.npk".{Join, box_job, finished};
 use "./heap.npk".{heap_live};
 use "./lock_context.npk".{prepare_locks, retire_locks};
 use "./frames.npk".{prepare_reserve};
-use "./testing.npk".{processor_test};
-use "./door.npk".{interrupts_save, interrupts_restore, reschedule, requested};
-use "./preempt.npk".{pin_cpu, unpin_cpu};
+use "./testing.npk".{processor_test, test_range};
+use "./door.npk".{
+    KernelState, Deferred, kernel_state, interrupts_save, interrupts_restore, reschedule, requested,
+    address_of, port_in8, port_out8, relax
+};
+use "./lock.npk".{Lock, Held, HeldPair, lock_new, lock_take, lock_two, data};
+use "./ref.npk".{Ref, Kept, Shared, none, keep, ref_new, ref_from};
+use "./spin.npk".{spin_take, spin_give};
+use "./hold.npk".{Hold};
+use "./tokens.npk".{hold_area};
+use "./deferred.npk".{walk_done};
+use "./pic.npk".{pic_start_timer};
+use "../structures/thread_state.npk".{ThreadKey};
+use "./preempt.npk".{pin_cpu, unpin_cpu, preempt_depth};
 
 pub error:BeforeYield;
 
@@ -22,9 +35,11 @@ func:pinned = bool() never fails {
     drop pin_cpu();
     drop reschedule(true);
     bool:ok = raw processor_test(5i64) == 1i64 && raw requested();
+    // Repeat with IF set so only the pin excludes this handover.
+    drop interrupts_restore(enabled);
+    ok = ok && enabled && raw processor_test(5i64) == 1i64 && raw requested();
     drop reschedule(false);
     discard(raw unpin_cpu());
-    drop interrupts_restore(enabled);
     pass ok;
 };
 
@@ -71,4 +86,235 @@ pub func:exercise_preemption = bool() never fails {
     uint64:before = raw heap_live();
     pass raw prepare_reserve() && raw prepare_locks() && raw begin_group(4i64)
         && raw trial() && raw end_group() && raw retire_locks() && raw heap_live() == before;
+};
+
+struct:Gates = {
+    Lock<int64>:low;
+    Lock<int64>:inner;
+    Lock<int64>:left;
+    Lock<int64>:right;
+    atomic<int64>:word;
+    atomic<int64>:visits;
+};
+impl:Gates:Shared = { };
+func:gates = Gates->(Ref<Gates>->:r) never fails {
+    if (r.place == 0i64) { pass raw none(r); }
+    pass #wild_ptr<Gates>(r.place) =>! Gates->;
+};
+
+func:expect = NIL(Gates->:p, int64:n, bool:due) never fails {
+    if (p.visits.load() != n || raw requested() != due) { !!! Unreachable; }
+    pass NIL;
+};
+
+func:holder = NIL(Gates->:p) never fails {
+    {
+        Held<int64>:a = raw lock_take(@p.low);
+        {
+            Held<int64>:b = raw lock_take(@p.inner);
+            if (!(raw interrupts_save()) || !(raw pit_start(17i64))) { !!! Unreachable; }
+            // A stopped timer or a peer spinning on the lock times out.
+            while (raw pit_ticks() != 17i64) unbounded { drop relax(); }
+            drop expect(p, 0i64, true);
+        }
+        if (raw preempt_depth() != 1i64 || !(raw interrupts_save())) { !!! Unreachable; }
+        drop interrupts_restore(true);
+        drop expect(p, 0i64, true);
+    }
+    drop expect(p, 1i64, false);
+    if (!(raw pit_finish())) { !!! Unreachable; }
+    drop interrupts_restore(true);
+    {
+        HeldPair<int64>:h = raw lock_two(@p.left, @p.right);
+        if (raw interrupts_save() || raw preempt_depth() != 2i64) { !!! Unreachable; }
+        drop reschedule(true);
+    }
+    drop expect(p, 2i64, false);
+    bool:enabled = raw spin_take(@p.word);
+    drop reschedule(true);
+    drop spin_give(@p.word, enabled);
+    drop expect(p, 3i64, false);
+
+    KernelState->:s = raw kernel_state();
+    Deferred->:q = @s.deferred;
+    if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { !!! Unreachable; }
+    drop reschedule(true);
+    if (raw processor_test(8i64) != 1i64) { !!! Unreachable; }
+    drop expect(p, 3i64, true);
+    drop walk_done(s);
+    drop expect(p, 4i64, false);
+    {
+        Hold:area = raw hold_area(1u64) ??! Unreachable;
+        if (s.early_busy.compare_exchange(0i64, 1i64) != 0i64) { !!! Unreachable; }
+    }
+    // The flush probe posts a request and reenters during the drain.
+    if (q.count != 1u64 || raw processor_test(9i64) != 1i64) { !!! Unreachable; }
+    drop walk_done(s);
+    drop expect(p, 5i64, false);
+    if (raw processor_test(10i64) != 1i64) { !!! Unreachable; }
+    drop pin_cpu();
+    drop pin_cpu();
+    drop reschedule(true);
+    if (raw unpin_cpu() != 1i64) { !!! Unreachable; }
+    drop expect(p, 5i64, true);
+    if (raw unpin_cpu() != 0i64) { !!! Unreachable; }
+    drop expect(p, 6i64, false);
+
+    // This drain runs from the compiler's drop itself. The interrupt
+    // must return to the cleanup before the other worker can run.
+    {
+        Hold:other = raw hold_area(1u64) ??! Unreachable;
+        if (raw processor_test(17i64) != 1i64) { !!! Unreachable; }
+    }
+    drop expect(p, 7i64, false);
+    if (raw processor_test(10i64) != 1i64 || !(raw interrupts_save())) { !!! Unreachable; }
+    drop pin_cpu();
+    drop reschedule(true);
+    // A software interrupt can enter while the caller still masks IRQs.
+    if (raw unpin_cpu() != 0i64 || raw processor_test(8i64) != 1i64) { !!! Unreachable; }
+    drop expect(p, 7i64, true);
+    drop interrupts_restore(true);
+    drop expect(p, 8i64, false);
+    pass NIL;
+};
+
+func:peer = NIL(Gates->:p) never fails {
+    KernelState->:s = raw kernel_state();
+    Deferred->:q = @s.deferred;
+    for (int64:i in 0i64...8i64) {
+        // Inspect the actual words before trying the lock. A bad switch
+        // must be visible even if it would deadlock the only processor.
+        if (!(raw test_range(7i64, raw address_of(@p.low) =>! uint64,
+                             raw address_of(@p.inner) =>! uint64))
+            || !(raw test_range(7i64, raw address_of(@p.left) =>! uint64,
+                               raw address_of(@p.right) =>! uint64))
+            || p.word.load() != 0i64 || q.depth != 0u64 || q.running || q.dropping
+            || q.count != 0u64 || s.early_busy.load() != 0i64) { !!! Unreachable; }
+        {
+            Held<int64>:h = raw lock_take(@p.low);
+            int64->:n = raw data(@h);
+            if (<-n != i) { !!! Unreachable; }
+            <-n += 1i64;
+        }
+        discard(p.visits.fetch_add(1i64));
+        if (!(raw yield_turn())) { !!! Unreachable; }
+    }
+    pass NIL;
+};
+
+struct:Contender = { fixed Kept<Gates>:shared; fixed bool:first; };
+impl:Contender:Job = {
+    func:run = NIL(Contender->:self) {
+        Ref<Gates>:r = raw ref_from(self.shared);
+        if (self.first) { drop holder(raw gates(@r)); }
+        else { drop peer(raw gates(@r)); }
+        pass NIL;
+    };
+};
+
+func:contention = bool() never fails {
+    Ref<Gates>:r = raw ref_new(Gates{
+        low: raw lock_new(1000i64, 0i64), inner: raw lock_new(1001i64, 0i64),
+        left: raw lock_new(5010i64, 0i64), right: raw lock_new(5010i64, 0i64),
+        word: 0i64, visits: 0i64
+    });
+    Contender:a = Contender{ shared: raw keep(@r), first: true };
+    Contender:b = Contender{ shared: raw keep(@r), first: false };
+    Join:x = raw thread_start("holder", box_job(move(a)) ?! Unreachable) ??! Unreachable;
+    Join:y = raw thread_start("peer", box_job(move(b)) ?! Unreachable) ??! Unreachable;
+    pass raw processor_test(6i64) == 1i64 && raw run_next() && raw finished(x) && raw finished(y);
+};
+
+pub func:exercise_deferred = bool() never fails {
+    uint64:before = raw heap_live();
+    pass raw prepare_reserve() && raw prepare_locks() && raw begin_group(2i64)
+        && raw contention() && raw end_group() && raw retire_locks() && raw heap_live() == before;
+};
+
+struct:Sleeper = { fixed int64:rounds; };
+impl:Sleeper:Job = {
+    func:run = NIL(Sleeper->:self) {
+        for (int64:i in 0i64...self.rounds) {
+            if (!(raw park()) || raw pit_ticks() != i + 2i64) { !!! Unreachable; }
+        }
+        pass NIL;
+    };
+};
+
+// The test handler borrows the key on boot's stack only during idle_once.
+pub func:awaken = NIL(ThreadKey->:key) never fails {
+    if (!(raw wake(<-key))) { !!! Unreachable; }
+    pass NIL;
+};
+
+func:sleep_test = bool() never fails {
+    dyn Job:task = box_job(Sleeper{ rounds: 2i64 }) ?! Unreachable;
+    Join:j = raw thread_start("sleeper", move(task)) ??! Unreachable;
+    ThreadKey:key = j.key;
+    if (raw idle_once() || !(raw run_next()) || raw finished(j)) { pass false; }
+    drop reschedule(true);
+    if (raw idle_once() || !(raw requested())) { pass false; }
+    drop reschedule(false);
+    if (raw processor_test(11i64) != 1i64 || !(raw pic_start_timer(30000u16, 3i64))) {
+        pass false;
+    }
+    // The first tick masks IRQ0. Bound both waits by the boot timeout.
+    while (raw pit_ticks() == 0i64) unbounded { drop relax(); }
+    if (!(raw interrupts_save()) || raw pit_ticks() != 1i64) { pass false; }
+    for (int64:i in 0i64...2i64) {
+        if (!(raw test_range(12i64, raw address_of(@key) =>! uint64, 0u64))) { pass false; }
+        drop port_out8(20hexi64, 0Ahexu8);
+        drop port_out8(21hexi64, 0FEhexu8);
+        if (i == 0i64) {
+            // Observe the pending request at the PIC before enabling IF.
+            while ((raw port_in8(20hexi64) & 1u8) == 0u8) unbounded { drop relax(); }
+        }
+        if (!(raw idle_once()) || raw interrupts_save() || raw pit_ticks() != i + 2i64
+            || raw idle_once() || !(raw run_next())) { pass false; }
+    }
+    drop interrupts_restore(true);
+    pass raw pit_finish() && raw finished(j) && !(raw run_next());
+};
+
+pub func:exercise_idle = bool() never fails {
+    uint64:before = raw heap_live();
+    pass raw prepare_reserve() && raw prepare_locks() && raw begin_group(1i64)
+        && raw sleep_test() && raw end_group() && raw retire_locks() && raw heap_live() == before;
+};
+
+// Run long enough to cover a two-second window at the test VM's
+// configured TSC rate of 3.2 GHz. Only timer preemption rotates workers.
+fixed int64:SAMPLE_TICKS = 10000i64;
+struct:Spinner = { fixed bool:first; };
+impl:Spinner:Job = {
+    func:run = NIL(Spinner->:self) {
+        if (self.first && (!(raw interrupts_save()) || !(raw pit_start(SAMPLE_TICKS)))) {
+            !!! Unreachable;
+        }
+        // The measurement runner bounds the wait for the timer.
+        while (raw pit_ticks() < SAMPLE_TICKS) unbounded { }
+        pass NIL;
+    };
+};
+
+func:spin_job = Join(string:name, bool:first) never fails {
+    dyn Job:task = box_job(Spinner{ first: first }) ?! Unreachable;
+    pass raw thread_start(name, move(task)) ??! Unreachable;
+};
+
+func:sample = bool() never fails {
+    Join:a = raw spin_job("first", true);
+    Join:b = raw spin_job("second", false);
+    Join:c = raw spin_job("third", false);
+    if (!(raw test_range(13i64, 6400000000u64, 0u64)) || !(raw run_next())) { pass false; }
+    drop interrupts_restore(true);
+    pass raw pit_finish() && raw finished(a) && raw finished(b) && raw finished(c);
+};
+
+pub func:measure_shares = int64[3]() never fails {
+    uint64:before = raw heap_live();
+    if (!(raw prepare_reserve()) || !(raw prepare_locks()) || !(raw begin_group(3i64))
+        || !(raw sample()) || !(raw end_group()) || !(raw retire_locks())
+        || raw heap_live() != before) { !!! Unreachable; }
+    pass [raw processor_test(14i64), raw processor_test(15i64), raw processor_test(16i64)];
 };

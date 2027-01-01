@@ -16,6 +16,8 @@ pub func:trap_handle = bool(Frame->:frame, int64:vector) never fails {
     if (!handled.is_error) {
         if (handled.value == 1i64) { pass true; }
     }
+    // Local software retry. No controller owns this vector or needs EOI.
+    if (vector == 0FBhexi64) { pass true; }
     pass raw pic_handle(vector);
 };
 
@@ -36,8 +38,8 @@ func:interrupt_return = uint64(uint64:departing, uint64:minimum, uint64:frame) n
     }
     if (departing != 0u64 && !(raw locks_clear(departing))) { !!! Unreachable; } // at: held
     discard(raw finish_pending(s, false));
-    // A fresh interrupt from this hook also returns at depth zero.
-    // Its saved frame belongs to the shared stack and cannot be suspended.
+    // A zero limit protects the shared stack on reentry, a masked
+    // caller and a compiler drop that still needs to finish.
     // Read the request after cleanup in case that entry posted it.
     if (minimum == 0u64 || q.installed.load() == 0i64 || !(raw requested())) { pass 0u64; }
     func uint64(uint64, uint64) never fails:prepare = q.prepare;

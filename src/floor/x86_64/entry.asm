@@ -86,8 +86,12 @@ trap_entry:
         mov     [gs:CPU_HELD_LOCKS], rbx
         mov     rsi, r13
         cmp     r13, [gs:CPU_STACK_LIMIT]       ; fresh entry from this stack
-        jne     .outer
-        xor     esi, esi
+        je      .defer
+        test    qword [r12 + FRAME_FLAGS], 512  ; software INT inside a CLI region
+        jz      .defer
+        cmp     qword [gs:CPU_CLEANUP], 0       ; let the outermost drop return
+        je      .outer
+.defer: xor     esi, esi
 .outer: mov     rdx, r12
         call    floor_after_interrupt
         test    rax, rax
@@ -182,6 +186,26 @@ trap_entry:
         pop     rdi
         add     rsp, 8                          ; error code
         iretq
+
+; One bounded retry through the ordinary outer return path. Leave an
+; explicit CLI region intact. A hardware interrupt can serve the request
+; before INT runs, in which case the hook simply finds no work.
+        global  floor_poll
+floor_poll:
+        cmp     qword [gs:CPU_CLEANUP], 0
+        jne     .back
+        cmp     qword [gs:CPU_PREEMPT_COUNT], 0
+        jne     .back
+        cmp     qword [gs:CPU_INTERRUPT_DEPTH], 0
+        jne     .back
+        cmp     qword [gs:CPU_HELD_LOCKS], 0
+        je      .back
+        pushfq
+        pop     rax
+        test    eax, 512
+        jz      .back
+        int     0xfb
+.back:  ret
 
 ; The IDT builder uses the fixed stride. For vectors 128 and up the immediate
 ; must not be sign-extended from a byte.

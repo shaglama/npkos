@@ -30,6 +30,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/boot-test.py --kvm --full-sweep` | check every free frame on a host with room for a 6 GiB guest |
 | `scripts/heap-cost.py` | time the built `-O2` heap test on KVM, with one million allocation and release pairs per sample |
 | `scripts/guard-cost.py` | time the built `-O2` lock test on KVM, with one million guarded increments per sample at each level |
+| `scripts/turn-share.py` | measure three busy workers in the built `-O2` preemption test on KVM for two seconds |
 | `scripts/host-test.sh` | build and run the host tests at both levels |
 | `scripts/compile-test.py` | check the pinned compiler's acceptances and refusals |
 | `scripts/toolchain.sh` | build or verify the pinned compiler, assembler and linker in `.tools/` |
@@ -105,6 +106,8 @@ A [join handle](roadmap/patterns.md#a-join-handle) keeps the result alive across
 The [ready queue](roadmap/patterns.md#a-ready-queue) reserves one entry per worker at group creation. Keep boot off the queue. With IF clear check the proposed key against the table and queue before selecting a saved record. Commit only after a successful transition. A singleton yield renews the budget in place. Run `scripts/host-test.sh` and `scripts/boot-test.py 'ready queue' 'thread joins'`.
 
 For [timer switches](roadmap/patterns.md#an-interrupted-thread), keep IF clear and the request pending until a safe turn. Finish the return hook on the device stack before calling `floor_switch` on the thread stack. On timer resumption, borrow the empty device stack for `arrive`. Preserve the entire trail around both calls into Nitpick. Run `scripts/boot-test.py 'timer preemption' 'voluntary switch' 'held lock lists' 'area holds'`.
+
+For [deferred switches](roadmap/patterns.md#deferred-switches-and-idle), release the final pin, walk or interrupt mask only when shared state is consistent. A pending turn can run a peer before the call returns. Keep `%gs:0x98` set throughout `give_back` and restore its prior value on return. Reserve vector `0xfb` for the local retry. Only boot may call `idle_once()` with IF clear. Run `scripts/boot-test.py 'deferred switch' 'idle sleep' 'timer preemption'`.
 
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
 

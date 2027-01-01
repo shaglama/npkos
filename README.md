@@ -73,6 +73,8 @@ A worker can join a peer and take its result once. Dropping the [join handle](ro
 
 A [ready queue](src/kernel/turns.npk) lets workers take turns on the boot processor. A [test kernel](tests/kernel/turns_test.npk) rotates three workers, parks them and wakes them in reverse order. The test supplies time in nanoseconds to check the 4 ms boundary. A [timer test](tests/kernel/preempt_test.npk) switches between four busy workers 4,000 times on hardware interrupts. Each worker runs at the checked stack limit and verifies its sum, registers and error trail when it resumes.
 
+When a timer expires while a worker holds two guards, the other worker gets its turn as soon as the last guard releases its lock. With no ready worker, boot can sleep until an interrupt wakes one. The [measurement and trace](research/2027-01-01-preemption.md) cover three busy workers sharing one processor and two timer wakeups from `HLT`. These paths run in the test kernel.
+
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 
 [A live test](tests/kernel/flush_test.npk) switches to a private root and repeats the 50,000 edits. It reads through the new mappings and checks that a removed page faults and a page made read-only refuses a write. The kernel holds removed pages and empty tables until the processor has invalidated the old translations.

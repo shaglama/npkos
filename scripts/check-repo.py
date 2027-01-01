@@ -288,7 +288,8 @@ def check_imports(name, module):
                               "src/nucleus/storage.npk")
             if public or not (name == "src/nucleus/tokens.npk"
                                 or reader and re.match(r"\s*\.\s*\{Hold, hold_slot\};", after)
-                                or name in ("src/nucleus/lock_probe.npk", "src/nucleus/page.npk")
+                                or name in ("src/nucleus/lock_probe.npk", "src/nucleus/page.npk",
+                                            "src/nucleus/preempt_probe.npk")
                                 and re.match(r"\s*\.\s*\{Hold\};", after)):
                 complain(name, line, "only tokens may create holds")
         if target == ROOT / NUCLEUS / "tokens.npk":
@@ -304,6 +305,7 @@ def check_imports(name, module):
                 "src/nucleus/page_probe.npk": "let_go",
                 "src/nucleus/reserve_probe.npk": "let_go",
                 "src/nucleus/lock_probe.npk": "hold_area, held_address, let_go",
+                "src/nucleus/preempt_probe.npk": "hold_area",
             }
             if public or name not in allowed or not re.match(
                     r"\s*\.\s*\{" + allowed[name] + r"\};", after):
@@ -377,7 +379,8 @@ def check_imports(name, module):
                 r"park, wake, stale_choice, end_group\s*\};", after
             )
             timer = name == "src/nucleus/preempt_probe.npk" and re.match(
-                r"\s*\.\s*\{begin_group, thread_start, run_next, yield_turn, end_group\};", after
+                r"\s*\.\s*\{\s*begin_group, thread_start, run_next, yield_turn, idle_once, "
+                r"park, wake, end_group\s*\};", after
             )
             if public or not (pair or jobs or turns or timer):
                 complain(name, line, "only the thread probes may dispatch threads")

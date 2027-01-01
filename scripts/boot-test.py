@@ -204,7 +204,7 @@ def boot(level, case, kvm, cpu):
     joins = case["kernel"] == "threads_test" and case.get("module", False)
     # 68,001 hardware deliveries take about 17 seconds at the nominal
     # PIT rate, before emulation and host scheduling delays.
-    timer_switches = case["kernel"] == "preempt_test"
+    timer_switches = case["kernel"] == "preempt_test" and "poison" in case["command"].split()
     timeout = 180 if case.get("full_sweep") or joins or timer_switches else SECONDS
     tables = case["kernel"] == "tables_test" and case.get("memory") == "6G"
     frames = (case["kernel"] in ("frames_test", *BLOCK_KERNELS)

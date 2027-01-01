@@ -2111,3 +2111,17 @@ kernel = "preempt_test"
 command = "guarded poison"
 status = 0
 checks = ["4000 timer switches at the stack limit"]
+
+[[case]]
+name = "deferred switch after a guard, raw lock, walk, drain or pin"
+kernel = "preempt_test"
+command = "guarded defer"
+status = 0
+checks = ["serve pending turns after the last exclusion"]
+
+[[case]]
+name = "idle sleep with a pending and a new interrupt"
+kernel = "preempt_test"
+command = "guarded idle"
+status = 0
+checks = ["sleep until a new or pending timer wakes a worker"]
