@@ -24,7 +24,7 @@ From that the script writes Nitpick: `pub fixed` constants, and structures whose
 
 **Must catch** two fields swapped; a constant with one digit changed.
 
-**State** open
+**State** in work (m5.1/linux-abi)
 
 ### M5.2 Errors with their names
 
