@@ -351,7 +351,7 @@ At pin `2ab8d2c4`, extracting `npk_string_concat`, `npk_string_slice` and `npk_i
 
 **Must catch** a frame given out twice while its page is still owned.
 
-**State** open
+**State** in work (m2.14/owned-pages)
 
 ### M2.15 Containers
 
