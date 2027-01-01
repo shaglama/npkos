@@ -1,0 +1,93 @@
+mod:scale;
+
+pub struct:Division = { uint64:quotient; uint128:remainder; };
+
+fixed uint64:MAXIMUM = ~0u64;
+
+func:product = uint128(uint64:x, uint64:y) never fails {
+    pass (x => uint128) * (y => uint128);
+};
+
+// A zero divisor and a quotient wider than 64 bits have no answer. The
+// upper word already gives the latter test. Never divide at 128 bits (N27).
+pub func:divide_wide = Division?(uint128:amount, uint128:divisor) never fails {
+    uint128:r = amount >> 64u128;
+    if (divisor == 0u128 || r >= divisor) { pass NIL; }
+    if (amount < divisor) { pass Division{ quotient: 0u64, remainder: amount }; }
+    uint64:q = amount =>! uint64;
+    if (r == 0u128) {
+        uint64:d = divisor =>! uint64;
+        pass Division{ quotient: q / d, remainder: (q % d) => uint128 };
+    }
+    // The unconsumed low bits of the dividend share q with the quotient.
+    // Before each shift r is at most the prefix consumed so far (127 bits).
+    for (int64:i in 0i64...64i64) {
+        r = (r << 1u128) | ((q >> 63u64) => uint128);
+        q = q << 1u64;
+        if (r >= divisor) {
+            r -= divisor;
+            q = q | 1u64;
+        }
+    }
+    pass Division{ quotient: q, remainder: r };
+};
+
+// Nanoseconds per cycle = whole + remainder/divisor. The multiplier
+// fraction is the same proper fraction rounded down in units of 2^-64.
+pub struct:Scale = {
+    sealed uint64:whole;
+    sealed uint64:remainder;
+    sealed uint64:divisor;
+    sealed uint64:fraction;
+};
+
+pub func:clock_scale = Scale?(uint64:numerator, uint64:denominator) never fails {
+    if (numerator == 0u64 || denominator == 0u64) { pass NIL; }
+    uint128:d = numerator => uint128;
+    Division?:ratio = raw divide_wide(raw product(1000000000u64, denominator), d);
+    if (ratio == NIL) { pass NIL; }
+    Division:v = ratio ??! Unreachable;
+    Division:f = (raw divide_wide(v.remainder << 64u128, d)) ??! Unreachable;
+    pass Scale{ whole: v.quotient, remainder: v.remainder =>! uint64,
+                divisor: numerator, fraction: f.quotient };
+};
+
+pub struct:Interval = { uint64:ns; uint64:phase; };
+
+// phase is the fraction of a nanosecond already earned, in units of 1/divisor.
+pub func:scaled = Interval?(Scale:s, uint64:cycles, uint64:phase) never fails {
+    if (phase >= s.divisor) { pass NIL; }
+    uint64:low = (raw product(cycles, s.fraction) >> 64u128) =>! uint64;
+    // Rounding the multiplier down costs less than one ns over any uint64
+    // interval. The final shift and the incoming phase each cost less than
+    // one more, so the exact residual is nonnegative and below 3 * divisor.
+    uint128:rest = raw product(cycles, s.remainder) - raw product(low, s.divisor)
+                   + (phase => uint128);
+    uint128:d = s.divisor => uint128;
+    uint128:extra = low => uint128;
+    for (int64:i in 0i64...2i64) {
+        if (rest >= d) {
+            rest -= d;
+            extra += 1u128;
+        }
+    }
+    // The exact fractional contribution is at most cycles.
+    uint128:ns = raw product(cycles, s.whole) + extra;
+    if (ns > (MAXIMUM => uint128)) { pass NIL; }
+    pass Interval{ ns: ns =>! uint64, phase: rest =>! uint64 };
+};
+
+// Least cycle count satisfying cycles * (whole * divisor + remainder)
+// + phase >= ns * divisor. A rounded-up quotient can itself overflow.
+pub func:cycles_for = uint64?(Scale:s, uint64:ns, uint64:phase) never fails {
+    if (phase >= s.divisor) { pass NIL; }
+    if (ns == 0u64) { pass 0u64; }
+    uint128:amount = raw product(ns, s.divisor) - (phase => uint128);
+    uint128:step = raw product(s.whole, s.divisor) + (s.remainder => uint128);
+    Division?:answer = raw divide_wide(amount, step);
+    if (answer == NIL) { pass NIL; }
+    Division:v = answer ??! Unreachable;
+    if (v.remainder == 0u128) { pass v.quotient; }
+    if (v.quotient == MAXIMUM) { pass NIL; }
+    pass v.quotient + 1u64;
+};

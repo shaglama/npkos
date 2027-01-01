@@ -31,6 +31,7 @@ Add a line with each new detour, in the same pull request. The findings have the
 | W23 | Move a job's `Kept` out of a single-element list. Keep submission private and check for borrowed fields | [Jobs](../src/nucleus/jobs.npk) and [checker](../scripts/sharing.py) | One reserved block per waiting job and manual review of indirect borrows | the compiler supports taking an owner through a borrowed slot and enforces the [job lifetime](../research/findings.md#n28-moving-a-job-between-threads) |
 | W24 | Take a reference to a fixed join handle under the exchange lock | [Peer join test](../src/nucleus/job_probe.npk) | One shared object per transferred handle in this test | a [popped owner](../research/findings.md#n29-returning-a-popped-owner-through-a-guard) can leave the guard's scope safely |
 | W25 | Store the key and position in one slice of entries | [Ready queue](../src/kernel/turns.npk) | Two indices into the same slice | the compiler accepts [independent mutable slices](../research/findings.md#n30-writing-through-one-of-two-slices) in one returned structure |
+| W26 | Divide a wide dividend by shifts and subtraction | [Clock scale](../src/formats/scale.npk) | Up to 64 steps outside the read path | [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers) is resolved for both quotient and remainder at both levels |
 
 ## Planned
 

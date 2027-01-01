@@ -2323,3 +2323,13 @@ panic: LockOrder
   held 1200 requested 10
   at ../../src/nucleus/sleep_lock.npk:{at: src/nucleus/sleep_lock.npk#order}
 """
+
+[[case]]
+name = "clock arithmetic with runtime rates"
+kernel = "scale_test"
+command = "hz=3000000000 cycles=2838240000000000002 numerator=7 denominator=3"
+status = 0
+checks = [
+    "thirty years and two cycles", "one more cycle", "no drift across origins",
+    "rational frequency", "invalid phase", "both wide operands",
+]

@@ -20,7 +20,9 @@ for root in "${roots[@]}"; do
         "$LLVM_BIN/llc" "-$level" -filetype=obj -relocation-model=static \
             "$test_program.bc" -o "$test_program.o"
         "$LLVM_BIN/ld.lld" -static "$test_program.o" .tools/npk/npkrt.o -o "$test_program"
-        if [[ -n $expected ]]; then
+        if [[ $root == tests/host/clock.npk ]]; then
+            scripts/clock-oracle.py "$test_program"
+        elif [[ -n $expected ]]; then
             # The pinned runtime writes its allocation totals to stderr at exit.
             NPK_HEAP_STATS=1 timeout 30 "$test_program" 2>"$test_program.heap" || {
                 status=$?

@@ -77,6 +77,8 @@ A [thread group](src/nucleus/switching.npk) can reserve space for up to 100 work
 
 When a timer expires while a worker holds two guards, the other worker gets its turn as soon as the last guard releases its lock. With no ready worker, boot can sleep until an interrupt wakes one. The [measurement and trace](research/2027-01-01-preemption.md) cover three busy workers sharing one processor and two timer wakeups from `HLT`. These paths run in the test kernel.
 
+Given a counter rate, the [clock arithmetic](src/formats/clock.npk) converts ticks to nanoseconds since boot and finds the first tick that reaches a deadline. A [test kernel](tests/kernel/scale_test.npk) changes the origin 3,000 times without losing a fraction of a tick. The running kernel still needs a calibrated counter.
+
 A worker waiting for a peer to finish can sleep until the result is ready. It [registers](roadmap/patterns.md#a-registered-wait) before checking the result, so a wake just before sleep still counts. A [test kernel](tests/kernel/wait_test.npk) forces an interrupt while the outgoing stack is still in use. It also sends one million consecutive numbers through a channel that holds just one.
 
 A worker can [wait on up to four lists](roadmap/patterns.md#several-wait-lists). A wake, interruption, timeout or cancellation can win the wait once. The [test](src/nucleus/wait_race.npk) delivers the competing events from an interrupt and retries old notifications against new waits. Timeout and pending signal inputs are synthetic.

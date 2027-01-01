@@ -122,7 +122,7 @@ The runners of CI have no KVM that we could rely on. QEMU's emulated processor f
 
 ## D23: The kernel's own words for time are nanoseconds since boot
 
-One type, `Instant`, 64 bits, enough for 292 years. The time of day is that plus an offset. Everything Linux offers, from `jiffies` in `/proc` to `timespec`, is computed from it at the border.
+[Instant](../src/formats/clock.npk) holds unsigned 64-bit nanoseconds, enough for about 584 years. Every value is finite. A delay that would overflow must fail, and waits without a deadline need a separate representation. The time of day will add an offset. The Linux interface will convert to units such as `jiffies` in `/proc` and the fields of `timespec`.
 
 ## D24: The page size is 4 KiB, huge pages are an improvement
 
