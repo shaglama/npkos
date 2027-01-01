@@ -351,6 +351,10 @@ After `prepare_blocks` on the boot CPU with the kernel root active, pass `(raw b
 
 The [guest test](../tests/kernel/areas_test.npk) uses small arrays for known Q35 tables. For larger requests use fallible storage. Check the whole header again after copying. The [host tests](../tests/host/acpi_test.npk) exercise the same decoder on truncated inputs.
 
+After directory discovery, call [read_madt](../src/kernel/firmware.npk) with the directory prefix, separate scratch bytes and an `Item[]`. The [listing](../tests/kernel/areas_test.npk) handles `NIL` before using `Topology.count`. Only the first `count` items are valid. Scratch bytes can be reused immediately. The [decoder](../src/formats/madt.npk) limits pairwise identity checks to 1,024 output items. Use a smaller caller limit when possible.
+
+Match `Item.Cpu` by ACPI UID or APIC ID only after checking availability. Only `Enabled` is ready to run. A disabled slot can reuse both numbers. For a local NMI check `all` before using its UID. Treat a GSI from `Item.Nmi` as reserved when assigning device interrupts.
+
 ## An error becomes a number
 
 ```nitpick

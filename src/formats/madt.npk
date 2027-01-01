@@ -1,0 +1,188 @@
+mod:madt;
+
+use "./acpi.npk".{signature, table_length};
+
+// ACPI 6.5 section 5.2.12. The firmware's IDs are names, never array indices.
+pub enum:Availability = { Disabled; OnlineCapable; Enabled; };
+pub struct:CpuInfo = {
+    uint32:acpi_id; uint32:id; Availability:state; bool:extended;
+};
+pub struct:IoApic = { uint8:id; uint32:address; uint32:base; };
+// MPS INTI flags preserve bus defaults. Bits 0..1 are polarity, 2..3 trigger.
+pub struct:Wire = { uint32:gsi; uint16:flags; };
+pub struct:LocalNmi = {
+    uint32:acpi_id; bool:all; bool:extended; uint8:lint; uint16:flags;
+};
+pub enum:Item = {
+    Empty;
+    Cpu(CpuInfo);
+    Io(IoApic);
+    Override(uint8, Wire);
+    Nmi(Wire);
+    Local(LocalNmi);
+};
+pub struct:Topology = { uint64:local; bool:dual; int64:count; };
+
+// Read unaligned fields only inside an entry of verified length.
+func:word = uint16(fixed uint8[]:b, int64:at) never fails {
+    pass (b[at] => uint16) | ((b[at + 1i64] => uint16) << 8u16);
+};
+
+func:dword = uint32(fixed uint8[]:b, int64:at) never fails {
+    pass (raw word(b, at) => uint32) | ((raw word(b, at + 2i64) => uint32) << 16u32);
+};
+
+func:valid = bool(uint16:flags) never fails {
+    pass flags < 16u16 && (flags & 3u16) != 2u16 && (flags & 12u16) != 8u16;
+};
+
+func:cpu_entry = Item?(uint32:acpi_id, uint32:id, uint32:flags, bool:wide) never fails {
+    Availability:s = Availability.Disabled;
+    if ((flags & 3u32) == 3u32) { pass NIL; }
+    if ((flags & 1u32) != 0u32) { s = Availability.Enabled; }
+    if ((flags & 2u32) != 0u32) { s = Availability.OnlineCapable; }
+    if (s != Availability.Disabled && (id == ~0u32 || (!wide && id == 255u32))) { pass NIL; }
+    pass Item.Cpu(CpuInfo{ acpi_id: acpi_id, id: id, state: s, extended: wide });
+};
+
+func:local_nmi = Item?(uint32:acpi_id, uint8:lint, uint16:flags, bool:wide) never fails {
+    if (lint > 1u8 || !(raw valid(flags))) { pass NIL; }
+    bool:every = (wide && acpi_id == ~0u32) || (!wide && acpi_id == 255u32);
+    pass Item.Local(LocalNmi{ acpi_id: acpi_id, all: every, extended: wide,
+        lint: lint, flags: flags });
+};
+
+// Empty skips an unknown type. NIL rejects a malformed known entry.
+func:entry = Item?(fixed uint8[]:b) never fails {
+    pick (b[0]) {
+        (0u8) {
+            if (b.len != 8i64) { pass NIL; }
+            pass raw cpu_entry(b[2] => uint32, b[3] => uint32, raw dword(b, 4i64), false);
+        },
+        (1u8) {
+            if (b.len != 12i64) { pass NIL; }
+            uint32:p = raw dword(b, 4i64);
+            if (p == 0u32 || (p & 3u32) != 0u32) { pass NIL; }
+            pass Item.Io(IoApic{ id: b[2], address: p, base: raw dword(b, 8i64) });
+        },
+        (2u8) {
+            if (b.len != 10i64 || b[2] != 0u8 || b[3] >= 16u8) { pass NIL; }
+            uint16:f = raw word(b, 8i64);
+            if (!(raw valid(f))) { pass NIL; }
+            pass Item.Override(b[3], Wire{ gsi: raw dword(b, 4i64), flags: f });
+        },
+        (3u8) {
+            if (b.len != 8i64) { pass NIL; }
+            uint16:f = raw word(b, 2i64);
+            if (!(raw valid(f))) { pass NIL; }
+            pass Item.Nmi(Wire{ gsi: raw dword(b, 4i64), flags: f });
+        },
+        (4u8) {
+            if (b.len != 6i64) { pass NIL; }
+            pass raw local_nmi(b[2] => uint32, b[5], raw word(b, 3i64), false);
+        },
+        (9u8) {
+            if (b.len != 16i64) { pass NIL; }
+            pass raw cpu_entry(raw dword(b, 12i64), raw dword(b, 4i64), raw dword(b, 8i64), true);
+        },
+        (10u8) {
+            if (b.len != 12i64) { pass NIL; }
+            pass raw local_nmi(raw dword(b, 4i64), b[8], raw word(b, 2i64), true);
+        },
+        (*) { pass Item.Empty; }
+    }
+};
+
+func:conflict = bool(Item:a, Item:b) never fails {
+    pick (a) {
+        (Item.Cpu(c)) {
+            // Table 5.23. Unusable slots can repeat a placeholder APIC ID.
+            pick (b) {
+                (Item.Cpu(d)) {
+                    pass c.state != Availability.Disabled && d.state != Availability.Disabled
+                        && (c.id == d.id || c.acpi_id == d.acpi_id);
+                },
+                (*) { pass false; }
+            }
+        },
+        (Item.Io(c)) {
+            pick (b) {
+                (Item.Io(d)) { pass c.id == d.id || c.address == d.address || c.base == d.base; },
+                (*) { pass false; }
+            }
+        },
+        (Item.Override(irq, w)) {
+            pick (b) {
+                (Item.Override(other, v)) { pass irq == other || w.gsi == v.gsi; },
+                (Item.Nmi(v)) { pass w.gsi == v.gsi; },
+                (*) { pass false; }
+            }
+        },
+        (Item.Nmi(w)) {
+            pick (b) {
+                (Item.Override(_, v)) { pass w.gsi == v.gsi; },
+                (Item.Nmi(v)) { pass w.gsi == v.gsi; },
+                (*) { pass false; }
+            }
+        },
+        (Item.Local(l)) {
+            pick (b) {
+                (Item.Local(r)) {
+                    pass l.lint == r.lint && (l.all || r.all || l.acpi_id == r.acpi_id);
+                },
+                (*) { pass false; }
+            }
+        },
+        (Item.Empty) { pass false; }
+    }
+};
+
+func:scan = bool(fixed uint8[]:b, Item[]:items, Topology->:t) never fails {
+    bool:relocated = false;
+    int64:at = 44i64;
+    while (at < b.len) decreases b.len - at {
+        if (b.len - at < 2i64) { pass false; }
+        int64:n = b[at + 1i64] => int64;
+        if (n < 2i64 || n > b.len - at) { pass false; }
+        fixed uint8[]:part = b[at...(at + n)];
+        if (part[0] == 5u8) {
+            if (n != 12i64 || relocated) { pass false; }
+            relocated = true;
+            t.local = (raw dword(part, 4i64) => uint64)
+                | ((raw dword(part, 8i64) => uint64) << 32u64);
+        } else {
+            Item?:found = raw entry(part);
+            if (found == NIL) { pass false; }
+            Item:x = found ??! Unreachable;
+            pick (x) {
+                (Item.Empty) { },
+                (*) {
+                    // Bound the pairwise comparisons even with a large scratch slice.
+                    if (t.count >= items.len || t.count >= 1024i64) { pass false; }
+                    for (int64:i in 0i64...t.count) {
+                        if (raw conflict(x, items[i])) { pass false; }
+                    }
+                    items[t.count] = x;
+                    t.count += 1i64;
+                }
+            }
+        }
+        at += n;
+    }
+    pass t.local != 0u64 && (t.local & 4095u64) == 0u64;
+};
+
+// The firmware reader warns about checksums. Only a whole table can publish
+// a count. Clear every tentative value before returning a refusal.
+pub func:decode_madt = Topology?(fixed uint8[]:b, Item[]:items) never fails {
+    if (b.len < 44i64 || raw table_length(b) != b.len || !(raw signature(b, "APIC"))) {
+        pass NIL;
+    }
+    Topology:t = Topology{ local: raw dword(b, 36i64) => uint64,
+        dual: (b[40] & 1u8) != 0u8, count: 0i64 };
+    if (!(raw scan(b, items, @t))) {
+        for (int64:i in 0i64...t.count) { items[i] = Item.Empty; }
+        pass NIL;
+    }
+    pass t;
+};

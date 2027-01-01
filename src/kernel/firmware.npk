@@ -3,6 +3,7 @@ mod:firmware;
 use "../formats/acpi.npk".{
     Root, Status, signature, pointer_need, root_pointer, table_length, table_status, entries, child
 };
+use "../formats/madt.npk".{Item, Topology, decode_madt};
 use "../nucleus/firmware.npk".{firmware_copy};
 use "./log.npk".{WARNING, log_put};
 use "./write.npk".{Buffer, new_buffer, put_text, put_hex};
@@ -89,4 +90,12 @@ pub func:find_table = int64(fixed uint8[]:root, string:name, uint8[]:into) never
         if (size != 0i64) { pass size; }
     }
     pass 0i64;
+};
+
+// Select the first readable APIC table in directory order. Multiple
+// tables can describe incompatible configurations of the same machine.
+pub func:read_madt = Topology?(fixed uint8[]:root, uint8[]:scratch, Item[]:items) never fails {
+    int64:n = raw find_table(root, "APIC", scratch);
+    if (n == 0i64) { pass NIL; }
+    pass raw decode_madt(scratch[0i64...n], items);
 };

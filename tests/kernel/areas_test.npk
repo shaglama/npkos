@@ -1,6 +1,9 @@
 mod:areas_test;
 
-use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "./check.npk".{Checks, checks_start, checks_on, check, checks_finish};
+use "../../src/drivers/uart.npk".{Uart, uart_console, uart_byte};
+use "../../src/kernel/write.npk".{Buffer, new_buffer, put_text, put_number, put_hex};
+use "../../src/formats/madt.npk".{Item, Topology, Availability};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/kernel/words.npk".{word_is};
 use "../../src/kernel/processor.npk".{boot_processor};
@@ -14,7 +17,7 @@ use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
 use "../../src/nucleus/area_probe.npk".{shortage, guards, capacity, delays, stress, recovered};
 use "../../src/nucleus/external_probe.npk".{edges, temporary, display, acpi, firmware_released};
 use "../../src/nucleus/boot.npk".{boot_info};
-use "../../src/kernel/firmware.npk".{read_pointer, read_directory, find_table};
+use "../../src/kernel/firmware.npk".{read_pointer, read_directory, find_table, read_madt};
 use "../../src/formats/reservations.npk".{Plan};
 use "../../src/formats/acpi.npk".{Root, Status, entries, child, table_status, signature};
 
@@ -79,12 +82,96 @@ func:discovery = bool() never fails {
     pass raw extended(root, out[0i64...m]);
 };
 
+func:send = NIL(Uart->:u, Buffer->:b) never fails {
+    for (int64:i in 0i64...b.used) { drop uart_byte(u, b.bytes[i]); }
+    drop uart_byte(u, 10u8);
+    pass NIL;
+};
+
+func:describe = NIL(Uart->:u, Item:x) never fails {
+    Buffer:b = raw new_buffer();
+    pick (x) {
+        (Item.Cpu(c)) {
+            drop put_text(@b, "CPU ");
+            drop put_number(@b, c.acpi_id => int64);
+            if (c.extended) { drop put_text(@b, " x2APIC "); }
+            else { drop put_text(@b, " APIC "); }
+            drop put_number(@b, c.id => int64);
+            pick (c.state) {
+                (Availability.Enabled) { drop put_text(@b, " enabled"); },
+                (Availability.Disabled) { drop put_text(@b, " disabled"); },
+                (Availability.OnlineCapable) { drop put_text(@b, " online capable"); }
+            }
+        },
+        (Item.Io(c)) {
+            drop put_text(@b, "I/O APIC ");
+            drop put_number(@b, c.id => int64);
+            drop put_text(@b, " at 0x");
+            drop put_hex(@b, c.address => uint64, 1i64);
+            drop put_text(@b, " base ");
+            drop put_number(@b, c.base => int64);
+        },
+        (Item.Override(irq, w)) {
+            drop put_text(@b, "IRQ ");
+            drop put_number(@b, irq => int64);
+            drop put_text(@b, " GSI ");
+            drop put_number(@b, w.gsi => int64);
+            drop put_text(@b, " flags ");
+            drop put_number(@b, w.flags => int64);
+        },
+        (Item.Nmi(w)) {
+            drop put_text(@b, "NMI GSI ");
+            drop put_number(@b, w.gsi => int64);
+            drop put_text(@b, " flags ");
+            drop put_number(@b, w.flags => int64);
+        },
+        (Item.Local(l)) {
+            drop put_text(@b, "NMI ");
+            if (l.all) { drop put_text(@b, "all"); }
+            else { drop put_number(@b, l.acpi_id => int64); }
+            drop put_text(@b, " LINT ");
+            drop put_number(@b, l.lint => int64);
+            drop put_text(@b, " flags ");
+            drop put_number(@b, l.flags => int64);
+        },
+        (Item.Empty) { !!! Unreachable; }
+    }
+    drop send(u, @b);
+    pass NIL;
+};
+
+func:listing = bool(Uart->:u) never fails {
+    uint8[512]:root = [];
+    int64:n = raw read_directory((raw boot_info()).rsdp, root[0i64...512i64]);
+    if (n == 0i64) { pass false; }
+    uint8[1024]:scratch = [];
+    Item[16]:items = [];
+    Topology?:found = raw read_madt(root[0i64...n], scratch[0i64...1024i64], items[0i64...16i64]);
+    if (found == NIL) { pass false; }
+    Topology:t = found ??! Unreachable;
+    Buffer:b = raw new_buffer();
+    drop put_text(@b, "local APIC 0x");
+    drop put_hex(@b, t.local, 1i64);
+    if (t.dual) { drop put_text(@b, " dual 8259"); }
+    drop send(u, @b);
+    for (int64:i in 0i64...t.count) { drop describe(u, items[i]); }
+    pass true;
+};
+
 func:main = int32(cstring[]:_~argv) {
     Processor:cpu = raw boot_processor();
     if (raw prepare_blocks() || raw prepare_memory(@cpu) != Plan.Ready
         || raw build_root(@cpu) == NIL || !(raw activate(@cpu)) || !(raw prepare_frames())
         || !(raw prepare_blocks())) { exit 2i32; }
     bool:high = raw word_is("high");
+    if (raw word_is("madt")) {
+        Uart:u = raw uart_console();
+        bool:ok = raw listing(@u);
+        Checks:report = raw checks_on(u);
+        drop check(@report, "MADT listing", ok);
+        drop check(@report, "kernel root and free lists", raw recovered());
+        exit raw checks_finish(@report);
+    }
     Checks:t = raw checks_start();
     if (raw word_is("absent")) {
         uint8[512]:scratch = [];
