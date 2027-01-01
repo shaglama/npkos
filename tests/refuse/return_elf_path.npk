@@ -1,0 +1,9 @@
+// NITPICK-BORROW-001
+mod:return_elf_path;
+
+use "../../src/formats/elf.npk".{Image, elf_path};
+
+func:escape = fixed uint8[](Image->:m) {
+    uint8[2]:path = [97u8, 0u8];
+    pass relay elf_path(m, path[0i64...2i64]); // refused
+};

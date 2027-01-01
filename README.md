@@ -45,6 +45,8 @@ The [slab allocator](src/nucleus/slabs.npk) divides a frame into equal blocks of
 
 The [kernel heap](src/nucleus/heap.npk) uses slabs for small blocks and accepts requests up to 4 MiB. When a run of consecutive frames is unavailable it maps separate frames into a guarded area. The [compiler interface](src/nucleus/runtime.npk) supports allocation, zeroed allocation, resizing and release, including automatic cleanup of trait objects.
 
+After heap setup, the kernel can join strings, copy slices and format signed integers. The [build](scripts/toolchain.sh) extracts [three functions](src/floor/strings.txt) from the pinned Nitpick runtime and checks their imports and hashes. A [test kernel](tests/kernel/text_test.npk) moves a list of 257 owned strings and checks that all blocks return to the heap.
+
 A [test kernel](tests/kernel/heap_test.npk) runs 200,000 operations twice, once against the allocator and once through the compiler. It also resizes a block to 1 MiB with every other frame held. The `poison` boot flag fills returned heap storage with `0xdd` before reuse.
 
 The kernel keeps [a memory reserve](src/nucleus/reserve.npk) for small compiler allocations and shared objects. A caller can ask for a heap block in advance and get `NoMemory` if the request would use those frames. A [64 MiB guest](tests/kernel/reserve_test.npk) reaches that limit, then keeps 10,000 shared objects alive at once.
@@ -135,9 +137,15 @@ The [kernel log](src/kernel/log.npk) holds the last 1,024 messages. A [test](tes
 
 The serial driver uses a [range of eight ports](src/nucleus/ports.npk) granted once by the kernel. The panic handler can take over the console even if the driver failed during setup.
 
-The first [Linux ABI definitions](src/linux/abi) cover `stat`, `sigaction`, `termios2` and `clone_args` on x86-64. [Host tests](tests/host/abi_test.npk) check the bytes produced for each structure. A [test kernel](tests/kernel/errno_test.npk) checks the translation of 136 Linux error names to 131 numbers.
+The first [Linux ABI definitions](src/linux/abi) cover `stat`, `sigaction`, `termios2` and `clone_args` on x86-64. [Host tests](tests/host/abi_test.npk) check the fields and bytes in both directions. A [test kernel](tests/kernel/errno_test.npk) checks the translation of 136 Linux error names to 131 numbers.
 
-A [copy test](tests/kernel/copy_test.npk) maps program pages and transfers bytes across page boundaries. If an access fails, the kernel reports how many bytes remain. On processors with Supervisor Mode Access Prevention (SMAP), direct kernel reads and writes to those pages fault. The [copy instructions](src/floor/x86_64/copy.asm) allow access just for the transfer. Only this test creates a program address space. Running Linux programs is still ahead.
+A [copy test](tests/kernel/copy_test.npk) maps program pages and transfers bytes across page boundaries. If an access fails, the kernel reports how many bytes remain. On processors with Supervisor Mode Access Prevention (SMAP), direct kernel reads and writes to those pages fault. The [copy instructions](src/floor/x86_64/copy.asm) allow access just for the transfer. Only this test creates a program address space.
+
+[Typed copies](src/linux/records.npk) reject an incomplete structure with `EFAULT`. The test checks every possible cut in all four records. A [bounded name](src/nucleus/program_memory.npk) can end on the last byte of a page, even if the next page is missing.
+
+While holding a spin lock the kernel can read an aligned 32-bit word in program memory or replace it if it matches an expected value. The [test](src/nucleus/copy_probe.npk) checks that a match on a read-only page reports a fault. Futex system calls and running Linux programs are still ahead.
+
+The [ELF reader](src/formats/elf.npk) decodes x86-64 program headers and distinguishes an invalid executable from a segment that would fail during mapping. The [script reader](src/formats/script.npk) keeps the interpreter name and one optional argument from the first line. [Host tests](research/2027-01-01-interpreters.md) supply the named files and check which errors the caller gets. The kernel does not load these files yet.
 
 ## Try it
 
@@ -163,7 +171,16 @@ The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messag
 
 `scripts/test.sh` runs all checks. CI runs the same script on every pull request. The [compiler tests](scripts/compile-test.py) check which uses of the [kernel guards](src/nucleus/lock.npk) compile and which must fail at a particular source line.
 
+Each kernel and host build checks the [error list in `failsafe`](roadmap/patterns.md#a-kernel-for-a-test) against the compiler's report for that program. Run `scripts/failsafe.py FILE` to refresh the list after a change.
+
 The [ABI check](scripts/abi.py) needs a C compiler (`cc` or set `CC`) and Linux userspace headers. On Ubuntu the packages are `gcc` and `linux-libc-dev`.
+
+The ELF test needs GNU `readelf` from `binutils`. After `scripts/host-test.sh`, run these commands in Bash to check the programs and scripts in `/usr/bin` on an x86-64 host. Both tests read the files without executing them.
+
+```sh
+scripts/make-elf.py --system build/host/elf_test.O{0,2}
+scripts/make-scripts.py --system build/host/script_test.O{0,2}
+```
 
 The [ACPI-off test](research/2027-01-01-acpi.md) needs SeaBIOS 1.17.0. Its [setup script](scripts/acpi-bios.sh) copies a matching system ROM or uses curl, `dpkg-deb` and tar to extract it from a verified Ubuntu package. It caches the ROM in `.tools/bin/`. Other boots use QEMU's default firmware.
 

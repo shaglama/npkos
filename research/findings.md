@@ -159,7 +159,11 @@ llvm=${LLVM_BIN:-/usr/lib/llvm-20/bin}
 "$llvm/llvm-nm" --undefined-only build/strings.bc
 ```
 
-- **What npkos will do**: sizes that a user chooses go through functions of its own that can refuse. For everything small there is a reserve that is filled again before each system call.
+The [build](../scripts/toolchain.sh) extracts each function separately with the relative path `runtime/npkrt.ll`. LLVM records that path in the bitcode. Passing an absolute path would make the hash depend on the temporary checkout. Only concatenation needs all four symbols. The other two functions have just `npk_alloc_internal` in the output of `llvm-nm`. Slicing also calls LLVM's byte-copy intrinsic.
+
+The pinned runtime returns an empty concatenation or slice with capacity zero. Integer conversion keeps its digits at the base of a 24-byte allocation, including for the smallest signed integer. [The guest](../tests/kernel/text_test.npk) checks the live counts during and after each operation. A [borrowed string](../src/nucleus/text_probe.npk) can use a local slice's `.ptr` and `.len` together. Neither borrowed header outlives its source.
+
+- **What npkos does**: sizes that a user chooses go through [fallible storage](../src/nucleus/storage.npk). Small compiler blocks may use a reserve.
 - **What would help**: `list_try_push` and `list_try_reserve`, a string builder that can fail, and a fallible way to make a trait object.
 
 ## N11: a machine operation cannot return a number below zero
@@ -777,6 +781,17 @@ boots returned 70 through the wildcard instead of 1 at both levels.
 Keep these arms until the compiler includes possible values of a dynamic
 raise in its required set.
 
+### Generating the other arms
+
+On 2027-01-01, `scripts/test-failsafe.py` with the same compiler produced
+both `first.Bad` and `second.Bad` for a root that imported neither module
+directly. The qualified spellings compiled. Removing both qualifiers in
+a disposable generator produced `NITPICK-RESOLVE-002` for `Bad`. The
+report still lists both identities when missing arms cause
+`NITPICK-REACH-002`. A stale name can instead stop name resolution
+before the compiler writes the report. The [generator](../scripts/failsafe.py)
+reads it from a temporary copy with only the generated arm removed.
+
 ## N36 A fixed slice at the door
 
 The pinned compiler deliberately requires an explicit cast when passing a
@@ -791,3 +806,52 @@ The IR extracts the pointer and count from the same slice. The [assembly](../src
 uses this pointer only as the source and retains nothing after return.
 Keep the cast at this one call until the door can express a read-only
 pointer. The public argument remains `fixed uint8[]`.
+
+## N37 Reusing a generic layout
+
+With compiler `2ab8d2c4`, [a concrete layout](../tests/accept/program_copy.npk)
+can serve both calls. This generic version gets `NITPICK-BORROW-009`
+and `NITPICK-BORROW-015` at the output call. Save it in
+`build/records/keep.npk` and run
+`.tools/npk/npkc build/records/keep.npk --extra-picky=no-wildx -o build/records/keep.ll`.
+
+```nitpick
+mod:keep;
+
+use "../../src/linux/records.npk".{Layout, copy_in_as, copy_out_as};
+
+func:repeat<T: Copy> = NIL(uint64:a, uint64:b, Layout<T>:form) {
+    T:v = relay copy_in_as(a, form);
+    relay copy_out_as(b, form, v);
+    pass NIL;
+};
+```
+
+The checker treats `v` as a possible view of `form` and the second
+call as a possible write through that layout. The generated records
+contain only numbers and arrays of numbers. The [copy probe](../src/nucleus/copy_probe.npk)
+takes `func Layout<T>() never fails:form` and calls `raw form()` for
+each transfer. At the call site it gives the type explicitly, as in
+`raw cuts::<Stat>(stat_layout, 144i64, true)`.
+
+## N38 A provider that receives a borrowed name
+
+The pinned compiler `2ab8d2c4` reports `NITPICK-BORROW-009` at the
+indirect call below. Save this as `build/interpreters/lookup.npk` and run
+`.tools/npk/npkc build/interpreters/lookup.npk --extra-picky=no-wildx -o build/interpreters/lookup.ll`.
+
+```nitpick
+mod:lookup;
+
+pub struct:Script = { fixed uint8[]:name; };
+pub struct:FileHead = { fixed uint8[]:bytes; };
+pub func:follow<C> = FileHead(Script:s, C:context, func FileHead(C, fixed uint8[]):lookup) {
+    pass relay lookup(context, s.name);
+};
+```
+
+The callback could store a view through the context. Changing both
+occurrences of the context type to `C->` gives `NITPICK-BORROW-002`
+and `NITPICK-BORROW-015`. The [reader](../src/kernel/interpreter.npk)
+returns the name. The [caller](../tests/host/script_test.npk) can then
+call a concrete provider and pass its reply to the next step.

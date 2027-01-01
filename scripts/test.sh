@@ -25,6 +25,7 @@ scripts/toolchain.sh
 export NPKOS_TOOLS_VERIFIED=1
 
 echo "[3/7] Compiler acceptance and refusal"
+scripts/test-failsafe.py
 scripts/compile-test.py
 
 echo "[4/7] Kernels at -O0 and -O2"

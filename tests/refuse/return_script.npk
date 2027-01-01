@@ -1,0 +1,9 @@
+// NITPICK-BORROW-001
+mod:return_script;
+
+use "../../src/kernel/interpreter.npk".{Program, program_head};
+
+func:escape = Program() {
+    uint8[4]:line = [35u8, 33u8, 97u8, 10u8];
+    pass relay program_head(line[0i64...4i64]); // refused
+};

@@ -346,7 +346,13 @@ At pin `2ab8d2c4`, extracting `npk_string_concat`, `npk_string_slice` and `npk_i
 
 **Must catch** removing a required name from `strings.txt`. The text test must fail to link even with a warm cache.
 
-**State** open
+**State** done (#98)
+
+**As built** The [toolchain](../../scripts/toolchain.sh) extracts one function per [name](../../src/floor/strings.txt). The [pins](../../.github/ci/pins.env) cover the three bitcode files separately. The kernel link reads the list again on every build. Only the floor's byte copy, allocation and panic adapters and the disabled quarantine setting can satisfy the functions' imports. The [host tests](../../scripts/host-test.sh) still use the complete host runtime.
+
+[The guest](../../tests/kernel/text_test.npk) checks empty text, slice bounds, a slice assigned over its source, signed interpolation and a growing list of 257 strings. It counts the live blocks before and after cleanup. Enabling the host quarantine trapped on a [borrowed binary prefix](../../src/nucleus/text_probe.npk) containing two `0xaa` bytes and a zero at both levels. Keep this setting independent of the kernel's `poison` flag.
+
+Cold and warm builds gave identical linked bitcode and images. Removing each entry in turn with all three files cached failed both links with the missing symbol. An extra call on the disabled quarantine path failed the import check by name on extraction and on cache reuse. Swapping two files also failed the digest check. See [N10](../../research/findings.md#n10-memory-that-runs-out-is-always-the-end) for allocation behavior.
 
 ### M2.14 Pages with an owner
 

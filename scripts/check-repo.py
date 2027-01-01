@@ -566,6 +566,9 @@ def check_imports(name, module, complain=complain):
         if target == ROOT / NUCLEUS / "heap_probe.npk":
             if public or name != "tests/kernel/heap_test.npk":
                 complain(name, line, "only heap_test may import the heap probes")
+        if target == ROOT / NUCLEUS / "text_probe.npk":
+            if public or name != "tests/kernel/text_test.npk":
+                complain(name, line, "only text_test may count text blocks")
         if target == ROOT / NUCLEUS / "slab_probe.npk":
             if public or name != "tests/kernel/slabs_test.npk":
                 complain(name, line, "only slabs_test may import the slab probes")
@@ -575,7 +578,8 @@ def check_imports(name, module, complain=complain):
         if target == ROOT / DOOR and re.search(r"\bprepare_smap\b", after):
             if public or name != "src/nucleus/tables.npk":
                 complain(name, line, "only root activation may select the SMAP instructions")
-        if target == ROOT / DOOR and re.search(r"\bOP_COPY_(IN|OUT)_NOW\b", after):
+        if target == ROOT / DOOR and re.search(
+                r"\bOP_(COPY_(IN|OUT)_NOW|OUTSIDE_(PEEK|EXCHANGE))\b", after):
             if public or name != "src/nucleus/program_memory.npk":
                 complain(name, line, "only program_memory may issue program copies")
         if target == ROOT / NUCLEUS / "copy_probe.npk":

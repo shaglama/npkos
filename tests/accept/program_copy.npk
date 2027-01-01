@@ -1,6 +1,11 @@
 mod:program_copy;
 
-use "../../src/nucleus/program_memory.npk".{Outside, outside, copy_in_now, copy_out_now};
+use "../../src/nucleus/program_memory.npk".{
+    Outside, outside, copy_in_now, copy_out_now, outside_peek, outside_exchange,
+    ProgramText, copy_in_text, text_bytes
+};
+use "../../src/linux/records.npk".{Layout, copy_in_as, copy_out_as, stat_layout};
+use "../../src/linux/abi/files.npk".{Stat};
 
 func:read_bytes = int64(uint64:at, uint8[]:into) {
     Outside:o = relay outside(at, into.len =>! uint64);
@@ -10,4 +15,23 @@ func:read_bytes = int64(uint64:at, uint8[]:into) {
 func:write_bytes = int64(uint64:at, fixed uint8[]:source) {
     Outside:o = relay outside(at, source.len =>! uint64);
     pass raw copy_out_now(@o, source);
+};
+
+func:move_stat = NIL(uint64:from, uint64:to) {
+    Layout<Stat>:form = raw stat_layout();
+    Stat:v = relay copy_in_as(from, form);
+    relay copy_out_as(to, form, v);
+    pass NIL;
+};
+
+func:name_length = int64(uint64:at, int64:bound) {
+    ProgramText:v = relay copy_in_text(at, bound);
+    fixed uint8[]:name = raw text_bytes(@v);
+    pass name.len;
+};
+
+func:try_change = uint32(uint64:at, uint32:replacement) {
+    Outside:o = relay outside(at, 4u64);
+    uint32:seen = relay outside_peek(@o);
+    pass relay outside_exchange(@o, seen, replacement);
 };

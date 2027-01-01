@@ -55,9 +55,11 @@ func:main = int32(cstring[]:_~argv) {
 func:failsafe = int32(Error:e) {
     pick (e) {
         (OutOfBounds) { exit 91i32; },
-        (DivByZero, DivOverflow, ShiftRange, IntOverflow, RequiresViolated,
-         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
-         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        // failsafe.py exit 70
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, ShiftRange, StackExhausted, Unreachable,
+         WildLeak) { exit 70i32; },
+        // until here
         (*) { exit 70i32; }
     }
     exit 70i32;

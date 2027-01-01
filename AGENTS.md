@@ -22,6 +22,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/roadmap.py next` | the cards that can be started now; `show M1.1` prints one, `progress` counts |
 | `scripts/layout.py` | regenerate the assembly, IR and Nitpick layouts after editing `src/floor/x86_64/layout.toml` |
 | `scripts/abi.py` | regenerate the Linux ABI modules from `abi/*.toml` and verify with `scripts/abi.py --check` |
+| `scripts/failsafe.py ROOT…` | update the marked error arms after `scripts/toolchain.sh`. Add `--check` to report stale roots without writing |
 | `scripts/test.sh` | all checks, as in CI |
 | `scripts/build.sh -O2 src/npkos.npk` | one kernel, as `build/O2/npkos.elf` |
 | `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |
@@ -154,10 +155,19 @@ For [Linux errors](roadmap/patterns.md#an-error-becomes-a-number) use `scripts/a
 
 For [program copies](roadmap/patterns.md#copying-program-bytes) check the entire interval with `outside` and handle the count **left** on both paths. Keep the [fixed source cast](research/findings.md#n36-a-fixed-slice-at-the-door) at the door. Only the copy probe may create program roots. Run `scripts/compile-test.py` and `scripts/boot-test.py 'program copy' 'live page tables'` with and without `--kvm` for the boots.
 
+For [records and names](roadmap/patterns.md#records-and-names) use the generated layout and check both directions for `EFAULT`. In generic code pass the layout constructor ([N37](research/findings.md#n37-reusing-a-generic-layout)). Keep `text_bytes` within the lifetime of its owner. Count the zero in the bound. Run `scripts/abi.py --check`, `scripts/host-test.sh` and the program copy checks above, including boots with `--cpu qemu64`.
+
+For [atomic program words](roadmap/patterns.md#an-atomic-program-word), keep the address aligned and the whole word within the checked range. Only `outside_peek` and `outside_exchange` may access program memory under a spin lock. Unlock before resolving a fault. An exchange needs write access even on a mismatch. Run the program copy checks above on `max`, `qemu64` and KVM.
+
 For [SMAP](roadmap/patterns.md#the-access-flag) keep every flag site in the [patch table](src/floor/x86_64/copy.asm). Only root activation may patch text. A short transfer must resume at the clear. Preserve the interrupted AC in the saved frame and clear it in every handler. Run the program copy boots above and repeat with `--cpu qemu64`. The masked cases exercise `clearcpuid=smap`.
+
+For [ELF images](roadmap/patterns.md#reading-an-elf-image) keep the program header table and interpreter bytes alive for their borrowed views. Check the interpreter before acting on `map_fault`. Run `scripts/compile-test.py`, `scripts/host-test.sh` and `scripts/make-elf.py --system build/host/elf_test.O{0,2}`.
+
+For [interpreters](roadmap/patterns.md#following-an-interpreter) keep the script prefix alive until both byte strings have been saved. Relay lookup errors at the caller ([N38](research/findings.md#n38-a-provider-that-receives-a-borrowed-name)). Continue with the returned depth for a script and require ELF for a loader. Run the ELF checks above and `scripts/make-scripts.py --system build/host/script_test.O{0,2}`. Run `tests/fuzz/programs.py` for an hour of generated inputs.
 
 ## Tests
 
+- Every kernel and host program needs a [generated error arm](roadmap/patterns.md#a-kernel-for-a-test). Keep special cases and dynamic raises above the marks. Use the module's name for a declared error. Preserve the [runtime import](src/nucleus/runtime.npk) when the kernel needs the heap. Run `scripts/test-failsafe.py` and check the affected roots with `scripts/failsafe.py --check ROOT…`.
 - A kernel in `tests/kernel/` can use [check.npk](tests/kernel/check.npk). Start with `Checks:t = raw checks_start();` and end with `exit raw checks_finish(@t);`. Put the names in order in `checks` in [cases.toml](tests/boot/cases.toml). Use `serial` for exact output such as a panic. Use `{symbol: NAME}` for an instruction address. [faults.asm](tests/kernel/faults.asm) sends values that vary between builds or processors through a separate debug port for comparison.
 - Use `check(@t, "name", condition)`, `check_equal(@t, "name", expected, actual)` for signed numbers and `check_equal_text` for strings. The compiler refuses overloading by argument type (`NITPICK-RESOLVE-001`).
 - A test kernel can supply `test_sys6` and `test_trap` in its own assembly file. [interrupts.asm](tests/kernel/interrupts.asm) shows both. Only return 1 from `test_trap` when the frame is ready to resume. An unhandled trap reaches `failsafe` as `MachineFault`.
@@ -167,11 +177,11 @@ For [SMAP](roadmap/patterns.md#the-access-flag) keep every flag site in the [pat
 
 ## How Nitpick behaves here
 
-- **There is no system under the program.** Every `npk_*` function that the compiler calls must be in `floor.ll`. If one is missing, npkld names it.
+- **There is no system under the program.** The floor provides the compiler's `npk_*` functions. The [text functions](src/floor/strings.txt) come from the pinned runtime. Check their imports before optimization and pin each extracted file. Run `scripts/toolchain.sh` and `scripts/boot-test.py 'owned text'`.
 - **`failsafe` is the panic handler.** Every failed check goes there, on its own stack. A processor exception gets its report on that stack first, then `failsafe` receives `MachineFault`. Name every error that can reach it. The compiler lists missing names with `NITPICK-REACH-002` but can miss a dynamic `!!! e` ([N35](research/findings.md#n35-raising-an-error-through-a-parameter)). An uncalled function in an imported module can add to that list. Keep shared error declarations separate from the code that raises them when the panic handler needs only their names ([N17](research/findings.md#n17-an-uncalled-function-can-add-an-error-to-failsafe)).
 - **There are no global variables.** A module's bindings are all `fixed`. State lives in `main` or behind a pointer that starts there.
 - **Every function checks its stack** against the limit word at `%gs:0x70`, before it uses any. Code in the floor does not, and has 8 KiB of reserve.
-- **Compiler heap calls need a ready allocator.** Import `HeapBadHold` from [runtime.npk](src/nucleus/runtime.npk) in a kernel using them, name it in `failsafe` and wait for `prepare_blocks`. Keep startup and panic independent of the heap. Backquotes, `+` on strings and nonempty `string_slice` still need M2.13.
+- **Compiler heap calls need a ready allocator.** Import `HeapBadHold` from [runtime.npk](src/nucleus/runtime.npk) in a kernel using them, name it in `failsafe` and wait for `prepare_blocks`. Keep startup and panic independent of the heap. Backquotes, integer conversion, `+` on strings and nonempty `string_slice` can allocate. Use [fallible storage](src/nucleus/storage.npk) for sizes chosen outside the kernel.
 - **The kernel uses no vector or floating-point registers.** They belong to user programs.
 - Ask [the processor table](src/nucleus/cpu.npk) with `raw has(@cpu, Feature.Smap)` before using an optional feature. Extend the table for new features so that `clearcpuid` still works.
 

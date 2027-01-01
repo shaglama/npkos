@@ -345,6 +345,25 @@ Here `bytes.len - size` can't overflow, and `at + i` is below `bytes.len`. Write
 
 When the caller owns the input, a parser can return a `fixed uint8[]` view of part of it. [The command line parser](../src/formats/words.npk) returns two such views in a `Word`. Bind the source before taking a view so its lifetime covers the result. `string_slice` copies nonempty text and needs a heap.
 
+## Following an interpreter
+
+Read the first `SCRIPT_WINDOW` bytes or through EOF. Give just the bytes read to `Program:p = relay program_head(prefix);`. See the [test provider](../tests/host/script_test.npk) for both replies.
+
+- `Program.Redirect(s, depth)` borrows the current prefix. Keep that storage until the name and argument are saved. An empty argument slice means the argument is absent. Open the exact bytes of `s.name`, even when they are not UTF-8. Relay any lookup error. Pass the next prefix and the file's permissions in a `FileHead` to `relay follow_script(depth, f)`. Use the new depth on each redirect.
+- `Program.Binary(h)` gives the header for step 2 below. If `elf_path` returns a nonempty name, relay its lookup and give the file's first 64 bytes to `relay follow_loader(f)`. A short read gives `EIO` even for a valid script. The returned header locates the loader's table.
+
+Keep the [lookup outside a generic callback](../research/findings.md#n38-a-provider-that-receives-a-borrowed-name). A directory or a file without execute permission gives `EACCES` before either reader checks its contents.
+
+## Reading an ELF image
+
+The [ELF reader](../src/formats/elf.npk) asks for at most three pieces of a file. Keep the table and name in separate storage. The header itself is copied. The [host test](../tests/host/elf_test.npk) shows how to supply short reads at EOF.
+
+1. Read `ELF_HEADER_SIZE` bytes from zero. `relay elf_header(first)` gives a `Header` with `offset` and `table_size` for the next read.
+2. Give exactly those bytes to `Image:m = relay elf_image(h, rows);`. Keep them unchanged for the whole life of `m`. Iterate over `0i64...h.count` with `raw elf_segment(@m, i)`. It returns `NIL` for an invalid index. Process `PT_LOAD` entries in order.
+3. For a nonzero `m.path_size` read that many bytes at `m.path_offset`. Use `fixed uint8[]:name = relay elf_path(@m, path);` and keep the source live. A short read gives `EIO`. A complete field must end in zero even when an earlier zero ends the name.
+
+An image with `map_fault` still needs interpreter lookup. Handle errors there while the old program is intact. At mapping time fail the new program if `map_fault` is set. Otherwise check the chosen load bias, final page ranges and permissions before mapping anything.
+
 ## Reading an ACPI table
 
 After `prepare_blocks` on the boot CPU with the kernel root active, pass `(raw boot_info()).rsdp` and caller storage to [read_directory](../src/kernel/firmware.npk). Zero as the address selects the BIOS search. Zero as the returned length means there is no usable copy. Only pass the exact successful prefix to `find_table`, together with a four-byte signature and a separate destination. That call returns the byte count of the first matching table it can copy, or zero. On failure either destination may contain partial data.
@@ -379,7 +398,7 @@ records[0].st_size = length;
 uint8[144]:bytes = raw stat_bytes(records[0]);
 ```
 
-The [encoder](../src/linux/abi/files.npk) makes a fresh array without reading either gap. Pass its bytes to the copy operation once [M5.3](steps/05-first-programs.md#m53-copying-to-and-from-a-program) supplies it. Keep arbitrary Nitpick records out of that interface.
+The [encoder](../src/linux/abi/files.npk) makes a fresh array without reading either gap. Use the matching [layout](#records-and-names) for a program copy. Keep arbitrary Nitpick records out of that interface.
 
 ## An error becomes a number
 
@@ -410,6 +429,43 @@ func:read_bytes = int64(uint64:at, uint8[]:into) {
 
 [The reverse direction](../tests/accept/program_copy.npk) takes a `fixed uint8[]`. Both calls refuse a nonempty transfer in interrupt context, under a spin lock or outside a program root by returning the whole count. Neither waits. Only the [copy probe](../src/nucleus/copy_probe.npk) can create a program root today. It uses the boot CPU with interrupts masked. The editor finishes each invalidation before another copy can begin.
 
+## Records and names
+
+Use a [generated layout](../src/linux/records.npk) with the corresponding record. Keep the [concrete layout](../tests/accept/program_copy.npk) for both calls. In a generic function pass its constructor instead ([N37](../research/findings.md#n37-reusing-a-generic-layout)).
+
+```nitpick
+Layout<Stat>:form = raw stat_layout();
+Stat:v = relay copy_in_as(from, form);
+relay copy_out_as(to, form, v);
+```
+
+Check the error even for output. A prefix may already be visible on `EFAULT`. A successful input gives a complete value whose fields still need validation. Another thread can write during the copy.
+
+For [a name](../src/nucleus/program_memory.npk), choose the bound in the caller and include room for the zero. Keep the owner alive until the last use of the slice.
+
+```nitpick
+ProgramText:v = relay copy_in_text(at, bound);
+fixed uint8[]:name = raw text_bytes(@v);
+```
+
+The slice can be empty and requires no UTF-8 conversion. Only check the next page if the copied bytes contain no zero and room remains. A short bound gives `ENAMETOOLONG`. An inaccessible required byte gives `EFAULT`. Reserving the full bound can fail with `NoMemory`.
+
+## An atomic program word
+
+Use the first four bytes of an [Outside](../src/nucleus/program_memory.npk). The address must be a multiple of four. The [compiler test](../tests/accept/program_copy.npk) shows the two accesses. When the caller knows the expected value, a single exchange suffices.
+
+```nitpick
+func:replace_word = bool(uint64:at, uint32:expected, uint32:replacement) {
+    Outside:o = relay outside(at, 4u64);
+    uint32:seen = relay outside_exchange(@o, expected, replacement);
+    pass seen == expected;
+};
+```
+
+Both operations return the observed word. Compare it with the expected word to tell whether the store took place. All 32-bit values are valid. An unaligned address gives `EINVAL`. An interval shorter than four bytes or a fault gives `EFAULT`.
+
+Neither access waits. On a missing page, leave the lock before resolving a read for `outside_peek` or a write for `outside_exchange`. Recheck the key and condition under the lock before retrying. The [probe](../src/nucleus/copy_probe.npk) edits the test mapping between attempts until the pager can do this work.
+
 ## The access flag
 
 The [boot table switch](../src/nucleus/tables.npk) selects the [SMAP instructions](../src/floor/x86_64/copy.asm) once, with IF clear before the final root takes effect. Keep each replacement aligned and exactly eight bytes long. The initial instructions must work on a processor without SMAP. Check both the actual bytes and the control bit in [the test kernel](../tests/kernel/copy_test.asm).
@@ -437,14 +493,21 @@ func:main = int32(cstring[]:_~argv) {
 func:failsafe = int32(Error:e) {
     drop panic(e);
     pick (e) {
-        (EBADF, Wrong, DoorMismatch, OutOfBounds, IntOverflow, …) { exit 1i32; },
+        // failsafe.py exit 1
+        // until here
         (*) { exit 1i32; }
     }
     exit 1i32;
 };
 ```
 
-`failsafe` has to name every error that the program contains, handled or not. `npkc FILE --reach OUT` writes the list.
+Run `scripts/failsafe.py FILE` to fill the gap and `scripts/failsafe.py --check FILE` to check it. Each mark is indented eight spaces. The number on the first line gives the generated arm's exit status. The wildcard follows the second mark immediately.
+
+Every kernel and host program needs both marks. The ordinary build calls `scripts/failsafe.py --build OUTPUT.ll FILE`. One compiler invocation writes the reachability report and IR into a private directory. Only a matching arm lets the IR reach `OUTPUT.ll`. If the compiler stops at an obsolete error name, regenerate the arm. The generator can repair it using a copy of the program without the old arm.
+
+The pinned compiler lists the required names in `npkc FILE --reach OUT`. The [generator](../scripts/failsafe.py) uses qualified names even for indirectly imported errors. Keep imports with other duties, including the [runtime](../src/nucleus/runtime.npk) for compiler heap calls.
+
+Put any special arm before the first mark. Write its labels on one line with eight spaces of indentation. Separate names with a comma and space. Use bare names for builtins such as [StackExhausted](../tests/kernel/interrupt_stack.npk) and the declaring module for the others. The [errno test](../tests/kernel/errno_test.npk) handles two [dynamic raises](../research/findings.md#n35-raising-an-error-through-a-parameter) this way. The generator subtracts these labels from the report.
 
 ## What is refused, and what to write
 

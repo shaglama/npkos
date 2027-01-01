@@ -49,7 +49,7 @@ Four levels of page tables, 48-bit addresses. Every program has the lower half t
 - The image: code is read and run, constants are only read, data is read and written. Nothing is writable and executable.
 - The upper half is the same in all address spaces: the 256 upper entries of the root table are filled at boot and never change.
 - There is one exception. On a processor with the flaw Meltdown, a program runs with a second root table, in which the kernel is missing but for the way in. Each entry begins there on a small stack and changes to the first one ([M17.4](steps/17-security.md)).
-- The kernel touches a program's memory only through the copy functions. [M5.18](steps/05-first-programs.md#m518-smap-and-the-access-flag) turns on SMAP when the processor table permits it.
+- The kernel touches a program's memory only through the copy and atomic word functions. [M5.18](steps/05-first-programs.md#m518-smap-and-the-access-flag) turns on SMAP when the processor table permits it.
 - Five levels of page tables come with [M18.15](steps/18-real-machines.md), if a machine needs them.
 
 [The kernel root](../src/nucleus/tables.npk) has 256 permanent upper children and an empty lower half. The RAM window includes whole pages of available and occupied RAM below the address ceiling, including the tables themselves and the module payloads. A single firmware byte leaves the whole frame unmapped. The window uses the largest supported leaf that fits without crossing a change of use or permissions. The boot entry segment has only a read-only, non-executable window mapping. The high image begins at the start of the regular text segment.
@@ -66,7 +66,9 @@ A program root further requires the user bit on every lower leaf. It finishes in
 
 [Program copies](../src/nucleus/program_memory.npk) check the start and length without adding them. The [floor](../src/floor/x86_64/copy.asm) transfers bytes forward. For a page fault at either repeat instruction, the saved source or destination on the program side must equal CR2 and the fault code must agree with that access. The interrupted RCX gives the residual. Faults elsewhere continue to the usual trap handler. The immediate operations never bring in a page.
 
-Before enabling SMAP, the boot CPU patches three aligned eight-byte words while the bootstrap mappings still permit writes. Two put [STAC](https://intel.github.io/SDM/instruction/STAC.html) and [CLAC](https://intel.github.io/SDM/instruction/CLAC.html) on either side of the repeats. The third clears AC at [trap entry](../src/floor/x86_64/entry.asm). A serializing CPUID follows the stores. The original instructions work both before activation and with SMAP absent or masked. The copy sites use three-byte nops and the entry clears AC through a temporary flags word. The hardware frame keeps its own flags through a timer switch. The fault return resumes at the clear, even for an empty prefix.
+[Atomic word operations](patterns.md#an-atomic-program-word) access one aligned [futex word](https://man7.org/linux/man-pages/man2/futex.2.html). A single [aligned load](https://www.intel.com/content/dam/support/us/en/documents/processors/pentium4/sb/25366821.pdf#page=273) reads it. [LOCK CMPXCHG](https://intel.github.io/SDM/instruction/CMPXCHG.html) requires write permission even on a mismatch. Only these two operations can touch program memory under a spin lock. Their [fault exits](../research/2027-01-01-atomic-words.md) leave page resolution to the caller after unlocking.
+
+Before enabling SMAP, the boot CPU patches six aligned eight-byte words while the bootstrap mappings still permit writes. [STAC](https://intel.github.io/SDM/instruction/STAC.html) and [CLAC](https://intel.github.io/SDM/instruction/CLAC.html) bracket each repeat and each atomic access. The two repeats and the load each occupy one patch word with their flag instructions. The locked exchange needs two words. The remaining patch clears AC at [trap entry](../src/floor/x86_64/entry.asm). A serializing CPUID follows the stores. The original instructions work both before activation and with SMAP absent or masked. The copy sites use three-byte nops and the entry clears AC through a temporary flags word. The hardware frame keeps its own flags through a timer switch. The fault return resumes at the clear, even for an empty prefix.
 
 [Guarded areas](../src/nucleus/areas.npk) occupy 16 regions of 2 TiB each. Slot sizes double from 16 KiB to 512 MiB. The first page, the page after the last payload page and all remaining pages of the slot stay unmapped. Only the boot CPU edits the shared area directories, with the kernel root active and the table-walk guard held. RAM leaves are writable, non-executable, supervisor and global. Removal stops at the permanent upper child. A device reservation can also hold a slot empty.
 
@@ -131,6 +133,8 @@ The frame record's order byte selects the size, the flags count live blocks and 
 A resize validates the old block, takes the replacement and copies before releasing the original. Ordinary slabs clear the unused tail on allocation. Guarded areas start zeroed. This lets the heap copy through the old capacity when growing without exposing a previous owner's bytes. Run allocations have an exact length, so no run padding is copied.
 
 The [compiler interface](../src/nucleus/runtime.npk) uses the same heap for manual storage and compiler-managed objects. A bad size traps with `HeapBadRequest`, an invalid block with `HeapBadHold` and exhaustion with `HeapOom`. The bare `poison` flag marks freed storage before reuse. The panic stack skips cleanup and stops on any attempt to allocate. It can report an error while the interrupted code holds the slab lock.
+
+The [floor](../src/floor/x86_64/floor.ll) compares strings and builds borrowed headers without allocation. For concatenation, slicing and integer formatting the [toolchain](../scripts/toolchain.sh) extracts one function at a time from the pinned Nitpick runtime. Their only dependencies are the floor's byte copy, the kernel allocation and panic paths, and a constant that keeps the host quarantine disabled. A nonempty slice owns a copy. Use borrowed byte ranges to parse untrusted input.
 
 **Running out.** [Normal boot](../src/npkos.npk) protects 1/256 of firmware RAM within the memory limit, rounded up to whole frames and bounded to 2–64 MiB. The [frame allocator](../src/nucleus/buddy.npk) counts both zones under one lock. Each ordinary grant must leave at least that many frames free. This includes frames for the tables and descriptors of a guarded area. Small compiler allocations through 4 KiB and shared cells can refill their slabs from the reserve. Exhausting even those frames stops the kernel with `HeapOom`.
 
@@ -288,6 +292,14 @@ The [battery clock](../src/nucleus/rtc.npk) seeds an optional UTC offset after t
 
 The [calendar](../src/formats/calendar.npk) keeps signed seconds and a nonnegative fraction below one billion nanoseconds. A conversion first shifts the origin to year one so that division rounds down even before the Unix epoch. Subtracting the monotonic sample from a civil time gives a normalized offset. Reading wall time adds that offset to a fresh healthy sample. Changing the offset cannot change the counter basis, published maximum or deadline conversions.
 
+## Reading executables
+
+The [interpreter reader](../src/kernel/interpreter.npk) works one file at a time. A [script](../src/formats/script.npk) returns a name and an optional argument borrowed from its first 256 bytes. The caller owns the open files and supplies the next prefix. Up to five scripts can lead to an ELF program. A loader named by an ELF program must itself have an ELF header.
+
+The [ELF reader](../src/formats/elf.npk) works with a header, a borrowed program header table of at most 64 KiB and an optional interpreter path of at most 4 KiB. Each read has its own file offset. A segment may extend past the file without requiring that the reader fetch any segment data. The caller keeps the table stable and can inspect each record in file order, including overlapping loads.
+
+File format errors can return to the old program. An impossible mapping sets `map_fault` so that the future loader can still check the interpreter first. That loader will apply the load bias to the entry and program header addresses and check the final ranges. The [host tests](../research/2027-01-01-elf.md) exercise the reader without mapping or executing the programs.
+
 ## Errors and numbers
 
 - [Kernel errors](../src/kernel/errors.npk) carry the names from `errno.h`. Each alias has its own identity. [errno_of](../src/linux/errno.npk) returns the positive Linux number and maps `NoMemory` to `ENOMEM`. The system call boundary negates the number once.
@@ -305,7 +317,11 @@ The [calendar](../src/formats/calendar.npk) keeps signed seconds and a nonnegati
 3. The function gets the thread and up to six `Arg`s. It converts them, does its work with functions of `src/kernel/`, `src/files/` or `src/net/`, and returns a number or fails.
 4. On the way out: a signal is delivered, another thread runs if it is time, and the registers go back. Tracers and `seccomp` look in at the beginning and at the end.
 
-[ABI descriptions](../abi) give each structure its fields in C order. [The generator](../scripts/abi.py) checks the layouts and constants against the system's x86-64 Linux userspace headers. Each [generated Nitpick type](../src/linux/abi) has its own encoder. It writes only the value fields into a zeroed byte array in little-endian order. A gap in the record stays zero in the output even when its field holds another value. The program memory interface takes those bytes for the transfer.
+[ABI descriptions](../abi) give each structure its fields in C order. [The generator](../scripts/abi.py) checks the layouts and constants against the system's x86-64 Linux userspace headers. Each [generated Nitpick type](../src/linux/abi) has its own encoder. It writes only the value fields into a zeroed byte array in little-endian order. A gap in the record stays zero in the output even when its field holds another value. The decoder skips those same gaps when building a fresh value.
+
+[Record copies](../src/linux/records.npk) check the whole address range before the first access. Only a complete input reaches the decoder. A short output can leave a prefix in program memory. Both short transfers report `EFAULT`.
+
+[Names](../src/nucleus/program_memory.npk) can contain arbitrary nonzero bytes. The kernel reserves space for the bound, including the terminator, before reading. Each transfer ends at the bound or the next page boundary. The reader scans only the copied prefix and stops at the first zero. The view excludes the terminator and any following bytes. A missing required byte gives `EFAULT`, an exhausted bound gives `ENAMETOOLONG` and a failed allocation gives `NoMemory`.
 
 A call that npkos doesn't have answers `ENOSYS`, and is logged once for each program. [syscalls.tsv](syscalls.tsv) says for each one of the 385 when it comes, or why it won't.
 

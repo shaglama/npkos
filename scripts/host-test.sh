@@ -12,7 +12,7 @@ for root in "${roots[@]}"; do
     name=${root#tests/host/}
     out="build/host/${name%.npk}"
     mkdir -p "$(dirname "$out")"
-    .tools/npk/npkc "$root" --extra-picky=no-wildx -o "$out.ll"
+    scripts/failsafe.py --build "$out.ll" "$root"
     expected=$(sed -n 's|^// \(heap: .*\)$|\1|p' "$root")
     for level in O0 O2; do
         test_program="$out.$level"
@@ -24,6 +24,10 @@ for root in "${roots[@]}"; do
             scripts/clock-oracle.py "$test_program"
         elif [[ $root == tests/host/calendar.npk ]]; then
             scripts/calendar-oracle.py "$test_program"
+        elif [[ $root == tests/host/elf_test.npk ]]; then
+            scripts/make-elf.py "$test_program"
+        elif [[ $root == tests/host/script_test.npk ]]; then
+            scripts/make-scripts.py "$test_program"
         elif [[ -n $expected ]]; then
             # The pinned runtime writes its allocation totals to stderr at exit.
             NPK_HEAP_STATS=1 timeout 30 "$test_program" 2>"$test_program.heap" || {

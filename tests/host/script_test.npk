@@ -1,0 +1,156 @@
+mod:script_test;
+
+use "../../src/formats/elf.npk".{Header, Image, elf_image, elf_path};
+use "../../src/kernel/errors.npk".{ENOEXEC, EIO, EINVAL, EACCES, ENOENT, ELIBBAD, ELOOP, ESTALE};
+use "../../src/kernel/interpreter.npk".{Program, FileHead, program_head, follow_script, follow_loader};
+
+func:same = bool(fixed uint8[]:a, fixed uint8[]:b) never fails {
+    if (a.len != b.len) { pass false; }
+    for (int64:i in 0i64...a.len) {
+        if (a[i] != b[i]) { pass false; }
+    }
+    pass true;
+};
+
+struct:Offer = {
+    int64:mode;
+    fixed uint8[]:name;
+    fixed uint8[]:argument;
+    fixed uint8[]:bytes;
+};
+
+func:lookup = FileHead(Offer:o, fixed uint8[]:name) {
+    if (o.mode == 0i64 || !(raw same(o.name, name))) { !!! Unreachable; }
+    if (o.mode == 2i64) { fail ENOENT; }
+    if (o.mode == 5i64) { fail ESTALE; }
+    pass FileHead{ regular: o.mode != 3i64, executable: o.mode != 4i64, bytes: o.bytes };
+};
+
+func:part = fixed uint8[](fixed uint8[]:b, int64:at, int64:n) never fails {
+    if (at > b.len) { pass b[0i64...0i64]; }
+    if (n > b.len - at) { pass b[at...b.len]; }
+    pass b[at...at + n];
+};
+
+// A repeated script with the same name must reach the fifth redirect.
+// For mode 6 a sixth script follows. Mode 7 supplies ELF at that point.
+func:chain = int64(Offer:o, int64:depth) {
+    for (int64:i in depth...6i64) {
+        FileHead:f = relay lookup(o, o.name);
+        if (o.mode == 7i64 && i == 5i64) {
+            f = FileHead{ regular: true, executable: true, bytes: raw part(o.bytes, 5i64, 64i64) };
+        }
+        Program:p = relay follow_script(i, f);
+        pick (p) {
+            (Program.Binary(h)) {
+                if (i != 5i64 || h.count == 0i64) { pass 14i64; }
+                pass 0i64;
+            },
+            (Program.Redirect(s, n)) {
+                if (n != i + 1i64 || !(raw same(s.name, o.name))) { pass 13i64; }
+            }
+        }
+    }
+    pass 14i64;
+};
+
+func:inspect = int64(fixed uint8[]:b, Offer:o) {
+    Program:p = relay program_head(b);
+    pick (p) {
+        (Program.Redirect(s, depth)) {
+            if (depth != 1i64 || !(raw same(s.name, o.name)) || !(raw same(s.argument, o.argument))) {
+                pass 11i64;
+            }
+            if (o.mode == 0i64) { pass 1i64; }
+            FileHead:f = relay lookup(o, s.name);
+            Program:next = relay follow_script(depth, f);
+            pick (next) {
+                (Program.Binary(h)) {
+                    if (h.count == 0i64) { pass 12i64; }
+                    pass 0i64;
+                },
+                (Program.Redirect(t, n)) {
+                    if (n != 2i64) { pass 13i64; }
+                    if (o.mode == 6i64 || o.mode == 7i64) {
+                        if (!(raw same(t.name, o.name))) { pass 13i64; }
+                        pass relay chain(o, n);
+                    }
+                    pass 1i64;
+                }
+            }
+        },
+        (Program.Binary(h)) {
+            Image:m = relay elf_image(h, raw part(b, h.offset, h.table_size));
+            fixed uint8[]:field = raw part(b, m.path_offset, m.path_size);
+            fixed uint8[]:name = relay elf_path(@m, field);
+            if (name.len != 0i64) {
+                FileHead:f = relay lookup(o, name);
+                Header:other = relay follow_loader(f);
+                if (other.count == 0i64) { pass 15i64; }
+            }
+            if (m.map_fault) { pass 10i64; }
+            pass 0i64;
+        }
+    }
+};
+
+func:answer = int64(fixed uint8[]:b, Offer:o) never fails {
+    Result<int64>:r = inspect(b, o);
+    if (r.is_error) {
+        if (r.err == ENOEXEC) { pass 2i64; }
+        if (r.err == EIO) { pass 3i64; }
+        if (r.err == EINVAL) { pass 4i64; }
+        if (r.err == EACCES) { pass 5i64; }
+        if (r.err == ENOENT) { pass 6i64; }
+        if (r.err == ELIBBAD) { pass 7i64; }
+        if (r.err == ELOOP) { pass 8i64; }
+        if (r.err == ESTALE) { pass 9i64; }
+        pass 16i64;
+    }
+    pass r.value;
+};
+
+func:length = int64(fixed uint8[]:b, int64:i) never fails {
+    pass (b[i] => int64) | ((b[i + 1i64] => int64) << 8i64);
+};
+
+// Each test supplies a file, a single possible lookup, and the exact
+// expected path and optional argument. No interpreter runs on the host.
+func:main = int32(cstring[]:_~argv) {
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 1i32; }
+    fixed uint8[]:b = string_bytes(input.value);
+    if (b.len == 0i64) { exit 1i32; }
+    int64:i = 0i64;
+    while (i < b.len) decreases b.len - i {
+        if (b.len - i < 10i64) { exit 1i32; }
+        int64:mode = b[i] => int64;
+        int64:want = b[i + 1i64] => int64;
+        int64:n = raw length(b, i + 2i64);
+        int64:a = raw length(b, i + 4i64);
+        int64:k = raw length(b, i + 6i64);
+        int64:f = raw length(b, i + 8i64);
+        i += 10i64;
+        if (n + a + k + f > b.len - i) { exit 1i32; }
+        Offer:o = Offer{ mode: mode, name: b[i...i + n], argument: b[i + n...i + n + a],
+            bytes: b[i + n + a...i + n + a + k] };
+        i += n + a + k;
+        int64:actual = raw answer(b[i...i + f], o);
+        if (actual != want) { exit (20i64 + actual) =>! int32; }
+        i += f;
+    }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 70
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak, errors.EACCES, errors.EINVAL, errors.EIO,
+         errors.ELIBBAD, errors.ELOOP, errors.ENOENT, errors.ENOEXEC, errors.ESTALE) { exit 70i32; },
+        // until here
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

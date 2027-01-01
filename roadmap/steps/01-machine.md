@@ -201,17 +201,11 @@ Host tests are programs in `tests/host/`. `host-test.sh` compiles each with `npk
 
 **After** nothing
 
-**Files** `scripts/failsafe.py`, all root modules, `scripts/test.sh`
+**Files** `scripts/failsafe.py`, `src/npkos.npk`, `tests/kernel/{errno_test,faults,interrupt_stack}.npk`, `scripts/test.sh`
 
-**Do** The compiler wants every error of the program named in `failsafe`, and each root module has its own. With a hundred errors and dozens of test kernels nobody can do that by hand. `scripts/failsafe.py ROOT…` runs `npkc ROOT --reach OUT`, and writes the arm and the imports between two marks:
+**Do** Generate the error arm of `failsafe` from `npkc ROOT --reach OUT`. Use the module's name for identities outside the prelude. The pinned compiler permits this even for indirectly imported modules. Write only between two marks. Preserve the exit status and any special handling for individual errors.
 
-```nitpick
-        // failsafe.py writes these
-        (EBADF, EINVAL, DivByZero, OutOfBounds, …) { exit 1i32; },
-        // until here
-```
-
-With `--check` it only says which files are out of date. That is part of stage 1, but only for files that changed, because it compiles.
+Check the generated arms with `scripts/failsafe.py --check ROOT…` after verifying the pinned compiler. Start with the kernel and the three tests above. [M1.16](#m116-the-remaining-error-lists) covers the other roots and sharing the compiler run with the build.
 
 Keep manually acknowledged errors from dynamic raises outside the generated region while [N35](../../research/findings.md#n35-raising-an-error-through-a-parameter) is open. Exclude those identities from generation to avoid duplicate arms. The [errno test](../../tests/kernel/errno_test.npk) needs `Restart` and `FrameBadGive` even when `--reach` omits them.
 
@@ -219,11 +213,15 @@ Keep manually acknowledged errors from dynamic raises outside the generated regi
 
 **Must catch** two errors with the same name in two modules: the script has to use the module's name, or stop with a clear message.
 
-**State** open
+**State** done (#96)
+
+**As built** The [generator](../../scripts/failsafe.py) asks the pinned compiler about a temporary copy with the generated arm removed. It sorts the identities and subtracts the explicit arms. It checks a changed result with the compiler before writing any root. Keep the runtime import for the allocator even when the error appears under `frame_errors`.
+
+Stage 3 runs the [generator test](../../scripts/test-failsafe.py), which introduces two errors called `Bad` through indirect imports. A version that dropped module names failed with `NITPICK-RESOLVE-002`. The [errno boots](../../tests/kernel/errno_test.npk) still check both dynamic raises through a distinct wildcard exit. See [the pattern](../patterns.md#a-kernel-for-a-test) for the marks and manual arms.
 
 ### M1.10 Planted faults
 
-**After** M1.5, M1.7, M1.8, M1.9
+**After** M1.5, M1.7, M1.8, M1.9, M1.16
 
 **Files** `scripts/plant.py`, `tests/faults/*.toml`, `.github/workflows/nightly.yml`
 
@@ -346,3 +344,23 @@ A function that has a good reason gets a line in `tests/stack-sizes.toml` with t
 **Must catch** a local array of 4 KiB.
 
 **State** open
+
+### M1.16 The remaining error lists
+
+**After** M1.9
+
+**Files** `tests/{host,kernel}/*.npk`, `scripts/{build.sh,host-test.sh,test.sh,failsafe.py}`
+
+**Do** Generate the remaining error arms. Preserve explicit handling for exceptional exits and dynamic raises. Check every root in CI, including newly added roots. Reuse the reachability reports from the ordinary builds so the check does not require a separate compilation of every program.
+
+**Done when** the generator makes no further changes to any root, all boots and host tests pass, and an obsolete generated arm fails the normal test command even if the compiler accepts it.
+
+**Must catch** a new test kernel with a complete hand-written list and no generator marks. Removing the marks from a host program must fail too.
+
+**State** done (#97)
+
+**As built** All 45 kernels and 32 host programs have [marked arms](../patterns.md#a-kernel-for-a-test). Six host programs still distinguish `OutOfBounds` with exit 91. The errno kernel keeps its two dynamic raises above the marks. Regenerating all 77 lists a second time left every file unchanged.
+
+[Kernel](../../scripts/build.sh) and [host](../../scripts/host-test.sh) builds ask [the generator](../../scripts/failsafe.py) to compile the real root once with `--reach`. It compares the arm before publishing the IR. This covers new roots as they enter either build, including concurrent builds of the same kernel. Only regeneration needs a temporary source copy.
+
+Removing the marks from a new test kernel with a complete list and from a host program stopped both builds. An extra `RequiresViolated` passed the compiler but failed the host build. [The generator test](../../scripts/test-failsafe.py) also checks that neither failure publishes IR or changes the source.

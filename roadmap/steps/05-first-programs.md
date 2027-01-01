@@ -215,11 +215,11 @@ A new program starts with control words `0x37f` and `0x1f80`, and everything els
 
 **After** M1.8
 
-**Files** `src/formats/elf.npk`, `tests/host/elf.npk`, `tests/data/elf/`
+**Files** `src/formats/elf.npk`, `tests/host/elf_test.npk`, `scripts/make-elf.py`
 
 **Read** the ELF part of the System V ABI; `execve(2)`; `git show prototype-2:src/kernel/elf.npk`
 
-**Do** Turn a file into a value that says everything the loader has to do, or fail with the error that Linux gives. The reader asks for each piece that it needs, because the headers can lie anywhere: first the 64 bytes at the beginning, then the table of program headers, then the interpreter's path.
+**Do** Turn an ELF file into a value that says everything the loader has to do, or fail with the error that Linux gives. The reader asks for each piece that it needs, because the headers can lie anywhere: first the 64 bytes at the beginning, then the table of program headers, then the interpreter's path.
 
 npkos follows what Linux does with odd files, not what the ABI says about them. Linux 7.0 was asked with files made for the purpose, on 2026-12-31:
 
@@ -229,15 +229,20 @@ npkos follows what Linux does with odd files, not what the ABI says about them. 
 | accepted | class, byte order, versions and size of the first header, whatever they say; segments out of order, or on top of each other (the later one wins), or of size 0; an alignment of 3; a segment that is longer than the file |
 | `SIGSEGV`, when the old program is already gone | more bytes in the file than in memory, offset and address that differ modulo 4,096, address 0, addresses beyond the program's half, no `PT_LOAD` at all |
 
-- `PT_INTERP` has 2 to 4,096 bytes with a zero at the end, else `ENOEXEC`. The path ends at its first zero. If its file is missing, that is `ENOENT`. A directory, or a file that may not be run, is `EACCES`, a script or a file of 3 bytes `EIO`, a program for another machine `ELIBBAD`.
+- `PT_INTERP` has 2 to 4,096 bytes with a zero at the end, else `ENOEXEC`. The path ends at its first zero.
 - `PT_GNU_STACK` says whether the stack may be run, `PT_PHDR` goes into the auxiliary vector, `PT_GNU_PROPERTY` is kept, `PT_TLS` is not for the kernel.
-- `#!`: the line ends at a newline, at a zero, or at the end of the file. Blanks in front of the interpreter don't count. The rest is one argument, with the blanks inside it, but not those at its end. The interpreter must end within the first 256 bytes, or it is `ENOEXEC`. An argument that doesn't fit is cut. Only `#!` is `EACCES`, and `#!` with only blanks behind it `ENOEXEC`.
 
-**Done when** it reads the programs in `/usr/bin` of the host, about 1,500 files, and agrees with `readelf -lW`; it gives the answers of the table for the files that `scripts/make-elf.py` makes, headers beyond the first 4 KiB included; every file cut off after each of its first 1,000 bytes gives an answer and no trap; and it was fuzzed for an hour.
+Script parsing and looking up an interpreter need a separate decision about which file to read next. [M5.22](#m522-scripts-and-interpreter-lookup) covers both, with the hour of testing across all the readers before M5.12.
+
+**Done when** the reader agrees with `readelf -lW` for the ELF programs in `/usr/bin` on the host and gives the answers of the table for the files that `scripts/make-elf.py` makes, including headers beyond the first 4 KiB. Every cut through the first 1,000 bytes of each file gives an answer without a trap.
 
 **Must catch** a segment whose offset plus size overflows.
 
-**State** open
+**State** done (#94)
+
+**As built** [The reader](../../src/formats/elf.npk) reports the offset and size of each required read. The image borrows the complete table and exposes entries by index. It uses the first interpreter and the last stack and property entries. A table can have a mapped address even without a `PT_PHDR` entry. A mapping error leaves the interpreter checks available to the caller.
+
+The [host comparison](../../research/2027-01-01-elf.md) agreed with `readelf -lW` on 1,670 ELF paths at both levels. The [fixtures](../../scripts/make-elf.py) caught a missing file-end overflow check at both levels. Compiler tests refuse an escaping [table](../../tests/refuse/return_elf_table.npk) or [path](../../tests/refuse/return_elf_path.npk).
 
 ### M5.11 Random numbers
 
@@ -259,7 +264,7 @@ npkos follows what Linux does with odd files, not what the ABI says about them. 
 
 ### M5.12 Starting a program
 
-**After** M1.12, M5.8, M5.9, M5.10, M5.11, M5.21
+**After** M1.12, M5.8, M5.9, M5.10, M5.11, M5.21, M5.22
 
 **Files** `src/kernel/start.npk`, `src/linux/first_stack.npk`, `tests/linux/start.npk`
 
@@ -404,7 +409,11 @@ For `copy_in_text(address, most)` check each part with `outside` before access. 
 
 **Must catch** reading across an inaccessible page after a valid terminator.
 
-**State** open
+**State** done (#92)
+
+**As built** Each [generated layout](../../src/linux/records.npk) pairs the exact width with the reader and writer of one record type. Both check the full range first. The reader decodes only after a complete transfer. Both directions leave gaps zero. The [copy probe](../../src/nucleus/copy_probe.npk) checks every cut in all four records, including the written prefix on `EFAULT`. Ignoring the input residual failed all four checks at both levels.
+
+[Program text](../../src/nucleus/program_memory.npk) reserves the caller's bound with `bytes_new` and reads up to one page boundary at a time. Only the bytes before the first zero are visible. Extending the first read past a page ending in zero changed CR2 even though the right name came back. The test caught that change at both levels on `max` and `qemu64`. Both interfaces still use the immediate transfers until [M5.21](#m521-copies-that-can-wait-for-a-page).
 
 ### M5.20 Atomic words in a program
 
@@ -418,7 +427,11 @@ For `copy_in_text(address, most)` check each part with `outside` before access. 
 
 **Must catch** reporting a successful comparison when the page would first have to be copied.
 
-**State** open
+**State** done (#93)
+
+**As built** [The nucleus](../../src/nucleus/program_memory.npk) checks the first four bytes of an `Outside` and rejects unaligned addresses with `EINVAL`. [The floor](../../src/floor/x86_64/copy.asm) uses an aligned load and a locked comparison. Both return the observed word or a fault value just beyond the 32-bit range. The [boot test](../../tests/kernel/copy_test.asm) checks the actual opcodes and AC after success and failure.
+
+The [probe](../../src/nucleus/copy_probe.npk) supplies a missing page or restores write permission after releasing the lock. Leaving the expected value in RAX on a fault made the read-only test fail at both levels on `max`, `qemu64` and KVM. The [fault tests](../../research/2027-01-01-atomic-words.md) cover the access codes seen on TCG and KVM. M5.21 still needs to exercise real page resolution and shared pages.
 
 ### M5.21 Copies that can wait for a page
 
@@ -433,3 +446,25 @@ For `copy_in_text(address, most)` check each part with `outside` before access. 
 **Must catch** a nonwaiting access that enters the pager or a resumed copy that starts at byte zero.
 
 **State** open
+
+### M5.22 Scripts and interpreter lookup
+
+**After** M5.10
+
+**Files** `src/formats/script.npk`, `src/kernel/interpreter.npk`, `tests/host/script_test.npk`, `scripts/{make-elf,make-scripts}.py`, `tests/fuzz/programs.py`
+
+**Read** [Interpreter names and files on Linux 7.0](../../research/2027-01-01-interpreters.md) and `execve(2)`.
+
+**Do** Choose between a script and ELF. Ask the caller for the named interpreter and propagate file errors. A missing file gives `ENOENT`. A directory or a file without execute permission gives `EACCES`. For a file named by `PT_INTERP`, a short header read gives `EIO`. A complete 64-byte header with the wrong magic or machine gives `ELIBBAD`. Check both a short script and the same script padded to 64 bytes.
+
+For `#!` skip spaces and tabs before the interpreter. Require its name to end within the first 256 bytes or return `ENOEXEC`. Keep the rest as one argument, including internal blanks. Truncate the argument if necessary. Trim trailing blanks before a newline. Preserve them before a zero or end of file. A bare `#!` gives `EACCES`. With only blanks after it, check both `ENOEXEC` at a newline and `EACCES` at a zero or EOF.
+
+**Done when** the reader and a test file provider reproduce all the answers above. Check the scripts in `/usr/bin`, cuts through the first 1,000 bytes of every input, and the exact boundaries of both kinds of name. Fuzz the complete ELF and script readers for at least one hour. Record the seed, command, machine, date and results and keep any failing input as a test.
+
+**Must catch** taking the first 256 bytes of a longer interpreter name as a different complete name.
+
+**State** done (#95)
+
+**As built** The [reader](../../src/kernel/interpreter.npk) returns a borrowed request. The caller relays the lookup and supplies the next file ([N38](../../research/findings.md#n38-a-provider-that-receives-a-borrowed-name)). Five redirects can lead to an ELF program. A sixth script gives `ELOOP`. Byte 256 can end the name but cannot enter either string. When the first 255 bytes fill the window, trailing blanks are trimmed even at EOF.
+
+The [host checks](../../research/2027-01-01-interpreters.md) covered 610 scripts and 1,670 ELF paths in `/usr/bin`. An hour with seed 522 passed at both levels. Accepting a truncated name failed the [generated cases](../../scripts/make-scripts.py) at both levels. Loading the images and building the argument vector remain with the startup and exec cards.

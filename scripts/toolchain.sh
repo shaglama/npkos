@@ -2,6 +2,7 @@
 # Build the tools that npkos is built with, from the commits in .github/ci/pins.env:
 #
 #   .tools/npk/npkc     the Nitpick compiler, which its own seed builds
+#   .tools/npk/*.bc     individual runtime functions for kernel text
 #   .tools/bin/npkasm   the assembler
 #   .tools/bin/npkld    the linker
 #
@@ -10,10 +11,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/common.sh
 
-for tool in llc opt llvm-link llvm-mc llvm-nm llvm-objcopy llvm-objdump ld.lld; do
+for tool in llc opt llvm-extract llvm-link llvm-mc llvm-nm llvm-objcopy llvm-objdump ld.lld; do
     [[ -x $LLVM_BIN/$tool ]] || die "need LLVM $LLVM_VERSION; set LLVM_BIN to the directory with $tool"
     version=$("$LLVM_BIN/$tool" --version)
-    [[ $version == *" $LLVM_VERSION"* ]] || die "need $tool $LLVM_VERSION, found $version"
+    [[ "$version " == *" $LLVM_VERSION"[[:space:]]* ]] || die "need $tool $LLVM_VERSION, found $version"
 done
 
 root=$PWD
@@ -35,6 +36,31 @@ verify_compiler() {
     verify "$1/npkrt.o" "$NPKRT_O_SHA256"
     verify "$1/npkc" "$NPKC_SHA256"
 }
+
+# Inspect the isolated function before inlining or dead code elimination.
+# A new dependency needs review even on a path the kernel never takes.
+verify_text() {
+    local file=$1 name=$2 imports symbol
+    imports=$("$LLVM_BIN/llvm-nm" --undefined-only --just-symbol-name "$file")
+    while IFS= read -r symbol; do
+        case $symbol in
+            memcpy|npk_alloc_internal|npk_heap_bad|npk_quarantine|'') ;;
+            *) die "$name imports unreviewed symbol $symbol" ;;
+        esac
+    done <<< "$imports"
+    verify "$file" "${TEXT_SHA256[$name]}"
+}
+
+build_text() (
+    # The input path becomes the bitcode's source_filename.
+    cd "$work/nitpick"
+    for i in "${!text_names[@]}"; do
+        name=${text_names[i]}
+        "$LLVM_BIN/llvm-extract" --func="$name" runtime/npkrt.ll -o "$name.bc"
+        verify_text "$name.bc" "$name"
+        mv "$name.bc" "$root/${text_objects[i]}"
+    done
+)
 
 # The steps of section 3 of the compiler's INSTALL.md.
 build_compiler() (
@@ -74,6 +100,10 @@ current .tools/npk/npkc "$NPKC_SHA256" && current .tools/npk/npkc.ll "$NITPICK_I
     current .tools/npk/npkrt.o "$NPKRT_O_SHA256" || missing+=(npkc)
 current .tools/bin/npkasm "$NPKASM_SHA256" || missing+=(npkasm)
 current .tools/bin/npkld "$NPKLD_SHA256" || missing+=(npkld)
+read_strings
+for file in "${text_objects[@]}"; do
+    if [[ ! -f $file ]]; then missing+=(text); break; fi
+done
 
 if [[ ${#missing[@]} != 0 ]]; then
     echo "Building ${missing[*]}; this takes a few minutes, once"
@@ -84,6 +114,7 @@ if [[ ${#missing[@]} != 0 ]]; then
             npkc) build_compiler ;;
             npkasm) build_tool npkasm "$NPKASM_REPO" "$NPKASM_COMMIT" "$NPKASM_SHA256" & jobs+=($!) ;;
             npkld) build_tool npkld "$NPKLD_REPO" "$NPKLD_COMMIT" "$NPKLD_SHA256" & jobs+=($!) ;;
+            text) build_text ;;
         esac
     done
     failed=0
@@ -93,4 +124,7 @@ fi
 verify_compiler .tools/npk
 verify .tools/bin/npkasm "$NPKASM_SHA256"
 verify .tools/bin/npkld "$NPKLD_SHA256"
+for i in "${!text_names[@]}"; do
+    verify_text "${text_objects[i]}" "${text_names[i]}"
+done
 echo "Verified npkc ${NITPICK_COMMIT::8}, npkasm ${NPKASM_COMMIT::8}, npkld ${NPKLD_COMMIT::8} and LLVM $LLVM_VERSION"

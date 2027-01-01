@@ -24,7 +24,7 @@ if [[ ${NPKOS_CI_SKIP_APT:-0} != 1 ]]; then
     [[ ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || die "outside of CI, set NPKOS_CI_SKIP_APT=1"
     sudo apt-get update -qq
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-        nasm qemu-system-x86 "${packages[@]}" > /dev/null
+        binutils nasm qemu-system-x86 "${packages[@]}" > /dev/null
 fi
 scripts/toolchain.sh
 scripts/acpi-bios.sh
