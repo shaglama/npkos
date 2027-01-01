@@ -84,6 +84,32 @@ trap_entry:
         ; context. The interrupted stack can have only the floor's reserve left.
         mov     rdi, [gs:CPU_HELD_LOCKS]
         mov     [gs:CPU_HELD_LOCKS], rbx
+        mov     rsi, r13
+        cmp     r13, [gs:CPU_STACK_LIMIT]       ; fresh entry from this stack
+        jne     .outer
+        xor     esi, esi
+.outer: mov     rdx, r12
+        call    floor_after_interrupt
+        test    rax, rax
+        jz      .back
+
+        ; No live device frames past this point. Only the small assembly
+        ; continuation fits below an interrupt that hit the checked limit.
+        mov     rsi, rax
+        mov     rdi, [gs:CPU_CURRENT_THREAD]
+        mov     rsp, r12
+        and     rsp, -16
+        mov     [gs:CPU_STACK_LIMIT], r13
+        call    floor_switch
+
+        ; Resumed here by either kind of switch. Borrow a fresh device
+        ; stack for Leave with IF clear and the incoming thread's own list.
+        mov     rsp, [gs:CPU_INTERRUPT_TOP]
+        lea     rax, [rsp - (INTERRUPT_STACK - RESERVE)]
+        mov     [gs:CPU_STACK_LIMIT], rax
+        xor     edi, edi
+        xor     esi, esi
+        xor     edx, edx                        ; no departing interrupt
         call    floor_after_interrupt
 .back:  mov     rsp, r12
         mov     [gs:CPU_STACK_LIMIT], r13

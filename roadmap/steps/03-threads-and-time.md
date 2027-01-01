@@ -50,7 +50,7 @@ Keep `pick_next`, `became_ready` and `tick` in safe code. Pass in charged time a
 
 **State** done (#66)
 
-**As built** The [FIFO](../../src/kernel/turns.npk) has one place per worker and records each queued slot's position. The group reserves room for up to four workers plus boot before any job starts. Boot plays idle and stays off the queue. A lone worker that yields renews its 4 ms budget on the same stack. Only the test charges time, in nanoseconds.
+**As built** The [FIFO](../../src/kernel/turns.npk) has one place per worker and records each queued slot's position. The group reserves room for up to four workers plus boot before any job starts. Boot plays idle and stays off the queue. A lone worker that yields renews its 4 ms budget on the same stack. The model charges synthetic nanoseconds. [M3.18](#m318-preempting-on-interrupt-return) adds charges from the PIT.
 
 With IF clear the [nucleus](../../src/nucleus/schedule.npk) checks the current key and the proposed key against the live table and the queue head. Only then can the [switcher](../../src/nucleus/switching.npk) find the destination record. It commits the queue after the state transition succeeds. The incoming thread acknowledges its predecessor and collects it if it exited.
 
@@ -352,7 +352,13 @@ Allow preemption only with zero pin count, no raw lock, no table edit, no active
 
 **Must catch** leaving the trail out of a timer switch. Use distinct live trails and let the handler raise and handle its own error.
 
-**State** in work (m3.18/timer-switch)
+**State** done (#67)
+
+**As built** [Boot groups](../../src/nucleus/switching.npk) install callbacks for the timer, the outer return and resumption. The [controller](../../src/nucleus/pic.npk) charges one programmed period per delivered tick after EOI, rounded down to whole nanoseconds. The 298-cycle divisor takes 17 deliveries to exhaust a 4 ms turn. A pending request survives a pinned return.
+
+[Entry](../../src/floor/x86_64/entry.asm) passes a zero limit for reentry from the device stack. The [hook](../../src/nucleus/trap.npk) still checks the departing list and drains cleanup. On an eligible return the scheduler validates and commits the handover. Assembly leaves the device stack, then saves six registers and a return address below the aligned frame. Only the exact saved pointer for that interruption may fall below the checked limit. A resumed interrupt borrows a fresh device stack to acknowledge the switch with the incoming list active. The [floor](../../src/floor/x86_64/floor.ll) protects all nine trail words around both paths.
+
+The [test](../../src/nucleus/preempt_probe.npk) starts with a masked delivery on boot and one voluntary lap. The [busy loops](../../tests/kernel/preempt_test.asm) unmask IRQ0 only at the checked limit. Each turn ends on the seventeenth delivery. The next worker overwrites the unused device stack. The first return hook with a pending turn takes another device interrupt and a nested one. The handler and hook each raise and handle their own error. Skipping the trail save only for the interrupted stacks stopped both builds at `wrong_trail`. Normal boot still runs one context.
 
 ### M3.19 Deferred switches and idle
 

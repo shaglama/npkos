@@ -1,0 +1,74 @@
+mod:preempt_probe;
+
+use "../kernel/job.npk".{Job};
+use "../kernel/pit.npk".{pit_start, pit_ticks, pit_finish};
+use "./switching.npk".{begin_group, thread_start, run_next, yield_turn, end_group};
+use "./jobs.npk".{Join, box_job, finished};
+use "./heap.npk".{heap_live};
+use "./lock_context.npk".{prepare_locks, retire_locks};
+use "./frames.npk".{prepare_reserve};
+use "./testing.npk".{processor_test};
+use "./door.npk".{interrupts_save, interrupts_restore, reschedule, requested};
+use "./preempt.npk".{pin_cpu, unpin_cpu};
+
+pub error:BeforeYield;
+
+func:before = NIL() { fail BeforeYield; };
+
+// A request observed on a pinned return must remain pending. Cancel
+// this synthetic one before the test of actual hardware deliveries.
+func:pinned = bool() never fails {
+    bool:enabled = raw interrupts_save();
+    drop pin_cpu();
+    drop reschedule(true);
+    bool:ok = raw processor_test(5i64) == 1i64 && raw requested();
+    drop reschedule(false);
+    discard(raw unpin_cpu());
+    drop interrupts_restore(enabled);
+    pass ok;
+};
+
+struct:Busy = { fixed int64:number; };
+impl:Busy:Job = {
+    func:run = NIL(Busy->:self) {
+        if (self.number == 1i64 && !(raw pinned())) { !!! Unreachable; }
+        // After one lap the first three timer switches resume voluntary
+        // calls. The remaining ones resume interrupt continuations.
+        Result<NIL>:caught = before();
+        int32:site = chain_site(0i32);
+        if (!caught.is_error || site_line(site) <= 0i32 || !(raw yield_turn())
+            || chain_depth() != 1i32 || chain_site(0i32) != site
+            || raw processor_test(self.number) != 1i64) { !!! Unreachable; }
+        pass NIL;
+    };
+};
+
+func:launch = Join(string:name, int64:number) never fails {
+    dyn Job:task = box_job(Busy{ number: number }) ?! Unreachable;
+    pass raw thread_start(name, move(task)) ??! Unreachable;
+};
+
+func:trial = bool() never fails {
+    Join:a = raw launch("first", 1i64);
+    Join:b = raw launch("second", 2i64);
+    Join:c = raw launch("third", 3i64);
+    Join:d = raw launch("fourth", 4i64);
+    // The first delivery masks the line on boot. Each worker unmasks
+    // it only after placing its registers and trail at the checked limit.
+    // 16 periods of 298 input cycles fall just short of 4 ms.
+    int64:goal = 1i64 + 4000i64 * 17i64;
+    if (!(raw pit_start(goal))) { pass false; }
+    // The runner bounds the wait if the controller never interrupts.
+    while (raw pit_ticks() == 0i64) unbounded { }
+    if (!(raw interrupts_save()) || raw pit_ticks() != 1i64
+        || !(raw run_next()) || raw run_next() || raw interrupts_save()) { pass false; }
+    drop interrupts_restore(true);
+    pass raw pit_finish() && raw pit_ticks() == goal && raw processor_test(0i64) == 1i64
+        && raw finished(a) && raw finished(b) && raw finished(c) && raw finished(d);
+};
+
+pub func:exercise_preemption = bool() never fails {
+    uint64:before = raw heap_live();
+    pass raw prepare_reserve() && raw prepare_locks() && raw begin_group(4i64)
+        && raw trial() && raw end_group() && raw retire_locks() && raw heap_live() == before;
+};

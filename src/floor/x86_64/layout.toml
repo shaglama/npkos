@@ -46,6 +46,7 @@ offset = 0x28
 width = 8
 count = 1
 purpose = "A thread switch is due"
+ir = true
 
 [[Cpu.fields]]
 name = "current_thread"

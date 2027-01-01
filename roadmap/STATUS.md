@@ -78,7 +78,9 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.2](steps/03-threads-and-time.md#m32-taking-turns) schedules jobs cooperatively on the boot processor. Run `scripts/boot-test.py 'ready queue' 'thread joins'` for rotation, parking, wake, stale selection and peer joins.
 
-Start [M3.18](steps/03-threads-and-time.md#m318-preempting-on-interrupt-return) with the outer interrupt return hook. The FIFO takes synthetic charges today. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
+[M3.18](steps/03-threads-and-time.md#m318-preempting-on-interrupt-return) switches workers on timer return. Run `scripts/boot-test.py 'timer preemption'` for 4,000 switches between four busy workers at the checked stack limit.
+
+Start [M3.19](steps/03-threads-and-time.md#m319-deferred-switches-and-idle) with pending requests across nested guards. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers). [M2.13](steps/02-memory.md#m213-text-and-lists) is still open for version 0.1.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

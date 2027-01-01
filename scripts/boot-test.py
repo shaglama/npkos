@@ -202,7 +202,10 @@ def boot(level, case, kvm, cpu):
     # The opt-in sweep faults in 6 GiB before the read pass. The join
     # inventory maps and removes 110,000 pages with 60,000 debug traps.
     joins = case["kernel"] == "threads_test" and case.get("module", False)
-    timeout = 180 if case.get("full_sweep") or joins else SECONDS
+    # 68,001 hardware deliveries take about 17 seconds at the nominal
+    # PIT rate, before emulation and host scheduling delays.
+    timer_switches = case["kernel"] == "preempt_test"
+    timeout = 180 if case.get("full_sweep") or joins or timer_switches else SECONDS
     tables = case["kernel"] == "tables_test" and case.get("memory") == "6G"
     frames = (case["kernel"] in ("frames_test", *BLOCK_KERNELS)
               and case.get("module", False))

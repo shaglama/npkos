@@ -2104,3 +2104,10 @@ serial = """
 panic: InvalidSelection
   at ../../src/nucleus/schedule.npk:{at: src/nucleus/schedule.npk#stale}
 """
+
+[[case]]
+name = "timer preemption of four busy workers"
+kernel = "preempt_test"
+command = "guarded poison"
+status = 0
+checks = ["4000 timer switches at the stack limit"]

@@ -63,6 +63,7 @@ fixed int64:OP_PANIC_RSP = 50i64;
 pub fixed int64:OP_SEED_STACK = 51i64;
 pub fixed int64:OP_SWITCH_STACK = 52i64;
 pub fixed int64:OP_SET_THREAD = 53i64;
+fixed int64:OP_RESCHEDULE = 54i64;
 pub fixed int64:OP_TEST = 1000i64;
 pub fixed int64:OP_TEST_TRAP = 1001i64;
 
@@ -71,6 +72,21 @@ pub fixed int64:OP_TEST_TRAP = 1001i64;
 
 // The floor refused an operation that this file names.
 pub error:DoorMismatch;
+
+// The local timer and scheduler change this word only with IF clear.
+pub func:reschedule = NIL(bool:due) never fails {
+    int64:value = 0i64;
+    if (due) { value = 1i64; }
+    Result<int64>:r = sys(OP_RESCHEDULE, value);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass NIL;
+};
+
+pub func:requested = bool() never fails {
+    Result<int64>:r = sys(OP_RESCHEDULE, 2i64);
+    if (r.is_error) { !!! DoorMismatch; }
+    pass r.value != 0i64;
+};
 
 pub func:port_in8 = uint8(int64:port) never fails {
     Result<int64>:r = sys(OP_PORT_IN8, port);
@@ -306,6 +322,16 @@ pub struct:ThreadRange = {
     uint8[32]:name;
 };
 
+// The boot CPU installs the callbacks together. Early kernels need
+// the interrupt return path without importing the job and stack code.
+pub struct:Scheduler = {
+    atomic<int64>:installed;
+    uint64:period_ns;
+    func bool(uint64) never fails:pulse;
+    func uint64(uint64, uint64) never fails:prepare;
+    func NIL() never fails:arrived;
+};
+
 // The floor checks the compiled size against its storage before returning
 // the address. Only the nucleus can import this type.
 pub struct:KernelState = {
@@ -351,6 +377,7 @@ pub struct:KernelState = {
     HeapSlot:kept;                              // boot context only
     atomic<int64>:stack_mask;
     ThreadRange[2]:thread_ranges;
+    Scheduler:scheduler;
 };
 
 pub func:kernel_state = KernelState->() never fails {
