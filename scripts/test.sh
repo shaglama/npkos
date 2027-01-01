@@ -36,6 +36,13 @@ done
 failed=0
 for job in "${jobs[@]}"; do wait "$job" || failed=1; done
 [[ $failed == 0 ]] || die "a kernel could not be built"
+# A variable wide divide can introduce a compiler runtime dependency (N27).
+for object in build/{O0,O2}/scale_test.o; do
+    undefined=$("$LLVM_BIN/llvm-nm" --undefined-only --just-symbol-name "$object")
+    if grep -E '^__(u?div(mod)?|u?mod|mul|ashl|ashr|lshr)ti[34]$' <<<"$undefined"; then
+        die "$object needs a wide arithmetic helper"
+    fi
+done
 scripts/check-heap.py "$LLVM_BIN/llvm-dis" build/{O0,O2}/heap_test.bc
 scripts/check-holds.py build/{O0,O2}/{hold_test,lock_test,page_test,ref_test,reserve_test,sleep_lock_test}.ll
 scripts/check-pages.py "$LLVM_BIN/llvm-dis" build/O2/page_test.opt.bc

@@ -122,7 +122,11 @@ The pinned toolchain can emit missing helpers for 128-bit division. Use bounded 
 
 **Must catch** multiplying before widening. Set the origin far enough back to overflow a 64-bit product while the result still fits.
 
-**State** open
+**State** done (#74)
+
+**As built** The [scale](../../src/formats/scale.npk) separates whole nanoseconds per cycle from a fractional multiplier with a fixed 64-bit shift. It corrects the estimate with the exact remainder. [Clock reads](../../src/formats/clock.npk) retain that phase across origins, report backwards and saturated samples, and leave every instant finite. Deadlines round up and refuse counter overflow. A change of divisor rounds the phase down by less than one unit of the new divisor.
+
+The [oracle](../../scripts/clock-oracle.py) compares 180,014 cases at each level, including over 100,000 future deadlines checked at the chosen tick and its predecessor. The [kernel](../../tests/kernel/scale_test.npk) gets its operands at boot. The gate checks both objects for arithmetic helpers. Multiplying in 64 bits before widening failed host case 6 and the thirty-year boot check at both levels. The fault was removed. M3.22 supplies the counter.
 
 ### M3.6 The processor's own interrupt controller and timer
 

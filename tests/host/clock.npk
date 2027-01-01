@@ -1,0 +1,106 @@
+mod:clock;
+
+use "../../src/formats/scale.npk".{Division, Scale, divide_wide, clock_scale};
+use "../../src/formats/clock.npk".{
+    Instant, Clock, Reading, Sample, clock_start, clock_read, clock_rebase, clock_deadline, after_ns
+};
+
+// scripts/clock-oracle.py sends a count and records of 25 little-endian words.
+// Ten operands precede the answers. Presence bits distinguish a missing value
+// from zero and from the largest representable finite instant.
+func:number = uint64(fixed uint8[]:bytes, int64:at) never fails {
+    uint64:n = 0u64;
+    for (int64:i in 0i64...8i64) {
+        n = n | ((bytes[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass n;
+};
+
+func:wide = uint128(uint64:high, uint64:low) never fails {
+    pass ((high => uint128) << 64u128) | (low => uint128);
+};
+
+func:division = bool(fixed uint64[]:w) never fails {
+    uint128:d = w[0] => uint128;
+    if ((w[9] & 1u64) != 0u64) { d = raw wide(w[1], w[0]); }
+    Division?:answer = raw divide_wide(raw wide(w[3], w[2]), d);
+    if (answer == NIL) { pass w[10] == 0u64; }
+    Division:v = answer ??! Unreachable;
+    pass w[10] == 1u64 && v.quotient == w[11] && v.remainder == raw wide(w[12], w[13]);
+};
+
+func:matches = bool(Reading:r, fixed uint64[]:w, int64:i) never fails {
+    uint64:kind = 3u64;
+    if (r.status == Sample.Backwards) { kind = 1u64; }
+    if (r.status == Sample.Saturated) { kind = 2u64; }
+    pass w[i] == kind && r.time.ns == w[i + 1i64] && r.phase == w[i + 2i64];
+};
+
+func:deadline = bool(Clock:c, fixed uint64[]:w) never fails {
+    Instant:target = Instant{ ns: w[8] };
+    uint64?:due = raw clock_deadline(c, target);
+    if (due == NIL) { pass w[21] == 0u64; }
+    uint64:tick = due ??! Unreachable;
+    if (w[21] != 1u64 || tick != w[22] || tick < c.origin) { pass false; }
+    Reading:here = raw clock_read(c, tick);
+    if (here.time.ns < target.ns) { pass false; }
+    if (tick == c.origin) { pass true; }
+    Reading:previous = raw clock_read(c, tick - 1u64);
+    pass previous.time.ns < target.ns;
+};
+
+func:trial = int32(fixed uint64[]:w) never fails {
+    if (!(raw division(w))) { pass 2i32; }
+    Instant?:sum = raw after_ns(Instant{ ns: w[8] }, w[9]);
+    if (sum == NIL) {
+        if (w[23] != 0u64) { pass 3i32; }
+    } else if (w[23] != 1u64 || (sum ??! Unreachable).ns != w[24]) { pass 3i32; }
+
+    Scale?:rate = raw clock_scale(w[0], w[1]);
+    if ((rate == NIL) != (w[14] == 0u64)) { pass 4i32; }
+    if (rate == NIL) { pass 0i32; }
+    Clock:c = raw clock_start(rate ??! Unreachable, w[2]);
+    if (!(raw matches(raw clock_read(c, w[3]), w, 14i64))) { pass 5i32; }
+    Scale?:other = raw clock_scale(w[4], w[5]);
+    if (other == NIL) {
+        if (w[17] != 0u64) { pass 6i32; }
+        pass 0i32;
+    }
+    Clock?:next = raw clock_rebase(c, w[3], w[6], other ??! Unreachable);
+    if ((next == NIL) != (w[17] == 0u64)) { pass 7i32; }
+    if (next == NIL) { pass 0i32; }
+    Clock:changed = next ??! Unreachable;
+    if (changed.origin != w[6] || changed.base.ns != w[15] || changed.phase != w[20]
+        || !(raw matches(raw clock_read(changed, w[7]), w, 17i64))) { pass 8i32; }
+    if (!(raw deadline(changed, w))) { pass 9i32; }
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 1i32; }
+    fixed uint8[]:bytes = string_bytes(input.value);
+    if (bytes.len < 208i64 || (bytes.len - 8i64) % 200i64 != 0i64
+        || raw number(bytes, 0i64) != ((bytes.len - 8i64) / 200i64) =>! uint64) { exit 1i32; }
+    int64:at = 8i64;
+    while (at < bytes.len) decreases bytes.len - at {
+        uint64[25]:row = [];
+        for (int64:i in 0i64...25i64) {
+            row[i] = raw number(bytes, at);
+            at += 8i64;
+        }
+        int32:code = raw trial(row[0i64...25i64]);
+        if (code != 0i32) { exit code; }
+    }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom,
+         HeapBadRequest, WildLeak, LimitViolated) { exit 70i32; },
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

@@ -257,6 +257,22 @@ pass raw thread_join(@worker);
 
 A successful join returns one `Outcome`, including when the worker returned an error. A worker can wait for a parked peer. Boot runs the ready queue and returns `NIL` if the result still needs an outside event. It can retry with the same handle. A repeated join, a cycle (including a self-join) or a caller that cannot switch also gives `NIL`. To detach, let the handle go out of scope. Never hold a guard across a join. For a `fixed` handle in a shared object, keep the reference alive and call `join_shared` by value ([N29](../research/findings.md#n29-returning-a-popped-owner-through-a-guard)).
 
+## A clock deadline
+
+Use [clock_scale](../src/formats/scale.npk) for a frequency in rational Hz. It rejects zero in either operand and a whole nanosecond count per tick too large for 64 bits. Start a [clock](../src/formats/clock.npk) once at the boot sample. With the same clock, a fresh sample and a delay in nanoseconds, a caller returning `uint64?` can write
+
+```nitpick
+Reading:r = raw clock_read(c, tick);
+if (r.status != Sample.Ready) { pass NIL; }
+Instant?:target = raw after_ns(r.time, delay);
+if (target == NIL) { pass NIL; }
+pass raw clock_deadline(c, target ??! Unreachable);
+```
+
+The result is an absolute counter value. A deadline already reached can give a tick in the past. Treat it as due. Handle `NIL` as a range or sample failure. Keep an outstanding deadline as an `Instant` and convert again if the counter changes.
+
+Give `clock_rebase(c, tick, origin, rate)` the old and new counter values for the same moment. The returned clock keeps the fractional nanosecond exactly at the same divisor. Changing to a different numerator `p` loses less than `1/p` ns each time. A backwards or saturated reading refuses the change.
+
 ## Numbers from outside
 
 `+` stops the kernel when a sum doesn't fit. In `tbb64` it becomes the marker `ERR` instead, and stays that through all further steps. Compiled, this is an addition and a few comparisons.

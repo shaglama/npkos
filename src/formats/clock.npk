@@ -1,0 +1,65 @@
+mod:clock;
+
+use "./scale.npk".{Scale, Interval, Division, divide_wide, scaled, cycles_for};
+
+fixed uint64:MAXIMUM = ~0u64;
+
+// All values are finite, including the last nanosecond.
+pub struct:Instant = { uint64:ns; };
+
+pub func:after_ns = Instant?(Instant:start, uint64:delay) never fails {
+    if (delay > MAXIMUM - start.ns) { pass NIL; }
+    pass Instant{ ns: start.ns + delay };
+};
+
+pub struct:Clock = {
+    sealed Scale:rate;
+    sealed uint64:origin;
+    sealed Instant:base;
+    sealed uint64:phase;
+};
+
+pub func:clock_start = Clock(Scale:rate, uint64:origin) never fails {
+    pass Clock{ rate: rate, origin: origin, base: Instant{ ns: 0u64 }, phase: 0u64 };
+};
+
+pub enum:Sample = { Ready; Backwards; Saturated; };
+pub struct:Reading = { Sample:status; Instant:time; uint64:phase; };
+
+// Compare with this origin. A lower sample cannot tell us how much time
+// elapsed. The caller must decide whether to replace the counter.
+pub func:clock_read = Reading(Clock:c, uint64:tick) never fails {
+    if (tick < c.origin) {
+        pass Reading{ status: Sample.Backwards, time: c.base, phase: c.phase };
+    }
+    Interval?:elapsed = raw scaled(c.rate, tick - c.origin, c.phase);
+    if (elapsed != NIL) {
+        Interval:v = elapsed ??! Unreachable;
+        Instant?:now = raw after_ns(c.base, v.ns);
+        if (now != NIL) {
+            pass Reading{ status: Sample.Ready, time: now ??! Unreachable, phase: v.phase };
+        }
+    }
+    pass Reading{ status: Sample.Saturated, time: Instant{ ns: MAXIMUM }, phase: 0u64 };
+};
+
+// The old and new samples must describe the same moment. Keep the phase
+// exactly for the same divisor, otherwise lose less than 1/new divisor ns.
+pub func:clock_rebase = Clock?(Clock:c, uint64:tick, uint64:origin, Scale:rate) never fails {
+    Reading:r = raw clock_read(c, tick);
+    if (r.status != Sample.Ready) { pass NIL; }
+    uint128:n = (r.phase => uint128) * (rate.divisor => uint128);
+    Division:v = (raw divide_wide(n, c.rate.divisor => uint128)) ??! Unreachable;
+    pass Clock{ rate: rate, origin: origin, base: r.time, phase: v.quotient };
+};
+
+// Give the earliest tick in this epoch at or after target. An already
+// elapsed deadline belongs at the origin. No counter wrap is implicit.
+pub func:clock_deadline = uint64?(Clock:c, Instant:target) never fails {
+    if (target.ns <= c.base.ns) { pass c.origin; }
+    uint64?:distance = raw cycles_for(c.rate, target.ns - c.base.ns, c.phase);
+    if (distance == NIL) { pass NIL; }
+    uint64:cycles = distance ??! Unreachable;
+    if (cycles > MAXIMUM - c.origin) { pass NIL; }
+    pass c.origin + cycles;
+};

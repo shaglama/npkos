@@ -119,6 +119,8 @@ Keep wait links in insertion order under the registry guard. A broadcast visits 
 
 For [several wait lists](roadmap/patterns.md#several-wait-lists), `wait_add(move(t), list)` returns the whole registration or drops it on refusal. Register every list before checking all conditions. Send a copied `WakeId` to a delayed producer. Keep a persistent condition visible even when another event wins. Use `wait_interruptible` and `wait_event` for stop requests. Run `scripts/boot-test.py 'several wait' 'registered waits' 'thread joins'` and `scripts/compile-test.py`.
 
+For [clock deadlines](roadmap/patterns.md#a-clock-deadline), check the sample status and keep every `Instant` finite. Preserve the phase across origins with `clock_rebase`. Use `divide_wide` for an unsigned wide quotient that must fit 64 bits ([N27](research/findings.md#n27-wide-division-needs-runtime-helpers)). Run `scripts/host-test.sh` and `scripts/boot-test.py 'clock arithmetic'`.
+
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
 
 ## Tests

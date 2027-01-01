@@ -1,0 +1,65 @@
+mod:scale_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/kernel/words.npk".{word_number};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/formats/scale.npk".{Scale, Division, clock_scale, divide_wide, scaled, cycles_for};
+use "../../src/formats/clock.npk".{
+    Instant, Clock, Reading, Sample, clock_start, clock_read, clock_rebase, clock_deadline
+};
+
+func:operand = uint64(string:name) never fails {
+    int64:value = (raw word_number(name)) ??! Unreachable;
+    pass value =>! uint64;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Checks:t = raw checks_start();
+    uint64:hz = raw operand("hz");
+    uint64:elapsed = raw operand("cycles");
+    uint64:p = raw operand("numerator");
+    uint64:q = raw operand("denominator");
+    Scale:fast = (raw clock_scale(hz, 1u64)) ??! Unreachable;
+    Scale:slow = (raw clock_scale(p, q)) ??! Unreachable;
+    Clock:c = raw clock_start(fast, 7u64);
+    Reading:r = raw clock_read(c, 7u64 + elapsed);
+    drop check(@t, "thirty years and two cycles", r.status == Sample.Ready
+        && r.time.ns == 946080000000000000u64 && r.phase == 2000000000u64);
+
+    Clock:later = (raw clock_rebase(c, 7u64 + elapsed, 90u64, fast)) ??! Unreachable;
+    Instant:next = Instant{ ns: 946080000000000001u64 };
+    drop check(@t, "one more cycle", ((raw clock_deadline(later, next)) ?? 0u64) == 91u64
+        && (raw clock_read(later, 91u64)).time.ns == next.ns);
+    for (int64:i in 0i64...3000i64) {
+        c = (raw clock_rebase(c, c.origin + 1u64, 0u64, fast)) ??! Unreachable;
+    }
+    drop check(@t, "no drift across origins", c.base.ns == 1000u64 && c.phase == 0u64);
+
+    Clock:other = raw clock_start(slow, 0u64);
+    Reading:s = raw clock_read(other, 40000000000u64);
+    uint64:expected = 1714285714285714285u64 * 10u64 + 7u64;
+    drop check(@t, "rational frequency", s.status == Sample.Ready && s.time.ns == expected
+        && s.phase == 1u64 && ((raw clock_deadline(other, s.time)) ?? 0u64) == 40000000000u64);
+    drop check(@t, "invalid phase", raw scaled(slow, 0u64, p) == NIL
+        && raw cycles_for(slow, 1u64, p) == NIL);
+
+    uint128:d = (hz => uint128) << 64u128;
+    uint128:n = (d * (q => uint128)) + (p => uint128);
+    Division:v = (raw divide_wide(n, d)) ??! Unreachable;
+    drop check(@t, "both wide operands", v.quotient == q && v.remainder == (p => uint128)
+        && raw divide_wide(n, 0u128) == NIL && raw divide_wide(d, hz => uint128) == NIL);
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
+         DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
+         WildLeak, DoorMismatch, PortUnavailable) { exit 1i32; },
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};
