@@ -6,7 +6,8 @@ use "./door.npk".{
 };
 use "./layout.npk".{Switch, SWITCH_SIZE};
 use "../kernel/job.npk".{Job};
-use "./jobs.npk".{Assignment, Outcome, assign_job, run_job, answer};
+use "./jobs.npk".{Assignment, Join, Outcome, assign_job, run_job, finished, take_answer};
+use "./deferred.npk".{finish_pending};
 use "./unwind.npk".{thread_label};
 use "./areas.npk".{Area};
 use "./stacks.npk".{stack_minimum};
@@ -17,7 +18,7 @@ use "./threads.npk".{
 use "./heap.npk".{heap_take, heap_give};
 use "../structures/thread_state.npk".{
     Threads, ThreadSlot, ThreadKey, thread_init, thread_view, thread_change, thread_index,
-    Action, Change, Phase
+    Action, Change, Phase, same_thread
 };
 
 // The identity at %gs points to the first field. The group, including
@@ -27,6 +28,7 @@ struct:Live = {
     uint64:home;
     Context?:owner;
     Assignment:job;
+    ThreadKey?:caller;
     atomic<int64>:claimed;
 };
 struct:Group = {
@@ -59,6 +61,7 @@ func:bind = NIL(Group->:g, int64:i, Context:c) never fails {
     }
     p.home = raw address_of(g) =>! uint64;
     p.owner = c;
+    p.caller = NIL;
     p.saved.number = i =>! uint32;
     p.saved.locks = c.locks;
     p.saved.slot = c.slot;
@@ -215,14 +218,20 @@ func:worker = NIL() never fails {
     uint8[32]:name = raw thread_label(p.saved.top - 1u64, false);
     drop interrupts_restore(true);
     drop run_job(@p.job, name);
-    // Boot is a permanent continuation even for the last runnable job.
-    discard(raw transfer(0i64, Action.Exit, resume));
+    // Each caller stays ready until its callee exits. The chain ends
+    // at boot, including when the last runnable job has finished.
+    discard(raw interrupts_save());
+    Group->:g = raw group(p);
+    ThreadKey:key = p.caller ??! Unreachable;
+    ThreadSlot:s = raw thread_view(@g.table, key) ??! Unreachable;
+    if (s.phase != Phase.Ready) { !!! Unreachable; }
+    discard(raw transfer(raw thread_index(key), Action.Exit, resume));
     !!! Unreachable;
 };
 
-// Only boot dispatches jobs for now. No caller can observe a ready key
+// Only boot starts jobs for now. No caller can observe a ready key
 // before the last allocation and the ownership transfer have succeeded.
-func:start = ThreadKey?(string:name, move dyn Job:task) never fails {
+func:start = Join?(string:name, move dyn Job:task) never fails {
     if (raw thread_here() == 0u64) { pass NIL; }
     Live->:p = raw current();
     if (p.saved.number != 0u32 || !(raw can_leave(p.owner ??! Unreachable, Action.Yield))) {
@@ -236,7 +245,8 @@ func:start = ThreadKey?(string:name, move dyn Job:task) never fails {
     drop bind(g, i, c);
     Live->:q = @g.members[i];
     drop seed(q, worker);
-    if (!(raw assign_job(@q.job, move(task)))) {
+    Join?:ticket = raw assign_job(@q.job, c.key, move(task));
+    if (ticket == NIL) {
         if (!(raw retire_context(@g.table, c))) { !!! Unreachable; }
         q.owner = NIL;
         pass NIL;
@@ -244,17 +254,52 @@ func:start = ThreadKey?(string:name, move dyn Job:task) never fails {
     if (raw thread_change(@g.table, c.key, Action.Publish, NIL, 0i64) != Change.Applied) {
         !!! Unreachable;
     }
-    pass c.key;
+    pass move(ticket);
 };
 
-pub func:thread_start = ThreadKey?(string:name, move dyn Job:task) never fails {
+pub func:thread_start = Join?(string:name, move dyn Job:task) never fails {
     bool:enabled = raw interrupts_save();
-    ThreadKey?:key = raw start(name, move(task));
+    Join?:ticket = raw start(name, move(task));
     drop interrupts_restore(enabled);
-    pass key;
+    pass move(ticket);
 };
 
-// Boot uses these with IF clear. M3.35 adds joining and detachment.
+// On the incoming stack after arrive. Check the key and both stack
+// claims before reading the header or releasing any of the storage.
+func:collect = NIL(Group->:g, ThreadKey:key) never fails {
+    ThreadSlot:s = raw thread_view(@g.table, key) ??! Unreachable;
+    int64:i = raw thread_index(key);
+    Live->:p = raw current();
+    if (i == p.saved.number => int64 || s.phase != Phase.Ended
+        || s.busy || g.members[i].claimed.load() != 0i64) { !!! Unreachable; }
+    discard(raw finish_pending(raw kernel_state(), false));
+    if (!(raw reap(g, i))
+        || raw thread_change(@g.table, key, Action.Collect, NIL, 0i64) != Change.Applied) {
+        !!! Unreachable;
+    }
+    pass NIL;
+};
+
+// A worker can join a peer. Never resume a suspended caller down
+// its own chain, even though that key is ready in the thread table.
+func:drive = bool(Live->:p, ThreadKey:key) never fails {
+    Group->:g = raw group(p);
+    ThreadSlot?:v = raw thread_view(@g.table, key);
+    if (v == NIL || (v ??! Unreachable).phase != Phase.Ready) { pass false; }
+    int64:i = raw thread_index(key);
+    Live->:q = @g.members[i];
+    if (q.caller != NIL || q.owner == NIL) { pass false; }
+    Context:from = p.owner ??! Unreachable;
+    q.caller = from.key;
+    if (!(raw transfer(i, Action.Yield, resume))) {
+        q.caller = NIL;
+        pass false;
+    }
+    drop collect(g, key);
+    pass true;
+};
+
+// Boot calls with interrupts masked, including for detached workers.
 pub func:run_next = bool() never fails {
     Live->:p = raw current();
     Group->:g = raw group(p);
@@ -263,17 +308,33 @@ pub func:run_next = bool() never fails {
         Live->:q = @g.members[i];
         if (q.owner == NIL) { continue; }
         Context:c = q.owner ??! Unreachable;
-        ThreadSlot:s = raw thread_view(@g.table, c.key) ??! Unreachable;
-        if (s.phase == Phase.Ready) { pass raw transfer(i, Action.Yield, resume); }
+        if (raw drive(p, c.key)) { pass true; }
     }
     pass false;
 };
 
-pub func:outcome = Outcome?(ThreadKey:key) never fails {
-    Group->:g = raw group(raw current());
-    ThreadSlot?:s = raw thread_view(@g.table, key);
-    if (s == NIL || (s ??! Unreachable).phase != Phase.Ended) { pass NIL; }
-    Live->:q = @g.members[raw thread_index(key)];
-    if (q.claimed.load() != 0i64) { pass NIL; }
-    pass raw answer(@q.job);
+func:wait_for = Outcome?(Join:j) never fails {
+    if (raw thread_here() == 0u64) { pass NIL; }
+    Live->:p = raw current();
+    Context:from = p.owner ??! Unreachable;
+    if (!(raw can_leave(from, Action.Yield))) { pass NIL; }
+    // A completed result belongs to this handle even when the table
+    // has since recycled its key or the stack has a new owner.
+    if (!(raw finished(j))) {
+        if (raw same_thread(j.key, from.key) || !(raw drive(p, j.key))) { pass NIL; }
+    }
+    pass raw take_answer(j);
+};
+
+pub func:join_shared = Outcome?(Join:j) never fails {
+    bool:enabled = raw interrupts_save();
+    Outcome?:o = raw wait_for(j);
+    drop interrupts_restore(enabled);
+    pass o;
+};
+
+// A local owner can lend its address. In a fixed field only the
+// by-value loan above is legal. Neither call takes the owner.
+pub func:thread_join = Outcome?(Join->:j) never fails {
+    pass raw join_shared(<-j);
 };

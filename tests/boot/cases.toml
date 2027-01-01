@@ -2074,3 +2074,15 @@ panic: OutOfBounds
   thread broken
   at ../../src/nucleus/job_probe.npk:{at: src/nucleus/job_probe.npk#bounds}
 """
+
+[[case]]
+name = "thread joins after stack and slot reuse"
+kernel = "threads_test"
+command = "guarded joins poison"
+memory = "64M"
+module = true
+status = 0
+checks = [
+    "join a peer and refuse self-join",
+    "join or detach 10000 jobs and recover storage",
+]

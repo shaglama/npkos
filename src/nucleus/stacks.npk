@@ -115,6 +115,10 @@ pub func:withdraw_stack = bool(uint64:top) never fails {
 };
 
 pub func:free_stack = bool(uint64:top) never fails {
+    // Check the physical switch independently of the scheduler's
+    // published identity, before even reading the stack header.
+    uint64:here = raw address_of(@top) =>! uint64;
+    if (here < top && top - here <= PAGES * PAGE - HEADER) { !!! Unreachable; }
     KernelState->:s = raw kernel_state();
     if (raw position(s, s.stack_mask.load(), top) >= 0i64) { pass false; }
     Header->:h = raw header(top);

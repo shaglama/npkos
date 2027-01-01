@@ -359,15 +359,17 @@ def check_imports(name, module):
                 r"\s*\.\s*\{begin_pair, transfer, arrive, reap_previous, end_group\};", after
             )
             jobs = name == "src/nucleus/job_probe.npk" and re.match(
-                r"\s*\.\s*\{begin_group, thread_start, run_next, outcome, end_group\};", after
+                r"\s*\.\s*\{begin_group, thread_start, run_next, thread_join, join_shared, end_group\};", after
             )
             if public or not (pair or jobs):
                 complain(name, line, "only the switch and job probes may dispatch threads")
         if target == ROOT / NUCLEUS / "jobs.npk":
             probe = name == "src/nucleus/job_probe.npk" and re.match(
-                r"\s*\.\s*\{Outcome, box_job\};", after
+                r"\s*\.\s*\{Outcome, Join, box_job, finished\};", after
             )
-            if public or not (name == "src/nucleus/switching.npk" or probe):
+            example = name in ("tests/accept/join_owner.npk", "tests/refuse/join_moved.npk")
+            example = example and re.match(r"\s*\.\s*\{Join\};", after)
+            if public or not (name == "src/nucleus/switching.npk" or probe or example):
                 complain(name, line, "only the switcher may assign and run jobs")
         if target == ROOT / NUCLEUS / "job_probe.npk":
             if public or name != "tests/kernel/threads_test.npk":
@@ -418,7 +420,7 @@ def check_imports(name, module):
                 "src/nucleus/hold_probe.npk", "src/nucleus/list_probe.npk",
                 "src/nucleus/lock_probe.npk", "src/nucleus/page_probe.npk",
                 "src/nucleus/shared/ref_probe.npk", "src/nucleus/reserve_probe.npk",
-                "src/nucleus/thread_stack_probe.npk",
+                "src/nucleus/thread_stack_probe.npk", "src/nucleus/job_probe.npk",
             ):
                 complain(name, line, "only memory tests may use the shared probes")
         if target == ROOT / NUCLEUS / "pat_probe.npk":

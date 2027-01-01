@@ -199,8 +199,10 @@ def boot(level, case, kvm, cpu):
     wanted = expected(case, image, kvm)
     args = command(case, image, kvm, cpu)
     faults = case["kernel"] == "faults" or b"{fault_flags}" in wanted
-    # The opt-in sweep faults in 6 GiB of host memory before the read pass.
-    timeout = 180 if case.get("full_sweep") else SECONDS
+    # The opt-in sweep faults in 6 GiB before the read pass. The join
+    # inventory maps and removes 110,000 pages with 60,000 debug traps.
+    joins = case["kernel"] == "threads_test" and case.get("module", False)
+    timeout = 180 if case.get("full_sweep") or joins else SECONDS
     tables = case["kernel"] == "tables_test" and case.get("memory") == "6G"
     frames = (case["kernel"] in ("frames_test", *BLOCK_KERNELS)
               and case.get("module", False))

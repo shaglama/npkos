@@ -1,6 +1,8 @@
 %include "layout.inc"
         section .bss nobits alloc noexec write align=8
 visits: resq    1
+        global  stack_pools
+stack_pools: resq 3
         section .text progbits alloc exec nowrite align=16
         bits    64
         global  test_sys6, test_switch, test_trap
@@ -82,7 +84,11 @@ test_switch:
 broken: ud2
 
 test_sys6:
+        cmp     esi, 5
+        je      descriptor
         cmp     esi, 2
+        je      inventory
+        cmp     esi, 4
         je      guard
         cmp     esi, 1
         je      count_visits
@@ -186,6 +192,17 @@ guard:  cli
 thread_push:
         push    rax
         ud2
+
+; One descriptor frame in each class holding permanent stacks.
+descriptor:
+        dec     rdx
+        cmp     rdx, 3
+        jae     bad
+        lea     rax, [rel stack_pools]
+        mov     [rax + rdx * 8], rcx
+        jmp     good
+inventory:
+%include "tests/kernel/free_heads.inc"
 
         section .note.GNU-split-stack progbits noalloc noexec nowrite
         section .note.GNU-no-split-stack progbits noalloc noexec nowrite

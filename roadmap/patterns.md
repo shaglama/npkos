@@ -161,6 +161,19 @@ For a [live switch](../src/nucleus/switching.npk), keep the table, its slice and
 - Give `thread_change` a destination only for `Yield`, `Park` or `Exit`. Only `Exit` accepts a nonzero status. Call `Leave` with the outgoing key on the incoming stack, after the last use of the old one.
 - `Reap` requires an ended thread with its stack idle. Read the saved status before `Collect` makes the key stale. After the maximum generation the slot retires permanently.
 
+## A join handle
+
+[Start a job](../src/nucleus/switching.npk) only from boot for now. The call consumes the box even on failure. The [job probe](../src/nucleus/job_probe.npk) tests each reservation and the dropped handle.
+
+```nitpick
+Join?:ticket = raw thread_start("worker", move(task));
+if (ticket == NIL) { pass NIL; }
+Join:worker = move(ticket) ??! Unreachable;
+pass raw thread_join(@worker);
+```
+
+A successful join returns one `Outcome`, including when the worker returned an error. A repeated join, a self-join or a caller that cannot switch gets `NIL`. To detach, let the handle go out of scope. Never hold a guard across a join. For a `fixed` handle in a shared object, keep the reference alive and call `join_shared` by value ([N29](../research/findings.md#n29-returning-a-popped-owner-through-a-guard)).
+
 ## Numbers from outside
 
 `+` stops the kernel when a sum doesn't fit. In `tbb64` it becomes the marker `ERR` instead, and stays that through all further steps. Compiled, this is an addition and a few comparisons.
