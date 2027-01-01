@@ -352,7 +352,7 @@ Allow preemption only with zero pin count, no raw lock, no table edit, no active
 
 **Must catch** leaving the trail out of a timer switch. Use distinct live trails and let the handler raise and handle its own error.
 
-**State** open
+**State** in work (m3.18/timer-switch)
 
 ### M3.19 Deferred switches and idle
 
