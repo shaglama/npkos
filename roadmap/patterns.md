@@ -355,6 +355,8 @@ After directory discovery, call [read_madt](../src/kernel/firmware.npk) with the
 
 Match `Item.Cpu` by ACPI UID or APIC ID only after checking availability. Only `Enabled` is ready to run. A disabled slot can reuse both numbers. For a local NMI check `all` before using its UID. Treat a GSI from `Item.Nmi` as reserved when assigning device interrupts.
 
+Call [read_platform](../src/kernel/firmware.npk) with the directory prefix, scratch bytes, `cpu.physical_bits` and an `Ecam?[]`. Only the first `windows` slots are usable, at most 1,024. An address already includes the first bus offset. For bus `b` in that interval add `(b - first) * 1048576` bytes. Check the optional timer and console separately. The console's `stride` and `width` are in bytes. No description authorizes I/O.
+
 ## An error becomes a number
 
 ```nitpick

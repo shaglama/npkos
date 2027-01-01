@@ -269,7 +269,11 @@ Both builds caught zero progress, a truncated x2APIC ID and a partial result on 
 
 **Must catch** overflowing the end of a configuration range or accepting a partial allocation record.
 
-**State** in work (m4.13/platform-tables)
+**State** done (#86)
+
+**As built** [read_platform](../../src/kernel/firmware.npk) reuses a single scratch buffer for three independent descriptions. The [decoders](../../src/formats/platform.npk) check complete register banks and PCI ranges before returning plain values. Each PCI address includes the first bus offset. Overlapping allocations invalidate the list. The area tests use these descriptions without granting any new device access.
+
+The [host tests](../../tests/host/platform_test.npk) check every shorter prefix of seven records and all 65,536 bus intervals at two physical widths. Both builds caught a range crossing the address limit and a partial allocation record. See the [captures and guest cases](../../research/2027-01-01-platform.md) for the supported timer and console layouts.
 
 ### M4.14 Processor and memory locality
 

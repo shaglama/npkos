@@ -4,6 +4,7 @@ use "./check.npk".{Checks, checks_start, checks_on, check, checks_finish};
 use "../../src/drivers/uart.npk".{Uart, uart_console, uart_byte};
 use "../../src/kernel/write.npk".{Buffer, new_buffer, put_text, put_number, put_hex};
 use "../../src/formats/madt.npk".{Item, Topology, Availability};
+use "../../src/formats/platform.npk".{Hpet, Ecam, Console};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/kernel/words.npk".{word_is};
 use "../../src/kernel/processor.npk".{boot_processor};
@@ -17,7 +18,7 @@ use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
 use "../../src/nucleus/area_probe.npk".{shortage, guards, capacity, delays, stress, recovered};
 use "../../src/nucleus/external_probe.npk".{edges, temporary, display, acpi, firmware_released};
 use "../../src/nucleus/boot.npk".{boot_info};
-use "../../src/kernel/firmware.npk".{read_pointer, read_directory, find_table, read_madt};
+use "../../src/kernel/firmware.npk".{read_pointer, read_directory, find_table, read_madt, Platform, read_platform};
 use "../../src/formats/reservations.npk".{Plan};
 use "../../src/formats/acpi.npk".{Root, Status, entries, child, table_status, signature};
 
@@ -158,6 +159,28 @@ func:listing = bool(Uart->:u) never fails {
     pass true;
 };
 
+func:devices = bool(int64:bits, bool:serial) never fails {
+    uint8[512]:a = [];
+    uint8[512]:b = [];
+    Ecam?[2]:items = [];
+    int64:n = raw read_directory((raw boot_info()).rsdp, a[0i64...512i64]);
+    if (n == 0i64) { pass false; }
+    Platform:p = raw read_platform(a[0i64...n], b[0i64...512i64], bits, items[0i64...2i64]);
+    if (p.windows != 1i64) { pass false; }
+    Ecam:x = items[0] ??! Unreachable;
+    if (x.segment != 0u16 || x.first != 0u8 || x.last != 255u8
+        || x.address != 0B0000000hexu64 || x.length != 10000000hexu64) { pass false; }
+    if (serial) {
+        if (p.timer != NIL || p.console == NIL) { pass false; }
+        Console:c = p.console ??! Unreachable;
+        pass !c.ports && c.address == 123450000hexu64 && c.width == 4u8 && c.stride == 4u8
+            && c.baud == 1500000u32 && c.clock == 24000000u32 && c.interrupts == 0u8;
+    }
+    if (p.console != NIL || p.timer == NIL) { pass false; }
+    Hpet:h = p.timer ??! Unreachable;
+    pass h.address == 0FED00000hexu64 && h.id == 8086A201hexu32 && h.wide && h.legacy;
+};
+
 func:main = int32(cstring[]:_~argv) {
     Processor:cpu = raw boot_processor();
     if (raw prepare_blocks() || raw prepare_memory(@cpu) != Plan.Ready
@@ -173,6 +196,11 @@ func:main = int32(cstring[]:_~argv) {
         exit raw checks_finish(@report);
     }
     Checks:t = raw checks_start();
+    if (raw word_is("platform")) {
+        drop check(@t, "platform tables", raw devices(cpu.physical_bits, raw word_is("serial")));
+        drop check(@t, "kernel root and free lists", raw recovered());
+        exit raw checks_finish(@t);
+    }
     if (raw word_is("absent")) {
         uint8[512]:scratch = [];
         // The invalidation probe requires the first slot before any search.

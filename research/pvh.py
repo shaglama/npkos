@@ -85,19 +85,22 @@ def inspect(guest, folder, slot, module, expect_root):
             raise SystemExit("inconsistent directory")
         print(f"  RSDP {pointer.hex()}")
         print(f"  RSDT {directory.hex()}")
+        minimum = {b"APIC": 44, b"HPET": 56, b"MCFG": 60, b"SPCR": 80}
+        found = set()
         for address, in struct.iter_unpack("<I", directory[36:]):
             header = read(address, 36)
-            if header[:4] != b"APIC":
+            name = header[:4]
+            if name not in minimum:
                 continue
             length, = struct.unpack_from("<I", header, 4)
-            if not 44 <= length <= 4096:
-                raise SystemExit("unexpected Q35 MADT size")
-            madt = read(address, length)
-            if madt[:36] != header or sum(madt) % 256:
-                raise SystemExit("inconsistent MADT")
-            print(f"  APIC {address:#x} {madt.hex()}")
-            break
-        else:
+            if not minimum[name] <= length <= 4096:
+                raise SystemExit(f"unexpected Q35 {name!r} size")
+            record = read(address, length)
+            if record[:36] != header or sum(record) % 256:
+                raise SystemExit(f"inconsistent {name!r}")
+            found.add(name)
+            print(f"  {name.decode()} {address:#x} {record.hex()}")
+        if b"APIC" not in found:
             raise SystemExit("no MADT in the Q35 directory")
     ram = 0
     for address, size, kind, _ in struct.iter_unpack("<QQII", read(table, rows * 24)):

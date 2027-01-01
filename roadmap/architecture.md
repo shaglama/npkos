@@ -72,6 +72,8 @@ The [ACPI reader](../src/kernel/firmware.npk) uses these copies in the area test
 
 The [MADT decoder](../src/formats/madt.npk) keeps firmware order and full processor IDs. Only enabled and online-capable slots participate in identity checks. A disabled slot can repeat an ID. The local APIC address override applies to the whole table. Global interrupt bases describe where each I/O controller starts. Its last input must come from a register read after the nucleus admits the device.
 
+The [platform reader](../src/formats/platform.npk) checks each register bank and PCI configuration range against the processor's physical address width or the 16-bit port space. Each ECAM range starts at the first bus actually described. A conflict invalidates the entire allocation list. The timer and console remain independent. The area test kernel uses the descriptions only for comparison.
+
 Each class has 64 chains of live descriptors indexed by slot number and a free list. One release puts the slot number into a ring and makes the number displaced from the ring eligible for reuse. The last 256 releases per class stay in the image even when an empty class returns its descriptor frames. A generation shared across classes distinguishes successive owners of the same address. Looking up an interior byte gives only the extent and purpose.
 
 Each page table records its number of present entries in the first kind-specific word of its [frame record](../src/nucleus/buddy.npk). The boot processor counts after the last early grant. An edit builds any new levels before attaching them. A removal detaches empty tables into a batch, stopping at the first surviving sibling. Completion reclaims those tables and detached owned pages immediately on an inactive root.

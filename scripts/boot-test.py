@@ -31,7 +31,7 @@ DEFAULT_MEMORY = "128M"
 FAULT_SAMPLE = struct.Struct("<QQQ")  # RSP before the fault, saved RFLAGS, CR2
 REQUIRED = {"name", "kernel", "command", "status"}
 OPTIONAL = {"serial", "checks", "cpus", "sockets", "memory", "machine", "options", "module", "full_sweep",
-            "replay_guarded", "optimized_or_kvm"}
+            "replay_guarded", "optimized_or_kvm", "acpi_table"}
 
 # A guest that resets itself after a triple fault ends QEMU with status 0.
 # The exit device always gives an odd one.
@@ -76,6 +76,15 @@ def validate(case):
         items = case.get(key, [])
         if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
             invalid(f"{key} needs a list of strings")
+    if "acpi_table" in case:
+        if not isinstance(case["acpi_table"], str):
+            invalid("acpi_table needs a hex string")
+        try:
+            table = bytes.fromhex(case["acpi_table"])
+        except ValueError:
+            invalid("invalid hex in acpi_table")
+        if len(table) < 36 or int.from_bytes(table[4:8], "little") != len(table) or sum(table) % 256:
+            invalid("bad ACPI table length or checksum")
     if "checks" in case:
         if case["status"] != 0 or not case["checks"]:
             invalid("a list of checks needs names and a successful exit")
@@ -281,6 +290,11 @@ def boot(level, case, kvm, cpu):
                 args[args.index("-machine") + 1] += ",memory-backend=guestmem"
                 args.extend(["-object", f"memory-backend-file,id=guestmem,size={memory},"
                              f"share=on,mem-path={ram.name.replace(',', ',,')}"])
+            if "acpi_table" in case:
+                table = stack.enter_context(tempfile.NamedTemporaryFile(dir=image.parent))
+                table.write(bytes.fromhex(case["acpi_table"]))
+                table.flush()
+                args.extend(["-acpitable", f"file={table.name.replace(',', ',,')}"])
             if case.get("module"):
                 module = stack.enter_context(tempfile.NamedTemporaryFile(dir=image.parent))
                 module.write(MODULE)
