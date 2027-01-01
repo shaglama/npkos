@@ -1,7 +1,7 @@
 // assign local Held h only at its declaration
 mod:late_guard;
 
-use "../support/guard.npk".{Lock, Held, lock_take, data};
+use "../../src/nucleus/lock.npk".{Lock, Held, lock_take, data};
 
 func:read_value = int64(Lock<int64>->:first) never fails {
     Held<int64>:h;

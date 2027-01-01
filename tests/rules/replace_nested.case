@@ -1,7 +1,7 @@
 // assign local Held h only at its declaration
 mod:replace_nested;
 
-use "../support/guard.npk".{Lock, Held, lock_take};
+use "../../src/nucleus/lock.npk".{Lock, Held, lock_take};
 
 func:replace = NIL(Lock<List<int64>>->:a, Lock<List<int64>>->:b) never fails {
     Held<

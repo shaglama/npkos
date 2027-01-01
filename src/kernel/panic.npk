@@ -1,6 +1,8 @@
 mod:panic;
 
 // Keep the floor entry points in every kernel that imports panic.
+use "../nucleus/lock_error.npk".{LockOrder, Order, order_details};
+use "./write.npk".{put_number};
 use "./startup.npk".{boot_ready};
 use "../nucleus/trap.npk".{trap_handle, fault_reported};
 use "./exceptions.npk".{report, write_trail};
@@ -32,6 +34,7 @@ func:name = string(Error:e) never fails {
         (PortUnavailable)   { pass "PortUnavailable"; },
         (EarlyClosed)       { pass "EarlyClosed"; },
         (FrameBadGive)      { pass "FrameBadGive"; },
+        (LockOrder)         { pass "LockOrder"; },
         (*)                 { pass "another error"; }
     }
 };
@@ -50,6 +53,17 @@ pub func:panic = NIL(Error:e) never fails {
     drop emergency_text(@console, "panic: ");
     drop emergency_text(@console, raw name(e));
     drop emergency_text(@console, "\n");
+    pick (e) {
+        (LockOrder) {
+            Order:levels = raw order_details();
+            drop emergency_text(@console, "  held ");
+            drop put_number(@console.line, levels.held);
+            drop emergency_text(@console, " requested ");
+            drop put_number(@console.line, levels.wanted);
+            drop emergency_text(@console, "\n");
+        },
+        (*) { }
+    }
     drop write_trail(@console);
     pass NIL;
 };

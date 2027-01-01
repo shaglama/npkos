@@ -1,7 +1,7 @@
 // NITPICK-TYPE-104
 mod:take_text;
 
-use "../support/guard.npk".{Lock, Held, lock_take, data};
+use "../../src/nucleus/lock.npk".{Lock, Held, lock_take, data};
 
 struct:Record = { string:name; };
 

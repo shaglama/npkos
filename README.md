@@ -67,7 +67,9 @@ Once the frame allocator is running, the boot processor [switches to six guarded
 
 A [test kernel](tests/kernel/interrupt_stack.npk) enters device vectors with software interrupts. A 20 KiB handler runs on the processor's own stack even when the interrupted code has only 16 KiB left. A 40 KiB handler stops with `StackExhausted`. The main kernel leaves devices masked.
 
-The boot processor keeps separate [lists of held locks](src/nucleus/lock_context.npk) for boot code and device interrupts. Nested device interrupts share the handler's list. A [test kernel](tests/kernel/lock_lists.npk) marks entries to check that the right list survives each return. The `Lock<T>` guards that will use the entries are still planned.
+The boot processor keeps separate [lists of held locks](src/nucleus/lock_context.npk) for boot code and device interrupts. Nested device interrupts share the handler's list. A [test kernel](tests/kernel/lock_lists.npk) marks entries to check that the right list survives each return.
+
+The nucleus uses those entries for [spin lock guards](src/nucleus/lock.npk). The compiler releases a guard when its owner leaves scope, including on error. Each acquisition checks the level. Interrupts stay masked until the last guard that requires it ends. A [test kernel](tests/kernel/lock_test.npk) releases four guards in all 24 orders.
 
 The [timer test](tests/kernel/ticks.npk) enables the first hardware interrupt. It counts 4,000 ticks while checking a running sum and the source lines of errors raised in the interrupted code. A separate count checks the interrupt controller on every tick.
 
@@ -96,7 +98,7 @@ The physical map follows, with a start and a length in hexadecimal for each rang
 
 The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messages and `loglevel=N` to print levels below N, from 0 for silence to 8 for all messages. The last valid console setting before `--` wins. Try `scripts/run.sh quiet loglevel=7` to see the two startup messages and the RAM totals without the individual ranges. A panic still prints its report.
 
-`scripts/test.sh` runs all checks. CI runs the same script on every pull request. The [compiler tests](scripts/compile-test.py) check which uses of a [lock guard model](tests/support/guard.npk) compile and which must fail at a particular source line. The model does no locking.
+`scripts/test.sh` runs all checks. CI runs the same script on every pull request. The [compiler tests](scripts/compile-test.py) check which uses of the [kernel guards](src/nucleus/lock.npk) compile and which must fail at a particular source line.
 
 ## How it is made
 

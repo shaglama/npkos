@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the string layout and cleanup code that make Hold an owner."""
+"""Check the Hold layout, cleanup code and guard atomics before inlining."""
 
 import re
 import sys
@@ -29,3 +29,14 @@ for path in map(Path, sys.argv[1:]):
                for body in drops.values()):
         sys.exit(f"{path}: expected Hold to release word zero when word two is nonzero")
     print(f"{path}: hold layout and compiler cleanup checked")
+
+    # Low levels leave IF alone and use their own atomic operations.
+    # Boots on a single CPU cannot establish their memory ordering.
+    if path.stem == "lock_test":
+        take = re.search(r'^define [^\n]*@"npk\.lock\.take"\(.*?^}', ir, re.M | re.S)
+        give = re.search(r'^define [^\n]*@"npk\.unlock\.give_guard"\(.*?^}', ir, re.M | re.S)
+        if not take or not re.search(r"cmpxchg ptr %\w+, i64 0, i64 1 seq_cst seq_cst", take[0]):
+            sys.exit(f"{path}: expected a strong guard acquisition")
+        if not give or not re.search(r"store atomic i64 0, ptr %\w+ seq_cst, align 8", give[0]):
+            sys.exit(f"{path}: expected an atomic guard release")
+        print(f"{path}: low-level guard atomics checked")

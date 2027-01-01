@@ -268,7 +268,7 @@ Only the test kernel creates holds. The boot CPU releases them immediately with 
 
 **State** done (#45)
 
-**As built** [The compiler stage](../../scripts/compile-test.py) checks two legal examples and eleven refusals against [the guard model](../../tests/support/guard.npk). It requires a single diagnostic with the expected code, filename and line. The model adds an atomic member so that writing through a pointer cannot replace a guard. Its empty string has the prototype's ownership rules and takes no lock.
+**As built** [The compiler stage](../../scripts/compile-test.py) checks two legal examples and eleven refusals against the [kernel guards](../../src/nucleus/lock.npk) since M2.33. It requires a single diagnostic with the expected code, filename and line. The original model used an empty string for ownership and an atomic member to prevent replacement through a pointer.
 
 [The repository check](../../scripts/check-repo.py) covers direct assignments to local locks and guards, including parameters. It checks five [examples](../../tests/rules) as data. The compiler accepted all five as modules. See [N21](../../research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed) for the limitation.
 
@@ -336,7 +336,7 @@ At pin `2ab8d2c4`, extracting `npk_string_concat`, `npk_string_slice` and `npk_i
 
 ### M2.14 Pages with an owner
 
-**After** M2.6, M2.31, M2.33
+**After** M2.6, M2.31, M2.35
 
 **Files** `src/nucleus/page.npk`, `tests/kernel/page_test.npk`
 
@@ -551,7 +551,7 @@ Setting the next bit on return gave allocation 129 an address still held by anot
 
 ### M2.23 Rules for owners and shared types
 
-**After** M2.33
+**After** M2.35
 
 **Files** `scripts/check-repo.py`, `tests/`, `src/nucleus/shared/`
 
@@ -753,7 +753,7 @@ In disposable builds, forcing a drain at the inner interrupt return stopped the 
 
 [Entry](../../src/floor/x86_64/entry.asm) saves the interrupted pointer in RBX across the outer handler. Nested device interrupts keep the handler's list. Dedicated entries save and clear the pointer. [Return](../../src/nucleus/trap.npk) checks the outgoing interrupt list for live locks and restores the interrupted context before cleanup. A fresh interrupt during cleanup switches lists on the same stack.
 
-[The probes](../../src/nucleus/list_probe.npk) mark entries until M2.33 supplies real guards. They exercise both allocation failures, occupied lists, both initial IF states, a breakpoint, the NMI entry via `int 2`, a leaked interrupt entry and reuse after poisoning. The host checks the final frame records. [The area test](../../tests/kernel/hold_test.asm) interrupts a flush during return cleanup.
+[The probes](../../src/nucleus/list_probe.npk) mark entries independently of guard acquisition. They exercise both allocation failures, occupied lists, both initial IF states, a breakpoint, the NMI entry via `int 2`, a leaked interrupt entry and reuse after poisoning. The host checks the final frame records. [The area test](../../tests/kernel/hold_test.asm) interrupts a flush during return cleanup.
 
 In disposable builds, restoring the boot list at the inner return failed both memory sizes at both levels under KVM and emulation. Skipping the fresh switch during cleanup failed the same four area boots on each backend. Omitting the outgoing list check lost the expected panic. The probes also caught a missing rollback and a visible list on NMI entry. A failed probe still publishes the root and free heads for the host inventory.
 
@@ -770,13 +770,46 @@ In disposable builds, restoring the boot list at the inner return failed both me
 - The level must be higher than the highest in the list, or the kernel stops with `LockOrder`, and the report names both levels.
 - While a spin lock is held, the thread isn't switched (the count at `%gs:0x20`). With a level from 5000 on, interrupts are off as well.
 - In an interrupt handler, a level below 5000 stops the kernel.
-- `lock_two(@a, @b)` takes two of the same level, the lower address first. The same lock twice is refused.
 - Guards may end in any order, because they can be moved. The entry becomes free, and the highest level is found again. The interrupt flag comes back when the last lock that needs it ends, whichever that is.
 - A guard ends in the thread that took it, because its entry is in that thread's list. If another thread ends it, the kernel stops. It also stops if a thread ends while it holds a lock, and at the 16th lock.
 
 Use the generated CPU offsets. Keep each 32-byte guard entry distinguishable from its enclosing 512-byte list during hold dispatch. Stop if a context ends with live guards.
 
-**Done when** the M2.10 checks pass against the kernel implementation. Wrong order, the same lock twice, a low level in an interrupt and a 16th lock must panic. Release four locks in all 24 orders and check IF after each release. Leave no held locks after 500 failing calls. A take and release cost fewer than 100 cycles at `-O2` under KVM. Record the measurement.
+**Done when** the M2.10 checks pass against the kernel implementation. Wrong order, the same lock twice, a low level in an interrupt and a 16th lock must panic. Release four locks in all 24 orders and check IF after each release. Leave no held locks after 500 failing calls.
+
+**Must catch** restoring IF as soon as the first interrupt-masking guard ends while another such guard is still live.
+
+**State** done (#47)
+
+**As built** [Single guards](../../src/nucleus/lock.npk) use one live entry each and the compiler's [hold cleanup](../../src/nucleus/tokens.npk). Acquisitions pin the CPU before reading the active list. Levels 5000 through 8999 also take the raw spin lock with IF clear. [Release](../../src/nucleus/unlock.npk) uses the list's saved IF only when the last such guard ends. A slot can be reused out of order. The last guard gives deferred area returns a chance to finish.
+
+[The probes](../../src/nucleus/lock_probe.npk) check 500 error exits, all 24 orders with IF initially clear and set, reuse after filling the list, invalid entry addresses, interrupted code and deferred cleanup. Six misuse boots check the panic reports. The device handler stands in for a second context until threads exist. The two words for the panic report must become per-CPU before SMP. The guard API stays inside the nucleus and compiler tests because [N21](../../research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed) still applies to containing objects.
+
+In disposable builds, restoring IF on the first masking release failed the 24 orders with IF set. Omitting the preemption check drained the pending area too soon. Leaving the count elevated failed the error exits. Replacing the maximum with the last occupied level initially passed. The test now refills two holes and leaves the highest level in slot 1 with slot 13 still occupied. All four faults failed both memory sizes at both optimization levels under KVM and emulation. [The IR check](../../scripts/check-holds.py) also caught weakened atomic ordering on both acquisition and release.
+
+### M2.34 Two locks at the same level
+
+**After** M2.33
+
+**Files** `src/nucleus/lock.npk`, `tests/kernel/lock_test.npk`, `tests/refuse/`
+
+**Do** `lock_two(@a, @b)` takes two of the same level, the lower address first. The same lock twice is refused. Tie both protected pointers to the guard and both locks to its lifetime. Preserve the level, preemption and interrupt checks for single guards.
+
+**Done when** take a pair in both argument orders. Check the order of acquisition, both protected values, automatic cleanup and rejection of equal addresses or different levels. The compiler tests cover both lifetimes.
+
+**Must catch** acquiring the larger address first when it is the first argument.
+
+**State** open
+
+### M2.35 Interrupt contention and the cost of a spin guard
+
+**After** M2.34
+
+**Files** `tests/kernel/lock_test.npk`, `src/nucleus/lock.npk`, `scripts/`, `research/`
+
+**Do** Arrange for a timer interrupt that takes the same lock as the interrupted code. The pending interrupt must run only after the last masking guard ends. Verify progress and the final protected value. Measure an uncontended take and release under KVM.
+
+**Done when** the timer and the interrupted code both make progress and the M2.33 and M2.34 checks still pass. A take and release cost fewer than 100 cycles at `-O2` under KVM. Record the measurement.
 
 **Must catch** an interrupt handler that takes the lock which the interrupted code holds: with interrupts left on, the test hangs.
 

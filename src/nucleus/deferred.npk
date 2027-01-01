@@ -6,6 +6,7 @@ use "./door.npk".{
     KernelState, PendingAreas, Root, read_cr3, interrupts_save, interrupts_restore
 };
 use "./percpu.npk".{cpu_number, in_interrupt};
+use "./preempt.npk".{preempt_depth};
 
 // True means we drained. After a root switch that includes a global flush.
 // Recheck after masking in case an interrupt just drained the list.
@@ -15,7 +16,8 @@ pub func:finish_pending = bool(KernelState->:s, bool:switched) never fails {
     bool:enabled = raw interrupts_save();
     Root->:kernel = @s.root;
     bool:ready = q.count != 0u64 && q.depth == 0u64 && !q.running
-        && s.early_busy.load() == 0i64 && !(raw in_interrupt()) && raw cpu_number() == 0i64
+        && raw preempt_depth() == 0i64 && s.early_busy.load() == 0i64
+        && !(raw in_interrupt()) && raw cpu_number() == 0i64
         && (raw read_cr3() =>! uint64) == kernel.physical;
     if (ready) {
         q.running = true;

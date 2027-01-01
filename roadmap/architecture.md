@@ -126,9 +126,9 @@ The [compiler interface](../src/nucleus/runtime.npk) uses the same heap for manu
 
 ## Owners
 
-A [hold](../src/nucleus/hold.npk) wraps one hidden Nitpick string. Its data pointer is the address of a token. Its length stores the same address with the top bit cleared. A capacity of one tells the compiler to call `npk_dalloc` when the owner goes away. Only the compiler's moves and cleanup and the nucleus's length read can use this representation. [The research note](../research/2026-12-31-a-kernel-in-nitpick.md#owners-that-give-something-back) explains why.
+A [hold](../src/nucleus/hold.npk) wraps one hidden Nitpick string. Its data pointer is the address of a token or a guard entry. Its length stores the same address with the top bit cleared. A capacity of one tells the compiler to call `npk_dalloc` when the owner goes away. Only the compiler's moves and cleanup and the nucleus's length read can use this representation. [The research note](../research/2026-12-31-a-kernel-in-nitpick.md#owners-that-give-something-back) explains why.
 
-[The dispatcher](../src/nucleus/tokens.npk) tries an ordinary heap return first. Otherwise it checks for an occupied 48-byte token slot before inspecting its contents. The area token contains a kind, a reserved link and a ticket with the address, page count, length and serial. The registry keeps the whole area owner and the exact slot that can return it. The slab lock is free during unmapping. Only after invalidation may the token slot be reused.
+[The dispatcher](../src/nucleus/tokens.npk) sends addresses in the active lock list to [guard cleanup](../src/nucleus/unlock.npk). Guarded heap addresses go to the area registry. Elsewhere the dispatcher tries an ordinary heap return, then checks for an occupied 48-byte token slot before inspecting its contents. The area token contains a kind, a reserved link and a ticket with the address, page count, length and serial. The registry keeps the whole area owner and the exact slot that can return it. The slab lock is free during unmapping. Only after invalidation may the token slot be reused.
 
 The [area registry](../src/nucleus/areas.npk) queues all compiler returns of area tokens and guarded heap allocations. A queued descriptor stays on its live chain and refuses another return. It also supplies a separate queue link, so no allocation is needed. The ordinary heap count includes pending guarded heap blocks until the drain.
 
@@ -174,18 +174,18 @@ Device → its driver's state → its registers, its interrupts, its DMA memory
 
 [Entry](../src/floor/x86_64/entry.asm) saves the active list at `%gs:0x38` in RBX and selects the device list from `%gs:0x80` only on the first device interrupt. Nested device vectors and ordinary exceptions retain that list. The four dedicated fault stacks hide the active list until return. On the outer return the interrupted list becomes active again. [The return hook](../src/nucleus/trap.npk) checks that the departing list holds no locks, then handles queued releases on the interrupt stack. A fresh device interrupt there must select the device list again without resetting the stack.
 
-Two kinds of guards are planned. A **spin lock**, `Lock<T>`, is for a few hundred instructions without waiting. A **sleeping lock**, `SleepLock<T>`, may be held while the thread waits for a disk. [M2.33](steps/02-memory.md#m233-spin-lock-guards) will check the level at each spin lock acquisition, in every build.
+A [spin lock](../src/nucleus/lock.npk), `Lock<T>`, is for a few hundred instructions without waiting. Each `lock_take` increments the CPU's preemption count at `%gs:0x20` before reading its list. Every build checks the requested [level](../src/kernel/levels.npk) against the highest level still held. The first interrupt-masking guard saves IF in the list header. The planned sleeping lock, `SleepLock<T>`, will allow waiting for a disk.
 
 | Levels | What | Rules |
 | :--- | :--- | :--- |
 | 1 to 999 | sleeping locks | may be held while waiting; never taken while a spin lock is held |
-| 1000 to 4999 | spin locks | the thread is not interrupted by others while it holds one |
+| 1000 to 4999 | spin locks | prevent preemption and leave IF alone |
 | 5000 to 8999 | spin locks that interrupt handlers use | interrupts are off while one is held |
 | 9000 and up | heap, areas, holds, frames | interrupts are off. The slab lock can nest the frame lock for refill and reclamation. The frame lock is always last |
 
-The planned levels in `src/kernel/levels.npk` have gaps of ten. Threads must acquire locks in rising order. Taking a level below 5000 in an interrupt handler stops the kernel. Two locks of one level, such as the queues of two processors, are taken together by `lock_two`, which sorts them by address. `rename` locks up to four directories at a time, so these have four levels. A thread holds at most 15 locks.
+Acquisition requires strictly rising levels. Taking a level below 5000 in a device interrupt, taking a sixteenth guard or trying to lock on a dedicated fault stack stops the kernel. The report includes the highest level held and the level requested. [M2.34](steps/02-memory.md#m234-two-locks-at-the-same-level) will add `lock_two` for pairs such as two processors' queues. Leave gaps of ten when assigning levels. A future `rename` can need four directory levels.
 
-Guards normally end with their block in reverse order. A guard can move, so the list must also support release in any order. A thread that fails in the middle gives everything back.
+Each `Held<T>` owns a [hold](../src/nucleus/hold.npk) naming an entry. [Cleanup](../src/nucleus/unlock.npk) requires an occupied slot at its exact start in the current list. Guards can end in any order. If the top level ends, the occupied bits identify which levels to check for the new highest. The last interrupt-masking guard restores the original IF even if lower levels remain. The last guard on the processor lets pending area returns proceed. The [repository check](../scripts/check-repo.py) confines guards to the nucleus and compiler tests while [N21](../research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed) remains open.
 
 **Read much, written rarely.** Tables like mounts, routes and the names of devices are values that never change once they are published. A writer makes a new one and replaces the old one. A reader takes the current one without a lock, also inside of another reader, and doesn't wait while it has it (`Published<T>`, [M4.9](steps/04-all-processors.md)).
 

@@ -315,13 +315,13 @@ To see the original store, run `git show b6323a8:src/nucleus/spin.npk`. With tha
 
 At pin `2ab8d2c4`, `move(h)` while a pointer from `data(@h)` is live gives `NITPICK-BORROW-013`. But the compiler accepts `h = raw lock_take(second);` at the same point. The old guard's cleanup would release the first lock, leaving the pointer in use without the lock. Replacing the lock itself can overwrite its word and the protected value. This also works with a guard passed as a `move` parameter.
 
-The [model](../tests/support/guard.npk) is only for compiling examples. It uses an empty string for the owner and does no locking. To reproduce the two local cases from this revision, run the following from the repository root.
+The [original model](https://github.com/shaglama/npkos/blob/60513293eb2a114d94400f7ea9fbae7f072815a2/tests/support/guard.npk) used an empty string for the owner and did no locking. The compiler tests now use the [kernel types](../src/nucleus/lock.npk). To reproduce both original cases from the repository root, use the same revision for the model and examples.
 
 ```sh
 mkdir -p build/m210/{support,cases}
-cp tests/support/guard.npk build/m210/support/
+git show 6051329:tests/support/guard.npk >build/m210/support/guard.npk
 for name in replace_guard replace_lock; do
-    cp "tests/rules/$name.case" "build/m210/cases/$name.npk"
+    git show "6051329:tests/rules/$name.case" >"build/m210/cases/$name.npk"
     .tools/npk/npkc "build/m210/cases/$name.npk" --extra-picky=no-wildx -o "build/m210/$name.ll"
 done
 ```

@@ -1,0 +1,194 @@
+mod:lock_probe;
+
+use "./door.npk".{interrupts_restore, interrupts_save};
+use "./lock_list.npk".{LockList, current_locks, locks_clear, list_at};
+use "./lock_context.npk".{prepare_locks, retire_locks};
+use "./lock.npk".{Lock, Held, lock_new, lock_take, data};
+use "./slabs.npk".{slab_drain};
+use "./areas.npk".{area_drain};
+use "./testing.npk".{test_range};
+use "./table_probe.npk".{inventory};
+use "./tables.npk".{lookup};
+use "./hold.npk".{Hold};
+use "./tokens.npk".{hold_area, held_address, let_go};
+
+pub error:Planned;
+
+pub func:start = bool() never fails { pass raw prepare_locks(); };
+
+func:state = bool(bool:enabled, uint64:count, int64:level) never fails {
+    uint64:flags = 0u64;
+    if (enabled) { flags = 512u64; }
+    LockList->:l = raw list_at(raw current_locks());
+    int64->:highest = @l.highest;
+    pass raw test_range(3i64, flags, count) && <-highest == level
+        && (level != 0i64 || raw locks_clear(raw current_locks()));
+};
+
+func:abandon = NIL(Lock<int64>->:a, Lock<int64>->:b) {
+    Held<int64>:first = raw lock_take(a);
+    Held<int64>:second = raw lock_take(b);
+    int64->:p = raw data(@first);
+    int64->:q = raw data(@second);
+    <-p = <-p + 1i64;
+    <-q = <-p;
+    fail Planned;
+};
+
+pub func:failure = bool() never fails {
+    Lock<int64>:a = raw lock_new(1000i64, 0i64);
+    Lock<int64>:b = raw lock_new(5000i64, 0i64);
+    for (int64:i in 0i64...500i64) {
+        Result<NIL>:r = abandon(@a, @b);
+        if (r.is_error) {
+            if (r.err != Planned || !(raw state(false, 0u64, 0i64))) { pass false; }
+        } else { pass false; }
+    }
+    Held<int64>:h = raw lock_take(@b);
+    pass <-(raw data(@h)) == 500i64;
+};
+
+fixed int64[4]:LEVELS = [1000i64, 4999i64, 5000i64, 5010i64];
+
+func:trial = bool(bool:enabled, int64[4]:order) never fails {
+    Lock<int64>[4]:locks = [
+        raw lock_new(LEVELS[0], 0i64), raw lock_new(LEVELS[1], 0i64),
+        raw lock_new(LEVELS[2], 0i64), raw lock_new(LEVELS[3], 0i64)
+    ];
+    Held<int64>?[4]:guards = [];
+    drop interrupts_restore(enabled);
+    for (int64:i in 0i64...4i64) {
+        guards[i] = raw lock_take(@locks[i]);
+        if (!(raw state(enabled && i < 2i64, (i + 1i64) =>! uint64, LEVELS[i]))) { pass false; }
+    }
+    uint64:left = 4u64;
+    for (int64:i in order) {
+        guards[i] = NIL;
+        left -= 1u64;
+        int64:highest = 0i64;
+        for (int64:j in 0i64...4i64) {
+            if (guards[j] != NIL) { highest = LEVELS[j]; }
+        }
+        if (!(raw state(enabled && highest < 5000i64, left, highest))) { pass false; }
+    }
+    pass raw interrupts_save() == enabled;
+};
+
+pub func:orders = bool(bool:enabled) never fails {
+    int64:count = 0i64;
+    for (int64:a in 0i64...4i64) {
+        for (int64:b in 0i64...4i64) {
+            if (a == b) { continue; }
+            for (int64:c in 0i64...4i64) {
+                if (c == a || c == b) { continue; }
+                int64[4]:order = [a, b, c, 6i64 - a - b - c];
+                if (!(raw trial(enabled, order))) { pass false; }
+                count += 1i64;
+            }
+        }
+    }
+    pass count == 24i64;
+};
+
+func:fill = bool(int64:count) never fails {
+    Lock<int64>[16]:locks = [
+        raw lock_new(1010i64, 1i64), raw lock_new(1020i64, 2i64),
+        raw lock_new(1030i64, 3i64), raw lock_new(1040i64, 4i64),
+        raw lock_new(1050i64, 5i64), raw lock_new(1060i64, 6i64),
+        raw lock_new(1070i64, 7i64), raw lock_new(1080i64, 8i64),
+        raw lock_new(1090i64, 9i64), raw lock_new(1100i64, 10i64),
+        raw lock_new(1110i64, 11i64), raw lock_new(1120i64, 12i64),
+        raw lock_new(1130i64, 13i64), raw lock_new(1140i64, 14i64),
+        raw lock_new(1150i64, 15i64), raw lock_new(1160i64, 16i64)
+    ];
+    Held<int64>?[16]:guards = [];
+    for (int64:i in 0i64...count) { guards[i] = raw lock_take(@locks[i]); }
+    guards[1] = NIL;
+    guards[15] = raw lock_take(@locks[15]);
+    guards[14] = NIL;
+    if (!(raw state(false, 14u64, 1160i64))) { pass false; }
+    guards[15] = NIL;
+    if (!(raw state(false, 13u64, 1140i64))) { pass false; }
+    // Refill slots 1 and 14. After the top release slot 1 holds the
+    // highest level even though slot 13 is the last occupied entry.
+    guards[14] = raw lock_take(@locks[14]);
+    guards[15] = raw lock_take(@locks[15]);
+    guards[15] = NIL;
+    pass raw state(false, 14u64, 1150i64);
+};
+
+pub func:capacity = bool() never fails {
+    pass raw fill(15i64) && raw state(false, 0u64, 0i64);
+};
+
+pub func:slots = bool() never fails {
+    uint64:v = raw current_locks();
+    Lock<int64>:l = raw lock_new(8999i64, 1i64);
+    {
+        Held<int64>:h = raw lock_take(@l);
+        if (raw let_go(v, false) || raw let_go(v + 33u64, false)
+            || raw let_go(v + 64u64, false) || !(raw state(false, 1u64, 8999i64))) {
+            pass false;
+        }
+    }
+    pass !(raw let_go(v + 32u64, false)) && raw state(false, 0u64, 0i64);
+};
+
+pub func:inside = NIL(int64:vector) never fails {
+    int64:level = 5000i64;
+    if (vector == 241i64) { level = 4999i64; }
+    Lock<int64>:l = raw lock_new(level, 0i64);
+    Held<int64>:h = raw lock_take(@l);
+    if (!(raw state(false, 2u64, level))) { !!! Unreachable; }
+    pass NIL;
+};
+
+pub func:interleave = bool() never fails {
+    Lock<int64>:l = raw lock_new(1200i64, 0i64);
+    drop interrupts_restore(true);
+    {
+        Held<int64>:h = raw lock_take(@l);
+        if (!(raw test_range(4i64, 0u64, 0u64)) || !(raw state(true, 1u64, 1200i64))) {
+            pass false;
+        }
+    }
+    pass raw interrupts_save() && raw state(false, 0u64, 0i64);
+};
+
+func:consume = NIL(move Hold:_~item) never fails { pass NIL; };
+
+pub func:deferred = bool() never fails {
+    Hold:item = (raw hold_area(1u64)) ??! Unreachable;
+    uint64:v = raw held_address(@item);
+    Lock<int64>:l = raw lock_new(1100i64, 0i64);
+    drop interrupts_restore(true);
+    {
+        Held<int64>:h = raw lock_take(@l);
+        drop consume(move(item));
+        if (raw lookup(v) == NIL) { pass false; }
+    }
+    pass raw interrupts_save() && raw lookup(v) == NIL && raw area_drain();
+};
+
+pub func:misuse = NIL(string:test) never fails {
+    if (raw test.eq("full")) { discard(raw fill(16i64)); pass NIL; }
+    if (raw test.eq("low")) { discard(raw test_range(5i64, 0u64, 0u64)); pass NIL; }
+    if (raw test.eq("nmi")) { discard(raw test_range(6i64, 0u64, 0u64)); pass NIL; }
+    Lock<int64>:a = raw lock_new(1200i64, 0i64);
+    Lock<int64>:b = raw lock_new(1100i64, 0i64);
+    Held<int64>:first = raw lock_take(@a);
+    if (raw test.eq("foreign")) {
+        discard(raw test_range(7i64, raw current_locks() + 32u64, 0u64));
+    } else if (raw test.eq("same")) {
+        Held<int64>:again = raw lock_take(@a);
+    } else if (raw test.eq("order")) {
+        Held<int64>:lower = raw lock_take(@b);
+    }
+    pass NIL;
+};
+
+pub func:stop = bool() never fails {
+    bool:enabled = raw interrupts_save();
+    bool:ok = raw retire_locks() && raw slab_drain();
+    pass raw inventory() && ok && !enabled;
+};
