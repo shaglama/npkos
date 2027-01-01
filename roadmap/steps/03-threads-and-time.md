@@ -98,7 +98,7 @@ Enqueue contenders in order, hand ownership to the first live waiter before maki
 
 **Must catch** releasing a contended lock without waking its successor.
 
-**State** open
+**State** in work (m3.4/sleeping-locks)
 
 ### M3.5 What time it is
 
