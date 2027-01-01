@@ -137,7 +137,9 @@ The first [Linux ABI definitions](src/linux/abi) cover `stat`, `sigaction`, `ter
 
 A [copy test](tests/kernel/copy_test.npk) maps program pages and transfers bytes across page boundaries. If an access fails, the kernel reports how many bytes remain. On processors with Supervisor Mode Access Prevention (SMAP), direct kernel reads and writes to those pages fault. The [copy instructions](src/floor/x86_64/copy.asm) allow access just for the transfer. Only this test creates a program address space.
 
-[Typed copies](src/linux/records.npk) reject an incomplete structure with `EFAULT`. The test checks every possible cut in all four records. A [bounded name](src/nucleus/program_memory.npk) can end on the last byte of a page, even if the next page is missing. Running Linux programs is still ahead.
+[Typed copies](src/linux/records.npk) reject an incomplete structure with `EFAULT`. The test checks every possible cut in all four records. A [bounded name](src/nucleus/program_memory.npk) can end on the last byte of a page, even if the next page is missing.
+
+While holding a spin lock the kernel can read an aligned 32-bit word in program memory or replace it if it matches an expected value. The [test](src/nucleus/copy_probe.npk) checks that a match on a read-only page reports a fault. Futex system calls and running Linux programs are still ahead.
 
 ## Try it
 

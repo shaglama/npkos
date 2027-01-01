@@ -2708,6 +2708,11 @@ checks = [
     "record across two pages and at the address ceiling",
     "terminated bytes before a hole and the address ceiling",
     "text bounds, faults and page crossings",
+    "atomic word match and mismatch under a spin lock",
+    "atomic word alignment and complete bounds",
+    "atomic word hole and retry after unlock",
+    "atomic exchange requires a writable page",
+    "atomic fault codes and operand identity",
 ]
 
 [[case]]
@@ -2735,6 +2740,11 @@ checks = [
     "record across two pages and at the address ceiling",
     "terminated bytes before a hole and the address ceiling",
     "text bounds, faults and page crossings",
+    "atomic word match and mismatch under a spin lock",
+    "atomic word alignment and complete bounds",
+    "atomic word hole and retry after unlock",
+    "atomic exchange requires a writable page",
+    "atomic fault codes and operand identity",
 ]
 
 [[case]]

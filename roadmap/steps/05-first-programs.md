@@ -422,7 +422,11 @@ For `copy_in_text(address, most)` check each part with `outside` before access. 
 
 **Must catch** reporting a successful comparison when the page would first have to be copied.
 
-**State** open
+**State** done (#93)
+
+**As built** [The nucleus](../../src/nucleus/program_memory.npk) checks the first four bytes of an `Outside` and rejects unaligned addresses with `EINVAL`. [The floor](../../src/floor/x86_64/copy.asm) uses an aligned load and a locked comparison. Both return the observed word or a fault value just beyond the 32-bit range. The [boot test](../../tests/kernel/copy_test.asm) checks the actual opcodes and AC after success and failure.
+
+The [probe](../../src/nucleus/copy_probe.npk) supplies a missing page or restores write permission after releasing the lock. Leaving the expected value in RAX on a fault made the read-only test fail at both levels on `max`, `qemu64` and KVM. The [fault tests](../../research/2027-01-01-atomic-words.md) cover the access codes seen on TCG and KVM. M5.21 still needs to exercise real page resolution and shared pages.
 
 ### M5.21 Copies that can wait for a page
 

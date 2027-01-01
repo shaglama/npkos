@@ -154,6 +154,8 @@ For [program copies](roadmap/patterns.md#copying-program-bytes) check the entire
 
 For [records and names](roadmap/patterns.md#records-and-names) use the generated layout and check both directions for `EFAULT`. In generic code pass the layout constructor ([N37](research/findings.md#n37-reusing-a-generic-layout)). Keep `text_bytes` within the lifetime of its owner. Count the zero in the bound. Run `scripts/abi.py --check`, `scripts/host-test.sh` and the program copy checks above, including boots with `--cpu qemu64`.
 
+For [atomic program words](roadmap/patterns.md#an-atomic-program-word), keep the address aligned and the whole word within the checked range. Only `outside_peek` and `outside_exchange` may access program memory under a spin lock. Unlock before resolving a fault. An exchange needs write access even on a mismatch. Run the program copy checks above on `max`, `qemu64` and KVM.
+
 For [SMAP](roadmap/patterns.md#the-access-flag) keep every flag site in the [patch table](src/floor/x86_64/copy.asm). Only root activation may patch text. A short transfer must resume at the clear. Preserve the interrupted AC in the saved frame and clear it in every handler. Run the program copy boots above and repeat with `--cpu qemu64`. The masked cases exercise `clearcpuid=smap`.
 
 ## Tests

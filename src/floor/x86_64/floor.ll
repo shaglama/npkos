@@ -47,6 +47,8 @@ declare void @floor_install_pat(i64)
 declare void @floor_prepare_smap()
 declare i64 @floor_copy_in(i64, i64, i64)
 declare i64 @floor_copy_out(i64, i64, i64)
+declare i64 @floor_outside_peek(i64)
+declare i64 @floor_outside_exchange(i64, i64, i64)
 declare i64 @floor_copy_fault(ptr, i64)
 declare void @floor_install_stacks(ptr, ptr, ptr) noreturn
 declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
@@ -169,7 +171,7 @@ check_page:
   %page = icmp eq i64 %vector, 14
   br i1 %page, label %copy_fault, label %dispatch
 copy_fault:
-  ; Only the two nonwaiting instructions can return here. No Nitpick
+  ; Only the immediate copy and word sites can return here. No Nitpick
   ; code ran, so the interrupted error trail is still in place.
   %fixed = call i64 @floor_copy_fault(ptr %frame, i64 %cr2)
   %recovered = icmp eq i64 %fixed, 1
@@ -493,6 +495,8 @@ define i64 @npk_sys6(i64 %op, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) al
     i64 57, label %copy_in_now
     i64 58, label %copy_out_now
     i64 59, label %prepare_smap
+    i64 60, label %outside_peek
+    i64 61, label %outside_exchange
     i64 1000, label %test
     i64 1001, label %test_trap
   ]
@@ -556,6 +560,12 @@ copy_in_now:
 copy_out_now:
   %out_left = call i64 @floor_copy_out(i64 %a, i64 %b, i64 %c)
   ret i64 %out_left
+outside_peek:
+  %peeked = call i64 @floor_outside_peek(i64 %a)
+  ret i64 %peeked
+outside_exchange:
+  %exchanged = call i64 @floor_outside_exchange(i64 %a, i64 %b, i64 %c)
+  ret i64 %exchanged
 poll:
   call void @poll_if_due()
   ret i64 0

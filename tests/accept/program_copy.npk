@@ -1,7 +1,8 @@
 mod:program_copy;
 
 use "../../src/nucleus/program_memory.npk".{
-    Outside, outside, copy_in_now, copy_out_now, ProgramText, copy_in_text, text_bytes
+    Outside, outside, copy_in_now, copy_out_now, outside_peek, outside_exchange,
+    ProgramText, copy_in_text, text_bytes
 };
 use "../../src/linux/records.npk".{Layout, copy_in_as, copy_out_as, stat_layout};
 use "../../src/linux/abi/files.npk".{Stat};
@@ -27,4 +28,10 @@ func:name_length = int64(uint64:at, int64:bound) {
     ProgramText:v = relay copy_in_text(at, bound);
     fixed uint8[]:name = raw text_bytes(@v);
     pass name.len;
+};
+
+func:try_change = uint32(uint64:at, uint32:replacement) {
+    Outside:o = relay outside(at, 4u64);
+    uint32:seen = relay outside_peek(@o);
+    pass relay outside_exchange(@o, seen, replacement);
 };

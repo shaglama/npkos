@@ -1,0 +1,4 @@
+// only program_memory may issue program copies
+// check imports
+// file src/nucleus/other.npk
+use "./door.npk".{OP_OUTSIDE_EXCHANGE}; // refused

@@ -2,7 +2,7 @@ mod:copy_test;
 
 use "./check.npk".{Checks, checks_start, check, checks_finish};
 use "../../src/kernel/panic.npk".{panic};
-use "../../src/kernel/errors.npk".{EFAULT, ENAMETOOLONG};
+use "../../src/kernel/errors.npk".{EFAULT, EINVAL, ENAMETOOLONG};
 use "../../src/nucleus/runtime.npk".{HeapBadHold};
 use "../../src/kernel/words.npk".{word_is};
 use "../../src/kernel/processor.npk".{boot_processor};
@@ -40,6 +40,11 @@ func:main = int32(cstring[]:_~argv) {
     drop check(@t, "record across two pages and at the address ceiling", raw exercise(12i64));
     drop check(@t, "terminated bytes before a hole and the address ceiling", raw exercise(13i64));
     drop check(@t, "text bounds, faults and page crossings", raw exercise(14i64));
+    drop check(@t, "atomic word match and mismatch under a spin lock", raw exercise(15i64));
+    drop check(@t, "atomic word alignment and complete bounds", raw exercise(16i64));
+    drop check(@t, "atomic word hole and retry after unlock", raw exercise(17i64));
+    drop check(@t, "atomic exchange requires a writable page", raw exercise(18i64));
+    drop check(@t, "atomic fault codes and operand identity", raw exercise(19i64));
     exit raw checks_finish(@t);
 };
 
@@ -49,7 +54,7 @@ func:failsafe = int32(Error:e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
          WildLeak, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable, EFAULT,
-         HeapBadHold, NoMemory, LimitViolated, ENAMETOOLONG) { exit 1i32; },
+         HeapBadHold, NoMemory, LimitViolated, EINVAL, ENAMETOOLONG) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;
