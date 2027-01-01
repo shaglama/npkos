@@ -1,6 +1,8 @@
 mod:threads_test;
 
-use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "./check.npk".{Checks, checks_on, check, checks_finish};
+use "../../src/drivers/uart.npk".{Uart, uart_console};
+use "../../src/kernel/log.npk".{log_drain};
 use "../../src/kernel/panic.npk".{panic};
 use "../../src/nucleus/door.npk".{DoorMismatch};
 use "../../src/nucleus/frame_errors.npk".{EarlyClosed, FrameBadGive, NoMemory};
@@ -8,10 +10,23 @@ use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/runtime.npk".{HeapBadHold};
 use "../../src/nucleus/switch_probe.npk".{round_trip};
 use "../support/guarded.npk".{exercise};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/nucleus/job_probe.npk".{JobFailed, exercise_jobs};
 
 func:trial = int32() never fails {
-    Checks:t = raw checks_start();
-    drop check(@t, "boot and two workers exchange guarded stacks", raw round_trip());
+    Uart:u = raw uart_console();
+    bool:jobs = raw word_is("jobs");
+    bool:ok = false;
+    if (jobs) {
+        ok = raw exercise_jobs();
+        discard(raw log_drain(@u, 0i64, 8i64));
+    }
+    Checks:t = raw checks_on(u);
+    if (jobs) {
+        drop check(@t, "job ownership, results and cleanup", ok);
+    } else {
+        drop check(@t, "boot and two workers exchange guarded stacks", raw round_trip());
+    }
     pass raw checks_finish(@t);
 };
 
@@ -25,7 +40,7 @@ func:failsafe = int32(Error:e) {
         (DivByZero, DivOverflow, ShiftRange, OutOfBounds, IntOverflow, RequiresViolated,
          DecreasesViolated, StackExhausted, MachineFault, Unreachable, HeapOom, HeapBadRequest,
          NoMemory, WildLeak, EarlyClosed, FrameBadGive, DoorMismatch, PortUnavailable,
-         HeapBadHold) { exit 1i32; },
+         HeapBadHold, JobFailed, LimitViolated) { exit 1i32; },
         (*) { exit 1i32; }
     }
     exit 1i32;

@@ -67,6 +67,8 @@ Each new context gets a [guarded stack](src/nucleus/stacks.npk). A [test](tests/
 
 A [test kernel](tests/kernel/threads_test.npk) switches from the boot stack to two workers and back. Each worker resumes with its own registers, interrupt setting, error trail and reserved heap block. Two more boots check that a stack overflow and a push into a guard page name the right worker.
 
+The same kernel can give each worker a [job](src/kernel/job.npk). It checks that a rejected job never runs, that a worker drops its job once and that a returned error keeps both source lines in the log. A bounds check still stops the kernel and names the worker.
+
 [A second root](src/nucleus/edits.npk) can share the kernel mappings and keep its own lower half. [A test kernel](tests/kernel/table_test.npk) makes 50,000 changes to an inactive root, compares them to an array and gives back every private table. The processor stays on the kernel root throughout.
 
 [A live test](tests/kernel/flush_test.npk) switches to a private root and repeats the 50,000 edits. It reads through the new mappings and checks that a removed page faults and a page made read-only refuses a write. The kernel holds removed pages and empty tables until the processor has invalidated the old translations.

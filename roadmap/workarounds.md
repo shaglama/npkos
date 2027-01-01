@@ -28,6 +28,7 @@ Add a line with each new detour, in the same pull request. The findings have the
 | W20 | A branch returning an empty slice of a hidden field ties a private slice to its owner | [page_bytes](../src/nucleus/page.npk) | One byte in the owner and a branch | the compiler can express the lifetime in [N23](../research/findings.md#n23-tying-a-raw-slice-to-its-owner) and still refuses an escaping slice or subslice |
 | W21 | Check shared fields, reference assignments and whole stores through pointers and accessor results. Keep an atomic marker on `Ref` | [The reference](../src/nucleus/ref.npk) and [checker](../scripts/sharing.py) | Restricted forms and manual review of indirect aliases | the compiler enforces the same ownership and shared mutation rules, including [N24](../research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object) |
 | W22 | Bind a returned pointer before taking a field address | [References](../tests/accept/references.npk) | One local and a repository check | the compiler keeps the borrow through the [inline form](../research/findings.md#n25-an-inline-dereference-can-lose-the-borrow) |
+| W23 | Move a job's `Kept` out of a single-element list. Keep submission private and check for borrowed fields | [Jobs](../src/nucleus/jobs.npk) and [checker](../scripts/sharing.py) | One reserved block per waiting job and manual review of indirect borrows | the compiler supports taking an owner through a borrowed slot and enforces the [job lifetime](../research/findings.md#n28-moving-a-job-between-threads) |
 
 ## Planned
 

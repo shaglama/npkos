@@ -5,6 +5,9 @@ use "./door.npk".{
     DoorMismatch, OP_SET_THREAD, OP_SEED_STACK, OP_SWITCH_STACK
 };
 use "./layout.npk".{Switch, SWITCH_SIZE};
+use "../kernel/job.npk".{Job};
+use "./jobs.npk".{Assignment, Outcome, assign_job, run_job, answer};
+use "./unwind.npk".{thread_label};
 use "./areas.npk".{Area};
 use "./stacks.npk".{stack_minimum};
 use "./percpu.npk".{thread_here};
@@ -13,7 +16,8 @@ use "./threads.npk".{
 };
 use "./heap.npk".{heap_take, heap_give};
 use "../structures/thread_state.npk".{
-    Threads, ThreadSlot, thread_init, thread_view, thread_change, thread_index, Action, Change, Phase
+    Threads, ThreadSlot, ThreadKey, thread_init, thread_view, thread_change, thread_index,
+    Action, Change, Phase
 };
 
 // The identity at %gs points to the first field. The group, including
@@ -22,6 +26,7 @@ struct:Live = {
     Switch:saved;
     uint64:home;
     Context?:owner;
+    Assignment:job;
     atomic<int64>:claimed;
 };
 struct:Group = {
@@ -77,9 +82,7 @@ func:seed = NIL(Live->:p, func NIL() never fails:entry) never fails {
     pass NIL;
 };
 
-// Fixed capacity for the first two continuations. Publish neither until
-// both stacks and both initial return frames exist.
-pub func:begin_pair = bool(func NIL() never fails:first, func NIL() never fails:second) never fails {
+pub func:begin_group = bool() never fails {
     KernelState->:s = raw kernel_state();
     if (raw thread_here() != 0u64 || s.stack_stage.load() != 3i64
         || #size_of<Switch> != SWITCH_SIZE) { pass false; }
@@ -92,6 +95,15 @@ pub func:begin_pair = bool(func NIL() never fails:first, func NIL() never fails:
     wild ThreadSlot?[]:slots = #wild_slice<ThreadSlot?>(#wild_ptr<ThreadSlot?>(at), 3i64);
     drop thread_init(@g.table, slots =>! ThreadSlot?[]);
     drop bind(g, 0i64, raw adopt_boot(@g.table) ??! Unreachable);
+    drop identify(raw address_of(@g.members[0]) =>! uint64);
+    pass true;
+};
+
+// The switch probe publishes neither of its fixed continuations until
+// both stacks and both initial return frames exist.
+pub func:begin_pair = bool(func NIL() never fails:first, func NIL() never fails:second) never fails {
+    if (!(raw begin_group())) { pass false; }
+    Group->:g = raw group(raw current());
     for (int64:i in 1i64...3i64) {
         string:name = "first";
         if (i == 2i64) { name = "second"; }
@@ -100,6 +112,8 @@ pub func:begin_pair = bool(func NIL() never fails:first, func NIL() never fails:
             if (i == 2i64 && !(raw retire_context(@g.table, g.members[1].owner ??! Unreachable))) {
                 !!! Unreachable;
             }
+            uint64:v = raw address_of(g) =>! uint64;
+            drop identify(0u64);
             if (!(raw heap_give(v, true))) { !!! Unreachable; }
             pass false;
         }
@@ -113,7 +127,6 @@ pub func:begin_pair = bool(func NIL() never fails:first, func NIL() never fails:
             !!! Unreachable;
         }
     }
-    drop identify(raw address_of(@g.members[0]) =>! uint64);
     pass true;
 };
 
@@ -171,7 +184,10 @@ pub func:transfer = bool(int64:index, Action:a, func NIL() never fails:probe) ne
 
 func:reap = bool(Group->:g, int64:i) never fails {
     Live->:q = @g.members[i];
-    pass q.claimed.load() == 0i64 && raw retire_context(@g.table, q.owner ??! Unreachable);
+    if (q.claimed.load() != 0i64 || q.owner == NIL
+        || !(raw retire_context(@g.table, q.owner ??! Unreachable))) { pass false; }
+    q.owner = NIL;
+    pass true;
 };
 
 pub func:reap_previous = bool() never fails {
@@ -179,14 +195,85 @@ pub func:reap_previous = bool() never fails {
     pass raw reap(g, g.previous);
 };
 
-pub func:end_pair = bool() never fails {
+pub func:end_group = bool() never fails {
     Live->:p = raw current();
     Group->:g = raw group(p);
     if (p.saved.number != 0u32) { pass false; }
     for (int64:i in 1i64...3i64) {
-        if (!(raw reap(g, i))) { pass false; }
+        if (g.members[i].owner != NIL && !(raw reap(g, i))) { pass false; }
     }
     uint64:v = p.home;
     drop identify(0u64);
     pass raw heap_give(v, true);
+};
+
+func:resume = NIL() never fails { pass NIL; };
+
+func:worker = NIL() never fails {
+    drop arrive();
+    Live->:p = raw current();
+    uint8[32]:name = raw thread_label(p.saved.top - 1u64, false);
+    drop interrupts_restore(true);
+    drop run_job(@p.job, name);
+    // Boot is a permanent continuation even for the last runnable job.
+    discard(raw transfer(0i64, Action.Exit, resume));
+    !!! Unreachable;
+};
+
+// Only boot dispatches jobs for now. No caller can observe a ready key
+// before the last allocation and the ownership transfer have succeeded.
+func:start = ThreadKey?(string:name, move dyn Job:task) never fails {
+    if (raw thread_here() == 0u64) { pass NIL; }
+    Live->:p = raw current();
+    if (p.saved.number != 0u32 || !(raw can_leave(p.owner ??! Unreachable, Action.Yield))) {
+        pass NIL;
+    }
+    Group->:g = raw group(p);
+    Context?:fresh = raw new_context(@g.table, name);
+    if (fresh == NIL) { pass NIL; }
+    Context:c = fresh ??! Unreachable;
+    int64:i = raw thread_index(c.key);
+    drop bind(g, i, c);
+    Live->:q = @g.members[i];
+    drop seed(q, worker);
+    if (!(raw assign_job(@q.job, move(task)))) {
+        if (!(raw retire_context(@g.table, c))) { !!! Unreachable; }
+        q.owner = NIL;
+        pass NIL;
+    }
+    if (raw thread_change(@g.table, c.key, Action.Publish, NIL, 0i64) != Change.Applied) {
+        !!! Unreachable;
+    }
+    pass c.key;
+};
+
+pub func:thread_start = ThreadKey?(string:name, move dyn Job:task) never fails {
+    bool:enabled = raw interrupts_save();
+    ThreadKey?:key = raw start(name, move(task));
+    drop interrupts_restore(enabled);
+    pass key;
+};
+
+// Boot uses these with IF clear. M3.35 adds joining and detachment.
+pub func:run_next = bool() never fails {
+    Live->:p = raw current();
+    Group->:g = raw group(p);
+    if (p.saved.number != 0u32) { pass false; }
+    for (int64:i in 1i64...3i64) {
+        Live->:q = @g.members[i];
+        if (q.owner == NIL) { continue; }
+        Context:c = q.owner ??! Unreachable;
+        ThreadSlot:s = raw thread_view(@g.table, c.key) ??! Unreachable;
+        if (s.phase == Phase.Ready) { pass raw transfer(i, Action.Yield, resume); }
+    }
+    pass false;
+};
+
+pub func:outcome = Outcome?(ThreadKey:key) never fails {
+    Group->:g = raw group(raw current());
+    ThreadSlot?:s = raw thread_view(@g.table, key);
+    if (s == NIL || (s ??! Unreachable).phase != Phase.Ended) { pass NIL; }
+    Live->:q = @g.members[raw thread_index(key)];
+    if (q.claimed.load() != 0i64) { pass NIL; }
+    pass raw answer(@q.job);
 };

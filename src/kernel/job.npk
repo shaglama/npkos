@@ -1,0 +1,4 @@
+mod:job;
+
+// The new thread owns the job until run returns, including on error.
+pub trait:Job = { func:run = NIL(Self->:self); };

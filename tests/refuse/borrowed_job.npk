@@ -1,0 +1,14 @@
+// NITPICK-BORROW-001
+mod:borrowed_job;
+
+use "../../src/kernel/job.npk".{Job};
+
+struct:Borrowed = { fixed int64->:place; };
+impl:Borrowed:Job = {
+    func:run = NIL(Borrowed->:self) { discard(<-self.place); pass NIL; };
+};
+
+func:expired = dyn Job() never fails {
+    int64:local = 42i64;
+    pass Borrowed{ place: @local } => dyn Job; // refused
+};

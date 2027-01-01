@@ -1,6 +1,6 @@
 mod:switch_probe;
 
-use "./switching.npk".{begin_pair, transfer, arrive, reap_previous, end_pair};
+use "./switching.npk".{begin_pair, transfer, arrive, reap_previous, end_group};
 use "../structures/thread_state.npk".{Action};
 use "./door.npk".{address_of, interrupts_save, interrupts_restore};
 use "./frames.npk".{prepare_reserve};
@@ -93,5 +93,5 @@ pub func:round_trip = bool() never fails {
     // The second round returns via a different predecessor than it left for.
     drop visit(0u32, 1i64, true);
     drop visit(0u32, 2i64, false);
-    pass raw processor_test(1i64) == 18i64 && raw end_pair() && raw retire_locks();
+    pass raw processor_test(1i64) == 18i64 && raw end_group() && raw retire_locks();
 };

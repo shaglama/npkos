@@ -1,0 +1,10 @@
+// job field Input.data must not borrow
+// file src/kernel/job.npk
+pub trait:Job = { func:run = NIL(Self->:self); };
+// file src/kernel/bad_job.npk
+use "./job.npk".{Job};
+struct:Input = { fixed uint8[]:data; }; // refused
+struct:Local = { fixed Input:item; };
+impl:Local:Job = {
+    func:run = NIL(Local->:self) { discard(self.item.data.len); pass NIL; };
+};

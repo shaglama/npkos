@@ -526,3 +526,49 @@ done
 ```
 
 Each object needs `__divti3`, `__modti3`, `__udivti3` and `__umodti3`. No multiply helper appears. [M3.5](../roadmap/steps/03-threads-and-time.md#m35-what-time-it-is) can use a wide product and a shift on each clock read. For the occasional quotient, divide with bounded shifts and subtraction in Nitpick. Keep the test with a runtime divisor until the backend lowers these operations directly or there is a reviewed freestanding implementation of the helpers.
+
+## N28 Moving a job between threads
+
+On 2027-01-01, `npkc` at `2ab8d2c4` on an Intel Xeon Gold 6146 rejects the
+[return of a job borrowing a local](../tests/refuse/borrowed_job.npk) with `NITPICK-BORROW-001`.
+It accepts the following replacement for `expired`. Compile only. The queued job would still
+point into the caller's stack after `submit` returns.
+
+```sh
+mkdir -p build/m317
+sed '/^func:expired/,$d' tests/refuse/borrowed_job.npk >build/m317/borrowed_job.npk
+cat >>build/m317/borrowed_job.npk <<'EOF'
+use "../../src/nucleus/switching.npk".{thread_start};
+func:submit = NIL() never fails {
+    int64:local = 42i64;
+    dyn Job:task = Borrowed{ place: @local } => dyn Job;
+    discard(raw thread_start("bad", move(task)));
+    pass NIL;
+};
+EOF
+.tools/npk/npkc build/m317/borrowed_job.npk --extra-picky=no-wildx -o build/m317/borrowed.ll
+```
+
+A move transfers the box. The address inside can still refer to the old stack.
+Keep [submission](../src/nucleus/switching.npk) inside the nucleus. The
+[repository check](../scripts/sharing.py) rejects pointer and slice fields in jobs and
+follows named structures and type arguments. Review aliases, other dynamic types and
+the actual construction site as well. This check cannot prove a lifetime.
+
+A second restriction applies when the worker takes its owner from the thread record.
+Compile this as `build/m317/take.npk` with the same flags.
+
+```nitpick
+mod:take;
+struct:Slot = { string?:name; };
+func:remove = string(Slot->:s) never fails {
+    string?:name = move(s.name);
+    s.name = NIL;
+    pass move(name) ??! Unreachable;
+};
+```
+
+`move(s.name)` gets `NITPICK-TYPE-104` because the pointer borrows the slot. Reading
+`s.name ??! Unreachable` directly gets `NITPICK-TYPE-046` because it would copy an owner.
+[Jobs](../src/nucleus/jobs.npk) use `list_pop` from a one-element list to transfer
+a `Kept` through the borrowed record. Reserve the list before making the job runnable.
