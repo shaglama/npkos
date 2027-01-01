@@ -357,4 +357,4 @@ A function that has a good reason gets a line in `tests/stack-sizes.toml` with t
 
 **Must catch** a new test kernel with a complete hand-written list and no generator marks. Removing the marks from a host program must fail too.
 
-**State** open
+**State** in work (m1.16/all-failsafes)
