@@ -1129,7 +1129,7 @@ The [host cases](../../scripts/check-usb.py) reach 65,535 bytes, 255 interfaces 
 
 **Files** `src/formats/{usb,utf16,efi_options}.npk`, `tests/host/usb_string_test.npk`, `scripts/check-usb-strings.py`
 
-**Read** [USB 2.0](https://www.usb.org/document-library/usb-20-specification) §9.6.7, [USB 3.2 revision 1.1](https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/138/USB-3.2-Revision-1.1.pdf#page=401) §9.6.9, [Unicode chapter 3](https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/) and [EFI commands](../patterns.md#keeping-the-efi-command).
+**Read** [USB 2.0](https://www.usb.org/document-library/usb-20-specification) §9.6.7, [USB 3.2 revision 1.1](https://www.usb.org/document-library/usb-32-revision-11-june-2022) §9.6.9, [Unicode chapter 3](https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/) and [EFI commands](../patterns.md#keeping-the-efi-command).
 
 **Do** Read the language IDs in descriptor zero separately from the ordinary strings. Require a complete bounded copy. Decode UTF-16LE to counted UTF-8 in caller storage. Preserve every scalar including zero. On a bad length, invalid encoding or insufficient space leave the output unchanged. Share the conversion with EFI and keep EFI's own size and terminator rules.
 
