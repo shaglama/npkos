@@ -429,7 +429,7 @@ Keep memory that cannot support the window's write-back policy out of the free r
 
 **Must catch** stepping by 40 through 48-byte descriptors. Put a runtime exclusion in the second record and prove that its frame never reaches a free run.
 
-**State** open
+**State** in work (m12.22/efi-map)
 
 ### M12.23 One boot record for every loader
 
