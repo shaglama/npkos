@@ -12,7 +12,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 
 | Work | First checks | Integration |
 | :--- | :--- | :--- |
-| Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 and M12.52–M12.56 leave UEFI, M12.29–M12.30 enter through setup, M12.57 checks GRUB under SeaBIOS, M12.58 checks EFI boot managers, M12.59 compares handoffs | M12.1 and M12.2 |
+| Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 and M12.52–M12.56 leave UEFI, M12.29–M12.30 enter through setup, M12.57 checks GRUB under SeaBIOS, M12.58 checks EFI boot managers, M12.59 compares handoffs, M12.60 replays firmware maps | M12.1 and M12.2 |
 | Intel Ethernet | M12.31 for ownership, M12.32–M12.34 by family | M12.12 |
 | Storage | M12.35–M12.36 for NVMe, M12.37 for SCSI replies | M12.3–M12.5 and M12.9 |
 | USB | M12.38 for rings, M12.39–M12.40 for parsers, M12.41–M12.42 by interface | M12.6–M12.10 |
@@ -21,7 +21,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 
 ### M12.1 Started by the firmware
 
-**After** M1.12, M2.7, M4.1, M12.56, M12.30, M12.57, M12.58, M12.59
+**After** M1.12, M2.7, M4.1, M12.56, M12.30, M12.57, M12.58, M12.59, M12.60
 
 **Files** `src/floor/x86_64/{efi,setup}/`, `src/formats/{handoff,pe,boot_params}.npk`, `src/nucleus/boot.npk`, `scripts/{build.sh,make-image.py}`, `tests/boot/loaders/`
 
@@ -1082,3 +1082,19 @@ Replacing the `initrd` directive with a literal option preserved the command and
 **As built** The [thirteen comparison boots](../../research/2027-01-02-handoffs.md) use the same checked ELF and archive at each level. The [host](../patterns.md#comparing-loader-handoffs) checks the exact command for each route, the source rows, the published record and the reservations in bytes. It predicts the root and permanent children from the reconstructed free runs, checks the frame table backing and verifies the frozen grants against ownership records.
 
 Moving the first grant by one free page preserved startup and the initial free runs. Both PVH boots failed the independent root check. Replay with `scripts/plant.py first-root`.
+
+### M12.60 Capturing and replaying firmware memory maps
+
+**After** M2.1, M12.59
+
+**Files** `scripts/firmware_map.py`, `scripts/check-firmware-map.py`, `tests/host/firmware_map_test.npk`, `tests/data/memmap/`
+
+**Read** [M2.1](02-memory.md#m21-the-map-of-memory), [the resolver](../../src/formats/memory_map.npk) and the three attributes in each directory of `/sys/firmware/memmap` on a running Linux system.
+
+**Do** Keep the original start, inclusive end and type with each index. Record the machine, date, source and redactions. Reject incomplete or changing inputs. Convert the inclusive end once with checked arithmetic. Treat unknown labels as unavailable. Use the ordinary resolver and an independent model of the source intervals.
+
+**Done when** the host tests at both levels check every region, claim, free run and total. Include a captured virtual control, overlapping and touching ranges, the last address and more than 512 free runs. The five physical machines still belong to M12.1.
+
+**Must catch** dropping the last byte of a reservation and making a page available.
+
+**State** in work (m12.60/firmware-maps)
