@@ -150,6 +150,8 @@ def mutations(image):
 
 
 def exercise(folder, program):
+    # Envelope fixtures never authorize a kernel allocation.
+    (folder / "plan.bin").write_bytes(bytes(8 + 344))
     kernel = run_path(str(ROOT / "scripts/check-kernel-image.py"))["fixture"]()
     image, code = assemble(folder, kernel)
     check(program, packet(image, kernel, code, True), "linked application")
@@ -188,6 +190,8 @@ def build(folder, level, boots):
     host = ROOT / "build/host"
     subprocess.run([ROOT / "scripts/check-kernel-image.py", host / ("kernel_image_test." + level),
                     "--images", snapshot], check=True)
+    from efi_kernel import plan
+    (folder / "plan.bin").write_bytes(plan(snapshot, kernel))
     image, code = assemble(folder, kernel)
     check(host / ("pe_test." + level), packet(image, kernel, code, True), "kernel application")
     if boots == "all":
@@ -209,7 +213,8 @@ def build(folder, level, boots):
             child, _ = assemble(folder, kernel, exit_mode=mode)
             verify_prefix(image, sections(image), child, sections(child))
             run_boot(manager(folder, child, b"", 1), label, 0,
-                     exit_check=lambda data, m=mode: live(host, level, m, data))
+                     exit_check=lambda data, ram: live(host, level, mode, data, ram, snapshot,
+                                                       sections(child)))
     (folder / "BOOTX64.EFI").write_bytes(image)
     (folder / "BOOTX64.EFI").replace(output)
     print(f"Built {output.relative_to(ROOT)} with {len(kernel)} kernel bytes")

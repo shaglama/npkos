@@ -479,6 +479,16 @@ Finish all allocations and protocol calls. Call `efi_exit` at application priori
 
 A return to the caller can only report failure before the first attempt. Otherwise the continuation starts with IF and DF clear on the workspace's 64 KiB stack. RCX holds the workspace base and RDX the status. A nonzero status means stop. Never call firmware or return from the continuation. On success pass the first `ExitSize` bytes at `base + ExitMap` to the decoder with `ExitStride` and `ExitVersion`. Keep the whole allocation reserved. This stack switch alone does not set up the kernel environment for Nitpick.
 
+## Staging the EFI kernel
+
+Only call [efi_stage](../src/floor/x86_64/efi/kernel.inc) between successful preparation and the first map read. Pass boot services in RCX and the workspace in RDX. The [packager](../scripts/make-image.py) checks the complete file with [kernel_plan](../src/formats/kernel_image.npk) and binds its headers, rounded extent and stack offset into the application's second code page. The entry remains at RVA `0x1000`. The only relocated pointer now starts at `0x3000`. Keep the code within two pages including any appended test caller.
+
+On success reserve `ExitPages` pages from `ExitKernel`, including the tables at `ExitRoot`. The image must fit in 5 MiB from the linked 1 MiB offset. The last six table pages cover splits in the identity map, up to four for the kernel and two for EFI code. The loader compares the finished tables with a temporary copy at `ExitMap`. The next map read can overwrite that copy. Preserve the application from one page before `efi_main` through the exclusive `ExitAppEnd`, the entire workspace and the initramfs pages.
+
+On rejection the loader tries to release the original allocation. Check the status. A failed release can still leave a claim. On a return after successful staging, call `efi_unstage` with the same arguments before `efi_finish` and workspace release. No release is allowed after the first exit attempt.
+
+The [probe](../tests/boot/efi/exit.asm) stops on the workspace stack. For a future switch, `ExitStack` is a physical address. Use `0xffffffff80100000 + (ExitStack - ExitKernel)` for the kernel's stack top in the new root. Keep the continuation in EFI code until the high branch is active. The old PVH entry expects 32-bit state.
+
 ## A Linux structure
 
 Describe each structure above the generated constants in its [ABI file](../abi). Use `member:type`, an optional array count as in `c_cc:u8[19]`, and a third part for a Nitpick spelling such as `stack:u64:stack_address`. Mark reserved fields with `:gap`. The generator also names any padding needed for alignment. Handler and restorer addresses are plain numbers.
