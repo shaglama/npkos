@@ -1,0 +1,7 @@
+name = "setup-cycle"
+file = "src/formats/boot_params.npk"
+old = "if (!(raw remember(taken, h, p, n + 16u64))) { pass Status.BadMap; }"
+new = "if (!(raw remember(taken, h, p, n + 16u64))) { pass Status.Ready; }"
+test = "host"
+case = "boot_params_test"
+expect = "chain batch 0: zero page test exited 11"

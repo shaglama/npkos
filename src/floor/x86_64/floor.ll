@@ -67,7 +67,7 @@ declare i64 @boot_root()
 @data_start = external dso_local constant i8
 ; Keep the log first for log_test's watchpoint. The boot stage, snapshot,
 ; map entries, module descriptors and command lines follow in zeroed storage.
-%KernelState = type { [5 x i64], [1024 x [256 x i8]], i64, [240 x i8],
+%KernelState = type { [5 x i64], [1024 x [256 x i8]], i64, [248 x i8],
                       [1024 x [24 x i8]], [32 x [40 x i8]], [33 x [2048 x i8]],
                       i64, [80 x i8], [73 x [16 x i8]], [2194 x [16 x i8]],
                       [2194 x [24 x i8]], [512 x [16 x i8]],

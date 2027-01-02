@@ -1,0 +1,242 @@
+mod:boot_params;
+
+// The x86 zero page and setup header. Physical addresses are only keys
+// into caller-supplied copies. A module payload need not be mapped here.
+use "./memory_map.npk".{Entry, Span};
+use "./handoff.npk".{
+    Origin, Status, Snapshot, Module, Framebuffer, LINE_BYTES, MAX_ENTRIES, room, fits
+};
+
+// The spans describe consecutive parts of bytes in the same order.
+// Keep each record in one part. Reject ambiguous physical aliases.
+pub struct:Copies = { fixed Span[]:ranges; fixed uint8[]:bytes; };
+fixed uint64:INDIRECT = 80000000hexu64;
+
+func:little = uint64(fixed uint8[]:b, int64:at, int64:n) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...n) {
+        v = v | ((b[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:valid = bool(Span:a) never fails {
+    pass a.length > 0u64 && a.length - 1u64 <= ~0u64 - a.start;
+};
+
+func:overlap = bool(Span:a, Span:b) never fails {
+    if (a.start <= b.start) { pass b.start - a.start < a.length; }
+    pass a.start - b.start < b.length;
+};
+
+func:available = bool(Copies:s, Span:page) never fails {
+    if (s.ranges.len > 49i64) { pass false; }
+    uint64:left = s.bytes.len =>! uint64;
+    for (int64:i in 0i64...s.ranges.len) {
+        Span:a = s.ranges[i];
+        if (!(raw valid(a)) || a.length > left || raw overlap(a, page)) { pass false; }
+        for (int64:j in 0i64...i) {
+            if (raw overlap(a, s.ranges[j])) { pass false; }
+        }
+        left -= a.length;
+    }
+    pass left == 0u64;
+};
+
+func:part = fixed uint8[](Copies:s, uint64:p) never fails {
+    int64:at = 0i64;
+    for (Span:a in s.ranges) {
+        int64:n = a.length =>! int64;
+        if (p >= a.start && p - a.start < a.length) {
+            pass s.bytes[at + ((p - a.start) =>! int64)...at + n];
+        }
+        at += n;
+    }
+    pass s.bytes[0i64...0i64];
+};
+
+func:append_map = Status(fixed uint8[]:b, Entry[]:rows, Snapshot->:h) never fails {
+    if (b.len % 20i64 != 0i64) { pass Status.BadMap; }
+    int64:n = b.len / 20i64;
+    if (n > MAX_ENTRIES - h.entry_count || n > rows.len - h.entry_count) {
+        pass Status.NoRoom;
+    }
+    for (int64:i in 0i64...n) {
+        int64:p = i * 20i64;
+        uint64:start = raw little(b, p, 8i64);
+        uint64:length = raw little(b, p + 8i64, 8i64);
+        if (length > 0u64 && length - 1u64 > ~0u64 - start) { pass Status.BadMap; }
+        rows[h.entry_count] = Entry{ start: start, length: length,
+            kind: (raw little(b, p + 16i64, 4i64)) =>! uint32 };
+        h.entry_count += 1i64;
+    }
+    pass Status.Ready;
+};
+
+// The reservation prefix doubles as the visited set. An overlapping
+// header or payload is never a new record, even at a different start.
+func:remember = bool(Span[]:taken, Snapshot->:h, uint64:p, uint64:n) never fails {
+    Span:a = Span{ start: p, length: n };
+    if (h.setup_count >= taken.len) { pass false; }
+    for (int64:i in 0i64...h.setup_count) {
+        if (raw overlap(taken[i], a)) { pass false; }
+    }
+    taken[h.setup_count] = a;
+    h.setup_count += 1i64;
+    pass true;
+};
+
+func:extensions = Status(Copies:s, uint64:p, uint64:version, Entry[]:rows,
+    Snapshot->:h, Span[]:taken) never fails {
+    uint64:left = 65536u64;
+    for (int64:step in 0i64...24i64) {
+        if (p == 0u64) { pass Status.Ready; }
+        fixed uint8[]:b = raw part(s, p);
+        if (b.len < 16i64) { pass Status.BadMap; }
+        uint64:tag = raw little(b, 8i64, 4i64);
+        uint64:n = raw little(b, 12i64, 4i64);
+        if (n + 16u64 > left || n + 16u64 > (b.len =>! uint64)) { pass Status.BadMap; }
+        if (!(raw remember(taken, h, p, n + 16u64))) { pass Status.BadMap; }
+        left -= n + 16u64;
+        uint64:address = p;
+        int64:skip = 16i64;
+        if ((tag & INDIRECT) != 0u64) {
+            if (version < 20Fhexu64 || tag != INDIRECT || n != 24u64
+                || raw little(b, 20i64, 4i64) != 0u64) { pass Status.BadMap; }
+            tag = raw little(b, 16i64, 4i64);
+            if (tag <= INDIRECT) { pass Status.BadMap; }
+            tag = tag - INDIRECT;
+            n = raw little(b, 24i64, 8i64);
+            address = raw little(b, 32i64, 8i64);
+            if (address == 0u64 || n == 0u64 || n > left
+                || n > ((raw part(s, address)).len =>! uint64)
+                || !(raw remember(taken, h, address, n))) { pass Status.BadMap; }
+            left -= n;
+            skip = 0i64;
+        }
+        if (tag == 1u64) {
+            if (n == 0u64) { pass Status.BadMap; }
+            fixed uint8[]:payload = raw part(s, address);
+            Status:v = raw append_map(payload[skip...skip + (n =>! int64)], rows, h);
+            if (v != Status.Ready) { pass v; }
+        }
+        p = raw little(b, 0i64, 8i64);
+    }
+    if (p != 0u64) { pass Status.BadMap; }
+    pass Status.Ready;
+};
+
+// Linear 16-, 24- and 32-bit RGB modes. VBE reports 64 KiB blocks.
+// The EFI framebuffer reports bytes. Neither can authorize a mapping.
+func:screen = bool(fixed uint8[]:b, Snapshot->:h) never fails {
+    if (b[15] != 23hexu8 && b[15] != 70hexu8) { pass true; }
+    uint64:width = raw little(b, 18i64, 2i64);
+    uint64:height = raw little(b, 20i64, 2i64);
+    uint64:bits = raw little(b, 22i64, 2i64);
+    uint64:base = raw little(b, 24i64, 4i64);
+    uint64:size = raw little(b, 28i64, 4i64);
+    uint64:pitch = raw little(b, 36i64, 2i64);
+    if ((b[54] & 2u8) != 0u8) { base = base | (raw little(b, 58i64, 4i64) << 32u64); }
+    if (b[15] == 23hexu8) { size *= 65536u64; }
+    Span:source = Span{ start: base, length: size };
+    if ((bits != 16u64 && bits != 24u64 && bits != 32u64)
+        || width == 0u64 || height == 0u64 || pitch < width * (bits / 8u64)
+        || pitch * height > size || base == 0u64 || !(raw valid(source))) { pass false; }
+    uint32[4]:masks = [];
+    uint64:used = 0u64;
+    for (int64:i in 0i64...4i64) {
+        uint64:n = b[38i64 + 2i64 * i] => uint64;
+        uint64:p = b[39i64 + 2i64 * i] => uint64;
+        if (i == 3i64 && n == 0u64) { break; }
+        if (n == 0u64 || n + p > bits) { pass false; }
+        uint64:mask = ((1u64 << n) - 1u64) << p;
+        if ((mask & used) != 0u64) { pass false; }
+        used = used | mask;
+        masks[i] = mask =>! uint32;
+    }
+    h.framebuffer = Framebuffer{ source: source, width: width =>! uint32,
+        height: height =>! uint32, pitch: pitch =>! uint32, bits: bits =>! uint32,
+        red: masks[0], green: masks[1], blue: masks[2], reserved: masks[3] };
+    pass true;
+};
+
+func:command = bool(Copies:s, uint64:p, uint64:maximum, Snapshot->:h,
+    uint8[]:lines) never fails {
+    if (p == 0u64) { pass true; }
+    fixed uint8[]:b = raw part(s, p);
+    for (int64:i in 0i64...LINE_BYTES + 1i64) {
+        if (i >= b.len || (i =>! uint64) > maximum) { pass false; }
+        if (b[i] == 0u8) {
+            h.command.source = Span{ start: p, length: (i + 1i64) =>! uint64 };
+            h.command.length = i;
+            for (int64:j in 0i64...i) { lines[j] = b[j]; }
+            pass true;
+        }
+    }
+    pass false;
+};
+
+// Copies of the zero page and each referenced record must be complete.
+// Use the arrays only on Ready. Keep the prefix of taken through reserve.
+pub func:read_params = Status(fixed uint8[]:b, uint64:base, Copies:s, Snapshot->:out,
+    Entry[]:rows, Module[]:mods, uint8[]:lines, Span[]:taken) never fails {
+    Span:record = Span{ start: base, length: 4096u64 };
+    if (b.len != 4096i64 || !(raw valid(record)) || !(raw available(s, record))
+        || raw little(b, 1FEhexi64, 2i64) != 0AA55hexu64
+        || raw little(b, 202hexi64, 4i64) != 53726448hexu64) { pass Status.BadRecord; }
+    uint64:v = raw little(b, 206hexi64, 2i64);
+    int64:stop = 202hexi64 + (b[201hexi64] => int64);
+    if (v < 202hexu64 || stop < 22Chexi64 || (v >= 203hexu64 && stop < 230hexi64)
+        || (v >= 206hexu64 && stop < 23Chexi64) || (v >= 209hexu64 && stop < 258hexi64)
+        || stop > 290hexi64) { pass Status.BadRecord; }
+    Snapshot[1]:saved = [];
+    Snapshot->:h = @saved[0];
+    h.origin = Origin.ZeroPage;
+    h.record = record;
+    uint64:rsdp = raw little(b, 70hexi64, 8i64);
+    if (rsdp != 0u64) { h.rsdp = rsdp; }
+    if (!(raw screen(b, h))) { pass Status.BadRecord; }
+    uint64:p = raw little(b, 218hexi64, 4i64);
+    uint64:n = raw little(b, 21Chexi64, 4i64);
+    uint64:line = raw little(b, 228hexi64, 4i64);
+    bool:wide = v >= 20Chexu64 && (b[236hexi64] & 2u8) != 0u8;
+    if (v >= 20Chexu64) {
+        p = p | (raw little(b, 0C0hexi64, 4i64) << 32u64);
+        n = n | (raw little(b, 0C4hexi64, 4i64) << 32u64);
+        line = line | (raw little(b, 0C8hexi64, 4i64) << 32u64);
+    }
+    if (!wide && base > 0FFFFF000hexu64) { pass Status.BadRecord; }
+    if (!wide && line > 0FFFFFFFFhexu64) { pass Status.BadCommand; }
+    if (p != 0u64 || n != 0u64) {
+        Span:image = Span{ start: p, length: n };
+        uint64:last = 37FFFFFFhexu64;
+        if (v >= 203hexu64) { last = raw little(b, 22Chexi64, 4i64); }
+        if (p == 0u64 || !(raw valid(image))
+            || (!wide && (p > last || n - 1u64 > last - p))) { pass Status.BadPayload; }
+        h.module_count = 1i64;
+    }
+    int64:count = b[1E8hexi64] => int64;
+    if (count > 128i64) { pass Status.BadMap; }
+    int64:at = 2D0hexi64;
+    Status:status = raw append_map(b[at...at + count * 20i64], rows, h);
+    if (status != Status.Ready) { pass status; }
+    if (v >= 209hexu64) {
+        status = raw extensions(s, raw little(b, 250hexi64, 8i64), v, rows, h, taken);
+        if (status != Status.Ready) { pass status; }
+    }
+    if (h.entry_count == 0i64) { pass Status.MissingMap; }
+    if (!(raw room(h.entry_count, h.module_count, rows.len, mods.len, lines.len))
+        || taken.len < h.setup_count + 9i64 + 2i64 * h.module_count) { pass Status.NoRoom; }
+    uint64:maximum = 255u64;
+    if (v >= 206hexu64) { maximum = raw little(b, 238hexi64, 4i64); }
+    if (!(raw command(s, line, maximum, h, lines))) { pass Status.BadCommand; }
+    if (!wide && h.command.source.length > 100000000hexu64 - line) { pass Status.BadCommand; }
+    if (h.module_count == 1i64) {
+        Module[1]:item = [];
+        item[0].payload = Span{ start: p, length: n };
+        mods[0] = item[0];
+    }
+    if (!(raw fits(h, rows, mods, lines.len))) { pass Status.BadRecord; }
+    <-out = <-h;
+    pass Status.Ready;
+};

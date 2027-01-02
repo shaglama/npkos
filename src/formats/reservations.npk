@@ -66,17 +66,23 @@ func:in_ram = bool(MemoryMap->:m, Span:s) never fails {
 pub func:reserve = Plan(Boundary[]:points, MemoryMap->:m, fixed Entry[]:rows, Snapshot->:h,
     fixed Module[]:mods, Span:image, uint64:cap, Span[]:taken) never fails {
     if (cap == 0u64 || mods.len > 32i64 || rows.len == 0i64 || rows.len != h.entry_count
-        || mods.len != h.module_count || taken.len < 9i64 + 2i64 * mods.len) {
+        || mods.len != h.module_count || h.setup_count < 0i64
+        || h.setup_count > taken.len - (9i64 + 2i64 * mods.len)) {
         pass Plan.InvalidMap;
     }
     if (!(raw within(image, cap))) { pass Plan.ImageLimit; }
-    taken[0] = Span{ start: 0u64, length: 1048576u64 };
-    taken[1] = image;
-    taken[2] = h.record;
-    taken[3] = h.map;
-    taken[4] = h.command.source;
-    taken[5] = h.modules;
-    int64:n = 6i64;
+    // The zero page decoder has already reserved the setup chain.
+    int64:n = h.setup_count;
+    for (int64:i in 0i64...n) {
+        if (taken[i].length == 0u64) { pass Plan.InvalidMap; }
+    }
+    taken[n] = Span{ start: 0u64, length: 1048576u64 };
+    taken[n + 1i64] = image;
+    taken[n + 2i64] = h.record;
+    taken[n + 3i64] = h.map;
+    taken[n + 4i64] = h.command.source;
+    taken[n + 5i64] = h.modules;
+    n += 6i64;
     if (h.efi != NIL) {
         taken[n] = (h.efi ??! Unreachable).source;
         n += 1i64;

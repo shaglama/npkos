@@ -8,7 +8,7 @@ npkos starts on ordinary computers and uses what most of them have. The drivers 
 
 Use QEMU where it models the device. Record the exact model and test unsupported features with a simulated peer and then on [real devices](#m1218-on-real-devices). A driver must tolerate removal during any operation. All ones can be a legal register value. Check the device's rules and the bus state before declaring it gone. Stop submissions, drain handlers and finish each request once. Keep every DMA owner until the nucleus can prove that the device has stopped or can no longer reach the memory.
 
-**Where to start.** The [firmware experiment](../../research/2027-01-01-firmware.md) boots a probe. The kernel still starts through PVH. Read **After** for the order. M12.24 and M12.25 can start independently. Keep the results of the smaller cards with their tests. The original cards still own the final comparisons and hardware runs.
+**Where to start.** The [firmware experiment](../../research/2027-01-01-firmware.md) boots a probe. The kernel still starts through PVH. Read **After** for the order. M12.25 is next for both EFI and setup. Keep the results of the smaller cards with their tests. The original cards still own the final comparisons and hardware runs.
 
 | Work | First checks | Integration |
 | :--- | :--- | :--- |
@@ -469,7 +469,11 @@ Moving reservation scratch space into kernel state reduced [boot stack use in th
 
 **Must catch** a cyclic extension with a valid first record. A prefix that leaves out a reserved page cannot be used.
 
-**State** open
+**State** done (#104)
+
+**As built** The [host decoder](../../src/formats/boot_params.npk) takes a copied page and bounded copies of the other records. It accepts protocol 2.02 and later. It checks the header length, command terminator, both halves of wide fields and the stride and masks of linear VESA and EFI displays. Only E820 records supply memory ranges. The 128 inline slots and all extensions share the 1,024-row limit.
+
+The [setup chain](../patterns.md#reading-an-x86-zero-page) can have 24 nodes and 64 KiB including headers and indirect data. Each visited span stays in the [reservation array](../../src/formats/reservations.npk). The [tests](../../tests/host/boot_params_test.npk) check the same command, module and free runs through PVH. They also cover the last inline row, direct and indirect extensions, a record that crosses a page and a high module with a nonzero upper size. Accepting a repeated node as the end of the list returned a partial map and failed with status 11 at both levels. Replay with `scripts/plant.py setup-cycle`. The [independent generator](../../scripts/check-boot-params.py) also checks every accepted E820 row in 100 seeded cases per build. M12.29 will supply the live page.
 
 ### M12.25 A different physical home for the kernel
 
