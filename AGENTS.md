@@ -110,6 +110,8 @@ For [x86 zero pages](roadmap/patterns.md#reading-an-x86-zero-page) keep each inp
 
 For [kernel placement](roadmap/patterns.md#placing-the-kernel) give `place` the complete normalized map with every active reservation, the same address ceiling, the source file span and all four loads in order. Keep `footprint` reserved through the end of its last page. Only use the transfers on success. Run `scripts/host-test.sh` and `scripts/plant.py placement-tail`. The full suite also checks each linked image.
 
+For a [kernel copy](roadmap/patterns.md#copying-a-kernel) use the whole file and keep the source stable until the last transfer. Preserve the setup prefix across both surveys. Only the loader test may claim the unpublished map for a copy. Run the placement and boot record checks above, `scripts/plant.py kernel-tail` and `scripts/boot-test.py 'kernel copy'` with and without `--kvm` for the boots.
+
 For [ACPI tables](roadmap/patterns.md#reading-an-acpi-table) keep the directory and child copies separate. Check the returned lengths before slicing. Use `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI directory' 'guarded areas'`. Repeat the boots with `--kvm`. To reproduce the Q35 fixtures run `research/pvh.py --acpi` after building the optimized kernel.
 
 For the [MADT](src/formats/madt.npk) use only the successful item prefix. Preserve both processor IDs at full width. Do not match disabled slots. Keep GSI bases separate from ISA source numbers. Run `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI MADT' 'ACPI directory' 'guarded areas'` with and without `--kvm` for the boots.

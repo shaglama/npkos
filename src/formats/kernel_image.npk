@@ -1,0 +1,53 @@
+mod:kernel_image;
+
+use "./elf.npk".{ELF_HEADER_SIZE, Header, Segment, elf_header, program_header};
+use "./memory_map.npk".{MemoryMap, Span};
+use "./placement.npk".{Placement, Transfer, place};
+
+// Only called for fields within a complete ELF header or Xen note.
+func:word = uint64(fixed uint8[]:b, int64:at) never fails {
+    uint64:value = 0u64;
+    for (int64:i in 0i64...4i64) {
+        value = value | ((b[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass value;
+};
+
+// The PVH note is also the beginning of the executable boot load.
+// Its descriptor names the linked physical entry, even in a moved copy.
+func:entry = bool(fixed uint8[]:file, uint64:address, Segment:note, Segment:boot) never fails {
+    uint64:bytes = file.len =>! uint64;
+    if (note.kind != 4u32 || note.flags != 4u32 || note.alignment != 4u64
+        || note.file_size != 20u64 || note.size != 20u64 || note.offset != boot.offset
+        || note.physical != boot.physical || note.address != boot.address
+        || note.offset > bytes || 20u64 > bytes - note.offset
+        || address < boot.address || address - boot.address < 20u64
+        || address - boot.address >= boot.file_size) { pass false; }
+    int64:i = note.offset =>! int64;
+    uint64:p = raw word(file, i + 16i64);
+    pass raw word(file, i) == 4u64 && raw word(file, i + 4i64) == 4u64
+        && raw word(file, i + 8i64) == 18u64 && raw word(file, i + 12i64) == 6E6558hexu64
+        && p >= boot.physical && p - boot.physical == address - boot.address;
+};
+
+// Accept the native executable produced by kernel.ld. Decode all five
+// records directly from the same file whose physical bytes will be copied.
+pub func:kernel_plan = Placement?(MemoryMap->:m, fixed uint8[]:file, Span:source,
+    uint64:cap, Transfer[]:steps) never fails {
+    if ((file.len =>! uint64) != source.length) { pass NIL; }
+    Result<Header>:decoded = elf_header(file);
+    if (decoded.is_error) { pass NIL; }
+    Header:h = decoded.value;
+    if (h.movable || file[4] != 2u8 || file[5] != 1u8 || file[6] != 1u8
+        || raw word(file, 20) != 1u64 || file[52] != 64u8 || file[53] != 0u8
+        || h.offset != ELF_HEADER_SIZE || h.count != 5i64
+        || h.table_size > file.len - h.offset) { pass NIL; }
+    fixed uint8[]:table = file[h.offset...h.offset + h.table_size];
+    Segment:note = raw program_header(table, 0i64) ??! Unreachable;
+    Segment[4]:loads = [];
+    for (int64:i in 0i64...4i64) {
+        loads[i] = raw program_header(table, i + 1i64) ??! Unreachable;
+    }
+    if (!(raw entry(file, h.entry, note, loads[0]))) { pass NIL; }
+    pass raw place(m, loads[0i64...4i64], source, cap, steps);
+};

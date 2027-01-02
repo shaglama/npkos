@@ -1,0 +1,7 @@
+name = "kernel-tail"
+file = "src/nucleus/loader_probe.npk"
+old = "drop clear_range(start + t.input.length, at);"
+new = "drop clear_range(start + t.input.length, at - 1u64);"
+test = "boot"
+case = "kernel copy file bytes and zero fill"
+expect = "kernel copy: nonzero kernel tail"

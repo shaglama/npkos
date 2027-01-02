@@ -1,0 +1,89 @@
+mod:kernel_image_test;
+
+use "../../src/formats/memory_map.npk".{
+    Entry, Span, Boundary, Region, MemoryMap, memory_map, normalize
+};
+use "../../src/formats/placement.npk".{Transfer, Placement};
+use "../../src/formats/kernel_image.npk".{kernel_plan};
+
+fixed uint64:CAP = 1073741824u64;
+fixed uint64:BASE = 901000hexu64;
+
+// Each file has a length and the expected memory size (zero for refusal).
+func:number = uint64(fixed uint8[]:b, int64:at) never fails {
+    uint64:n = 0u64;
+    for (int64:i in 0i64...8i64) {
+        n = n | ((b[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass n;
+};
+
+func:inspect = bool(MemoryMap->:m, fixed uint8[]:file, uint64:size) never fails {
+    Span:source = Span{ start: CAP / 2u64, length: file.len =>! uint64 };
+    Transfer[4]:steps = [];
+    Placement?:found = raw kernel_plan(m, file, source, CAP, steps[0i64...4i64]);
+    if (size == 0u64) {
+        for (int64:i in 0i64...4i64) {
+            if (steps[i].output.length != 0u64 || steps[i].input.start != 0u64) { pass false; }
+        }
+        pass found == NIL;
+    }
+    if (found == NIL) { pass false; }
+    Placement:k = found ??! Unreachable;
+    if (k.size != size || k.footprint.start != BASE
+        || k.footprint.length != ((size + 4095u64) & ~4095u64)) { pass false; }
+    for (int64:i in 0i64...4i64) {
+        int64:at = 120i64 + 56i64 * i;
+        Transfer:t = steps[i];
+        if (t.output.start != BASE + raw number(file, at + 24i64) - 1048576u64
+            || t.output.length != raw number(file, at + 40i64)
+            || t.input.start != source.start + raw number(file, at + 8i64)
+            || t.input.length != raw number(file, at + 32i64)) { pass false; }
+    }
+    pass true;
+};
+
+func:run_cases = int32(Region[]:regions, Span[]:runs) never fails {
+    Entry[1]:rows = [];
+    rows[0] = Entry{ start: BASE, length: CAP - BASE, kind: 1u32 };
+    Boundary[2]:points = [];
+    Span[1]:empty = [];
+    MemoryMap:m = raw memory_map(regions, runs);
+    if (!(raw normalize(points[0i64...2i64], @m, rows[0i64...1i64], empty[0i64...0i64],
+        CAP))) { pass 2i32; }
+    Result<string>:input = read_stdin();
+    if (input.is_error) { pass 3i32; }
+    fixed uint8[]:b = string_bytes(input.value);
+    if (b.len == 0i64) { pass 4i32; }
+    int64:i = 0i64;
+    while (i < b.len) decreases b.len - i {
+        if (b.len - i < 16i64) { pass 4i32; }
+        uint64:n = raw number(b, i);
+        uint64:size = raw number(b, i + 8i64);
+        i += 16i64;
+        if (n > ((b.len - i) =>! uint64)) { pass 4i32; }
+        int64:stop = i + (n =>! int64);
+        if (!(raw inspect(@m, b[i...stop], size))) { pass 5i32; }
+        i = stop;
+    }
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Region[2]:regions = [];
+    Span[512]:runs = [];
+    exit raw run_cases(regions[0i64...2i64], runs[0i64...512i64]);
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 1
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak, errors.EACCES, errors.EINVAL, errors.EIO,
+         errors.ENOEXEC) { exit 1i32; },
+        // until here
+        (*) { exit 1i32; }
+    }
+    pass 1i32;
+};

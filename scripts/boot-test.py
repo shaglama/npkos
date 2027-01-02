@@ -22,6 +22,7 @@ from itertools import groupby, islice
 from pathlib import Path
 
 from frames import BLOCK_KERNELS, verify_frames
+from loader import fixture as loader_fixture, verify_copy
 from q35 import MODULE, memory_report
 from tables import verify_tables
 
@@ -51,6 +52,9 @@ def validate(case):
         invalid("give exactly one of serial and checks")
     if type(case.get("module", False)) is not bool:
         invalid("module must be a boolean")
+    if case["kernel"] == "loader_test" and (
+            case.get("module") or case.get("memory", DEFAULT_MEMORY) != "128M"):
+        invalid("loader_test supplies its own module in a 128M guest")
     if type(case.get("replay_guarded", False)) is not bool:
         invalid("replay_guarded must be a boolean")
     if "optimized_or_kvm" in case and (case["optimized_or_kvm"] is not True
@@ -279,12 +283,13 @@ def boot(level, case, kvm, cpu):
     timeout = 180 if long_run else SECONDS
     memory = case.get("memory", DEFAULT_MEMORY)
     tables = case["kernel"] == "tables_test" and memory == "6G"
+    loader = case["kernel"] == "loader_test"
     frames = (case["kernel"] in ("frames_test", *BLOCK_KERNELS)
               and case.get("module", False))
     problems = []
     try:
         with ExitStack() as stack:
-            if tables or frames:
+            if tables or frames or loader:
                 # A sparse file keeps the guest's writes available after isa-debug-exit.
                 ram = stack.enter_context(tempfile.NamedTemporaryFile(dir=image.parent))
                 args[args.index("-machine") + 1] += ",memory-backend=guestmem"
@@ -295,9 +300,13 @@ def boot(level, case, kvm, cpu):
                 table.write(bytes.fromhex(case["acpi_table"]))
                 table.flush()
                 args.extend(["-acpitable", f"file={table.name.replace(',', ',,')}"])
-            if case.get("module"):
+            if loader or case.get("module"):
                 module = stack.enter_context(tempfile.NamedTemporaryFile(dir=image.parent))
-                module.write(MODULE)
+                if loader:
+                    payload, loads, size = loader_fixture(image, case["command"], ram)
+                    module.write(payload)
+                else:
+                    module.write(MODULE)
                 module.flush()
                 args.extend(["-initrd", module.name])
             if faults:
@@ -308,6 +317,11 @@ def boot(level, case, kvm, cpu):
                 check=False,
             )
             sample = port.read(FAULT_SAMPLE.size + 1) if faults else None
+            if loader and run.returncode in (1, 5):
+                try:
+                    verify_copy(ram, case["command"], payload, loads, size)
+                except ValueError as error:
+                    problems.append(f"kernel copy: {error}")
             if tables and run.returncode in (1, 5):
                 try:
                     verify_tables(image, ram, case["command"])

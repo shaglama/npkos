@@ -8,11 +8,11 @@ npkos starts on ordinary computers and uses what most of them have. The drivers 
 
 Use QEMU where it models the device. Record the exact model and test unsupported features with a simulated peer and then on [real devices](#m1218-on-real-devices). A driver must tolerate removal during any operation. All ones can be a legal register value. Check the device's rules and the bus state before declaring it gone. Stop submissions, drain handlers and finish each request once. Keep every DMA owner until the nucleus can prove that the device has stopped or can no longer reach the memory.
 
-**Where to start.** The [firmware experiment](../../research/2027-01-01-firmware.md) boots a probe. The kernel still starts through PVH. Read **After** for the order. M12.50 takes the M12.25 placement checks into boot before EFI and setup. Keep the results of the smaller cards with their tests. The original cards still own the final comparisons and hardware runs.
+**Where to start.** The [firmware experiment](../../research/2027-01-01-firmware.md) boots a probe. The kernel still starts through PVH. Read **After** for the order. M12.50 and M12.51 take the M12.25 placement checks into boot before EFI and setup. Keep the results of the smaller cards with their tests. The original cards still own the final comparisons and hardware runs.
 
 | Work | First checks | Integration |
 | :--- | :--- | :--- |
-| Boot | M12.22–M12.25 decode, reserve and place, M12.50 relocates, M12.26–M12.28 leave UEFI, M12.29–M12.30 enter through setup | M12.1 and M12.2 |
+| Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 leave UEFI, M12.29–M12.30 enter through setup | M12.1 and M12.2 |
 | Intel Ethernet | M12.31 for ownership, M12.32–M12.34 by family | M12.12 |
 | Storage | M12.35–M12.36 for NVMe, M12.37 for SCSI replies | M12.3–M12.5 and M12.9 |
 | USB | M12.38 for rings, M12.39–M12.40 for parsers, M12.41–M12.42 by interface | M12.6–M12.10 |
@@ -485,7 +485,7 @@ The [setup chain](../patterns.md#reading-an-x86-zero-page) can have 24 nodes and
 
 **Do** Keep the linked virtual addresses stable. Choose a page-aligned physical destination for the complete load segments including zero fill, respecting the bootstrap mapping and physical limit. Exclude holes, the source, active tables, stacks, handoff, modules and firmware claims. Check every segment and permission before copying anything. Report no fit without partial relocation. Prove the address arithmetic first with a host model.
 
-**Done when** host tests cover fragmented memory and no fit. Compare the proposed ranges for the linked kernels with their program headers. A bad last segment leaves the entire copy plan untouched. [M12.50](#m1250-boot-the-kernel-at-a-different-physical-address) owns the boot proof so the arithmetic can be checked before changing either root.
+**Done when** host tests cover fragmented memory and no fit. Compare the proposed ranges for the linked kernels with their program headers. A bad last segment leaves the entire copy plan untouched. [M12.51](#m1251-boot-the-kernel-at-a-different-physical-address) owns the boot proof so the arithmetic can be checked before changing either root.
 
 **Must catch** a destination whose file bytes fit but whose last zero-filled page overlaps a module.
 
@@ -499,7 +499,7 @@ Counting only file bytes admitted a destination that would overwrite a module wi
 
 ### M12.26 A relocatable EFI application
 
-**After** M1.3, M12.50
+**After** M1.3, M12.51
 
 **Files** `src/floor/x86_64/efi/start.asm`, `src/formats/pe.npk`, `scripts/{build.sh,make-image.py}`, `tests/host/pe_test.npk`
 
@@ -547,7 +547,7 @@ Counting only file bytes admitted a destination that would overwrite a module wi
 
 ### M12.29 The setup header and two protected entries
 
-**After** M12.24, M12.50
+**After** M12.24, M12.51
 
 **Files** `src/floor/x86_64/setup/`, `scripts/make-image.py`, `tests/boot/setup/`
 
@@ -841,15 +841,37 @@ Counting only file bytes admitted a destination that would overwrite a module wi
 
 **State** open
 
-### M12.50 Boot the kernel at a different physical address
+### M12.50 Copy the kernel into reserved RAM
 
 **After** M12.25
 
-**Files** `src/floor/x86_64/{kernel.ld,boot.asm,floor.ll}`, `src/nucleus/{tables,table_probe,physical,boot}.npk`, `scripts/{boot-test,tables}.py`, `tests/kernel/`
+**Files** `src/formats/kernel_image.npk`, `src/nucleus/loader_probe.npk`, `tests/kernel/loader_test.npk`, `scripts/loader.py`
+
+**Read** [the placement model](#m1225-choose-a-physical-home-for-the-kernel) and [the linker script](../../src/floor/x86_64/kernel.ld)
+
+**Do** Load a second copy of the linked kernel from a PVH module. Check its native ELF header, Xen note and four loads. Keep the loader, active tables and stacks, handoff, modules and firmware out of the destination. Reserve the whole footprint before the first write. Copy file bytes and clear zero fill. Leave the active root alone.
+
+**Done when** compare the destination byte for byte from outside QEMU at 9 MiB plus one page. Check the source and both neighbours. A malformed last load or no fit must leave the destination untouched. Keep the [two-base boot](#m1251-boot-the-kernel-at-a-different-physical-address) and its alias checks ahead of EFI and setup.
+
+**Must catch** skipping the last byte of zero fill when copying into dirty RAM.
+
+**State** done (#107)
+
+**As built** The [loader test](../../tests/kernel/loader_test.npk) receives its own ELF file as the only PVH module. The [decoder](../../src/formats/kernel_image.npk) reads it in place. [The loader](../../src/nucleus/loader_probe.npk) claims the unpublished map, reserves low loader storage, finds space for the four loads, then repeats the survey with the destination included. Only then does it write RAM. The original boot stack and root stay active. A failed load keeps allocation closed.
+
+Run `scripts/boot-test.py 'kernel copy'` with and without `--kvm`. The [host](../../scripts/loader.py) reads the original module descriptor and checks the source, both adjacent pages and the entire destination. It covers a mixed data load and a load with only BSS. A short table, foreign ELF class, mismatched entry, invalid last permission and a valid image too large for RAM all left the dirty bytes intact. Ending the clear one byte early left the last byte of BSS nonzero at both compiler levels. Replay with `scripts/plant.py kernel-tail`.
+
+### M12.51 Boot the kernel at a different physical address
+
+**After** M12.50
+
+**Files** `src/floor/x86_64/{kernel.ld,boot.asm,floor.ll}`, `src/nucleus/{tables,table_probe,physical,boot,loader_probe}.npk`, `scripts/{boot-test,loader,tables,frames}.py`, `tests/kernel/`
 
 **Read** [the address space](../architecture.md#address-space), [the linker script](../../src/floor/x86_64/kernel.ld) and [the placement model](#m1225-choose-a-physical-home-for-the-kernel)
 
-**Do** Use M12.25 before copying anything. Keep the linked virtual addresses stable. Account for the source, active tables and stacks, handoff, modules and firmware. Refuse an invalid segment or no fit before any destination write. Copy file bytes, clear zero fill and reserve the whole destination.
+**Do** Reuse the [checked copy](#m1250-copy-the-kernel-into-reserved-ram) and the M12.25 placement checks. Keep the linked virtual addresses stable. Account for the source, active tables and stacks, handoff, modules and firmware. Refuse an invalid segment or no fit before any destination write. Copy file bytes, clear zero fill and reserve the whole destination.
+
+Keep the copy-only cases. The Xen note names the fixed 32-bit PVH entry. It does not supply a second entry for a running 64-bit loader. Establish a separate handoff for the relocated test image. Preserve the boot record before switching. Keep every live table and stack reserved until the last reference to it is gone. Leave ordinary module data non-executable.
 
 Carry the actual base through the temporary and final roots, aliases, frame reservations, symbol lookup and panic bounds. Remove assumptions that subtracting KBASE gives a live physical address outside the fixed PVH path. Leave PVH's ELF note and entry working. Keep page permissions on the image and its aliases consistent.
 
@@ -859,4 +881,4 @@ Try 9 MiB plus one page as in the [host check](../../scripts/check-placement.py)
 
 **Must catch** a read-only image page whose window alias becomes writable when the physical base moves. Keep the M12.25 test for a module on the last zero-filled page.
 
-**State** in work (m12.50/kernel-copy)
+**State** open

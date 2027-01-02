@@ -12,7 +12,7 @@ class PlantedFaults(unittest.TestCase):
     def test_inventory(self):
         names = {fault.name for fault in faults()}
         required = {"moved-field", "busy-tss", "unused-load", "swapped-registers",
-                    "lost-trail", "double-fault-stack", "lost-limit", "missing-eoi",
+                    "lost-trail", "double-fault-stack", "lost-limit", "missing-eoi", "kernel-tail",
                     "early-exit", "unqualified-errors", "efi-stride", "boot-count",
                     "setup-cycle", "placement-tail", "count-width", "count-retry"}
         self.assertFalse(required - names, required - names)
