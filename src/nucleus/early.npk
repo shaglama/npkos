@@ -4,7 +4,7 @@ use "./door.npk".{KernelState, kernel_state, ACTIVE, RAM_BASE, FROZEN};
 use "./frame_errors.npk".{EarlyClosed};
 use "./deferred.npk".{walk_done};
 use "./physical.npk".{summary, free_runs};
-use "../formats/pvh.npk".{MAPPED};
+use "../formats/handoff.npk".{MAPPED};
 use "../formats/reservations.npk".{Summary};
 use "../formats/early_frames.npk".{Purpose, Grant, claim, grant_size};
 

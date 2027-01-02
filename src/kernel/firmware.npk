@@ -64,12 +64,12 @@ func:copy_table = int64(uint64:p, string:name, uint8[]:into) never fails {
     pass n;
 };
 
-// Pass boot_info().rsdp. A supplied but unusable address is an error.
+// Pass boot_rsdp(). A supplied but unusable address is an error.
 // Only the returned prefix is usable. Zero means no table.
-pub func:read_directory = int64(uint64:p, uint8[]:into) never fails {
+pub func:read_directory = int64(uint64?:p, uint8[]:into) never fails {
     Root?:found = NIL;
-    if (p == 0u64) { found = raw search(into); }
-    else { found = raw read_pointer(p, into); }
+    if (p == NIL) { found = raw search(into); }
+    else { found = raw read_pointer(p ??! Unreachable, into); }
     if (found == NIL) { pass 0i64; }
     Root:r = found ??! Unreachable;
     int64:n = 0i64;

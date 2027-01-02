@@ -11,7 +11,7 @@ use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/testing.npk".{processor_test};
 use "../../src/nucleus/physical.npk".{prepare_memory};
 use "../../src/nucleus/boot.npk".{boot_modules};
-use "../../src/formats/pvh.npk".{Module};
+use "../../src/formats/handoff.npk".{Module};
 use "../../src/formats/reservations.npk".{Plan};
 use "../../src/nucleus/tables.npk".{build_root, lookup, Mapping, WINDOW, KBASE};
 

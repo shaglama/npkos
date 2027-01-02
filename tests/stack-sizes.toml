@@ -5,11 +5,10 @@
 # translations before reusing frames, even when the allocator cannot run.
 
 # Boot, diagnostics and firmware
-main = { O2 = 2184, reason = "The initial boot stack holds the processor survey and inlined log buffers before the heap is ready." }
+main = { O2 = 1208, reason = "The initial boot stack holds the processor survey and inlined log buffers before the heap is ready." }
 "npk.exceptions.report" = { O2 = 1384, reason = "Register and backtrace formatting needs private buffers on the fault stack without allocation." }
 "npk.firmware.search" = { O0 = 4312, reason = "Keep the BIOS search page intact while checking a candidate that can straddle pages." }
 "npk.firmware.read_directory" = { O2 = 4280, reason = "Inlining the BIOS search brings its separate 4 KiB scan page into the directory reader." }
-"npk.physical.prepare_memory" = { O2 = 1432, reason = "Boot builds the physical map and decodes the memory limit before it can allocate scratch storage." }
 "npk.stacks.enter_stacks" = { O2 = 1608, reason = "Keep the six stack bases and inlined mapping and rollback state on the old boot stack." }
 
 # Guarded areas and callers with an inlined editor
@@ -35,7 +34,7 @@ main = { O2 = 2184, reason = "The initial boot stack holds the processor survey 
 "npk.container_probe.transfer" = { O0 = 3416, reason = "Hold the reservations and owning container results through a low-memory transfer." }
 "npk.copy_probe.exercise" = { O2 = 5048, reason = "Inlined cross-page copy tests retain independent record buffers, sentinels and clock samples." }
 "npk.copy_probe.other_roots" = { O2 = 1928, reason = "The program-root comparison keeps private edit state through root switches." }
-"npk.external_probe.acpi" = { O0 = 4424, O2 = 4488, reason = "A page of independent firmware bytes checks the mapped ACPI range." }
+"npk.external_probe.acpi" = { O0 = 4344, O2 = 4488, reason = "A page of independent firmware bytes checks the mapped ACPI range." }
 "npk.external_probe.leaf" = { O2 = 1432, reason = "Keep a private editor and walk path for checking external mapping attributes." }
 "npk.flush_probe.exercise" = { O2 = 3816, reason = "Keep two root editors and detached translation state during live invalidation tests." }
 "npk.flush_probe.many" = { O2 = 1896, reason = "The ninth removal exercises a full batch of eight retained invalidations." }
@@ -67,11 +66,10 @@ main = { O2 = 2184, reason = "The initial boot stack holds the processor survey 
 
 # Test functions, including the two deliberate interrupt stack loads
 "npk.areas_test.devices" = { O2 = 1256, reason = "Two separate 512-byte copies retain the directory and the platform table." }
-"npk.areas_test.discovery" = { O0 = 3800, O2 = 3224, reason = "Independent directory and table copies test repeated ACPI lookups before device setup." }
+"npk.areas_test.discovery" = { O0 = 3752, O2 = 3224, reason = "Independent directory and table copies test repeated ACPI lookups before device setup." }
 "npk.areas_test.listing" = { O2 = 2440, reason = "The MADT listing needs both firmware buffers and sixteen decoded items." }
 "npk.areas_test.nearby" = { O2 = 1784, reason = "Keep both ACPI buffers, sixteen MADT entries and eight affinity records for the borrowed view." }
 "npk.faults.exercise_body" = { O2 = 1352, reason = "The fault injection paths inline the early memory survey before allocation." }
-"npk.guarded.exercise" = { O2 = 2456, reason = "Inlined guarded boot keeps root editor state on the original stack during setup." }
 "npk.interrupt_stack.forty" = { O0 = 41064, O2 = 40984, reason = "Force stack exhaustion in the interrupt handler with a live 40 KiB array." }
 "npk.interrupt_stack.twenty" = { O0 = 20584, O2 = 20504, reason = "Keep 20 KiB live over a nested interrupt to verify the device stack." }
 "npk.preempt_test.trial" = { O2 = 1048, reason = "Inlined worker setup and timing output keep the join and report state together." }
@@ -79,35 +77,10 @@ main = { O2 = 2184, reason = "The initial boot stack holds the processor survey 
 "npk.threads_test.trial" = { O2 = 1256, reason = "Inlined exchange and join tests retain their shared references and results." }
 
 # Individual test entry points can inline kernel setup
-"apic_test::main" = { O2 = 2072, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"areas_test::main" = { O2 = 2408, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"buddy_test::main" = { O2 = 1720, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"clock_test::main" = { O2 = 2504, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"copy_test::main" = { O2 = 1880, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"early_test::main" = { O0 = 4168, O2 = 4872, reason = "An independent byte per frame checks the 13 MiB early allocation range." }
-"faults::main" = { O2 = 1976, reason = "The guarded fault test inlines root setup with two editor values." }
-"flush_test::main" = { O2 = 1720, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"frames_test::main" = { O2 = 1976, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"heap_test::main" = { O2 = 1928, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"hold_test::main" = { O2 = 1848, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"areas_test::main" = { O2 = 1192, reason = "The absent-directory case needs a 512-byte search buffer beside the boot processor survey." }
+"clock_test::main" = { O2 = 1400, reason = "Clock checks keep two processor surveys, comparison rates and serial check state." }
+"early_test::main" = { O0 = 4168, O2 = 3736, reason = "An independent byte per frame checks the 13 MiB early allocation range." }
 "layout_test::main" = { O0 = 8376, O2 = 8248, reason = "Two full CPU blocks check the size, alignment and stride of per-CPU storage." }
-"lock_lists::main" = { O2 = 1832, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"lock_test::main" = { O2 = 1752, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
 "log_test::main" = { O2 = 1752, reason = "Keep message copies and formatting buffers independent of the log under test." }
-"memory_test::main" = { O2 = 1592, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"once_test::main" = { O2 = 2024, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"page_test::main" = { O2 = 1768, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"pat_test::main" = { O2 = 1832, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"preempt_test::main" = { O2 = 2024, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"ref_test::main" = { O2 = 1768, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"reserve_test::main" = { O2 = 1720, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"slabs_test::main" = { O2 = 1768, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"sleep_lock_test::main" = { O2 = 2024, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"space::main" = { O2 = 1928, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"table_test::main" = { O2 = 1720, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"tables_test::main" = { O2 = 2088, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"text_test::main" = { O2 = 1720, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"thread_stacks::main" = { O2 = 2072, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"threads_test::main" = { O2 = 2024, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"turns_test::main" = { O2 = 2024, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
-"wait_test::main" = { O2 = 2024, reason = "Inlined boot needs the 70 reservation spans before the allocator is ready." }
+"slabs_test::main" = { O2 = 1544, reason = "The reuse check keeps 128 live block addresses across calls to the allocator." }
+"thread_stacks::main" = { O2 = 1032, reason = "The stack handover test inlines thread table setup beside the boot processor survey." }

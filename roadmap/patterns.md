@@ -364,9 +364,17 @@ The [ELF reader](../src/formats/elf.npk) asks for at most three pieces of a file
 
 An image with `map_fault` still needs interpreter lookup. Handle errors there while the old program is intact. At mapping time fail the new program if `map_fault` is set. Otherwise check the chosen load bias, final page ranges and permissions before mapping anything.
 
+## A boot record
+
+The [shared record](../src/formats/handoff.npk) separates counts in the kernel copy from the physical spans occupied by the loader. Use `boot_entries()` and `boot_modules()` for the copied rows. Use the spans in `boot_info()` for reservations. Two 48-byte descriptors can occupy a 96-byte map. A 24-byte entry in the kernel copy says nothing about that count.
+
+Before copying, check `room` with the proposed counts and the actual array capacities. Slot zero holds the kernel command and slot `i + 1` holds module `i`'s name. A missing line has no source span. A supplied empty line occupies its terminator. Only the copied text length belongs in the slice.
+
+Validate the source format in its producer, then check `fits` before publishing. [PVH](../src/formats/pvh.npk) checks every module and name address even before the first write. The [boot CPU](../src/nucleus/boot.npk) takes the capture once, then publishes stage 2. Keep the arrays and reservation scratch in kernel state. For the common readers take a field pointer to the snapshot. Return a scalar count from the helper and slice permanent storage at the caller.
+
 ## Reading an ACPI table
 
-After `prepare_blocks` on the boot CPU with the kernel root active, pass `(raw boot_info()).rsdp` and caller storage to [read_directory](../src/kernel/firmware.npk). Zero as the address selects the BIOS search. Zero as the returned length means there is no usable copy. Only pass the exact successful prefix to `find_table`, together with a four-byte signature and a separate destination. That call returns the byte count of the first matching table it can copy, or zero. On failure either destination may contain partial data.
+After `prepare_blocks` on the boot CPU with the kernel root active, pass `raw boot_rsdp()` and caller storage to [read_directory](../src/kernel/firmware.npk). Only `NIL` selects the BIOS search. A supplied but unusable address, including zero, fails. Zero as the returned length means there is no usable copy. Only pass the exact successful prefix to `find_table`, together with a four-byte signature and a separate destination. That call returns the byte count of the first matching table it can copy, or zero. On failure either destination may contain partial data.
 
 The [guest test](../tests/kernel/areas_test.npk) uses small arrays for known Q35 tables. For larger requests use fallible storage. Check the whole header again after copying. The [host tests](../tests/host/acpi_test.npk) exercise the same decoder on truncated inputs.
 

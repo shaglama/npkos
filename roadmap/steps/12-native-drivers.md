@@ -8,7 +8,7 @@ npkos starts on ordinary computers and uses what most of them have. The drivers 
 
 Use QEMU where it models the device. Record the exact model and test unsupported features with a simulated peer and then on [real devices](#m1218-on-real-devices). A driver must tolerate removal during any operation. All ones can be a legal register value. Check the device's rules and the bus state before declaring it gone. Stop submissions, drain handlers and finish each request once. Keep every DMA owner until the nucleus can prove that the device has stopped or can no longer reach the memory.
 
-**Where to start.** The [firmware experiment](../../research/2027-01-01-firmware.md) boots a probe. The kernel still starts through PVH. Read **After** for the order. M12.22 and M12.23 can start independently. Keep the results of the smaller cards with their tests. The original cards still own the final comparisons and hardware runs.
+**Where to start.** The [firmware experiment](../../research/2027-01-01-firmware.md) boots a probe. The kernel still starts through PVH. Read **After** for the order. M12.24 and M12.25 can start independently. Keep the results of the smaller cards with their tests. The original cards still own the final comparisons and hardware runs.
 
 | Work | First checks | Integration |
 | :--- | :--- | :--- |
@@ -447,7 +447,13 @@ Keep memory that cannot support the window's write-back policy out of the free r
 
 **Must catch** deriving the entry count from the reserved map length divided by the PVH stride. Two 48-byte EFI descriptors must never expose four entries.
 
-**State** open
+**State** done (#103)
+
+**As built** The [boot record](../../src/formats/handoff.npk) names its producer and counts up to 1,024 copied map entries and 32 modules. Each command has a 2,048-byte slot. The source span distinguishes a supplied empty line from an absent one. The ACPI root address, framebuffer, EFI descriptors and system table each have their own presence flag. Only [PVH](../../src/formats/pvh.npk) supplies a record at boot. It checks the last module and name before writing the first row. The [nucleus](../../src/nucleus/boot.npk) publishes once.
+
+The [reservation tests](../../tests/host/reservations_test.npk) put two 40-byte or two 48-byte descriptors in a 96-byte allocation across a page boundary. Both cases expose two rows and leave the same six free runs. Dividing the allocation by 24 exposed four rows and failed with status 13 at both levels. Replay with `scripts/plant.py boot-count`. The [PVH tests](../../tests/host/pvh_test.npk) check the copy buffers after a bad final name. The [guest](../../tests/kernel/boot_test.npk) checks a high payload and absent firmware fields after the identity mapping is gone.
+
+Moving reservation scratch space into kernel state reduced [boot stack use in the main image](../../research/2027-01-01-handoff.md). The guarded stack setup keeps its own frame under W15.
 
 ### M12.24 The x86 zero page
 

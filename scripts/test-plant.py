@@ -13,7 +13,7 @@ class PlantedFaults(unittest.TestCase):
         names = {fault.name for fault in faults()}
         required = {"moved-field", "busy-tss", "unused-load", "swapped-registers",
                     "lost-trail", "double-fault-stack", "lost-limit", "missing-eoi",
-                    "early-exit", "unqualified-errors", "efi-stride"}
+                    "early-exit", "unqualified-errors", "efi-stride", "boot-count"}
         self.assertFalse(required - names, required - names)
 
     def test_unique_site(self):
@@ -50,6 +50,13 @@ class PlantedFaults(unittest.TestCase):
         verify(fault, fault.expect)
         with self.assertRaises(RuntimeError):
             verify(fault, "build failed\n" + fault.expect)
+
+    def test_host_level(self):
+        fault = next(item for item in faults() if item.name == "boot-count")
+        message = "npkos: tests/host/reservations_test.npk at -O2 failed with status 13"
+        verify(fault, message, "O2")
+        with self.assertRaises(RuntimeError):
+            verify(fault, message, "O0")
 
     def test_harmless_edit(self):
         layout = next(item for item in faults() if item.name == "moved-field")

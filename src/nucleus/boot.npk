@@ -2,8 +2,10 @@ mod:boot;
 
 use "./door.npk".{KernelState, kernel_state, start_info_address, address_of};
 use "../formats/memory_map.npk".{Entry};
-use "../formats/pvh.npk".{
-    Source, Snapshot, Status, Module, capture, MAPPED, LINE_BYTES, MAP_BYTES, MODULE_BYTES
+use "../formats/pvh.npk".{Source, capture};
+use "../formats/handoff.npk".{
+    Snapshot, Status, Module, MAPPED, LINE_BYTES, MAX_ENTRIES, MAX_MODULES,
+    entry_limit, module_limit
 };
 
 // floor_start calls this before main. Only the first caller may touch
@@ -20,7 +22,7 @@ pub func:take_handoff = Status() never fails {
     Source:loader = Source{ base: 1u64, bytes: low =>! uint8[] };
     uint64:start = (raw start_info_address()) =>! uint64;
     Status:status = raw capture(loader, start, @s.handoff,
-        s.entries[0i64...1024i64], s.modules[0i64...32i64], s.lines[0i64...67584i64]);
+        s.entries[0i64...MAX_ENTRIES], s.modules[0i64...MAX_MODULES], s.lines[0i64...67584i64]);
     if (status == Status.Ready) { s.boot_stage.store(2i64); }
     pass status;
 };
@@ -39,15 +41,15 @@ pub func:boot_info = Snapshot() never fails {
 
 pub func:boot_entries = fixed Entry[]() never fails {
     KernelState->:s = raw kernel_state();
-    Snapshot:h = raw boot_info();
-    int64:n = (h.map.length =>! int64) / MAP_BYTES;
+    if (s.boot_stage.load() != 2i64) { pass s.entries[0i64...0i64]; }
+    int64:n = raw entry_limit(@s.handoff, MAX_ENTRIES);
     pass s.entries[0i64...n];
 };
 
 pub func:boot_modules = fixed Module[]() never fails {
     KernelState->:s = raw kernel_state();
-    Snapshot:h = raw boot_info();
-    int64:n = (h.modules.length =>! int64) / MODULE_BYTES;
+    if (s.boot_stage.load() != 2i64) { pass s.modules[0i64...0i64]; }
+    int64:n = raw module_limit(@s.handoff, MAX_MODULES);
     pass s.modules[0i64...n];
 };
 
@@ -59,16 +61,24 @@ pub func:module_command = fixed uint8[](int64:index) never fails {
     pass s.lines[first...first + mods[index].command.length];
 };
 
+pub func:boot_rsdp = uint64?() never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.boot_stage.load() != 2i64) { pass NIL; }
+    Snapshot->:h = @s.handoff;
+    pass h.rsdp;
+};
+
 pub func:command_bytes = fixed uint8[]() never fails {
     KernelState->:s = raw kernel_state();
-    Snapshot:h = raw boot_info();
+    if (s.boot_stage.load() != 2i64) { pass string_bytes(""); }
+    Snapshot->:h = @s.handoff;
     pass s.lines[0i64...h.command.length];
 };
 
 pub func:command_line = string() never fails {
-    Snapshot:h = raw boot_info();
-    if (h.command.length == 0i64) { pass ""; }
+    fixed uint8[]:bytes = raw command_bytes();
+    if (bytes.len == 0i64) { pass ""; }
     KernelState->:s = raw kernel_state();
     int64:address = raw address_of(@s.lines[0]);
-    pass string_from_bytes(#wild_ptr<uint8>(address), h.command.length);
+    pass string_from_bytes(#wild_ptr<uint8>(address), bytes.len);
 };
