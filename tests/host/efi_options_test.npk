@@ -1,0 +1,66 @@
+mod:efi_options_test;
+
+use "../../src/formats/memory_map.npk".{Span};
+use "../../src/formats/handoff.npk".{Line, LINE_BYTES, line_present};
+use "../../src/formats/efi_options.npk".{efi_command};
+
+func:little = uint64(fixed uint8[]:b, int64:at, int64:n) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...n) {
+        v = v | ((b[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:inspect = int32(fixed uint8[]:b, uint8[]:out) never fails {
+    int64:i = 0i64;
+    while (i < b.len) decreases b.len - i {
+        if (b.len - i < 22i64) { pass 3i32; }
+        Span:s = Span{ start: raw little(b, i, 8i64), length: raw little(b, i + 8i64, 8i64) };
+        int64:n = raw little(b, i + 16i64, 2i64) =>! int64;
+        int64:room = raw little(b, i + 18i64, 2i64) =>! int64;
+        int64:size = raw little(b, i + 20i64, 2i64) =>! int64;
+        bool:reject = size == 65535i64;
+        if (reject) { size = 0i64; }
+        i += 22i64;
+        if (n + size > b.len - i || room > LINE_BYTES + 1i64) { pass 4i32; }
+        for (int64:j in 0i64...out.len) { out[j] = 165u8; }
+        int64:stop = i + n;
+        Line?:answer = raw efi_command(s, b[i...stop], out[1i64...1i64 + room]);
+        if ((answer == NIL) != reject) { pass 5i32; }
+        if (!reject) {
+            Line:l = answer ??! Unreachable;
+            if (l.source.start != s.start || l.source.length != s.length || l.length != size
+                || raw line_present(l) != (n > 0i64)) { pass 6i32; }
+        }
+        if (out[0i64] != 165u8) { pass 7i32; }
+        for (int64:j in 0i64...size) {
+            if (out[j + 1i64] != b[stop + j]) { pass 8i32; }
+        }
+        for (int64:j in size + 1i64...out.len) {
+            if (out[j] != 165u8) { pass 9i32; }
+        }
+        i = stop + size;
+    }
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 2i32; }
+    if (input.value.len == 0i64) { exit 2i32; }
+    uint8[2051]:storage = [];
+    exit raw inspect(string_bytes(input.value), storage[0i64...2051i64]);
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 1
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak) { exit 1i32; },
+        // until here
+        (*) { exit 1i32; }
+    }
+    pass 1i32;
+};

@@ -3,10 +3,13 @@
 bits 64
 default rel
 global efi_main, entry_pointer, image_fits, end_payload
+global loaded_image, save_options, option_address, option_count, option_bytes
 
 ConOut          equ 64
 BootServices    equ 96
 OpenProtocol    equ 280
+LoadOptionsSize equ 48
+LoadOptions     equ 56
 ImageBase       equ 64
 ImageSize       equ 72
 CalculateCrc32  equ 344
@@ -57,6 +60,12 @@ efi_main:
         mov     eax, [rsp + 32]
         cmp     eax, [checksum]
         jne     .reject
+        mov     rax, [rsp + 48]
+        mov     edx, [rax + LoadOptionsSize]
+        mov     rcx, [rax + LoadOptions]
+        call    save_options
+        test    eax, eax
+        jz      .reject
         mov     rcx, [rsp + 56]
         mov     rcx, [rcx + ConOut]
         lea     rdx, [ready]
@@ -82,6 +91,50 @@ image_fits:
 .done:
         ret
 
+; Loaded Image supplies a byte count and a firmware-owned pointer. Keep
+; the raw bytes for efi_command on a Nitpick stack. Publish only the copy.
+save_options:
+        xor     eax, eax
+        test    edx, edx
+        jz      .absent
+        cmp     edx, option_end - option_bytes
+        ja      .done
+        test    edx, 1
+        jnz     .done
+        test    rcx, rcx
+        jz      .done
+        mov     r9, rcx
+        add     r9, rdx
+        jc      .done
+        mov     r10, 800000000000h     ; low canonical identity mapping
+        cmp     r9, r10
+        ja      .done
+        lea     r8, [option_bytes]
+        lea     r10, [option_end]
+        cmp     rcx, r10
+        jae     .copy
+        lea     r10, [option_address]
+        cmp     r9, r10
+        ja      .done
+.copy:
+        xor     r10d, r10d
+.next:
+        mov     r11b, [rcx + r10]
+        mov     [r8 + r10], r11b
+        inc     r10
+        cmp     r10, rdx
+        jb      .next
+        mov     [option_address], r8
+        mov     [option_count], edx
+        jmp     .ok
+.absent:
+        mov     [option_address], rax
+        mov     [option_count], eax
+.ok:
+        mov     eax, 1
+.done:
+        ret
+
 align 4
 loaded_image:
         dd 05b1b31a1h
@@ -91,6 +144,10 @@ ready:  dw 'n','p','k','o','s',' ','E','F','I',' ','r','e','a','d','y',13,10,0
 
 section .data
 entry_pointer: dq efi_main
+option_address: dq 0
+option_count:   dd 0
+option_bytes:   times 4098 db 0         ; 2048 UTF-16 units plus a possible zero
+option_end:
 
 section .npkos rdata align=8
 length:   dd end_payload - payload

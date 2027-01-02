@@ -9,9 +9,11 @@ import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic
 
+from efi_options import check, packet, LINE
+
 OVMF = Path(os.environ.get("OVMF", "/usr/share/OVMF")).resolve()
 MARKER = b"npkos EFI ready\r\n"
-REPORT = Struct("<QQQ")
+REPORT = Struct("<QQQQI")
 LOAD_ERROR = (1 << 63) + 1
 
 
@@ -34,7 +36,7 @@ def fallback(command, folder):
             guest.kill()
 
 
-def boot(image, label, expected=None, fixed_up=True):
+def boot(image, label, expected=None, fixed_up=True, options=b""):
     with TemporaryDirectory() as directory:
         folder = Path(directory)
         (folder / "BOOTX64.EFI").write_bytes(image)
@@ -61,14 +63,29 @@ def boot(image, label, expected=None, fixed_up=True):
                         "isa-debug-exit,iobase=0x501,iosize=4"])
         guest = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, timeout=60)
         data = (folder / "report").read_bytes()
-        if guest.returncode != 1 or len(data) != REPORT.size:
-            raise SystemExit(f"{label}: QEMU exit {guest.returncode}, report {data!r}")
-        status, entry, pointer = REPORT.unpack(data)
+        if guest.returncode != 1 or len(data) != REPORT.size + len(options):
+            raise SystemExit(f"{label}: QEMU exit {guest.returncode}, report {data[:64]!r}")
+        status, entry, pointer, address, size = REPORT.unpack_from(data)
         if not 0 < entry < 128 << 20 or pointer != (entry if fixed_up else 0x100001000):
             raise SystemExit(f"{label}: entry {entry:#x}, relocated pointer {pointer:#x}")
         if status != expected or (MARKER in guest.stdout) != (expected == 0):
             raise SystemExit(f"{label}: status {status:#x}, console {guest.stdout[-512:]!r}")
+        saved = data[REPORT.size:]
+        if saved != options:
+            raise SystemExit("EFI command changed when the caller reused its options")
+        if size != len(saved) or address != (entry + 4096 + 20 if saved else 0):
+            raise SystemExit(f"{label}: invalid command span {address:#x}, {size} bytes")
         print(f"ok  OVMF  {label}, entry {entry:#x}, pointer {pointer:#x}, status {status:#x}")
+        return saved, address
+
+
+def verify_options(program, manager):
+    for label, text in (("UTF-16 options", "quiet café=界 🗺"), ("full command", "x" * LINE)):
+        original = (text + "\0").encode("utf-16-le")
+        saved, address = boot(manager(original), label, 0, options=original)
+        check(program, packet(saved, text.encode(), start=address), label)
+    boot(manager(b"x\0y"), "odd option length", LOAD_ERROR)
+    boot(manager(bytes(2 * (LINE + 2))), "overlong options", LOAD_ERROR)
 
 
 def verify(image, original, probe, sections):

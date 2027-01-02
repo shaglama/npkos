@@ -39,6 +39,8 @@ for root in "${roots[@]}"; do
             scripts/check-boot-params.py "$test_program"
         elif [[ $root == tests/host/pe_test.npk ]]; then
             LLVM_BIN="$LLVM_BIN" scripts/make-image.py --test "$test_program"
+        elif [[ $root == tests/host/efi_options_test.npk ]]; then
+            python3 scripts/efi_options.py "$test_program"
         elif [[ $root == tests/host/efi_map_test.npk ]]; then
             scripts/check-efi-map.py "$test_program"
         elif [[ $root == tests/host/elf_test.npk ]]; then
