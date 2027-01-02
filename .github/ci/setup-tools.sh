@@ -31,4 +31,5 @@ if [[ ${NPKOS_CI_SKIP_APT:-0} != 1 ]]; then
 fi
 scripts/toolchain.sh
 scripts/acpi-bios.sh
-scripts/grub-bios.sh
+scripts/loader-tools.sh bios
+scripts/loader-tools.sh efi

@@ -96,10 +96,15 @@ def running(snapshot, ram, record, work, module, pages, length, extra):
     mods = stage + 8 + 248 + 1024 * 24
     taken = mods + 32 * 40 + 67584 + 8 + 80
     app = entry - PAGE
-    live = [(app, end - app), (work, 49 * PAGE), (base, count * PAGE), (module, pages * PAGE)]
+    live = [(app, end - app), (work, 49 * PAGE), (base, count * PAGE)]
+    if module:
+        live.append((module, pages * PAGE))
+    elif pages or length:
+        raise SystemExit("missing EFI module address")
     if extra:
         live.append((extra, PAGE))
     if (unpack_from("<Q", ram, stage) != (2,)
+            or unpack_from("<QQ", ram, stage + 8 + 24) != (int(bool(module)), len(live))
             or unpack_from("<QQ", ram, mods) != (module, length)
             or [unpack_from("<QQ", ram, taken + 16 * i) for i in range(len(live))] != live):
         raise SystemExit("wrong kernel module or reservation after EFI entry")

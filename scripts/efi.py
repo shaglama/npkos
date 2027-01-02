@@ -26,35 +26,43 @@ def started(output, text):
             raise SystemExit(f"missing kernel message {marker!r} in {output[-768:]!r}")
 
 
+def volume(folder, image):
+    (folder / "BOOTX64.EFI").write_bytes(image)
+    subprocess.run(["mformat", "-i", "disk.img", "-C", "-T", "32768", "::"],
+                   cwd=folder, check=True)
+    subprocess.run(["mmd", "-i", "disk.img", "::/EFI", "::/EFI/BOOT"],
+                   cwd=folder, check=True)
+    subprocess.run(["mcopy", "-i", "disk.img", "BOOTX64.EFI", "::/EFI/BOOT/"],
+                   cwd=folder, check=True)
+
+
+def run_disk(folder, firmware, display, capture, cpu="max"):
+    (folder / "code.fd").symlink_to(firmware / "OVMF_CODE_4M.fd")
+    shutil.copyfile(firmware / "OVMF_VARS_4M.fd", folder / "vars.fd")
+    command = [
+        "qemu-system-x86_64", "-nodefaults", "-no-user-config", "-no-reboot",
+        "-display", "none", "-machine", "q35,accel=tcg", "-cpu", cpu, "-m", "128M",
+        "-drive", "if=pflash,format=raw,readonly=on,file=code.fd",
+        "-drive", "if=pflash,format=raw,file=vars.fd", "-drive", "format=raw,file=disk.img",
+        "-serial", "stdio",
+    ]
+    if display:
+        command.extend(["-device", "VGA"])
+    command.extend(["-debugcon", "file:report", "-device",
+                    "isa-debug-exit,iobase=0x501,iosize=4"])
+    if capture:
+        command[command.index("-machine") + 1] += ",memory-backend=guestmem"
+        command.extend(["-object", "memory-backend-file,id=guestmem,size=128M,"
+                        "share=on,mem-path=ram.bin"])
+    return subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, timeout=60)
+
+
 def boot(image, label, expected=None, fixed_up=True, options=b"", *, tables=None, display=False,
          initrd=None, exit_check=None, cpu="max"):
     with TemporaryDirectory() as directory:
         folder = Path(directory)
-        (folder / "BOOTX64.EFI").write_bytes(image)
-        subprocess.run(["mformat", "-i", "disk.img", "-C", "-T", "32768", "::"],
-                       cwd=folder, check=True)
-        subprocess.run(["mmd", "-i", "disk.img", "::/EFI", "::/EFI/BOOT"],
-                       cwd=folder, check=True)
-        subprocess.run(["mcopy", "-i", "disk.img", "BOOTX64.EFI", "::/EFI/BOOT/"],
-                       cwd=folder, check=True)
-        (folder / "code.fd").symlink_to(OVMF / "OVMF_CODE_4M.fd")
-        shutil.copyfile(OVMF / "OVMF_VARS_4M.fd", folder / "vars.fd")
-        command = [
-            "qemu-system-x86_64", "-nodefaults", "-no-user-config", "-no-reboot",
-            "-display", "none", "-machine", "q35,accel=tcg", "-cpu", cpu, "-m", "128M",
-            "-drive", "if=pflash,format=raw,readonly=on,file=code.fd",
-            "-drive", "if=pflash,format=raw,file=vars.fd", "-drive", "format=raw,file=disk.img",
-            "-serial", "stdio",
-        ]
-        if display:
-            command.extend(["-device", "VGA"])
-        command.extend(["-debugcon", "file:report", "-device",
-                        "isa-debug-exit,iobase=0x501,iosize=4"])
-        if exit_check is not None:
-            command[command.index("-machine") + 1] += ",memory-backend=guestmem"
-            command.extend(["-object", "memory-backend-file,id=guestmem,size=128M,"
-                            "share=on,mem-path=ram.bin"])
-        guest = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, timeout=60)
+        volume(folder, image)
+        guest = run_disk(folder, OVMF, display, exit_check is not None, cpu)
         data = (folder / "report").read_bytes()
         if expected is None:
             if guest.returncode != 1 or MARKER not in guest.stdout or data:

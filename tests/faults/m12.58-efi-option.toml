@@ -1,0 +1,7 @@
+name = "efi-option"
+file = "tests/boot/loaders/linux.conf"
+old = "options npkos=managers\ninitrd /initramfs"
+new = 'options initrd=\initramfs npkos=managers'
+test = "efi"
+case = "managers"
+expect = "systemd-boot passed the initrd option without the archive"
