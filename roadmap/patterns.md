@@ -372,7 +372,18 @@ Use the [device and configuration](#reading-a-usb-configuration) from the same e
 
 `packet` counts bytes per packet, `burst` counts packets per transaction and `transactions` counts transactions per service interval. The last two counts start at one. For periodic transfers use `period_us` for the requested interval and `bytes` for the payload budget. A companion can request less than the product of the three limits. A zero budget offers no payload. For bulk and control both periodic fields are zero. A bulk endpoint's `streams` is the decoded count, zero if unsupported.
 
-The [checks](../scripts/check-usb-pipes.py) cover the limits of individual pipes. Resolving feedback pairs and string references, checking available power and scheduling transfers remain separate work.
+The [checks](../scripts/check-usb-pipes.py) cover the limits of individual pipes. Use the [binding check](#binding-a-usb-configuration) to verify power, interface associations, feedback pairs and string references before binding a driver.
+
+## Binding a USB configuration
+
+Use `raw usb_bind(d, c, speed, budget_ma)` on a validated [device and configuration](#reading-a-usb-configuration) once the port's link speed and available current in milliamps are known.
+
+1. Keep the [configuration copy alive](../tests/refuse/return_usb_binding.npk) and unchanged while the `Binding` or any [borrowed setting](../tests/refuse/return_usb_bound_setting.npk) lives. Checked fields such as `power_ma` are [sealed](../tests/refuse/replace_usb_power.npk).
+2. `usb_bind` runs `usb_pipes`, checks configuration `bmAttributes` (bit 7 set, bits 4..0 zero), scales `bMaxPower` by 2 mA at USB 2.0 speeds and 8 mA at Enhanced SuperSpeed against `budget_ma`, validates Interface Association Descriptors (type 11), rejects nonzero reserved bits in endpoint `bmAttributes` and validates explicit and implicit isochronous feedback endpoints across all settings.
+3. Use `raw usb_bound_setting(@b, number, alternate)` and `raw usb_bound_pipe(@b, number, alternate, index)` to inspect settings and pipes, `raw usb_association(@b, number)` and `raw usb_association_at(@b, i)` for IADs, and `raw usb_feedback(@b, number, alternate, index)` to resolve explicit or implicit feedback for an asynchronous OUT or adaptive IN isochronous data endpoint.
+4. Use `raw usb_string_indices(d, @b, out)` to collect every distinct nonzero string index across the device, configuration, IADs and interface settings in deterministic order without modifying `out` on insufficient space. Use `raw usb_choose_language(lang_bytes, preferred)` on descriptor zero before fetching text with `usb_string`.
+
+The [checks](../scripts/check-usb-bind.py) verify power, associations, feedback and string references on the host. No bus transfers or driver binding happen here.
 
 ## Reading USB strings
 

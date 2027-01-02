@@ -1177,4 +1177,8 @@ The [host test](../../scripts/check-usb-pipes.py) covers every endpoint zero cod
 
 **Must catch** scaling `bMaxPower` by 2 mA instead of 8 mA at Enhanced SuperSpeed so a configuration that exceeds the port budget is accepted.
 
-**State** in work (m12.64/usb-binding)
+**State** done (#126)
+
+**As built** The [binding check](../../src/formats/usb.npk) runs `usb_pipes` first, validates configuration `bmAttributes` and scales `bMaxPower` by 2 mA at USB 2.0 speeds and 8 mA at Enhanced SuperSpeed against the caller's `budget_ma`. It validates Interface Association Descriptors (type 11) for length, nonzero count and class, bounds, disjointness and contiguous placement immediately before their interfaces, checks reserved bits in endpoint `bmAttributes`, verifies explicit and implicit isochronous feedback pairs and minimum feedback packet sizes, and exposes lookups through the [checked binding view](../patterns.md#binding-a-usb-configuration). It also deduplicates nonzero string indices across device, configuration, association and interface descriptors and chooses a language ID from descriptor zero.
+
+The [host test](../../scripts/check-usb-bind.py) passes 5,091 cases at both optimization levels (and 14,797 cases with `--generated 5000`), including all 256 `bmAttributes` and `bMaxPower` values, 255 and 256 IADs, multi-endpoint ascending feedback numbers and cross-interface UAC2-style implicit feedback. Both builds also match the three virtual USB devices on the development guest without crediting them toward M12.39. Scaling SuperSpeed `bMaxPower` by 2 mA instead of 8 mA let a 400 mA configuration pass a 150 mA budget and failed both builds with exit 5; replay with `scripts/plant.py usb-power`. M12.39 retains the hundred physical device captures and the hour of generated inputs before driver binding.
