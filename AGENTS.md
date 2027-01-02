@@ -24,6 +24,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/abi.py` | regenerate the Linux ABI modules from `abi/*.toml` and verify with `scripts/abi.py --check` |
 | `scripts/failsafe.py ROOT…` | update the marked error arms after `scripts/toolchain.sh`. Add `--check` to report stale roots without writing |
 | `scripts/test.sh` | all checks, as in CI |
+| `scripts/plant.py [NAME]` | replay one [planted fault](tests/faults/) or the whole nightly set. Use `--check` to check definitions and edit sites without building |
 | `scripts/stack-sizes.py` | recheck the last full kernel build and compare its largest frames with `origin/main` or local `main` |
 | `scripts/build.sh -O2 src/npkos.npk` | one kernel, as `build/O2/npkos.elf` |
 | `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |
@@ -166,6 +167,7 @@ For [interpreters](roadmap/patterns.md#following-an-interpreter) keep the script
 
 ## Tests
 
+- Save each reproducible fault in [tests/faults/](tests/faults/). Match one site, pick a specific diagnostic and run `scripts/plant.py NAME`. For a boot use the full case name from [cases.toml](tests/boot/cases.toml). The runner checks the clean kernel first. See [verification](roadmap/verification.md#the-rule-of-the-planted-fault).
 - Run `scripts/test.sh` for fresh [frame sizes](scripts/stack-sizes.py) across all images. Check the caller when a helper gets inlined, even in a test. Above 1 KiB at `-O2` or 3 KiB at `-O0`, look for unnecessary copies first. An unavoidable frame needs an exact name, a byte limit per affected level and a reason in [stack-sizes.toml](tests/stack-sizes.toml). Remove an exception when the frame fits again.
 - Every kernel and host program needs a [generated error arm](roadmap/patterns.md#a-kernel-for-a-test). Keep special cases and dynamic raises above the marks. Use the module's name for a declared error. Preserve the [runtime import](src/nucleus/runtime.npk) when the kernel needs the heap. Run `scripts/test-failsafe.py` and check the affected roots with `scripts/failsafe.py --check ROOT…`.
 - A kernel in `tests/kernel/` can use [check.npk](tests/kernel/check.npk). Start with `Checks:t = raw checks_start();` and end with `exit raw checks_finish(@t);`. Put the names in order in `checks` in [cases.toml](tests/boot/cases.toml). Use `serial` for exact output such as a panic. Use `{symbol: NAME}` for an instruction address. [faults.asm](tests/kernel/faults.asm) sends values that vary between builds or processors through a separate debug port for comparison.

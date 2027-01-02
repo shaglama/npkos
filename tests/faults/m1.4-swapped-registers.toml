@@ -1,0 +1,11 @@
+name = "swapped-registers"
+file = "src/floor/x86_64/entry.asm"
+old = """
+pop     r11
+        pop     r10"""
+new = """
+pop     r10
+        pop     r11"""
+test = "boot"
+case = "interrupt entry and return"
+expect = "FAIL breakpoint preserves registers and DF"

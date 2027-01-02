@@ -233,7 +233,11 @@ A new workflow runs all of them each night, with a time limit, on `main` only. I
 
 **Must catch** a planted fault that changes nothing, such as a changed comment: the script reports that the test passed.
 
-**State** open
+**State** done (#100)
+
+**As built** The [runner](../../scripts/plant.py) checks the unchanged copy before each of the [ten faults](../../tests/faults/). M1.4 has two, one for registers and one for the interrupted error trail. The seven boot faults use the ordinary serial and exit checks at both levels. The other three check the generated layout, the optimized register loads and the compiler's diagnosis of ambiguous error names.
+
+The [nightly job](../../.github/workflows/nightly.yml) runs on `main` at 04:17 UTC with a 30 minute limit. Pull requests run the [runner tests](../../scripts/test-plant.py) and check that each edit still fits exactly once. Changing only a comment in `layout.toml` produced `test passed with the fault in place` and a failing exit. See [how to add a fault](../verification.md#the-rule-of-the-planted-fault).
 
 ### M1.11 The kernel's log
 

@@ -1,0 +1,7 @@
+name = "missing-eoi"
+file = "src/nucleus/pic.npk"
+old = "\n    drop port_out8(PRIMARY, 20hexu8);"
+new = ""
+test = "boot"
+case = "4000 timer interrupts during arithmetic and error handling"
+expect = "still running after 30 seconds, last serial line: ok reject empty interval"
