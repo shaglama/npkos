@@ -4,6 +4,9 @@ bits 64
 default rel
 global probe
 extern efi_prepare, efi_workspace, efi_exit
+%if ENTER_KERNEL
+extern efi_enter
+%endif
 extern efi_stage, efi_unstage, efi_main, payload
 %include "exit_layout.inc"
 
@@ -188,6 +191,11 @@ report:
         cmp     rcx, ExitLimit
         ja      failed
         rep outsb
+%if ENTER_KERNEL
+        mov     rcx, rbx
+        xor     edx, edx
+        jmp     efi_enter
+%endif
 %endif
 passed:
         xor     eax, eax

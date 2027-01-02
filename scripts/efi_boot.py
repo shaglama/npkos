@@ -21,6 +21,19 @@ INPUT = 4 * PAGE + 8
 HEADER = "<19Q"
 
 
+def available(work, image, record, raw, system, length, base, size):
+    h = unpack_from(HEADER, record)
+    rows = list(MODEL["expected"](raw, h[1]))
+    live = [(0, 1 << 20), (work, 49 * PAGE), (h[16], h[15] - h[16]),
+            (image[0], h[12] * PAGE), (system, length), (base, size),
+            (h[7], h[8] * PAGE), (h[18], PAGE if h[18] else 0)]
+    for p, n in live:
+        if n:
+            start = p & -PAGE
+            rows.append((start, ((p + n + PAGE - 1) & -PAGE) - start, 2, 0))
+    return MODEL["free_runs"](rows, 0)
+
+
 def packet(work, image, root, stack, record, data, raw, want=None, short=0):
     text = b""
     runs = []
@@ -28,16 +41,7 @@ def packet(work, image, root, stack, record, data, raw, want=None, short=0):
     if want is not None:
         text, system, length, rsdp, base, size = want
         text = text.encode()
-        h = unpack_from(HEADER, record)
-        rows = list(MODEL["expected"](raw, h[1]))
-        live = [(0, 1 << 20), (work, 49 * PAGE), (h[16], h[15] - h[16]),
-                (image[0], h[12] * PAGE), (system, length), (base, size),
-                (h[7], h[8] * PAGE), (h[18], PAGE if h[18] else 0)]
-        for p, n in live:
-            if n:
-                start = p & -PAGE
-                rows.append((start, ((p + n + PAGE - 1) & -PAGE) - start, 2, 0))
-        runs = MODEL["free_runs"](rows, 0)
+        runs = available(work, image, record, raw, system, length, base, size)
     prefix = pack("<17Q", work, *image, root, stack, len(record), len(data), len(raw),
                   short, want is not None, len(text), len(runs), system, length, rsdp, base, size)
     return prefix + record + data + raw + text + b"".join(pack("<2Q", *run) for run in runs)
@@ -76,6 +80,7 @@ def live(program, ram, snapshot, sections, work, staged, raw, submitted, extra, 
         # Substitute the initial key after the descriptor array changed.
         stale = record[:24] + record[32:40] + record[32:]
         check(program, packet(work, image, root, stack, stale, data, raw), "stale OVMF key")
+    return available(work, image, record, raw, *want[1:3], *want[4:])
 
 
 def fixtures():

@@ -24,10 +24,18 @@ def plan(snapshot, kernel):
     if (span > 5 * FIRST or bottom % PAGE or top - bottom != 65536
             or bottom < data[3] + data[5] or top > data[3] + data[6]):
         raise SystemExit("EFI kernel or boot stack outside the temporary mapping")
-    return pack("<II", span, top - LINK) + kernel[:344]
+    entry = image.names["efi_start"]
+    sites = image.names["smap_sites"]
+    end = image.names["smap_end"]
+    if (not LINK < entry < LINK + image.segments[0][1] - FIRST
+            or not image.names["constants_start"] <= sites < end <= image.names["data_start"]
+            or (end - sites) % 16):
+        raise SystemExit("EFI entry or patch list outside its load")
+    return (pack("<II", span, top - LINK) + kernel[:344]
+            + pack("<III", entry - LINK, sites - LINK, end - LINK))
 
 
-def check_tables(data, base, root, entry, loads):
+def check_tables(data, base, root, entry, loads, active=False):
     # Reconstruct pages from the linked virtual ranges, including every
     # unused slot. Never use a guest entry as a pointer into the dump.
     words = [0] * (TABLES * 512)
@@ -59,10 +67,42 @@ def check_tables(data, base, root, entry, loads):
                 access = 1 if entry <= address < entry + 2 * PAGE else NX | 3
                 words[child * 512 + j] = address | access
     for i, (word, want) in enumerate(zip(unpack_from(f"<{len(words)}Q", data), words)):
+        if active and want:
+            # After use, allow hardware A/D changes only on the
+            # corresponding present entries and writable leaves.
+            table = i // 512
+            leaf = 3 <= table <= 5 or table >= 8 or (table == 7 and want & 128)
+            word &= ~(0x60 if leaf and want & 2 else 0x20)
         if word != want:
             if i == 3 * 512 + (FIRST + root - base) // PAGE - 1:
                 raise SystemExit("wrong final EFI kernel mapping")
             raise SystemExit(f"EFI table word {i} is {word:#x}, expected {want:#x}")
+
+
+def running(snapshot, ram, record, work, module, pages, length, extra):
+    base, count, root, stack, end, entry, _ = record
+    image = Image(snapshot)
+    kernel = snapshot.read_bytes()
+    loads = [unpack_from("<II6Q", kernel, 120 + i * 56) for i in range(4)]
+    span, top = unpack_from("<II", plan(snapshot, kernel))
+    if (base + span != root or stack != base + top or count != span // PAGE + TABLES
+            or not FIRST <= base < root <= len(ram) - TABLES * PAGE):
+        raise SystemExit("wrong kernel location after EFI entry")
+    check_tables(ram[root:root + TABLES * PAGE], base, root, entry, loads, active=True)
+    # Check both the exact module span and the entire live reservation
+    # prefix retained in KernelState, independent of frame rounding.
+    state = base + image.names["kernel_state"] - LINK
+    stage = state + 5 * 8 + 1024 * 256
+    mods = stage + 8 + 248 + 1024 * 24
+    taken = mods + 32 * 40 + 67584 + 8 + 80
+    app = entry - PAGE
+    live = [(app, end - app), (work, 49 * PAGE), (base, count * PAGE), (module, pages * PAGE)]
+    if extra:
+        live.append((extra, PAGE))
+    if (unpack_from("<Q", ram, stage) != (2,)
+            or unpack_from("<QQ", ram, mods) != (module, length)
+            or [unpack_from("<QQ", ram, taken + 16 * i) for i in range(len(live))] != live):
+        raise SystemExit("wrong kernel module or reservation after EFI entry")
 
 
 def verify(host, level, snapshot, sections, ram, record, code):

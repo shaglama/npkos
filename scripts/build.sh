@@ -29,12 +29,14 @@ if ! "$sizes_only"; then rm -f "$out.elf"; fi
 entries=floor_start,floor_resume,floor_trap,floor_after_interrupt,floor_panic,floor_stack_exhausted,memcpy,memmove,memset,memcmp,bcmp
 # npkc omits noinline from IR (N15). Keep token cleanup out of the
 # ordinary free path and the guarded stack setup's two page table
-# editors out of its callers. In the test images preserve the two stack sizes,
+# editors out of its callers. The complete bootstrap mapping check also
+# needs its own frame. In the test images preserve the two stack sizes,
 # the register dump's breakpoint and the trace's three Nitpick callers.
 attributes=(-force-attribute=noredzone -force-attribute=npk.tokens.return_token:noinline
-    -force-attribute=npk.stacks.enter_stacks:noinline)
+    -force-attribute=npk.stacks.enter_stacks:noinline
+    -force-attribute=npk.tables.bootstrap_intact:noinline)
 case "$2" in
-    */loader_test.npk) entries+=,image_delta,moved_root ;;
+    */loader_test.npk|*/npkos.npk) entries+=,image_delta,moved_root ;;
     */lock_test.npk) entries+=,npk.lock_probe.inside,npk.lock_probe.tick,npk_dalloc ;;
     */ref_test.npk) entries+=,npk.ref_probe.inspect ;;
     */reserve_test.npk) entries+=,npk.reserve_probe.inspect ;;

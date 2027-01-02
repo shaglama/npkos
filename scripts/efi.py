@@ -1,14 +1,12 @@
-"""Run BOOTX64.EFI on disposable media. Only the test caller uses QEMU ports."""
+"""Run BOOTX64.EFI on disposable media. Check the kernel and return paths."""
 
 from mmap import ACCESS_READ, mmap
 import os
 from pathlib import Path
-from select import select
 import shutil
 from struct import Struct
 import subprocess
 from tempfile import TemporaryDirectory
-from time import monotonic
 
 from efi_options import check, packet, LINE
 from efi_tables import live
@@ -18,29 +16,18 @@ OVMF = Path(os.environ.get("OVMF", "/usr/share/OVMF")).resolve()
 MARKER = b"npkos EFI ready\r\n"
 REPORT = Struct("<QQQQI")
 LOAD_ERROR = (1 << 63) + 1
+UNSUPPORTED = (1 << 63) + 3
 
 
-def fallback(command, folder):
-    # The unmodified application returns to the boot manager. Stop emulation
-    # on the console marker, without depending on the next firmware choice.
-    with subprocess.Popen(command, cwd=folder, stdout=subprocess.PIPE) as guest:
-        deadline = monotonic() + 60
-        output = bytearray()
-        try:
-            while MARKER not in output:
-                left = deadline - monotonic()
-                if left <= 0 or not select([guest.stdout], [], [], left)[0]:
-                    raise SystemExit(f"EFI fallback timed out: {output[-512:]!r}")
-                block = os.read(guest.stdout.fileno(), 4096)
-                if not block or len(output) > 65536:
-                    raise SystemExit(f"missing EFI fallback marker: {output[-512:]!r}")
-                output.extend(block)
-        finally:
-            guest.kill()
+def started(output, text):
+    lines = output.replace(b"\r", b"").splitlines()
+    for marker in (b"npkos: Nitpick on the bare machine", b'command line: "' + text.encode() + b'"'):
+        if sum(line.endswith(b"] " + marker) for line in lines) != 1:
+            raise SystemExit(f"missing kernel message {marker!r} in {output[-768:]!r}")
 
 
 def boot(image, label, expected=None, fixed_up=True, options=b"", *, tables=None, display=False,
-         initrd=None, exit_check=None):
+         initrd=None, exit_check=None, cpu="max"):
     with TemporaryDirectory() as directory:
         folder = Path(directory)
         (folder / "BOOTX64.EFI").write_bytes(image)
@@ -54,17 +41,13 @@ def boot(image, label, expected=None, fixed_up=True, options=b"", *, tables=None
         shutil.copyfile(OVMF / "OVMF_VARS_4M.fd", folder / "vars.fd")
         command = [
             "qemu-system-x86_64", "-nodefaults", "-no-user-config", "-no-reboot",
-            "-display", "none", "-machine", "q35,accel=tcg", "-cpu", "max", "-m", "128M",
+            "-display", "none", "-machine", "q35,accel=tcg", "-cpu", cpu, "-m", "128M",
             "-drive", "if=pflash,format=raw,readonly=on,file=code.fd",
             "-drive", "if=pflash,format=raw,file=vars.fd", "-drive", "format=raw,file=disk.img",
             "-serial", "stdio",
         ]
         if display:
             command.extend(["-device", "VGA"])
-        if expected is None:
-            fallback(command, folder)
-            print("ok  OVMF  EFI/BOOT/BOOTX64.EFI reached the console")
-            return
         command.extend(["-debugcon", "file:report", "-device",
                         "isa-debug-exit,iobase=0x501,iosize=4"])
         if exit_check is not None:
@@ -73,16 +56,28 @@ def boot(image, label, expected=None, fixed_up=True, options=b"", *, tables=None
                             "share=on,mem-path=ram.bin"])
         guest = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, timeout=60)
         data = (folder / "report").read_bytes()
+        if expected is None:
+            if guest.returncode != 1 or MARKER not in guest.stdout or data:
+                raise SystemExit(f"{label}: QEMU exit {guest.returncode}, {guest.stdout[-768:]!r}")
+            started(guest.stdout, options.decode("utf-16le").rstrip("\0"))
+            print(f"ok  OVMF  {label} reached the normal kernel")
+            return
         if exit_check is not None:
+            if guest.returncode == 5 and b"npkos: EFI invalid start record" in guest.stdout:
+                from efi_exit import REPORT as EXIT_REPORT
+                row = EXIT_REPORT.unpack_from(data)
+                if row[13] == 2 and row[10] == row[11] != row[3]:
+                    raise SystemExit("EFI kernel refused the previous key with the refreshed map")
             if guest.returncode == 11 and not data and MARKER in guest.stdout:
                 raise SystemExit("EFI loader rejected a wrong kernel frame and released the claim")
             if guest.returncode == 9 and data == b"stale" and MARKER in guest.stdout:
                 raise SystemExit("EFI exit resubmitted the stale key")
             if guest.returncode != 1 or MARKER not in guest.stdout:
-                raise SystemExit(f"{label}: QEMU exit {guest.returncode}, report {data[:128]!r}")
+                raise SystemExit(f"{label}: QEMU exit {guest.returncode}, report {data[:128]!r}, {guest.stdout[-768:]!r}")
             with (folder / "ram.bin").open("rb") as file:
                 with mmap(file.fileno(), 0, access=ACCESS_READ) as ram:
-                    print(f"ok  OVMF  {label}, {exit_check(data, ram)}")
+                    result = exit_check(data, ram, guest.stdout)
+                    print(f"ok  OVMF  {label}, {result}")
             return
         if initrd is not None and guest.returncode == 3 and data == bytes(32):
             raise SystemExit("EFI lookup missed the installed initramfs provider")
@@ -94,7 +89,7 @@ def boot(image, label, expected=None, fixed_up=True, options=b"", *, tables=None
         status, entry, pointer, address, size = REPORT.unpack_from(data)
         if not 0 < entry < 128 << 20 or pointer != (entry if fixed_up else 0x100001000):
             raise SystemExit(f"{label}: entry {entry:#x}, relocated pointer {pointer:#x}")
-        if status != expected or (MARKER in guest.stdout) != (expected == 0):
+        if status != expected or (MARKER in guest.stdout) != (expected in (0, UNSUPPORTED)):
             raise SystemExit(f"{label}: status {status:#x}, console {guest.stdout[-512:]!r}")
         saved = data[REPORT.size:stop]
         if saved != options:
@@ -122,8 +117,8 @@ def verify_options(program, manager, tables):
     saved, address = boot(manager(original), "VGA with command", 0, options=original,
                           tables=tables, display=True)
     check(program, packet(saved, text.encode(), start=address), "VGA command")
-    # Call the unmodified entry as well as the ownership probe below.
-    boot(manager(b"", 1), "initramfs through efi_main", 0, tables=tables)
+    # Check preparation and return with a provider before the ownership probe.
+    boot(manager(b"", 1), "initramfs preparation and return", 0, tables=tables)
     boot(manager(b"", 5), "oversized initramfs discovery", LOAD_ERROR)
 
 
@@ -154,11 +149,14 @@ def verify_prefix(image, original, probe, sections):
             raise SystemExit(f"test caller changed {name!r}")
 
 
-def verify(image, original, probe, sections, tables):
+def verify(image, original, trial, layout, probe, sections, tables):
+    verify_prefix(image, original, trial, layout)
     verify_prefix(image, original, probe, sections)
-    boot(image, "fallback")
-    boot(probe, "returned success", 0, tables=tables)
-    boot(probe, "VGA display", 0, tables=tables, display=True)
+    boot(image, "EFI/BOOT/BOOTX64.EFI")
+    boot(image, "CPU without SMAP", cpu="max,-smap")
+    boot(probe, "CPU without SYSCALL", UNSUPPORTED, cpu="max,-syscall")
+    boot(trial, "returned success", 0, tables=tables)
+    boot(trial, "VGA display", 0, tables=tables, display=True)
     _, at, size, _ = sections[b".npkos"]
     changed = bytearray(probe)
     changed[at:at + 4] = b"\xff" * 4

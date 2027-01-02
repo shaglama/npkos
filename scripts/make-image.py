@@ -48,7 +48,7 @@ def manager(folder, child, options, provider=0):
     return images[0]
 
 
-def assemble(folder, kernel, probe=False, provider=False, exit_mode=None):
+def assemble(folder, kernel, probe=False, provider=False, exit_mode=None, enter=False):
     if not 64 <= len(kernel) <= LIMIT:
         raise PayloadSizeError("EFI payload must occupy 64 bytes through 8 MiB")
     (folder / "payload.elf").write_bytes(kernel)
@@ -63,7 +63,7 @@ def assemble(folder, kernel, probe=False, provider=False, exit_mode=None):
         for source in sources:
             obj = source.stem + ".obj"
             subprocess.run([tool, "-fwin64", f"-I{sources[0].parent}/", f"-DPROVIDER={int(provider)}",
-                            f"-DEXIT_MODE={exit_mode or 0}",
+                            f"-DEXIT_MODE={exit_mode or 0}", f"-DENTER_KERNEL={int(enter)}",
                             f"-DPAYLOAD_CRC={crc32(kernel)}", source,
                             "-o", obj], cwd=folder, check=True)
             objects.append(obj)
@@ -151,7 +151,7 @@ def mutations(image):
 
 def exercise(folder, program):
     # Envelope fixtures never authorize a kernel allocation.
-    (folder / "plan.bin").write_bytes(bytes(8 + 344))
+    (folder / "plan.bin").write_bytes(bytes(8 + 344 + 12))
     kernel = run_path(str(ROOT / "scripts/check-kernel-image.py"))["fixture"]()
     image, code = assemble(folder, kernel)
     check(program, packet(image, kernel, code, True), "linked application")
@@ -194,28 +194,36 @@ def build(folder, level, boots):
     (folder / "plan.bin").write_bytes(plan(snapshot, kernel))
     image, code = assemble(folder, kernel)
     check(host / ("pe_test." + level), packet(image, kernel, code, True), "kernel application")
+    if boots:
+        from efi import boot as run_boot, verify, verify_initrd, verify_options, verify_prefix
+        from efi_boot import OPTIONS
+        from efi_exit import live
     if boots == "all":
-        from efi import verify, verify_options
-        probe, _ = assemble(folder, kernel, probe=True)
+        trial, _ = assemble(folder, kernel, probe=True)
+        refusal, _ = assemble(folder, kernel, probe=True, provider=2)
         tables = host / ("efi_tables_test." + level)
-        verify(image, sections(image), probe, sections(probe), tables)
+        verify(image, sections(image), trial, sections(trial), refusal, sections(refusal), tables)
         verify_options(host / ("efi_options_test." + level),
-                       lambda options, reply=0: manager(folder, probe, options, reply), tables)
+                       lambda options, reply=0: manager(folder, trial, options, reply), tables)
+        run_boot(manager(folder, image, OPTIONS, 1), "efi_main with initramfs", options=OPTIONS)
     if boots in ("all", "initrd"):
-        from efi import verify_initrd, verify_prefix
         child, _ = assemble(folder, kernel, probe=True, provider=True)
         verify_prefix(image, sections(image), child, sections(child))
         verify_initrd(host, level, lambda options, reply: manager(folder, child, options, reply))
-    if boots in ("all", "exit"):
-        from efi import boot as run_boot, verify_prefix
-        from efi_exit import live
-        from efi_boot import OPTIONS
+    for group in ("exit", "entry"):
+        if boots not in ("all", group):
+            continue
+        enter = group == "entry"
         for mode, label in ((1, "changed map"), (0, "stable map"), (2, "exit errors")):
-            child, _ = assemble(folder, kernel, exit_mode=mode)
+            if enter and mode == 2:
+                continue
+            child, _ = assemble(folder, kernel, exit_mode=mode, enter=enter)
             verify_prefix(image, sections(image), child, sections(child))
+            if enter:
+                label = "kernel with " + label
             run_boot(manager(folder, child, OPTIONS, 1), label, 0, display=mode == 0,
-                     exit_check=lambda data, ram: live(host, level, mode, data, ram, snapshot,
-                                                       sections(child)))
+                     exit_check=lambda data, ram, output: live(host, level, mode, data, ram, snapshot,
+                                                               sections(child), output if enter else None))
     (folder / "BOOTX64.EFI").write_bytes(image)
     (folder / "BOOTX64.EFI").replace(output)
     print(f"Built {output.relative_to(ROOT)} with {len(kernel)} kernel bytes")
@@ -234,6 +242,8 @@ if __name__ == "__main__":
                        help="run the LoadFile2 probe alone")
     boots.add_argument("--boot-exit", dest="boots", action="store_const", const="exit",
                        help="run the exit probes alone")
+    boots.add_argument("--boot-entry", dest="boots", action="store_const", const="entry",
+                       help="boot the kernel with stable and refreshed EFI maps")
     args = parser.parse_args()
     if args.boots and args.test:
         parser.error("firmware boots need a kernel at -O0 or -O2")

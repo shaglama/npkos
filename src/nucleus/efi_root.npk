@@ -1,0 +1,94 @@
+mod:efi_root;
+
+use "./door.npk".{bootstrap_root, image_bounds, image_sections, Sections, load64};
+use "./boot.npk".{boot_setup, boot_info};
+use "../formats/memory_map.npk".{Span};
+use "../formats/handoff.npk".{Origin};
+
+fixed uint64:PAGE = 4096u64;
+fixed uint64:LARGE = 2097152u64;
+fixed uint64:NX = 1u64 << 63u64;
+
+// Inspect only the contiguous allocation, never a pointer from an entry.
+// Accessed can change on a present entry, dirty only on writable leaves.
+func:matches = bool(uint64:table, uint64:i, uint64:want, bool:writable) never fails {
+    uint64:word = raw load64((table + i * 8u64) =>! int64);
+    if (want != 0u64) {
+        word = word & ~20hexu64;
+        if (writable) { word = word & ~40hexu64; }
+    }
+    pass word == want;
+};
+
+func:high = bool(uint64:p, uint64:base) never fails {
+    Sections:s = raw image_sections();
+    for (uint64:i in 0u64...1536u64) {
+        uint64:word = 0u64;
+        if (i >= 256u64) {
+            uint64:at = base + (i - 256u64) * PAGE;
+            if (at < p) {
+                word = at | 1u64;
+                if (at >= s.constants) { word = word | NX; }
+                if (at >= s.data) { word = word | 2u64; }
+            }
+        }
+        if (!(raw matches(p + 3u64 * PAGE, i, word, (word & 2u64) != 0u64))) { pass false; }
+    }
+    pass true;
+};
+
+// EFI code occupies the two pages after the PE headers. All other
+// identity leaves are writable and NX, except the absent kernel alias.
+func:low = bool(uint64:p, uint64:base, uint64:code) never fails {
+    uint64:next = p + 8u64 * PAGE;
+    uint64:stop = p + 14u64 * PAGE;
+    for (uint64:i in 0u64...512u64) {
+        uint64:at = i * LARGE;
+        if ((at >= p || at + LARGE <= base)
+            && (at >= code + 2u64 * PAGE || at + LARGE <= code)) {
+            if (!(raw matches(p + 7u64 * PAGE, i, at | NX | 83hexu64, true))) { pass false; }
+            continue;
+        }
+        if (next >= stop || !(raw matches(p + 7u64 * PAGE, i, next | 3u64, false))) { pass false; }
+        for (uint64:j in 0u64...512u64) {
+            uint64:q = at + j * PAGE;
+            uint64:word = q | NX | 3u64;
+            if (q >= base && q < p) { word = 0u64; }
+            else if (q >= code && q < code + 2u64 * PAGE) { word = q | 1u64; }
+            if (!(raw matches(next, j, word, (word & 2u64) != 0u64))) { pass false; }
+        }
+        next += PAGE;
+    }
+    for (uint64:i in 0u64...((stop - next) / 8u64)) {
+        if (!(raw matches(next, i, 0u64, false))) { pass false; }
+    }
+    pass true;
+};
+
+pub func:efi_root_intact = bool() never fails {
+    if ((raw boot_info()).origin != Origin.Efi) { pass false; }
+    Span:image = raw image_bounds();
+    uint64:p = raw bootstrap_root();
+    if (p == 0u64 || p != ((image.start + image.length + 4095u64) & ~4095u64)
+        || p > 1073741824u64 - 14u64 * PAGE) { pass false; }
+    fixed Span[]:claims = raw boot_setup();
+    if (claims.len < 3i64 || claims[2].start != image.start
+        || claims[2].length != p + 14u64 * PAGE - image.start) { pass false; }
+    for (uint64:i in 0u64...512u64) {
+        uint64:root = 0u64;
+        uint64:upper = 0u64;
+        uint64:directory = 0u64;
+        uint64:lower = 0u64;
+        if (i == 0u64) {
+            root = p + 6u64 * PAGE + 3u64;
+            lower = p + 7u64 * PAGE + 3u64;
+        }
+        if (i == 511u64) { root = p + PAGE + 3u64; }
+        if (i == 510u64) { upper = p + 2u64 * PAGE + 3u64; }
+        if (i < 3u64) { directory = p + (3u64 + i) * PAGE + 3u64; }
+        if (!(raw matches(p, i, root, false)) || !(raw matches(p + PAGE, i, upper, false))
+            || !(raw matches(p + 2u64 * PAGE, i, directory, false))
+            || !(raw matches(p + 6u64 * PAGE, i, lower, false))) { pass false; }
+    }
+    pass raw high(p, image.start) && raw low(p, image.start, claims[0].start + PAGE);
+};

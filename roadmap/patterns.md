@@ -415,7 +415,7 @@ The [loader probe](../src/nucleus/loader_probe.npk) uses a single PVH module bel
 
 ## Running the copy
 
-Only [loader_test](../tests/kernel/loader_test.npk) may ask `stage_kernel` to run the copy. The [build](../scripts/build.sh) exports `image_delta` and `moved_root` to its assembly. In every other image the compiler can treat both as zero. Pass `false` to stop after copying. With `true`, it checks the fixed PVH root, places the image at 9 MiB plus one page and fills [nine temporary tables](../src/nucleus/handoff_tables.npk). Their storage belongs to the writable load. The linked end must fit below or at KBASE + 6 MiB. The low identity mapping starts **after** the complete footprint. Only early grants need it.
+Only [loader_test](../tests/kernel/loader_test.npk) may ask `stage_kernel` to run the copy. The [build](../scripts/build.sh) exports `image_delta` and `moved_root` to its assembly. The ordinary kernel also exports both for EFI. The other test images can treat both as zero. Pass `false` to stop after copying. With `true`, it checks the fixed PVH root, places the image at 9 MiB plus one page and fills [nine temporary tables](../src/nucleus/handoff_tables.npk). Their storage belongs to the writable load. The linked end must fit below or at KBASE + 6 MiB. The low identity mapping starts **after** the complete footprint. Only early grants need it.
 
 [The assembly](../tests/kernel/loader_test.asm) compares the copied text and constants with the running image, checks the data word and the zero fill, then installs any SMAP patches in the copy. The executable pages are read-only as soon as they are mapped by the new root. Keep IF clear on the boot CPU. No call, push or stack write can intervene between copying the live stack and loading CR3. The stack, processor tables and captured handoff keep their virtual addresses. Both physical images stay reserved.
 
@@ -441,7 +441,7 @@ Use `scripts/build.sh --efi -O2 src/npkos.npk` for a fresh kernel and its host c
 
 Pass [check_application](../src/formats/pe.npk) the original ELF bytes, their CRC32 and the code length from the input object. Keep the first instruction at RVA 4096. The reader reconstructs the two sets of section offsets using 512-byte file sectors and 4 KiB memory pages. Every absolute address needs a specific expected `DIR64` location and value. The zero entry after the current fixup is padding.
 
-Use `scripts/make-image.py -O2 --boot` after building. The [runner](../scripts/efi.py) boots the unmodified application first. For the return checks it appends a [test caller](../tests/boot/efi/return.asm) and compares the original bytes at each virtual address. Only test code uses the QEMU report and exit ports. The [firmware convention](https://uefi.org/specs/UEFI/2.11/02_Overview.html) requires 32 bytes of home space and a 16-byte aligned stack before a call. Keep live locals clear of the outgoing arguments.
+Use `scripts/make-image.py -O2 --boot` after building. The [runner](../scripts/efi.py) boots the unmodified application first. For the return checks it appends a [test caller](../tests/boot/efi/return.asm) and compares the original bytes at each virtual address. Only test callers use the binary report port. A kernel boot must reach the normal serial messages and status at the QEMU exit port. The [firmware convention](https://uefi.org/specs/UEFI/2.11/02_Overview.html) requires 32 bytes of home space and a 16-byte aligned stack before a call. Keep live locals clear of the outgoing arguments.
 
 ## Keeping the EFI command
 
@@ -473,7 +473,7 @@ Use only the map whose key succeeded at `ExitBootServices`. Pass its entries and
 
 ## Leaving boot services
 
-Only the [exit probe](../tests/boot/efi/exit.asm) currently uses [efi_exit](../src/floor/x86_64/efi/exit.inc). Pass the boot services pointer to `efi_workspace`. Zero means failure. A successful allocation has [49 pages](../src/floor/x86_64/efi/exit_layout.inc) below the first GiB. Give `efi_prepare` the record at `base + ExitInitrd`. On a return to firmware, call `efi_finish` before releasing the entire workspace.
+The [application](../src/floor/x86_64/efi/enter.inc) and [exit probe](../tests/boot/efi/exit.asm) both use [efi_exit](../src/floor/x86_64/efi/exit.inc). Pass the boot services pointer to `efi_workspace`. Zero means failure. A successful allocation has [49 pages](../src/floor/x86_64/efi/exit_layout.inc) below the first GiB. Give `efi_prepare` the record at `base + ExitInitrd`. On a return to firmware, call `efi_finish` before releasing the entire workspace.
 
 Finish all allocations and protocol calls. Call `efi_exit` at application priority with the image handle, boot services, workspace base and address of a continuation. The loader offers one page first. On a larger size request it offers the requested bytes plus up to a page of slack from the preallocated 128 KiB. A stale key requires another full map read. The limits are eight map calls and four exit attempts in total.
 
@@ -487,7 +487,7 @@ On success reserve `ExitPages` pages from `ExitKernel`, including the tables at 
 
 On rejection the loader tries to release the original allocation. Check the status. A failed release can still leave a claim. On a return after successful staging, call `efi_unstage` with the same arguments before `efi_finish` and workspace release. No release is allowed after the first exit attempt.
 
-The [probe](../tests/boot/efi/exit.asm) stops on the workspace stack. For a future switch, `ExitStack` is a physical address. Use `0xffffffff80100000 + (ExitStack - ExitKernel)` for the kernel's stack top in the new root. Keep the continuation in EFI code until the high branch is active. The old PVH entry expects 32-bit state.
+The [probe](../tests/boot/efi/exit.asm) can stop on the workspace stack to inspect the staged bytes. `ExitStack` is a physical address. Use `0xffffffff80100000 + (ExitStack - ExitKernel)` for the kernel's stack top in the new root. Keep the continuation in EFI code until the high branch is active. The old PVH entry expects 32-bit state.
 
 ## An accepted EFI record
 
@@ -498,7 +498,17 @@ Check the exit status before reading the [workspace](../src/floor/x86_64/efi/exi
 3. Give `efi_capture` the checked record, both slices, a snapshot pointer and the entries, modules, lines and reservation arrays in kernel state. Only `Ready` publishes a snapshot. Discard the scratch arrays on failure. A module uses the second command slot even though it has no name.
 4. Keep the first `setup_count` spans of `taken` through every survey. For EFI these are the whole application, exit workspace, combined kernel and table allocation, optional module allocation and optional extra loader page. [reserve](../src/formats/reservations.npk) passes that count to `reserve_loader` and adds the firmware spans. Consumers read only `payload.length` bytes of a module. Using that length for its reservation can lose part of the last page even when every free frame looks correct.
 
-The [host test](../tests/host/efi_boot_test.npk) performs these steps with the accepted bytes from OVMF. Its simulated addresses describe guest memory only. The probe still uses the firmware root.
+The [host test](../tests/host/efi_boot_test.npk) performs these steps with the accepted bytes from OVMF. Its simulated addresses describe guest memory only. The early probe uses the firmware root. The entry test continues under the temporary root.
+
+## Entering from EFI
+
+[efi_main](../src/floor/x86_64/efi/start.asm) keeps the original module record on the firmware stack for cleanup. [efi_launch](../src/floor/x86_64/efi/enter.inc) copies it into the workspace before staging. On return release each live allocation exactly once. After the first exit attempt only the continuation may run. It halts on failure. Keep the successful path free of firmware calls, including output.
+
+The file checked by `kernel_plan` supplies the entry offset and the bounds of the SMAP patch list through [plan](../scripts/efi_kernel.py). Check the processor before leaving firmware. While the destination is writable, install the SMAP instructions if supported. Clear global translations before loading CR3. Stay in the identity-mapped EFI text until jumping to `efi_start`. The 32-bit PVH entry is separate.
+
+[efi_start](../src/floor/x86_64/boot.asm) selects the linked stack, derives `image_delta` from CR3 and the rounded linked end, and reloads CS before `high_start`. Keep the stack header out of the usable stack. [boot_efi](../src/nucleus/efi_start.npk) adds the header back when checking the physical top. Only this kernel links the EFI capture. Keep the table pages immediately after the image so the [live verifier](../src/nucleus/efi_root.npk) can compare every slot without following any guest entry.
+
+Use `scripts/make-image.py -O2 --boot-entry` for the two instrumented boots. The [test caller](../tests/boot/efi/exit.asm) replaces every service in its proxy with a trap on success. The full `--boot` run also uses the unmodified application from the fallback path and from a boot manager with a provider. Repeat at `-O0`. Replay the previous-key fault with `scripts/plant.py efi-stale`.
 
 ## A Linux structure
 

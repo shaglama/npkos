@@ -1,0 +1,7 @@
+name = "efi-stale"
+file = "src/floor/x86_64/efi/exit.inc"
+old = "mov     rcx, [rsp + 64]\n        mov     [rbx + ExitKey], rcx"
+new = "mov     rcx, [rbx + ExitFirst]\n        mov     [rbx + ExitKey], rcx"
+test = "efi"
+case = "entry"
+expect = "EFI kernel refused the previous key with the refreshed map"
