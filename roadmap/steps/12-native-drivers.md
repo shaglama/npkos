@@ -491,7 +491,7 @@ Carry the actual base through the temporary and final roots, aliases, frame rese
 
 **Must catch** a destination whose file bytes fit but whose last zero-filled page overlaps a module.
 
-**State** open
+**State** in work (m12.25/placement)
 
 ### M12.26 A relocatable EFI application
 
