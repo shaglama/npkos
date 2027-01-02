@@ -50,6 +50,16 @@ func:configure = Controller?(LocalApic->:a, Mode:mode) never fails {
     pass Controller{ mode: mode, id: id, entries: last + 1i64 };
 };
 
+// Restore the boot CPU's virtual wire for the legacy controller. The
+// PIC supplies its own vector and receives the only EOI (SDM 3A 13.8).
+pub func:route_pic = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    LocalApic->:a = @s.apic;
+    if (a.stage.load() != 2i64) { pass false; }
+    drop reg_put(a, 350hexi64, 700hexu32);
+    pass (raw reg_get(a, 350hexi64) & 10700hexu32) == 700hexu32;
+};
+
 // IF stays clear through publication. After touching hardware a failure
 // keeps the mapping and prevents reuse of the partly initialized state.
 pub func:start_apic = Controller?(Processor->:cpu, bool:extended) never fails {

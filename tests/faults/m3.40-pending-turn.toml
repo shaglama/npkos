@@ -1,0 +1,7 @@
+name = "pending-turn"
+file = "src/nucleus/scheduler_tick.npk"
+old = "drop account(q, m.time.ns);"
+new = "drop account(q, m.time.ns);\n    drop reschedule(false);"
+test = "boot"
+case = "scheduler tick handoff with a pending IRQ0 and a pinned worker"
+expect = "  at ../../src/nucleus/preempt_probe.npk:{at: src/nucleus/preempt_probe.npk#pending_turn}"

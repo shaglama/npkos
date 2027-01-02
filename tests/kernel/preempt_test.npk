@@ -9,9 +9,14 @@ use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/runtime.npk".{HeapBadHold};
 use "../../src/nucleus/lock_error.npk".{LockOrder, InvalidLockPair};
 use "../../src/nucleus/preempt_probe.npk".{
-    BeforeYield, exercise_preemption, exercise_deferred, exercise_idle, exercise_copy, measure_shares
+    BeforeYield, exercise_preemption, exercise_deferred, exercise_idle, exercise_copy,
+    measure_shares, local_shares, exercise_handoff
 };
 use "../../src/kernel/words.npk".{word_is};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/kernel/time.npk".{counter_rate};
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/nucleus/timekeeper.npk".{install_clock};
 use "../../src/drivers/uart.npk".{Uart, uart_console, uart_write_signed, uart_write};
 use "../support/guarded.npk".{exercise};
 error:InHandler;
@@ -29,16 +34,36 @@ pub func:inside = NIL() never fails {
     pass NIL;
 };
 
-func:trial = int32() never fails {
-    if (raw word_is("share")) {
-        Uart:u = raw uart_console();
-        int64[3]:ticks = raw measure_shares();
-        for (int64:n in ticks) {
-            drop uart_write_signed(@u, n);
-            drop uart_write(@u, "\n");
-        }
-        pass 0i32;
+func:show_shares = int32(int64[3]:ticks) never fails {
+    Uart:u = raw uart_console();
+    for (int64:n in ticks) {
+        drop uart_write_signed(@u, n);
+        drop uart_write(@u, "\n");
     }
+    pass 0i32;
+};
+
+func:start_turn_clock = bool(Processor->:cpu) never fails {
+    pass raw install_clock(cpu, raw counter_rate(cpu));
+};
+
+func:share_handoff = int32() never fails {
+    Processor:cpu = raw boot_processor();
+    if (!(raw start_turn_clock(@cpu))) { pass 2i32; }
+    pass raw show_shares(raw local_shares(@cpu));
+};
+
+func:handoff = int32() never fails {
+    Processor:cpu = raw boot_processor();
+    if (!(raw start_turn_clock(@cpu))) { pass 2i32; }
+    Checks:t = raw checks_start();
+    drop check(@t, "transfer a live scheduler tick", raw exercise_handoff(
+        @cpu, raw word_is("pending")));
+    pass raw checks_finish(@t);
+};
+
+func:trial = int32() never fails {
+    if (raw word_is("share")) { pass raw show_shares(raw measure_shares()); }
     Checks:t = raw checks_start();
     if (raw word_is("copy")) {
         drop check(@t, "interrupt and resume the copy with its own AC", raw exercise_copy());
@@ -53,6 +78,10 @@ func:trial = int32() never fails {
 };
 
 func:main = int32(cstring[]:_~argv) {
+    if (raw word_is("handoff")) {
+        if (raw word_is("share")) { exit raw exercise(share_handoff); }
+        exit raw exercise(handoff);
+    }
     exit raw exercise(trial);
 };
 

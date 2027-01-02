@@ -138,6 +138,9 @@ totals: xor     eax, eax
         inc     eax
 .out:   ret
 
+; The copy test uses 18 for setup and 19 and 20 for its two workers.
+COPY_MODE  equ  18
+LOCAL_MODE equ  21
 probe:  cmp     esi, 6
         je      .set
         cmp     esi, 7
@@ -152,12 +155,14 @@ probe:  cmp     esi, 6
         je      .set
         cmp     esi, 13
         je      .measure
-        cmp     esi, 18
+        cmp     esi, COPY_MODE
         je      .set
         cmp     esi, 19
         je      copy_worker
         cmp     esi, 20
         je      copy_peer
+        cmp     esi, LOCAL_MODE
+        je      .local
         cmp     esi, 17
         je      .cleanup
         ja      broken
@@ -170,6 +175,7 @@ probe:  cmp     esi, 6
         lea     rax, [rel shares]
         mov     rax, [rax + rsi * 8]
         ret
+.local: mov     [rel started], rcx              ; require a deferred first switch
 .measure:
         mov     [rel remaining], rdx
 .set:   mov     [rel mode], esi
@@ -216,7 +222,7 @@ test_flush:
 .done:  ret
 
 test_trap:
-        cmp     dword [rel mode], 18
+        cmp     dword [rel mode], COPY_MODE
         je      copy_irq
         cmp     dword [rel mode], 6
         je      .defer
@@ -224,6 +230,8 @@ test_trap:
         je      idle_irq
         cmp     dword [rel mode], 13
         je      account
+        cmp     dword [rel mode], LOCAL_MODE
+        je      local_tick
         cmp     esi, 240
         jne     .other
         cmp     qword [gs:CPU_PREEMPT_COUNT], 1
@@ -292,11 +300,27 @@ test_trap:
         xor     eax, eax                        ; PIC must still acknowledge
         ret
 
+; In the pinned test worker two must already own the CPU when
+; the first local tick arrives. Legacy timer entries never count here.
+local_tick:
+        cmp     esi, 0xf1
+        jne     .other
+        cmp     qword [rel started], 0
+        je      account.interval
+        mov     rax, [gs:CPU_CURRENT_THREAD]
+        cmp     dword [rax + SWITCH_NUMBER], 2
+        jne     broken
+        mov     qword [rel started], 0
+        jmp     account.interval
+.other: xor     eax, eax
+        ret
+
 ; Manual KVM sample. Charge each interval between timer entries to
 ; the worker interrupted at its end, clipping the final interval.
 account:
         cmp     esi, 32
         jne     .pic
+.interval:
         cmp     qword [rel remaining], 0
         je      .pic
         lfence

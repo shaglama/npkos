@@ -1,7 +1,7 @@
 mod:apic_timer;
 
 use "./door.npk".{
-    KernelState, LocalApic, LocalTimer, kernel_state, interrupts_save, interrupts_restore,
+    LOCAL_TIMER, KernelState, LocalApic, LocalTimer, kernel_state, interrupts_save, interrupts_restore,
     memory_fence, write_msr, panic_stage, relax
 };
 use "./percpu.npk".{cpu_number, in_interrupt};
@@ -101,7 +101,7 @@ pub func:timer_start = bool(Processor->:cpu, func NIL(uint64) never fails:expire
         pass false;
     }
     if (t.counts == 0u64) { drop write_msr(DEADLINE, 0i64); }
-    s.timer_goal.store(-3i64);
+    s.timer_goal.store(LOCAL_TIMER);
     pass true;
 };
 
@@ -130,7 +130,7 @@ func:arm = bool(KernelState->:s, Instant:target, uint64:now) never fails {
 
 pub func:timer_set = bool(Instant:target) never fails {
     KernelState->:s = raw kernel_state();
-    if (raw cpu_number() != 0i64 || s.timer_goal.load() != -3i64) { pass false; }
+    if (raw cpu_number() != 0i64 || s.timer_goal.load() != LOCAL_TIMER) { pass false; }
     bool:enabled = raw interrupts_save();
     Moment:m = raw monotonic();
     bool:ok = m.status == Health.Ready && raw arm(s, target, m.time.ns);
@@ -140,7 +140,7 @@ pub func:timer_set = bool(Instant:target) never fails {
 
 pub func:timer_cancel = bool() never fails {
     KernelState->:s = raw kernel_state();
-    if (raw cpu_number() != 0i64 || s.timer_goal.load() != -3i64) { pass false; }
+    if (raw cpu_number() != 0i64 || s.timer_goal.load() != LOCAL_TIMER) { pass false; }
     bool:enabled = raw interrupts_save();
     LocalTimer->:t = @s.timer;
     bool:active = t.armed != 0u64;

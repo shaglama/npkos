@@ -5,7 +5,7 @@ use "../structures/thread_state.npk".{ThreadKey, thread_index, same_thread, Acti
 // Slot zero is the permanent idle context. All other slots have room
 // from admission until exit, including while blocked.
 pub fixed int64:WORKERS = 100i64;
-fixed uint64:BUDGET_NS = 4000000u64;
+pub fixed uint64:BUDGET_NS = 4000000u64;
 
 // Two indices into one allocation. At ring offset j read the queued
 // key. At worker index i minus one read its ring offset plus one,

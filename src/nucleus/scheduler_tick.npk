@@ -1,0 +1,111 @@
+mod:scheduler_tick;
+
+use "./door.npk".{
+    KernelState, Scheduler, kernel_state, interrupts_save, interrupts_restore, reschedule,
+    requested, LOCAL_TIMER, LEGACY_TICK, TICK_READY, TICK_PIT, TICK_LOCAL
+};
+use "./percpu.npk".{cpu_number, in_interrupt};
+use "./cpu.npk".{Processor, Feature, has};
+use "./apic.npk".{start_apic, route_pic};
+use "./apic_timer.npk".{timer_start, timer_set, timer_cancel};
+use "./pic.npk".{pic_borrow, pic_return};
+use "./timekeeper.npk".{monotonic};
+use "../formats/monotonic.npk".{Moment, Health};
+use "../formats/clock.npk".{Instant, after_ns};
+use "../kernel/turns.npk".{BUDGET_NS};
+
+func:exclusive = bool() never fails {
+    if (raw interrupts_save()) {
+        drop interrupts_restore(true);
+        pass false;
+    }
+    pass raw cpu_number() == 0i64 && !(raw in_interrupt());
+};
+
+// Both sources and the cut between them use the same absolute clock.
+// No path here clears a request. Only the committed turn consumes it.
+func:account = NIL(Scheduler->:q, uint64:now) never fails {
+    if (q.turn_end == 0u64) { pass NIL; }
+    uint64:elapsed = now - q.charged_until;
+    q.charged_until = now;
+    func bool(uint64) never fails:pulse = q.pulse;
+    bool:due = raw pulse(elapsed);
+    if (due != (now >= q.turn_end)) { !!! Unreachable; }
+    if (due) { drop reschedule(true); }
+    pass NIL;
+};
+
+func:legacy = NIL() never fails {
+    KernelState->:s = raw kernel_state();
+    Moment:m = raw monotonic();
+    if (m.status != Health.Ready) { !!! Unreachable; }
+    drop account(@s.scheduler, m.time.ns);
+    pass NIL;
+};
+
+func:expired = NIL(uint64:now) never fails {
+    KernelState->:s = raw kernel_state();
+    Scheduler->:q = @s.scheduler;
+    if (q.ticking != TICK_LOCAL || q.turn_end == 0u64 || now < q.turn_end) { !!! Unreachable; }
+    drop account(q, now);
+    pass NIL;
+};
+
+// Calibrate the replacement while counter zero is still idle. No
+// deadline can be posted until the PIC has returned the timer claim.
+pub func:prepare_tick = bool(Processor->:cpu) never fails {
+    KernelState->:s = raw kernel_state();
+    Scheduler->:q = @s.scheduler;
+    if (!(raw exclusive()) || q.installed.load() == 0i64 || q.ticking != 0i64
+        || (raw monotonic()).status != Health.Ready
+        || raw start_apic(cpu, raw has(cpu, Feature.X2apic)) == NIL
+        || !(raw route_pic()) || !(raw timer_start(cpu, expired))) { pass false; }
+    q.legacy = legacy;
+    q.ticking = TICK_READY;
+    pass true;
+};
+
+// Called with IF clear on a committed switch, including a singleton
+// renewal. A voluntary switch replaces the arm even before it expires.
+pub func:commit_tick = NIL(bool:active) never fails {
+    KernelState->:s = raw kernel_state();
+    Scheduler->:q = @s.scheduler;
+    if (q.ticking < TICK_PIT) { pass NIL; }
+    if (!active) {
+        q.turn_end = 0u64;
+        if (q.ticking == TICK_LOCAL) { discard(raw timer_cancel()); }
+        pass NIL;
+    }
+    Moment:m = raw monotonic();
+    if (m.status != Health.Ready) { !!! Unreachable; }
+    Instant:target = raw after_ns(m.time, BUDGET_NS) ??! Unreachable;
+    q.charged_until = m.time.ns;
+    q.turn_end = target.ns;
+    if (q.ticking == TICK_LOCAL && !(raw timer_set(target))) { !!! Unreachable; }
+    pass NIL;
+};
+
+pub func:begin_tick = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    Scheduler->:q = @s.scheduler;
+    if (!(raw exclusive()) || q.ticking != TICK_READY || s.timer_goal.load() != LOCAL_TIMER
+        || !(raw pic_borrow(s))) { pass false; }
+    q.ticking = TICK_PIT;
+    drop commit_tick(true);
+    pass true;
+};
+
+pub func:takeover = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    Scheduler->:q = @s.scheduler;
+    if (!(raw exclusive()) || q.ticking != TICK_PIT || s.timer_goal.load() != LEGACY_TICK
+        || q.turn_end == 0u64) { pass false; }
+    Moment:m = raw monotonic();
+    if (m.status != Health.Ready || !(raw pic_return(s))) { pass false; }
+    q.ticking = TICK_LOCAL;
+    drop account(q, m.time.ns);
+    // The pin release will dispatch an overdue turn. Never start a new
+    // budget here, even if a masked IRQ0 is already pending.
+    if (!(raw requested()) && !(raw timer_set(Instant{ ns: q.turn_end }))) { !!! Unreachable; }
+    pass true;
+};

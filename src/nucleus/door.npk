@@ -369,7 +369,18 @@ pub struct:Scheduler = {
     func uint64(uint64) never fails:handoff;
     func NIL() never fails:wake_grants;
     int64:grants;
+    int64:ticking;                  // zero until the group opts into a live clock
+    uint64:charged_until;
+    uint64:turn_end;                // zero when idle
+    func NIL() never fails:legacy;
 };
+
+pub fixed int64:TICK_READY = 1i64;
+pub fixed int64:TICK_PIT = 2i64;
+pub fixed int64:TICK_LOCAL = 3i64;
+
+pub fixed int64:LOCAL_TIMER = -3i64;
+pub fixed int64:LEGACY_TICK = -4i64;
 
 // Boot processor only. A mapped controller keeps its guarded area
 // for the rest of this boot. Only x2APIC uses a live state without one.
@@ -400,7 +411,7 @@ pub struct:LocalTimer = {
 // the address. Only the nucleus can import this type.
 pub struct:KernelState = {
     atomic<int64>:console_claim;
-    atomic<int64>:timer_goal;                   // -3 APIC, -2 calibrating, 0 free, -1 finished
+    atomic<int64>:timer_goal;                   // negative claims above, -2 calibrating, -1 finished
     atomic<int64>:timer_ticks;
     atomic<int64>:log_writer;
     atomic<int64>:log_last;

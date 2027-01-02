@@ -72,7 +72,6 @@ main = { O2 = 1208, reason = "The initial boot stack holds the processor survey 
 "npk.faults.exercise_body" = { O2 = 1352, reason = "The fault injection paths inline the early memory survey before allocation." }
 "npk.interrupt_stack.forty" = { O0 = 41064, O2 = 40984, reason = "Force stack exhaustion in the interrupt handler with a live 40 KiB array." }
 "npk.interrupt_stack.twenty" = { O0 = 20584, O2 = 20504, reason = "Keep 20 KiB live over a nested interrupt to verify the device stack." }
-"npk.preempt_test.trial" = { O2 = 1048, reason = "Inlined worker setup and timing output keep the join and report state together." }
 "npk.sleep_lock_test.trial" = { O2 = 2488, reason = "The inlined capacity check retains fourteen locks and thirteen optional guards." }
 "npk.threads_test.trial" = { O2 = 1256, reason = "Inlined exchange and join tests retain their shared references and results." }
 

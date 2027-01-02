@@ -1,0 +1,4 @@
+// only the scheduler tick may borrow counter zero
+// check imports
+// file src/nucleus/preempt_probe.npk
+use "./pic.npk".{pic_return}; // refused
