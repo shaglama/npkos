@@ -1,0 +1,7 @@
+name = "efi-growth"
+file = "src/floor/x86_64/efi/initrd.inc"
+old = "jne     .bad                    ; reject a resized reply"
+new = ""
+test = "efi"
+case = "initrd"
+expect = "EFI initramfs exceeded its allocation"

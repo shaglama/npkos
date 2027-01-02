@@ -1,0 +1,55 @@
+mod:efi_initrd_test;
+
+use "../../src/formats/efi_initrd.npk".{efi_initrd, Initrd};
+use "../../src/formats/handoff.npk".{Module, line_present};
+
+func:little = uint64(fixed uint8[]:b, int64:at) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...8i64) {
+        v = v | ((b[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:inspect = int32(fixed uint8[]:b) never fails {
+    if (b.len == 0i64 || b.len % 33i64 != 0i64) { pass 3i32; }
+    for (int64:i in 0i64...(b.len / 33i64)) {
+        int64:at = i * 33i64;
+        uint64:address = raw little(b, at);
+        uint64:pages = raw little(b, at + 8i64);
+        uint64:requested = raw little(b, at + 16i64);
+        uint64:returned = raw little(b, at + 24i64);
+        uint8:expect = b[at + 32i64];
+        Initrd?:answer = raw efi_initrd(address, pages, requested, returned);
+        if ((answer == NIL) != (expect == 0u8)) { pass 5i32; }
+        if (answer != NIL) {
+            Initrd:r = answer ??! Unreachable;
+            if (r.allocation.start != address || r.allocation.length != pages * 4096u64
+                || (r.item == NIL) != (expect == 1u8)) { pass 6i32; }
+            if (r.item != NIL) {
+                Module:m = r.item ??! Unreachable;
+                if (m.payload.start != address || m.payload.length != requested
+                    || m.command.length != 0i64 || raw line_present(m.command)) { pass 7i32; }
+            }
+        }
+    }
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 2i32; }
+    exit raw inspect(string_bytes(input.value));
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 1
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak) { exit 1i32; },
+        // until here
+        (*) { exit 1i32; }
+    }
+    pass 1i32;
+};

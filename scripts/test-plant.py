@@ -5,7 +5,7 @@ from dataclasses import replace
 import unittest
 from unittest.mock import patch as mock_patch
 
-from plant import ROOT, faults, patch, replay, verify
+from plant import ROOT, check, faults, patch, replay, verify
 
 
 class PlantedFaults(unittest.TestCase):
@@ -13,7 +13,7 @@ class PlantedFaults(unittest.TestCase):
         names = {fault.name for fault in faults()}
         required = {"moved-field", "busy-tss", "unused-load", "swapped-registers",
                     "moved-alias", "lost-trail", "double-fault-stack", "lost-limit", "missing-eoi",
-                    "kernel-tail", "efi-fixup", "efi-borrow", "efi-pitch",
+                    "kernel-tail", "efi-fixup", "efi-borrow", "efi-pitch", "efi-growth", "efi-path",
                     "early-exit", "unqualified-errors", "efi-stride", "boot-count",
                     "setup-cycle", "placement-tail", "count-width", "count-retry"}
         self.assertFalse(required - names, required - names)
@@ -63,6 +63,15 @@ class PlantedFaults(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "could not build the EFI application"):
                 replay(fault)
             run.assert_called_once()
+
+    def test_efi_boot_selection(self):
+        for name, flag in (("efi-borrow", "--boot"), ("efi-growth", "--boot-initrd"),
+                           ("efi-path", "--boot-initrd")):
+            fault = next(item for item in faults() if item.name == name)
+            with self.subTest(name=name), mock_patch("plant.run", return_value=None) as run:
+                self.assertIsNone(check(ROOT, fault, "O2"))
+                self.assertEqual(run.call_count, 2)
+                run.assert_called_with(ROOT, "scripts/make-image.py", "-O2", flag)
 
     def test_host_level(self):
         fault = next(item for item in faults() if item.name == "boot-count")

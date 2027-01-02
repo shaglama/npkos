@@ -8,6 +8,7 @@ from runpy import run_path
 from struct import pack, unpack_from
 import subprocess
 from tempfile import TemporaryDirectory
+from uuid import UUID
 from zlib import crc32
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,24 +27,28 @@ def link(folder, entry, objects):
     return (folder / "app.efi").read_bytes()
 
 
-def manager(folder, child, options):
+def manager(folder, child, options, provider=0):
+    from efi_initrd import archive
+    initrd = archive() if provider else b""
     (folder / "child.efi").write_bytes(child)
     (folder / "options.bin").write_bytes(options)
+    (folder / "initrd.bin").write_bytes(initrd)
     images = []
     for tool in (ROOT / ".tools/bin/npkasm", "nasm"):
-        subprocess.run([tool, "-fwin64", ROOT / "tests/boot/efi/parent.asm", "-o", "parent.obj"],
+        subprocess.run([tool, "-fwin64", f"-DPROVIDER={provider}",
+                        ROOT / "tests/boot/efi/parent.asm", "-o", "parent.obj"],
                        cwd=folder, check=True)
         images.append(link(folder, "manager", ["parent.obj"]))
     if images[0] != images[1]:
         raise SystemExit("npkasm and NASM produced different EFI test managers")
     _, at, length, rva = sections(images[0])[b".data"]
-    if (rva != 0x2000 or length != 8 + len(options)
-            or images[0][at + 8:at + length] != options):
-        raise SystemExit("wrong location for the test manager's writable options")
+    if (rva != 0x2000 or length != 8 + len(options) + len(initrd)
+            or images[0][at + 8:at + length] != options + initrd):
+        raise SystemExit("wrong location for the test manager's writable buffers")
     return images[0]
 
 
-def assemble(folder, kernel, probe=False):
+def assemble(folder, kernel, probe=False, provider=False):
     if not 64 <= len(kernel) <= LIMIT:
         raise PayloadSizeError("EFI payload must occupy 64 bytes through 8 MiB")
     (folder / "payload.elf").write_bytes(kernel)
@@ -55,7 +60,8 @@ def assemble(folder, kernel, probe=False):
             sources.append(ROOT / "tests/boot/efi/return.asm")
         for source in sources:
             obj = source.stem + ".obj"
-            subprocess.run([tool, "-fwin64", f"-DPAYLOAD_CRC={crc32(kernel)}", source,
+            subprocess.run([tool, "-fwin64", f"-I{source.parent}/", f"-DPROVIDER={int(provider)}",
+                            f"-DPAYLOAD_CRC={crc32(kernel)}", source,
                             "-o", obj], cwd=folder, check=True)
             objects.append(obj)
         # In the ordinary application the first and only code contribution
@@ -68,6 +74,14 @@ def assemble(folder, kernel, probe=False):
         images.append((link(folder, entry, objects), code))
     if images[0] != images[1]:
         raise SystemExit("npkasm and NASM produced different EFI images")
+    # Check the externally published identifiers independently of the test manager.
+    image, code = images[0]
+    _, start, _, _ = sections(image)[b".text"]
+    text = image[start:start + code]
+    guid = UUID("4006c0c1-fcb3-403e-996d-4a6c8724e06d").bytes_le
+    media = UUID("5568e427-68fc-4f3d-ac74-ca555231cc68").bytes_le
+    if guid not in text or b"\x04\x03\x14\0" + media + b"\x7f\xff\x04\0" not in text:
+        raise SystemExit("missing EFI LoadFile2 protocol or Linux initrd media path")
     return images[0]
 
 
@@ -157,7 +171,7 @@ def exercise(folder, program):
     print(f"Checked the linked application, eight payload bounds and {len(cases)} PE refusals")
 
 
-def build(folder, level, boot):
+def build(folder, level, boot, initrd):
     output = ROOT / "build" / level / "BOOTX64.EFI"
     output.unlink(missing_ok=True)
     elf = output.with_name("npkos.elf")
@@ -179,7 +193,12 @@ def build(folder, level, boot):
         tables = host / ("efi_tables_test." + level)
         verify(image, sections(image), probe, sections(probe), tables)
         verify_options(host / ("efi_options_test." + level),
-                       lambda options: manager(folder, probe, options), tables)
+                       lambda options, reply=0: manager(folder, probe, options, reply), tables)
+    if boot or initrd:
+        from efi import verify_initrd, verify_prefix
+        child, _ = assemble(folder, kernel, probe=True, provider=True)
+        verify_prefix(image, sections(image), child, sections(child))
+        verify_initrd(host, level, lambda options, reply: manager(folder, child, options, reply))
     (folder / "BOOTX64.EFI").write_bytes(image)
     (folder / "BOOTX64.EFI").replace(output)
     print(f"Built {output.relative_to(ROOT)} with {len(kernel)} kernel bytes")
@@ -191,12 +210,14 @@ if __name__ == "__main__":
     mode.add_argument("--test", type=Path, metavar="PE_TEST")
     for level in ("O0", "O2"):
         mode.add_argument("-" + level, dest="level", action="store_const", const=level)
-    parser.add_argument("--boot", action="store_true", help="run the OVMF fallback and return tests")
+    boots = parser.add_mutually_exclusive_group()
+    boots.add_argument("--boot", action="store_true", help="run all OVMF tests")
+    boots.add_argument("--boot-initrd", action="store_true", help="run the LoadFile2 probe alone")
     args = parser.parse_args()
-    if args.boot and args.test:
-        parser.error("--boot needs a kernel at -O0 or -O2")
+    if (args.boot or args.boot_initrd) and args.test:
+        parser.error("firmware boots need a kernel at -O0 or -O2")
     with TemporaryDirectory(dir=ROOT / "build") as directory:
         if args.test:
             exercise(Path(directory), args.test)
         else:
-            build(Path(directory), args.level, args.boot)
+            build(Path(directory), args.level, args.boot, args.boot_initrd)
