@@ -233,7 +233,7 @@ A new workflow runs all of them each night, with a time limit, on `main` only. I
 
 **Must catch** a planted fault that changes nothing, such as a changed comment: the script reports that the test passed.
 
-**State** open
+**State** in work (m1.10/planted-faults)
 
 ### M1.11 The kernel's log
 
