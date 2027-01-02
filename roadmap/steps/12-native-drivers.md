@@ -447,7 +447,7 @@ Keep memory that cannot support the window's write-back policy out of the free r
 
 **Must catch** deriving the entry count from the reserved map length divided by the PVH stride. Two 48-byte EFI descriptors must never expose four entries.
 
-**State** open
+**State** in work (m12.23/boot-record)
 
 ### M12.24 The x86 zero page
 
