@@ -13,6 +13,9 @@ ExitPages       equ 96
 ExitRoot        equ 104
 ExitStack       equ 112
 ExitAppEnd      equ 120
+ExitApp         equ 128
+ExitSubmitted   equ 136
+ExitExtra       equ 144                 ; optional live loader page
 ExitMap         equ 4096
 ExitLimit       equ 131072
 ExitTop         equ ExitMap + ExitLimit + 65536

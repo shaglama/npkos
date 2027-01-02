@@ -102,8 +102,7 @@ def fixtures():
         yield record(snapshot(mode=graphics(**kwargs)))
 
 
-def live(program, data, display):
-    # The probe already compared the complete capture to the live tables.
+def live_values(data, display):
     length, present, address = unpack_from("<IIQ", data)
     size, = unpack_from("<I", data, 104)
     count, = unpack_from("<Q", data, 196)
@@ -120,8 +119,15 @@ def live(program, data, display):
         if version or fmt not in (0, 1) or not width or not height or scan < width:
             raise SystemExit("unexpected OVMF VGA mode")
         screen = (base, span, width, height, 4 * scan, 32, *(RGB if fmt == 0 else BGR))
+    return rsdp, screen, address, size
+
+
+def live(program, data, display):
+    # The probe already compared the complete capture to the live tables.
+    rsdp, screen, address, size = live_values(data, display)
     check(program, [record(data, result(rsdp, screen, address, size))], "OVMF")
-    return f"RSDP {rsdp:#x}, " + (f"{width}x{height}, pitch {4 * scan}" if display else "no GOP")
+    mode = f"{screen[2]}x{screen[3]}, pitch {screen[4]}" if screen else "no GOP"
+    return f"RSDP {rsdp:#x}, {mode}"
 
 
 if __name__ == "__main__":

@@ -36,7 +36,7 @@ pub struct:Snapshot = {
     PvhInfo?:pvh;
     int64:entry_count;
     int64:module_count;
-    int64:setup_count;     // setup records at the start of the reservation array
+    int64:setup_count;     // live prefix of setup records or EFI allocations
     Span:record;
     Span:map;
     Span:modules;

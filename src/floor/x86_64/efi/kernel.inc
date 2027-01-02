@@ -240,6 +240,9 @@ efi_stage:
         add     rcx, Page
         cmp     rcx, r15
         jb      .frame
+        lea     rax, [efi_main - Page]
+        mov     [rbx + ExitApp], rax
+        mov     qword [rbx + ExitExtra], 0
         mov     [rbx + ExitRoot], r15
         mov     eax, [plan + 4]
         add     rax, r14

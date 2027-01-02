@@ -106,5 +106,6 @@ if "$efi"; then
     scripts/host-test.sh "$1" tests/host/efi_tables_test.npk
     scripts/host-test.sh "$1" tests/host/efi_initrd_test.npk
     scripts/host-test.sh "$1" tests/host/efi_map_test.npk
+    scripts/host-test.sh "$1" tests/host/efi_boot_test.npk
     scripts/make-image.py "$1"
 fi

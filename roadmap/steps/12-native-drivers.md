@@ -985,7 +985,13 @@ After an EFI build run `scripts/make-image.py -O2 --boot-exit` and repeat at `-O
 
 **Must catch** shortening the live initramfs reservation to the file length when the last page is only partly used.
 
-**State** in work (m12.55/efi-record)
+**State** done (#115)
+
+**As built** The [reader](../../src/formats/efi_boot.npk) checks the retained header against the successful submission and the expected kernel layout. It validates every claimed page against the original descriptor types, including claims spanning several rows. It converts the saved command and validates the tables and module before publishing a common snapshot. The EFI use of `setup_count` preserves the live prefix through [reserve](../../src/formats/reservations.npk).
+
+The [host test](../../tests/host/efi_boot_test.npk) runs on generated cases and the records left in RAM by both real [OVMF exits](../../research/2027-01-02-efi.md#the-accepted-boot-record). It compares every free run and checks the unrounded lengths separately. A stale key paired with the refreshed map failed. Substituting the exact archive bytes for the full page claim lost the tail at both levels. Replay with `scripts/plant.py efi-tail`.
+
+See [the calling sequence](../patterns.md#an-accepted-efi-record). M12.56 moves it onto the kernel stack and retains the stale-key fault on that path.
 
 ### M12.56 Entering the kernel after EFI exit
 

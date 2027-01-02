@@ -209,10 +209,11 @@ def build(folder, level, boots):
     if boots in ("all", "exit"):
         from efi import boot as run_boot, verify_prefix
         from efi_exit import live
+        from efi_boot import OPTIONS
         for mode, label in ((1, "changed map"), (0, "stable map"), (2, "exit errors")):
             child, _ = assemble(folder, kernel, exit_mode=mode)
             verify_prefix(image, sections(image), child, sections(child))
-            run_boot(manager(folder, child, b"", 1), label, 0,
+            run_boot(manager(folder, child, OPTIONS, 1), label, 0, display=mode == 0,
                      exit_check=lambda data, ram: live(host, level, mode, data, ram, snapshot,
                                                        sections(child)))
     (folder / "BOOTX64.EFI").write_bytes(image)

@@ -7,17 +7,17 @@ extern efi_prepare, efi_workspace, efi_exit
 extern efi_stage, efi_unstage, efi_main, payload
 %include "exit_layout.inc"
 
-Status    equ 128
-Base      equ 136
-Injected  equ 144
-Submitted equ 152
-Returned  equ 160
-Maps      equ 168
-Exits     equ 176
-Mode      equ 184
-Image     equ 192
-Services  equ 200
-Proxy     equ 208
+Status    equ 192
+Base      equ 200
+Injected  equ 208
+Submitted equ 216
+Returned  equ 224
+Maps      equ 232
+Exits     equ 240
+Mode      equ 248
+Image     equ 256
+Services  equ 264
+Proxy     equ 272
 
 section .text
 probe:
@@ -390,6 +390,8 @@ device_error:
         jnz     failed
         mov     rcx, [rsp + 32]
         add     rsp, 40
+        mov     rax, [rcx + Injected]
+        mov     [rcx + ExitExtra], rax
         mov     rdx, [rcx + Submitted]
         jmp     .exit
 .retry:
