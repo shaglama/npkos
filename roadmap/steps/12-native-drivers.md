@@ -15,7 +15,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 | Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 and M12.52–M12.56 leave UEFI, M12.29–M12.30 enter through setup, M12.57 checks GRUB under SeaBIOS, M12.58 checks EFI boot managers, M12.59 compares handoffs, M12.60 replays firmware maps | M12.1 and M12.2 |
 | Intel Ethernet | M12.31 for ownership, M12.32–M12.34 by family | M12.12 |
 | Storage | M12.35–M12.36 for NVMe, M12.37 for SCSI replies | M12.3–M12.5 and M12.9 |
-| USB | M12.38 for rings, M12.61 for configuration structure, M12.39–M12.40 for parsers, M12.41–M12.42 by interface | M12.6–M12.10 |
+| USB | M12.38 for rings, M12.61 for configuration structure, M12.62 for strings, M12.39–M12.40 for parsers, M12.41–M12.42 by interface | M12.6–M12.10 |
 | Clocks and watchdogs | M12.43–M12.44 | M12.16 |
 | Hosted machines | M12.45–M12.46 for the two NICs, M12.47–M12.49 for Hyper-V | M12.20 and M12.21 |
 
@@ -713,7 +713,7 @@ The [SeaBIOS tests](../../research/2027-01-02-setup.md#real-mode-under-seabios) 
 
 ### M12.39 USB configurations from bytes
 
-**After** M1.8, M12.61
+**After** M1.8, M12.61, M12.62
 
 **Files** `src/formats/usb.npk`, `tests/host/usb_test.npk`, `tests/data/usb/`
 
@@ -1122,3 +1122,19 @@ The [fault](../../tests/faults/m12.60-inclusive-end.toml) turned the final byte 
 **As built** The [reader](../../src/formats/usb.npk) checks the entire configuration in one pass with four scratch words per interface. It records every alternate in a bitmap and keeps endpoint ownership across settings. [Selection](../patterns.md#reading-a-usb-configuration) borrows the original copy. Only the endpoints of the requested setting are visible through `usb_endpoint`.
 
 The [host cases](../../scripts/check-usb.py) reach 65,535 bytes, 255 interfaces and all 256 alternate values in separate examples. They include controls in both directions and check offsets from construction. A [separate replay](../../research/2027-01-02-usb.md) covers ten settings in five published examples. The [fault](../../tests/faults/m12.61-usb-zero.toml) advanced two bytes on a zero length after a complete setting. Both builds then accepted the malformed copy and the test caught the unexpected success.
+
+### M12.62 USB language IDs and counted strings
+
+**After** M12.27, M12.61
+
+**Files** `src/formats/{usb,utf16,efi_options}.npk`, `tests/host/usb_string_test.npk`, `scripts/check-usb-strings.py`
+
+**Read** [USB 2.0](https://www.usb.org/document-library/usb-20-specification) §9.6.7, [USB 3.2 revision 1.1](https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/138/USB-3.2-Revision-1.1.pdf#page=401) §9.6.9, [Unicode chapter 3](https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/) and [EFI commands](../patterns.md#keeping-the-efi-command).
+
+**Do** Read the language IDs in descriptor zero separately from the ordinary strings. Require a complete bounded copy. Decode UTF-16LE to counted UTF-8 in caller storage. Preserve every scalar including zero. On a bad length, invalid encoding or insufficient space leave the output unchanged. Share the conversion with EFI and keep EFI's own size and terminator rules.
+
+**Done when** both host builds agree with a separate codec for every Unicode scalar, reject isolated surrogates and every proper prefix of small descriptors, and check the longest language list, the largest UTF-8 result and short buffers. Repeat the EFI option tests and OVMF boots at both levels. M12.39 still requires speed and companion checks, integration, the hundred captures and the hour of generated inputs.
+
+**Must catch** silently dropping a final U+0000 from a USB string as if it terminated an EFI command.
+
+**State** in work (m12.62/usb-strings)
