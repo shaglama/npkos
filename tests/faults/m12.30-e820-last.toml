@@ -1,0 +1,6 @@
+name = "e820-last"
+file = "src/floor/x86_64/setup/real.asm"
+old = "inc     word [Count]"
+new = "test    ebx, ebx\n        jz      .complete\n        inc     word [Count]"
+test = "setup"
+expect = "final E820 page incorrectly left free"

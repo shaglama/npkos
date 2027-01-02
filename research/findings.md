@@ -928,3 +928,19 @@ fixed uint64:HI = (1u64 << 63u64) | 1883CC7800022BChexu64;
 ```
 
 This form compiles. Both host builds chose the same pointer as the independent byte comparison. The [literal rule](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/meta/specs/LEXICAL_REFERENCE.md#L395) applies before the suffix selects the type. This is intentional. Keep the bit operation while D-148 and D-311 apply.
+
+## N42 Prefix order in a 16-bit scan
+
+On the [setup test machine](2027-01-02-setup.md#real-mode-under-seabios) on 2027-01-02 I assembled this two-line input with npkasm `8f6366eb` and two versions of NASM.
+
+```sh
+printf 'bits 16\nrepne scasd\n' > build/scan.asm
+.tools/bin/npkasm -fbin build/scan.asm -o build/scan.npkasm
+nasm -fbin build/scan.asm -o build/scan.nasm
+od -An -tx1 build/scan.npkasm
+od -An -tx1 build/scan.nasm
+```
+
+npkasm and NASM 3.01 emitted `66 f2 af`. NASM 2.16.01 emitted `f2 66 af`. Both have the operand-size override and repeat prefix. `ndisasm -b16` decoded both as `repne scasd`.
+
+The [image builder](../scripts/setup_image.py) requires identical bytes. The [E820 reader](../src/floor/x86_64/setup/real.asm) compares each continuation with a loop. The scan can replace it once all supported assemblers agree on the order.

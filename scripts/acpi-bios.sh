@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SeaBIOS 1.16.3 builds fallback tables even with Q35's ACPI disabled.
-# Return the verified 1.17.0 ROM for the absent-directory test and probe.
+# Use the same verified 1.17.0 ROM for ACPI probes and real-mode setup.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/common.sh
