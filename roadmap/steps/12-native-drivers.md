@@ -12,7 +12,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 
 | Work | First checks | Integration |
 | :--- | :--- | :--- |
-| Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 and M12.52–M12.56 leave UEFI, M12.29–M12.30 enter through setup | M12.1 and M12.2 |
+| Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 and M12.52–M12.56 leave UEFI, M12.29–M12.30 enter through setup, M12.57 checks GRUB under SeaBIOS | M12.1 and M12.2 |
 | Intel Ethernet | M12.31 for ownership, M12.32–M12.34 by family | M12.12 |
 | Storage | M12.35–M12.36 for NVMe, M12.37 for SCSI replies | M12.3–M12.5 and M12.9 |
 | USB | M12.38 for rings, M12.39–M12.40 for parsers, M12.41–M12.42 by interface | M12.6–M12.10 |
@@ -21,7 +21,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 
 ### M12.1 Started by the firmware
 
-**After** M1.12, M2.7, M4.1, M12.56, M12.30
+**After** M1.12, M2.7, M4.1, M12.56, M12.30, M12.57
 
 **Files** `src/floor/x86_64/{efi,setup}/`, `src/formats/{handoff,pe,boot_params}.npk`, `src/nucleus/boot.npk`, `scripts/{build.sh,make-image.py}`, `tests/boot/loaders/`
 
@@ -1022,3 +1022,19 @@ See [the calling sequence](../patterns.md#an-accepted-efi-record). M12.56 moves 
 The [entry tests](../patterns.md#entering-from-efi) trap calls through the boot service proxy after exit. They check the command, the exact module and its full pages, and the free ranges on stable and refreshed maps. Run `scripts/make-image.py -O2 --boot-entry` after the EFI build and repeat at `-O0`. The full `--boot` run also checks the ordinary application, the return paths and the exit failures. See the [kernel entry results](../../research/2027-01-02-efi.md#kernel-entry).
 
 Publishing the previous key alongside the refreshed descriptors stopped both kernels before main. Replay with `scripts/plant.py efi-stale`.
+
+### M12.57 GRUB on a BIOS machine
+
+**After** M12.30
+
+**Files** `scripts/setup*.py`, `scripts/grub-bios.sh`, `src/floor/x86_64/setup/`, `tests/boot/loaders/`, `.github/ci/`
+
+**Read** [the GRUB command pairs](https://www.gnu.org/software/grub/manual/grub/grub.pdf#page=27), [the x86 boot protocol](https://docs.kernel.org/arch/x86/boot.html) and [the GRUB probe](../../research/2027-01-02-setup.md#grub-on-the-bios-path)
+
+**Do** Pin GRUB and use the pinned SeaBIOS. Build temporary BIOS media without root. Boot the checked setup image and the same archive with both command pairs. Record the actual entry independently of the requested command. Compare the physical zero page, command, module contents and reservations with the kernel's copy. Keep the signature check and account for the direct handoff observed in M12.30.
+
+**Done when** the real-mode route reaches the normal report at both levels, with its module pages held. Prove where the direct route entered and whether the signature was present before decoding. A rejected record must never reach main. Keep the EFI loaders, cross-loader comparisons and five physical machines in M12.1.
+
+**Must catch** silently substituting the real-mode command pair for the direct pair, even when that preserves the requested text and module.
+
+**State** in work (m12.57/grub-bios)
