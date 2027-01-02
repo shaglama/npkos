@@ -20,17 +20,26 @@ OutputString    equ 8
 
 section .text
 efi_main:
-        ; The caller owns the module pages through preparation, including
-        ; error returns. This entry still returns to firmware on success.
-        sub     rsp, 72
+        ; Only preparation errors and failures before the first exit
+        ; attempt can return to the caller on this stack.
+        sub     rsp, 88
         mov     [rsp + 32], rdx
+        mov     [rsp + 72], rcx
         lea     r8, [rsp + 40]
         call    efi_prepare
+        test    rax, rax
+        jnz     .finish
+        mov     rcx, [rsp + 72]
+        mov     rdx, [rsp + 32]
+        mov     rdx, [rdx + BootServices]
+        lea     r8, [rsp + 40]
+        call    efi_launch
+.finish:
         mov     r8, rax
         mov     rdx, [rsp + 32]
         lea     rcx, [rsp + 40]
         call    efi_finish
-        add     rsp, 72
+        add     rsp, 88
         ret
 
 efi_prepare:
@@ -286,6 +295,7 @@ save_tables:
 
 %include "initrd.inc"
 %include "exit.inc"
+%include "enter.inc"
 
 align 4
 graphics_output:

@@ -1,0 +1,58 @@
+mod:efi_start;
+
+use "./door.npk".{
+    KernelState, kernel_state, start_info_address, address_of, original_top, image_bounds, bootstrap_root
+};
+use "../formats/efi_boot.npk".{
+    Record, RECORD_BYTES, WORK_BYTES, DATA_OFFSET, INPUT_BYTES, efi_record, efi_capture
+};
+use "../formats/handoff.npk".{Status, MAPPED, MAX_ENTRIES, MAX_MODULES};
+use "../formats/memory_map.npk".{Span};
+use "../drivers/uart.npk".{Uart, uart_console, uart_write};
+
+fixed uint64:LINK = 0u64 -% 2146435072u64;
+
+func:read_record = Status(KernelState->:s) never fails {
+    Span:image = raw image_bounds();
+    uint64:p = raw bootstrap_root();
+    uint64:w = (raw start_info_address()) =>! uint64;
+    // The bootstrap maps low addresses except the image itself. Verify
+    // the entire workspace before forming even the first header slice.
+    uint64:ceiling = MAPPED =>! uint64;
+    if (w == 0u64 || w % 4096u64 != 0u64 || w > ceiling - (WORK_BYTES =>! uint64)
+        || image.start >= ceiling || image.length > ceiling - image.start
+        || p != ((image.start + image.length + 4095u64) & ~4095u64)
+        || p > ceiling - 14u64 * 4096u64
+        || (w < p + 14u64 * 4096u64 && image.start < w + (WORK_BYTES =>! uint64))) {
+        pass Status.BadRecord;
+    }
+    uint64:top = raw original_top((raw address_of(@image)) =>! uint64);
+    if (top < LINK || top - LINK >= image.length) { pass Status.BadRecord; }
+    // original_top excludes the two-word header.
+    uint64:physical = image.start + (top - LINK) + 16u64;
+    wild uint8[]:header = #wild_slice<uint8>(#wild_ptr<uint8>(w =>! int64), RECORD_BYTES);
+    Record?:checked = raw efi_record(header =>! uint8[], w, image, p, physical);
+    if (checked == NIL) { pass Status.BadRecord; }
+    Record:r = checked ??! Unreachable;
+    int64:at = (r.application.start =>! int64) + DATA_OFFSET;
+    wild uint8[]:data = #wild_slice<uint8>(#wild_ptr<uint8>(at), INPUT_BYTES);
+    wild uint8[]:rows = #wild_slice<uint8>(#wild_ptr<uint8>(r.map.start =>! int64), r.map.length =>! int64);
+    pass raw efi_capture(@r, data =>! uint8[], rows =>! uint8[], @s.handoff,
+        s.entries[0i64...MAX_ENTRIES], s.modules[0i64...MAX_MODULES],
+        s.lines[0i64...67584i64], s.taken[0i64...73i64]);
+};
+
+// Only the ordinary kernel links this entry. As for PVH, no second
+// caller can access loader bytes or publish a rejected snapshot.
+pub func:boot_efi = bool() never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.boot_stage.compare_exchange(0i64, 1i64) != 0i64) { pass false; }
+    Status:status = raw read_record(s);
+    if (status != Status.Ready) {
+        Uart:u = raw uart_console();
+        drop uart_write(@u, "npkos: EFI invalid start record\n");
+        pass false;
+    }
+    s.boot_stage.store(2i64);
+    pass true;
+};

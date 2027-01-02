@@ -1,5 +1,6 @@
 """Check the final map and the exit attempts recorded by the OVMF caller."""
 
+import re
 from pathlib import Path
 from runpy import run_path
 from struct import Struct
@@ -46,7 +47,7 @@ def synthetic(data):
     return f"{len(cases)} synthetic service sequences"
 
 
-def live(host, level, mode, data, ram, snapshot, sections):
+def live(host, level, mode, data, ram, snapshot, sections, output=None):
     if mode == 2:
         return synthetic(data)
     if len(data) < REPORT.size:
@@ -84,15 +85,28 @@ def live(host, level, mode, data, ram, snapshot, sections):
                 if p in code or p in pages:
                     raise SystemExit(f"overlapping EFI loader descriptors at {p:#x}")
                 (code if kind == 1 else pages).add(p)
-    kernel = efi_kernel.verify(host, level, snapshot, sections, ram, staged, code)
+    if output is None:
+        kernel = efi_kernel.verify(host, level, snapshot, sections, ram, staged, code)
+    else:
+        from efi import started
+        started(output, efi_boot.TEXT)
+        kernel = staged[:2]
+        original = efi_initrd.archive()
+        if ram[address:address + len(original)] != original:
+            raise SystemExit("EFI module changed after kernel startup")
+        efi_kernel.running(snapshot, ram, staged, base, address, count, len(original), page)
     claims = [(base, 49), (address, count), kernel] + ([(page, 1)] if mode else [])
     for start, n in claims:
         for p in range(start, start + n * PAGE, PAGE):
             if not p or p % PAGE or p not in pages:
                 raise SystemExit(f"missing or overlapping EFI loader page {p:#x}")
             pages.remove(p)
-    efi_boot.live(host / ("efi_boot_test." + level), ram, snapshot, sections, base,
-                  staged, raw, submitted, page, mode == 0)
+    runs = efi_boot.live(host / ("efi_boot_test." + level), ram, snapshot, sections, base,
+                         staged, raw, submitted, page, mode == 0)
+    if output is not None:
+        free = re.findall(rb"\] memory free (0x[0-9a-f]+) \+(0x[0-9a-f]+)\r?\n", output)
+        if not runs or runs != [(int(p, 16), int(n, 16)) for p, n in free]:
+            raise SystemExit(f"EFI kernel free ranges {free!r} differ from {runs}")
     _, packet = model["case"]("accepted map", raw, stride, held=page or base)
     subprocess.run([host / ("efi_map_test." + level)], input=packet, timeout=10, check=True)
     return (f"{tries} exit(s), keys {first:#x} -> {key:#x}, {size // stride} rows of {stride} bytes, "

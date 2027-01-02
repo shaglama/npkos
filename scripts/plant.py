@@ -62,7 +62,7 @@ def load(path):
                 or not (ROOT / "tests/host" / (fault.case + ".npk")).is_file()):
             raise ValueError(f"expected one host test named {fault.case!r}")
     elif fault.test == "efi":
-        if fault.case not in ("", "initrd", "exit"):
+        if fault.case not in ("", "initrd", "exit", "entry"):
             raise ValueError("unknown EFI boot selection")
     elif fault.test not in ("layout", "registers", "failsafe") or fault.case:
         raise ValueError("expected boot, host, layout, registers, failsafe or efi")

@@ -12,6 +12,7 @@ declare i32 @main({ ptr, i64 })
 declare i32 @npk_failsafe(i32)
 declare { i32 } @"npk.pic.initialize"()
 declare { i8, i32 } @"npk.startup.boot_ready"()
+declare extern_weak dso_local { i8, i32 } @npk.efi_start.boot_efi()
 declare { i64, i32 } @npk.trap.interrupt_return(i64, i64, i64)
 declare { i8, i32 } @"npk.trap.trap_handle"(ptr, i64)
 declare { i32 } @"npk.exceptions.report"(ptr, i64, i64)
@@ -102,7 +103,22 @@ prepare:
   call void @test_handoff(i32 %info)
   br label %capture
 capture:
-  %handoff = call { i8, i32 } @"npk.startup.boot_ready"()
+  ; Only EFI starts with a relocated root. The PVH loader test can
+  ; install its own temporary root only later, after capture and main.
+  %root = load i64, ptr @moved_root
+  %moved = icmp ne i64 %root, 0
+  br i1 %moved, label %relocated, label %pvh
+relocated:
+  %reader = icmp ne ptr @npk.efi_start.boot_efi, null
+  br i1 %reader, label %efi, label %reject
+efi:
+  %record = call { i8, i32 } @npk.efi_start.boot_efi()
+  br label %checked
+pvh:
+  %original = call { i8, i32 } @"npk.startup.boot_ready"()
+  br label %checked
+checked:
+  %handoff = phi { i8, i32 } [ %record, %efi ], [ %original, %pvh ]
   store i64 0, ptr @start_info
   %ready = extractvalue { i8, i32 } %handoff, 0
   %valid = icmp ne i8 %ready, 0

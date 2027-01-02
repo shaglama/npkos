@@ -1,5 +1,5 @@
-; Only linked into the return tests. Pass the firmware arguments straight
-; through to the real entry, then report status and addresses to QEMU.
+; Only linked into the return tests. Exercise the real entry for refusal,
+; and preparation and cleanup for cases that would otherwise enter the kernel.
 bits 64
 default rel
 global probe
@@ -24,13 +24,16 @@ probe:
         mov     r13d, 6
         mov     r14d, 7
         mov     r15d, 8
-%if PROVIDER
+%if PROVIDER = 2
+        call    efi_main
+%else
         ; Observe the live owner between the same two calls as efi_main.
-        ; The ordinary tests still call the application entry directly.
+        ; The fallback boot exercises the application entry directly.
         sub     rsp, 96
         lea     r8, [rsp + 48]
         call    efi_prepare
         mov     [rsp + 32], rax
+%if PROVIDER
         mov     [rsp + 80], rsi
         lea     rsi, [rsp + 48]
         mov     ecx, 32
@@ -47,6 +50,7 @@ probe:
         rep outsb
 .release:
         mov     rsi, [rsp + 80]
+%endif
         lea     rcx, [rsp + 48]
         mov     rdx, [rsp + 152]
         mov     r8, [rsp + 32]
@@ -58,6 +62,7 @@ probe:
         or      rax, [rsp + 64]
         or      rax, [rsp + 72]
         jnz     .failed
+%if PROVIDER
         ; Reclaim this exact range on both successful and rejected loads.
         mov     rax, [rsp + 152]
         mov     rax, [rax + 96]
@@ -75,10 +80,9 @@ probe:
         call    [rax + 48]
         test    rax, rax
         jnz     .failed
+%endif
         mov     rax, [rsp + 32]
         add     rsp, 96
-%else
-        call    efi_main
 %endif
         cmp     [rsp + 32], rsp
         jne     .failed

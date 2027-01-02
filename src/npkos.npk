@@ -2,6 +2,7 @@ mod:npkos;
 
 use "./drivers/uart.npk".{Uart, uart_console};
 use "./nucleus/boot.npk".{command_line};
+use "./nucleus/efi_start.npk".{boot_efi};
 use "./nucleus/runtime.npk".{HeapBadHold};
 use "./kernel/panic.npk".{panic};
 use "./kernel/time.npk".{counter_rate, start_wall};

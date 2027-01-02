@@ -159,6 +159,48 @@ high_gdt_register:
         dw      GDT_BYTES - 1
         dq      percpu + CPU_GDT
 
+%ifdef EFI_ENTRY
+; EFI enters directly in long mode under the checked temporary root.
+; Derive the slide from the live CR3 and linked end, independently of
+; the retained allocation record. ESI carries the workspace address.
+        extern  image_delta, moved_root, image_end
+        global  efi_start
+efi_start:
+        mov     rsp, boot_stack_top - STACK_HEADER
+        mov     r8, cr3
+        mov     [rel moved_root], r8
+        mov     eax, phys(image_end) + 4095
+        and     eax, -4096
+        sub     r8, rax
+        jc      .halt
+        mov     [rel image_delta], r8
+        mov     eax, 1
+        cpuid
+        mov     [rel boot_cpuid], eax
+        mov     [rel boot_cpuid + 4], ebx
+        mov     [rel boot_cpuid + 8], ecx
+        mov     [rel boot_cpuid + 12], edx
+        mov     eax, 0x80000001
+        cpuid
+        mov     [rel boot_cpuid + 16], eax
+        mov     [rel boot_cpuid + 20], ebx
+        mov     [rel boot_cpuid + 24], ecx
+        mov     [rel boot_cpuid + 28], edx
+        mov     ecx, MSR_EFER
+        rdmsr
+        mov     [rel boot_efer], eax
+        lgdt    [rel .descriptor]
+        push    qword CODE
+        mov     rax, high_start
+        push    rax
+        db      0x48, 0xcb                      ; 64-bit far return, reload CS
+.halt:  hlt
+        jmp     .halt
+.descriptor:
+        dw      GDT_BYTES - 1
+        dq      gdt
+%endif
+
         section .text progbits alloc exec nowrite align=16
 high_start:
         mov     eax, DATA
@@ -190,7 +232,7 @@ high_start:
         mov     [gs:CPU_INTERRUPT_TOP], rax
 
         ; ltr changes the descriptor to busy. Leave the boot template untouched.
-        mov     r8d, esi                        ; save the PVH start info over rep movsq
+        mov     r8d, esi                        ; save the loader record over rep movsq
         lea     rsi, [rel gdt]
         lea     rdi, [rel percpu + CPU_GDT]
         mov     ecx, GDT_BYTES / 8
