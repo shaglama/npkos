@@ -95,8 +95,10 @@ def build(folder, level, boots, kvm):
     path.write_bytes(data)
     if boots:
         from setup_boot import verify
+        from setup_grub import verify_grub
         from setup_real import verify_real
         module = verify(folder, image, memory, kvm)
         verify_real(folder, image, memory, module, kvm)
+        verify_grub(folder, image, memory, module, kvm)
     path.replace(out)
     print(f"Built {out.relative_to(ROOT)} with {len(data) - PREFIX} protected bytes, init_size {memory}")

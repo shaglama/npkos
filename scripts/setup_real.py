@@ -4,8 +4,8 @@ from mmap import ACCESS_READ, mmap
 from struct import pack, unpack_from
 import subprocess
 
-from setup_boot import MODULE, report
-from setup_image import BASE, LINK, PAGE, ROOT, binary
+from setup_boot import MODULE, entry, report
+from setup_image import BASE, PAGE, ROOT, binary
 
 SETUP = 0x50000
 PARAMS = SETUP + PAGE
@@ -63,7 +63,19 @@ def inspect(ram, image, memory, module, output, rows):
         raise SystemExit(f"wrong real-mode E820 map with {count} entries and runs {runs}")
 
 
-def direct(folder, args, image, memory, module):
+def bios_scratch(ram, page, data):
+    # real.asm builds the zero page one page above its own code. Check
+    # the completed count and final BIOS reply left in its workspace.
+    setup = page - PAGE
+    count = ram[page + 0x1e8]
+    last = page + 0x2d0 + 20 * (count - 1)
+    return (0x10000 <= setup <= 0x90000 and 1 <= count <= 128
+            and ram[setup + 0x268:setup + 0x278] == data[0x268:0x278]
+            and unpack_from("<H", ram, setup + 0x818)[0] == count
+            and ram[setup + 0x800:setup + 0x814] == ram[last:last + 20])
+
+
+def direct(folder, args, image, memory, module, data):
     # Let QEMU choose both the setup segment and the module location.
     (folder / "ram").unlink(missing_ok=True)
     guest = subprocess.run(args + ["-kernel", "bzImage", "-append", COMMAND.decode(),
@@ -72,8 +84,8 @@ def direct(folder, args, image, memory, module):
     if guest.returncode != 1:
         raise SystemExit(f"QEMU loader exit {guest.returncode}, {guest.stdout[-300:]!r}")
     with (folder / "ram").open("rb") as file, mmap(file.fileno(), 0, access=ACCESS_READ) as ram:
-        page, = unpack_from("<Q", ram, image.names["setup_source"] - LINK + BASE)
-        if not 0x11000 <= page <= 0x91000 or not 1 <= ram[page + 0x1e8] <= 128:
+        page = entry(ram, image, 32)
+        if not 0x11000 <= page <= 0x91000 or not bios_scratch(ram, page, data):
             raise SystemExit("missing real-mode zero page from QEMU")
         address, = unpack_from("<I", ram, page + 0x218)
         runs = report(ram, guest.stdout, image, page, COMMAND, module, address)
@@ -83,14 +95,10 @@ def direct(folder, args, image, memory, module):
     print("ok  setup16  QEMU -kernel")
 
 
-def verify_real(folder, image, memory, module, kvm):
-    bios = subprocess.check_output([ROOT / "scripts/acpi-bios.sh"], text=True).strip()
-    sector = binary(folder, "tests/boot/setup/disk.asm", f"-DMODULE_BYTES={len(module)}")
-    data = (folder / "bzImage").read_bytes()
-    start = (data[0x1f1] + 1) * 512
-    inputs = data[:start].ljust(0x8000, b"\xa5") + COMMAND + b"\0"
-    (folder / "payload").write_bytes(data[start:])
-    args = [
+def bios_args(kvm, bios=None):
+    if bios is None:
+        bios = subprocess.check_output([ROOT / "scripts/acpi-bios.sh"], text=True).strip()
+    return [
         "qemu-system-x86_64", "-nodefaults", "-no-user-config", "-no-reboot",
         "-display", "none", "-serial", "stdio", "-bios", bios, "-debugcon", "file:screen",
         "-device", "isa-debug-exit,iobase=0x501,iosize=4",
@@ -98,8 +106,16 @@ def verify_real(folder, image, memory, module, kvm):
         "-m", "128M", "-object", "memory-backend-file,id=mem,size=128M,share=on,mem-path=ram",
         "-accel", "kvm" if kvm else "tcg", "-cpu", "host" if kvm else "max",
     ]
-    direct_args = args.copy()
-    args += ["-drive", "if=ide,format=raw,file=disk"]
+
+
+def verify_real(folder, image, memory, module, kvm):
+    sector = binary(folder, "tests/boot/setup/disk.asm", f"-DMODULE_BYTES={len(module)}")
+    data = (folder / "bzImage").read_bytes()
+    start = (data[0x1f1] + 1) * 512
+    inputs = data[:start].ljust(0x8000, b"\xa5") + COMMAND + b"\0"
+    (folder / "payload").write_bytes(data[start:])
+    direct_args = bios_args(kvm)
+    args = direct_args + ["-drive", "if=ide,format=raw,file=disk"]
     for name, at in (("payload", BASE), ("module", MODULE)):
         args += ["-device", f"loader,file={name},addr={at},force-raw=on"]
     for case, rows, valid, mode in trials():
@@ -123,9 +139,10 @@ def verify_real(folder, image, memory, module, kvm):
             elif ram[SETUP + 0x4000:SETUP + 0x8000] != inputs[0x4000:0x8000]:
                 raise SystemExit(f"setup exceeded its stack in {case}")
             elif valid:
+                entry(ram, image, 32)
                 inspect(ram, image, memory, module, guest.stdout, rows)
             elif (ram[PARAMS + 0x1e8] or guest.stdout
                   or screen != b"npkos: unsupported BIOS memory map\r\n"):
                 raise SystemExit(f"wrong setup16 refusal for {case}, {screen!r}")
         print(f"ok  setup16  {case}")
-    direct(folder, direct_args, image, memory, module)
+    direct(folder, direct_args, image, memory, module, data)

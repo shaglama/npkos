@@ -19,7 +19,7 @@ scripts/test-plant.py
 scripts/test-loader.py
 
 echo "[2/7] Pinned tools"
-for tool in nasm qemu-system-x86_64; do
+for tool in nasm qemu-system-x86_64 genisoimage; do
     command -v "$tool" > /dev/null || die "need $tool"
     "$tool" --version 2> /dev/null | head -n 1 || true
 done

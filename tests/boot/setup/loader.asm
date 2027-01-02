@@ -6,7 +6,6 @@ File    equ 0x1000000
 Line    equ 0x800ff8
 Module  equ 0x901fff
 Node    equ 0x700ff8
-Page    equ 0x8000
 Base    equ 0x100000
 Root    equ 0x10000
 
@@ -39,6 +38,12 @@ protected:
         mov     es, ax
         mov     ss, ax
         mov     esp, 0x7000
+%ifdef REPLAY_PAGE
+        ; QEMU placed the GRUB inputs and flat payload at their captured
+        ; addresses. Pass the page as supplied, including its boot_flag.
+Page    equ REPLAY_PAGE
+%else
+Page    equ 0x8000
         xor     eax, eax
         mov     edi, Page
         mov     ecx, 1024
@@ -88,6 +93,7 @@ protected:
         shl     ecx, 4
         mov     edi, [Page + 0x214]
         rep movsb
+%endif
 
 %if MODE = 32
         xor     ebx, ebx

@@ -11,6 +11,18 @@ from setup_image import BASE, LINK, PAGE, PREFIX, binary
 LINE = 0x800ff8
 MODULE = 0x901fff
 HIGH = 1 << 32
+RECORD_BYTES = 248
+
+
+def boot_stage(image):
+    return image.names["kernel_state"] - LINK + BASE + 5 * 8 + 1024 * 256
+
+
+def entry(ram, image, mode):
+    bits = ram[image.names["setup_bits"] - LINK + BASE]
+    if bits != mode:
+        raise SystemExit(f"expected setup{mode}, observed setup{bits}")
+    return unpack_from("<Q", ram, image.names["setup_source"] - LINK + BASE)[0]
 
 
 def inspect(ram, output, image, memory, mode, command, module):
@@ -41,10 +53,9 @@ def inspect(ram, output, image, memory, mode, command, module):
 
 def report(ram, output, image, page, command, module, address=MODULE):
     source = image.names["setup_source"] - LINK + BASE
-    state = image.names["kernel_state"] - LINK + BASE
-    stage = state + 5 * 8 + 1024 * 256
+    stage = boot_stage(image)
     record = stage + 8
-    mods = record + 248 + 1024 * 24
+    mods = record + RECORD_BYTES + 1024 * 24
     if (unpack_from("<Q", ram, source)[0] != page or ram[record] != 2
             or unpack_from("<Q", ram, stage)[0] != 2
             or unpack_from("<QQ", ram, record + 40) != (page, PAGE)
@@ -87,6 +98,7 @@ def verify(folder, image, memory, kvm):
                     raise SystemExit("64-bit setup offset counted from the file")
                 if target != BASE + image.names["setup64"] - LINK:
                     raise SystemExit(f"wrong 64-bit setup target {target:#x}")
+            entry(ram, image, mode)
             if cycle and guest.returncode == 5 and guest.stdout == b"npkos: invalid setup record\r\n":
                 print("ok  setup32  cyclic setup chain refused")
                 continue

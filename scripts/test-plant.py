@@ -12,8 +12,8 @@ class PlantedFaults(unittest.TestCase):
     def test_inventory(self):
         names = {fault.name for fault in faults()}
         required = {"moved-field", "busy-tss", "unused-load", "swapped-registers",
-                    "setup-offset", "e820-last", "moved-alias", "lost-trail", "double-fault-stack",
-                    "lost-limit", "missing-eoi",
+                    "setup-offset", "e820-last", "grub-entry", "moved-alias", "lost-trail",
+                    "double-fault-stack", "lost-limit", "missing-eoi",
                     "kernel-tail", "efi-key", "efi-fixup", "efi-borrow", "efi-pitch",
                     "efi-growth", "efi-path", "efi-frame", "efi-tail", "efi-stale",
                     "early-exit", "unqualified-errors", "efi-stride", "boot-count",

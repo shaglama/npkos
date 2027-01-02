@@ -144,7 +144,9 @@ Start [M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-l
 
 [M12.55](steps/12-native-drivers.md#m1255-reading-the-accepted-efi-boot-record) checks the [accepted record](patterns.md#an-accepted-efi-record) and its full reservation prefix in Nitpick on the host. [M12.56](steps/12-native-drivers.md#m1256-entering-the-kernel-after-efi-exit) [boots the ordinary kernel](patterns.md#entering-from-efi) under OVMF. It reaches guarded stacks and the normal startup message with stable and refreshed memory maps.
 
-[M12.29](steps/12-native-drivers.md#m1229-the-setup-header-and-two-protected-entries) starts the same kernel through both [protected entries](patterns.md#using-the-protected-entries) in Q35. [M12.30](steps/12-native-drivers.md#m1230-real-mode-setup) adds [16-bit setup](patterns.md#entering-in-real-mode) under SeaBIOS. The disk test and QEMU's `-kernel` loader both reach the normal boot report. [M12.1](steps/12-native-drivers.md#m121-started-by-the-firmware) still needs comparisons across loaders and physical memory maps from five computers.
+[M12.29](steps/12-native-drivers.md#m1229-the-setup-header-and-two-protected-entries) starts the same kernel through both [protected entries](patterns.md#using-the-protected-entries) in Q35. [M12.30](steps/12-native-drivers.md#m1230-real-mode-setup) adds [16-bit setup](patterns.md#entering-in-real-mode) under SeaBIOS. The disk test and QEMU's `-kernel` loader both reach the normal boot report.
+
+[M12.57](steps/12-native-drivers.md#m1257-grub-on-a-bios-machine) boots through GRUB's `linux16` and `initrd16` under SeaBIOS. The direct `linux` route supplies a page with a missing signature. [Two ROM replays](../research/2027-01-02-setup.md#checking-both-grub-commands) isolate the refusal. [M12.1](steps/12-native-drivers.md#m121-started-by-the-firmware) still needs GRUB EFI and systemd-boot, comparisons across loaders and physical memory maps from five computers.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 
