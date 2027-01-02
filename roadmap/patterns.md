@@ -395,6 +395,17 @@ The [USB reader](../src/formats/usb.npk) takes an exact, stable copy of one comp
 
 The [converter](../src/formats/utf16.npk) checks all lengths and pairs before writing. USB uses `Zeros.Counted`. [EFI commands](#keeping-the-efi-command) use `Zeros.Final` and cap the destination at `LINE_BYTES`.
 
+## Reading a HID report descriptor
+
+Give [hid_parse](../src/formats/hid.npk) a stable copy of the complete HID report descriptor and three caller-owned slices for `Report`, `Field` and `UsageRange` storage.
+
+1. Call `raw hid_parse(desc, reports[0i64...reports.len], fields[0i64...fields.len], usages[0i64...usages.len])` as in the [compile test](../tests/accept/hid_layout.npk). Use explicit slices for mutable parameters ([N43](../research/findings.md#n43-forwarding-a-mutable-slice-to-a-reader)).
+2. Keep all three caller buffers alive and unchanged while the returned `Layout` lives. Returning a `Layout` backed by local [reports](../tests/refuse/return_hid_reports.npk), [fields](../tests/refuse/return_hid_fields.npk) or [usages](../tests/refuse/return_hid_usages.npk) is refused, as is mutating [`layout.numbered`](../tests/refuse/replace_hid_numbered.npk).
+3. Use `raw hid_report_find(@layout, dir, id)` and `raw hid_report_bytes(@layout, r)` for the total report byte length including the leading Report ID byte when `layout.numbered` is true. Constant padding advances `bit_offset` and `r.bits` without emitting a `Field`.
+4. Use `raw hid_field_usage(@layout, field_index, usage_index)` to resolve usages. For Variable fields (`flags & 2 != 0`), indices up to `count - 1` past the last declared usage repeat that final usage. For Array fields, indices past the declared usage sequence return `NIL`.
+
+The [host checks](../scripts/check-hid.py) validate descriptor syntax, bounds, offsets and usage lookups. Decoding raw report bytes into field values remains separate work in [M12.40](steps/12-native-drivers.md#m1240-hid-report-layouts).
+
 ## Following an interpreter
 
 Read the first `SCRIPT_WINDOW` bytes or through EOF. Give just the bytes read to `Program:p = relay program_head(prefix);`. See the [test provider](../tests/host/script_test.npk) for both replies.

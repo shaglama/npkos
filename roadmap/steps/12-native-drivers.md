@@ -1197,4 +1197,8 @@ The [host test](../../scripts/check-usb-bind.py) passes 5,091 cases at both opti
 
 **Must catch** multiplying a large report count by the field width before checking the remaining report bit bound.
 
-**State** in work (m12.65/hid-layout)
+**State** done (#127)
+
+**As built** The [HID parser](../../src/formats/hid.npk) decodes HID 1.11 short and long items into caller-owned `Report`, `Field` and `UsageRange` buffers without heap allocation. It bounds Global `Push`/`Pop` depth at 16, collection nesting at 16, usage range width at 4,096, Data element width at 32 bits and each `(direction, report_id)` report at 65,536 bits. It checks both operands against the remaining bit budget before multiplying, forbids mixing unnumbered reports with Report IDs, advances bit offsets for Constant padding without emitting Data fields, resets zero Physical bounds to Logical, and ties the returned [Layout view](../patterns.md#reading-a-hid-report-descriptor) to all three caller slices.
+
+The [host test](../../scripts/check-hid.py) passes 693 default cases and 10,437 cases with `--generated 5000` at both optimization levels, including every truncation of the guest QEMU USB tablet, boot keyboard and sensor descriptors, delimiter sets, 32-bit extended usages and 2³¹-bit fields. A [separate sweep](../../research/2027-01-02-hid.md) checked 118,944 adversarial byte strings at both levels with zero traps and identical accept/reject counts. Multiplying `size *% count` before checking the remaining bit bound accepted a wrapping report count and failed both builds with exit 5; replay with `scripts/plant.py hid-multiply`. M12.40 still needs report value extraction against recorded reports, the 50 physical descriptions in M12.8 and an hour of generated inputs.

@@ -162,6 +162,8 @@ Start [M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-l
 
 [M12.64](steps/12-native-drivers.md#m1264-usb-power-associations-feedback-and-string-references) connects the USB readers into a [binding check](patterns.md#binding-a-usb-configuration) covering attributes, speed-scaled power budgets, Interface Association Descriptors, isochronous feedback pairs, deduplicated string indices and language selection. [M12.39](steps/12-native-drivers.md#m1239-usb-configurations-from-bytes) still needs 100 physical device captures and an hour of generated input before driver binding.
 
+[M12.65](steps/12-native-drivers.md#m1265-hid-report-descriptor-items-state-and-bounded-layout) decodes [HID 1.11 report descriptors](patterns.md#reading-a-hid-report-descriptor) into bounded caller-owned `Report`, `Field` and `UsageRange` slices without heap allocation. [M12.40](steps/12-native-drivers.md#m1240-hid-report-layouts) still needs report value decoding against recorded reports, 50 real device descriptions and an hour of generated input.
+
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 
 ## In work
