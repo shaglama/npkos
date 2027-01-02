@@ -148,7 +148,9 @@ Start [M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-l
 
 [M12.57](steps/12-native-drivers.md#m1257-grub-on-a-bios-machine) boots through GRUB's `linux16` and `initrd16` under SeaBIOS. The direct `linux` route supplies a page with a missing signature. [Two ROM replays](../research/2027-01-02-setup.md#checking-both-grub-commands) isolate the refusal.
 
-[M12.58](steps/12-native-drivers.md#m1258-efi-boot-managers) starts the EFI application through [GRUB and systemd-boot](../research/2027-01-02-efi.md#efi-boot-managers). Only the systemd-boot entry with an `initrd` directive supplies the archive. [M12.1](steps/12-native-drivers.md#m121-started-by-the-firmware) still needs comparisons across boot protocols including the first allocations, and physical memory maps from five computers.
+[M12.58](steps/12-native-drivers.md#m1258-efi-boot-managers) starts the EFI application through [GRUB and systemd-boot](../research/2027-01-02-efi.md#efi-boot-managers). Only the systemd-boot entry with an `initrd` directive supplies the archive.
+
+[M12.59](steps/12-native-drivers.md#m1259-comparing-loader-handoffs) compares the [published records and first allocations](../research/2027-01-02-handoffs.md) across PVH, setup and EFI. [M12.1](steps/12-native-drivers.md#m121-started-by-the-firmware) still needs memory maps from five physical computers. Keep the original inclusive ends, types, provenance and any redactions.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

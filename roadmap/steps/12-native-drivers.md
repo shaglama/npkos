@@ -1067,7 +1067,7 @@ Replacing the `initrd` directive with a literal option preserved the command and
 
 **After** M12.58, M2.2, M2.17, M2.4
 
-**Files** `scripts/compare-boots.py`, `scripts/setup*.py`, `scripts/efi*.py`, `scripts/test.sh`, `tests/boot/loaders/`
+**Files** `scripts/boot_*.py`, `scripts/make-image.py`, `scripts/setup*.py`, `scripts/efi*.py`, `scripts/test-loader.py`, `tests/boot/loaders/`
 
 **Read** [PVH](../patterns.md#a-boot-record), [x86 setup](https://docs.kernel.org/arch/x86/boot.html), [EFI managers](../patterns.md#testing-efi-boot-managers), [reservations](../../src/formats/reservations.npk) and [early allocations](../../src/formats/early_frames.npk)
 
@@ -1077,4 +1077,8 @@ Replacing the `initrd` directive with a literal option preserved the command and
 
 **Must catch** placing the first page table one free page late, even if the kernel reaches its normal report with unchanged free ranges.
 
-**State** in work (m12.59/boot-comparison)
+**State** done (#121)
+
+**As built** The [thirteen comparison boots](../../research/2027-01-02-handoffs.md) use the same checked ELF and archive at each level. The [host](../patterns.md#comparing-loader-handoffs) checks the exact command for each route, the source rows, the published record and the reservations in bytes. It predicts the root and permanent children from the reconstructed free runs, checks the frame table backing and verifies the frozen grants against ownership records.
+
+Moving the first grant by one free page preserved startup and the initial free runs. Both PVH boots failed the independent root check. Replay with `scripts/plant.py first-root`.

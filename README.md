@@ -45,6 +45,8 @@ The [x86 setup image](src/floor/x86_64/setup/header.asm) has three entries. Unde
 
 For [GRUB under SeaBIOS](research/2027-01-02-setup.md#checking-both-grub-commands), use `linux16` and `initrd16`. With the tested GRUB builds, `linux` and `initrd` enter the 32-bit payload directly with a missing boot signature. The kernel rejects that record before startup.
 
+The [loader comparison](research/2027-01-02-handoffs.md) boots one kernel through PVH, setup and EFI. It checks each command and archive against the original inputs. The host uses each guest's memory map to predict where the kernel will put its first page tables and frame records.
+
 A [host test](tests/host/placement_test.npk) checks where each linked kernel could fit in RAM. PVH starts the kernel at 1 MiB. The [loader test](tests/kernel/loader_test.npk) can continue in a checked copy of itself at 9 MiB plus one page. Its code keeps the same virtual addresses. The [host](scripts/loader.py) checks the copied bytes, page permissions and free frames. A write through the second mapping of the code triggers a page fault with a symbolic backtrace.
 
 The kernel [reserves the memory in use at boot](src/formats/reservations.npk) and lists the whole frames that were free before the first allocation. In a 128 MiB guest a [test](tests/kernel/memory_test.npk) fills every free frame and checks that a module still contains every byte of the file QEMU loaded.
@@ -215,7 +217,7 @@ scripts/make-image.py -O2 --boot
 
 The [boot manager tests](scripts/efi_managers.py) need the GRUB image builder's libraries. On Ubuntu 24.04 install `libdevmapper1.02.1 libefiboot1t64 libefivar1t64 liblzma5`. The [GRUB BIOS tests](scripts/setup_grub.py) also need `genisoimage`. The [setup script](scripts/loader-tools.sh) verifies the packages in `.tools/debs/` and unpacks them into a temporary directory. It leaves the host boot loader alone.
 
-Run `scripts/make-image.py -O2 --boot-managers` for just GRUB EFI and systemd-boot. These cases also run under `--boot` and use their own pinned OVMF build. The other EFI cases use the `OVMF` directory above.
+Run `scripts/make-image.py -O2 --boot-compare` for just the thirteen comparison boots. Add `--kvm` for the host CPU. The comparison includes BIOS GRUB, so it needs `genisoimage`. Use `--boot-managers` for the six GRUB EFI and systemd-boot cases alone. All these cases run under `--boot`. The comparison uses pinned SeaBIOS and OVMF builds. The other EFI cases use the `OVMF` directory above.
 
 To build `build/O2/bzImage` and try [all three entries](research/2027-01-02-setup.md) and both GRUB command pairs in QEMU, run
 

@@ -542,6 +542,16 @@ After the [EFI build](#building-the-efi-application), run `scripts/make-image.py
 - Put the archive on every volume. The [Linux entry](../tests/boot/loaders/linux.conf) gives systemd-boot an `initrd` directive. The [EFI entry](../tests/boot/loaders/efi.conf) supplies the equivalent option as text. Only the first should yield module bytes. Run `scripts/plant.py efi-option` to test a missing provider with the expected command still present.
 - Locate the running image from its slide and saved CR3 before reading the published workspace address. Use the checked ELF to derive the physical stack top. Compare the [accepted record](#an-accepted-efi-record) with the live claims, every copied descriptor and the complete runs printed by this boot. Firmware allocations may move between guests.
 
+## Comparing loader handoffs
+
+After `scripts/build.sh --efi -O2 src/npkos.npk`, run `scripts/make-image.py -O2 --boot-compare`. Repeat with `--kvm` and build and test at `-O0`. The [comparison](../research/2027-01-02-handoffs.md) runs as part of `--boot`. It makes its own setup file in the temporary directory.
+
+1. Use the checked ELF snapshot for PVH, the flat loads and the EFI application. Match the command against the exact bytes the loader supplies. Keep GRUB's additions visible. Check module presence, length and contents separately from command text.
+2. Derive [the inputs](../scripts/boot_compare.py) from the original records. In the high setup test the zero page at 4 GiB starts at 128 MiB in the RAM file. Keep the physical address in the reservation. Compare the full reservation list before resolving overlaps and rounding to pages.
+3. Check the [first allocations](../scripts/boot_allocations.py) against those free runs. The small guests each have one populated frame table chunk. Check the permanent upper children before walking the window and kernel directories. The 2 MiB frame table allocation precedes the directory that maps it. The sorted grant list can merge adjacent pages and cannot establish allocation order by itself.
+
+Run `scripts/test-loader.py` to check the model with competing gaps and damaged records. Replay `scripts/plant.py first-root` for a kernel that skips the first eligible page.
+
 ## A Linux structure
 
 Describe each structure above the generated constants in its [ABI file](../abi). Use `member:type`, an optional array count as in `c_cc:u8[19]`, and a third part for a Nitpick spelling such as `stack:u64:stack_address`. Mark reserved fields with `:gap`. The generator also names any padding needed for alignment. Handler and restorer addresses are plain numbers.

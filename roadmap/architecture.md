@@ -120,6 +120,8 @@ The entry uses [Loaded Image](https://uefi.org/specs/UEFI/2.11/09_Protocols_EFI_
 
 **Entry observation.** Each protected entry leaves its width in `setup_bits` after clearing the BSS. Only the host tests read this byte. The [GRUB tests](patterns.md#checking-the-grub-bios-entry) also inspect the real-mode workspace below the original page. The kernel validates both paths with the same signature and header checks.
 
+**First allocations.** The [loader comparison](patterns.md#comparing-loader-handoffs) checks the physical reservations in bytes. It reconstructs the initial free runs for each guest, predicts the permanent root and all 256 upper directories in order, then checks the frame table backing and the frozen grants. The guarded stacks take pages later from the buddy allocator.
+
 **Setup records.** In the [decoder](../src/formats/boot_params.npk) the zero page owns the inline E820 table. Each setup record, including a separate indirect payload, gets its own reservation. This prefix of the 73 reservation slots stays intact as the memory planner appends the common claims. The live protocol 2.12 path accepts direct records below 1 GiB. The host decoder also understands later indirect records.
 
 **The physical map.** [The range resolver](../src/formats/memory_map.npk) keeps two answers. The byte map records the resolved firmware ranges and marks RAM occupied by the kernel and loader. A device mapper must check the entire requested range against the `claimed` flag, including memory above the address ceiling. The free list contains only whole available frames below the ceiling. If more than 512 runs survive, the longest win, with lower addresses first on ties. The result lists them in address order.

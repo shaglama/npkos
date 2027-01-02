@@ -32,6 +32,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/build.sh --efi -O2 src/npkos.npk` | also build and check `build/O2/BOOTX64.EFI` |
 | `scripts/make-image.py -O2 --boot` | repackage the built kernel and check the fallback path and returns in OVMF |
 | `scripts/make-image.py -O2 --boot-managers` | run just GRUB EFI and systemd-boot with the pinned OVMF |
+| `scripts/make-image.py -O2 --boot-compare` | compare PVH, setup and EFI handoffs and the first physical allocations |
 | `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |
 | `scripts/boot-test.py -O2 stack` | only the boots at `-O2` whose names contain "stack" |
 | `scripts/boot-test.py --cpu qemu64,-nx selectors` | check the setup of a processor without NX |
@@ -192,6 +193,8 @@ For [EFI boot records](roadmap/patterns.md#an-accepted-efi-record) require a suc
 For [EFI kernel entry](roadmap/patterns.md#entering-from-efi) keep the preparatory work on the firmware stack and finish all firmware calls before `efi_enter`. Use the high stack and kernel descriptors before invoking Nitpick. Check every temporary table slot before final activation. Keep the old exit probes alongside `scripts/make-image.py -O2 --boot-entry`. Repeat at `-O0` and run `scripts/plant.py efi-stale` and the EFI boot record checks above.
 
 For [EFI boot managers](roadmap/patterns.md#testing-efi-boot-managers) keep the manager at the fallback path. Give each guest a fresh volume and variables. Match the full command in all cases. Check the module and its entire allocation independently of the `initrd=` option. Run the EFI checks at both levels and `scripts/plant.py efi-option`.
+
+For [loader comparisons](roadmap/patterns.md#comparing-loader-handoffs) use one checked ELF and one archive. Check each loader's physical spans before rounding. Predict the root from that guest's free runs before following any of its entries. Run `scripts/test-loader.py`, the comparison above at both levels with and without `--kvm`, and `scripts/plant.py first-root`.
 
 For [Linux structures](roadmap/patterns.md#a-linux-structure) keep the C names in TOML. Use `scripts/abi.py add linux/fcntl.h 'O_*'` to import numeric macros. Their Nitpick names start with `LINUX_` ([N34](research/findings.md#n34-linux-constants-in-the-prelude)). Use the generated encoder for a structure and keep its gaps out of the output. Run `scripts/abi.py --check`, `scripts/host-test.sh` and `scripts/compile-test.py`.
 
