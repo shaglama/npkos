@@ -963,7 +963,7 @@ Removing the size check published 8,193 bytes in two pages. Using the wrong boot
 
 **Must catch** a page table covering the last destination page with the wrong physical frame.
 
-**State** open
+**State** in work (m12.54/efi-kernel)
 
 ### M12.55 Entering the kernel after EFI exit
 
