@@ -1,0 +1,7 @@
+name = "usb-zero"
+file = "src/formats/usb.npk"
+old = "int64:n = b[at] => int64;"
+new = "int64:n = b[at] => int64; if (n == 0i64) { n = 2i64; }"
+test = "host"
+case = "usb_test"
+expect = "zero length: USB test exited 0, expected 2"
