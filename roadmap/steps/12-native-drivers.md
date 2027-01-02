@@ -913,7 +913,7 @@ Run `scripts/boot-test.py 'kernel handoff'` with and without `--kvm`. A write th
 
 **Must catch** calculating the framebuffer extent from visible width when the actual scan line is longer.
 
-**State** open
+**State** in work (m12.52/efi-tables)
 
 ### M12.53 An initramfs from EFI
 
