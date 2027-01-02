@@ -1,0 +1,6 @@
+name = "setup-offset"
+file = "tests/boot/setup/loader.asm"
+old = "add     eax, 0x200"
+new = "add     eax, 0x200 - 1024"
+test = "setup"
+expect = "64-bit setup offset counted from the file"

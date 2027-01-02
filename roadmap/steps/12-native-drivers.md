@@ -473,7 +473,7 @@ Moving reservation scratch space into kernel state reduced [boot stack use in th
 
 **As built** The [host decoder](../../src/formats/boot_params.npk) takes a copied page and bounded copies of the other records. It accepts protocol 2.02 and later. It checks the header length, command terminator, both halves of wide fields and the stride and masks of linear VESA and EFI displays. Only E820 records supply memory ranges. The 128 inline slots and all extensions share the 1,024-row limit.
 
-The [setup chain](../patterns.md#reading-an-x86-zero-page) can have 24 nodes and 64 KiB including headers and indirect data. Each visited span stays in the [reservation array](../../src/formats/reservations.npk). The [tests](../../tests/host/boot_params_test.npk) check the same command, module and free runs through PVH. They also cover the last inline row, direct and indirect extensions, a record that crosses a page and a high module with a nonzero upper size. Accepting a repeated node as the end of the list returned a partial map and failed with status 11 at both levels. Replay with `scripts/plant.py setup-cycle`. The [independent generator](../../scripts/check-boot-params.py) also checks every accepted E820 row in 100 seeded cases per build. M12.29 will supply the live page.
+The [setup chain](../patterns.md#reading-an-x86-zero-page) can have 24 nodes and 64 KiB including headers and indirect data. Each visited span stays in the [reservation array](../../src/formats/reservations.npk). The [tests](../../tests/host/boot_params_test.npk) check the same command, module and free runs through PVH. They also cover the last inline row, direct and indirect extensions, a record that crosses a page and a high module with a nonzero upper size. Accepting a repeated node as the end of the list returned a partial map and failed with status 11 at both levels. Replay with `scripts/plant.py setup-cycle`. The [independent generator](../../scripts/check-boot-params.py) also checks every accepted E820 row in 100 seeded cases per build. M12.29 supplies the live page.
 
 ### M12.25 Choose a physical home for the kernel
 
@@ -565,7 +565,7 @@ The [firmware runs](../../research/2027-01-02-efi.md#leaving-boot-services) stop
 
 **After** M12.24, M12.51
 
-**Files** `src/floor/x86_64/setup/`, `scripts/make-image.py`, `tests/boot/setup/`
+**Files** `src/floor/x86_64/setup/`, `src/nucleus/setup_start.npk`, `scripts/setup_image.py`, `scripts/setup_boot.py`, `tests/boot/setup/`
 
 **Read** [the x86 boot protocol](https://docs.kernel.org/arch/x86/boot.html), especially the 32-bit and 64-bit entry conditions
 
@@ -575,7 +575,11 @@ The [firmware runs](../../research/2027-01-02-efi.md#leaving-boot-services) stop
 
 **Must catch** counting the 64-bit entry offset from the start of the file.
 
-**State** in work (m12.29/setup-header)
+**State** done (#117)
+
+**As built** The [image builder](../../scripts/setup_image.py) checks the header against the linked kernel and emits an uncompressed fixed-load image for protocol 2.12. Its [two entries](../patterns.md#using-the-protected-entries) share the fixed bootstrap with PVH. The [Nitpick reader](../../src/nucleus/setup_start.npk) keeps the original zero page address for reservations, even when long mode copied it from above the initial mapping. The real-mode jump stops until M12.30.
+
+The [Q35 tests](../../research/2027-01-02-setup.md) use separate 32-bit and 64-bit builds of a test ROM. They check the saved module, E820 extensions, command and initial memory bounds. Counting from the start of the file put the 64-bit target inside the ROM. Replay with `scripts/plant.py setup-offset`.
 
 ### M12.30 Real mode setup
 

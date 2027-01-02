@@ -12,7 +12,7 @@ class PlantedFaults(unittest.TestCase):
     def test_inventory(self):
         names = {fault.name for fault in faults()}
         required = {"moved-field", "busy-tss", "unused-load", "swapped-registers",
-                    "moved-alias", "lost-trail", "double-fault-stack", "lost-limit", "missing-eoi",
+                    "setup-offset", "moved-alias", "lost-trail", "double-fault-stack", "lost-limit", "missing-eoi",
                     "kernel-tail", "efi-key", "efi-fixup", "efi-borrow", "efi-pitch",
                     "efi-growth", "efi-path", "efi-frame", "efi-tail", "efi-stale",
                     "early-exit", "unqualified-errors", "efi-stride", "boot-count",
@@ -74,6 +74,14 @@ class PlantedFaults(unittest.TestCase):
                 self.assertIsNone(check(ROOT, fault, "O2"))
                 self.assertEqual(run.call_count, 2)
                 run.assert_called_with(ROOT, "scripts/make-image.py", "-O2", flag)
+
+    def test_setup_offset(self):
+        fault = next(item for item in faults() if item.name == "setup-offset")
+        with mock_patch("plant.run", return_value=None) as run:
+            self.assertIsNone(check(ROOT, fault, "O2"))
+            run.assert_called_with(ROOT, "scripts/make-image.py", "-O2", "--setup", "--boot")
+        with self.assertRaises(RuntimeError):
+            verify(fault, "setup64 exit 7")
 
     def test_host_level(self):
         fault = next(item for item in faults() if item.name == "boot-count")

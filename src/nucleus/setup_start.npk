@@ -1,0 +1,96 @@
+mod:setup_start;
+
+use "./door.npk".{KernelState, kernel_state, image_bounds, start_info_address};
+use "../formats/boot_params.npk".{Copies, read_params};
+use "../formats/handoff.npk".{Status, MAPPED, MAX_ENTRIES, MAX_MODULES, LINE_BYTES};
+use "../formats/memory_map.npk".{Span};
+use "../drivers/uart.npk".{Uart, uart_console, uart_write};
+
+func:little = uint64(fixed uint8[]:b, int64:offset, int64:n) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...n) {
+        v = v | ((b[offset + i] => uint64) << ((8i64 * i) =>! uint64));
+    }
+    pass v;
+};
+
+func:outside_image = bool(Span:image, uint64:p, uint64:n) never fails {
+    if (p >= image.start) { pass p - image.start >= image.length; }
+    pass image.start - p >= n;
+};
+
+// Protocol 2.12 has direct setup records. Bound each read before taking
+// its address. The decoder checks the saved chain and all intersections.
+func:gather = Status(KernelState->:s, Span:image, uint64:source, uint64:copy,
+    fixed uint8[]:page, uint8[]:data) never fails {
+    if (raw little(page, 1FEhexi64, 2i64) != 0AA55hexu64
+        || raw little(page, 202hexi64, 4i64) != 53726448hexu64
+        || raw little(page, 206hexi64, 2i64) != 20Chexu64
+        || raw little(page, 0C8hexi64, 4i64) != 0u64
+        || raw little(page, 236hexi64, 2i64) != 1u64
+        || raw little(page, 238hexi64, 4i64) != (LINE_BYTES =>! uint64)
+        || raw little(page, 22Chexi64, 4i64) != 37FFFFFFhexu64
+        || raw little(page, 23Chexi64, 4i64) != 0u64) { pass Status.BadRecord; }
+    Span[25]:ranges = [];
+    int64:used = 0i64;
+    int64:count = 0i64;
+    uint64:line = raw little(page, 228hexi64, 4i64);
+    if (line != 0u64) {
+        for (int64:i in 0i64...LINE_BYTES + 1i64) {
+            used += 1i64;
+            if (data[i] == 0u8) { break; }
+        }
+        if (!(raw outside_image(image, line, used =>! uint64))) { pass Status.BadCommand; }
+        ranges[0] = Span{ start: line, length: used =>! uint64 };
+        count = 1i64;
+    }
+    int64:stop = used + 65536i64;
+    uint64:p = raw little(page, 250hexi64, 8i64);
+    for (int64:step in 0i64...24i64) {
+        if (p == 0u64) { break; }
+        if (p > ((MAPPED - 16i64) =>! uint64) || stop - used < 16i64
+            || !(raw outside_image(image, p, 16u64))) { pass Status.BadMap; }
+        wild uint8[]:head = #wild_slice<uint8>(#wild_ptr<uint8>(p =>! int64), 16i64);
+        for (int64:i in 0i64...16i64) { data[used + i] = head[i]; }
+        uint64:n = 16u64 + raw little(data, used + 12i64, 4i64);
+        if (n > ((stop - used) =>! uint64) || n > (MAPPED =>! uint64) - p
+            || !(raw outside_image(image, p, n))) { pass Status.BadMap; }
+        wild uint8[]:node = #wild_slice<uint8>(#wild_ptr<uint8>(p =>! int64), n =>! int64);
+        for (int64:i in 16i64...(n =>! int64)) { data[used + i] = node[i]; }
+        ranges[count] = Span{ start: p, length: n };
+        count += 1i64;
+        p = raw little(data, used, 8i64);
+        used += n =>! int64;
+    }
+    Copies:parts = Copies{ ranges: ranges[0i64...count], bytes: data[0i64...used] };
+    // XLF_CAN_BE_LOADED_ABOVE_4G is clear. A high zero page has been
+    // moved into reach. Keep its original span for the memory planner.
+    uint64:base = source;
+    if (source > 0FFFFF000hexu64) { base = copy; }
+    Status:status = raw read_params(page, base, parts, @s.handoff, s.entries[0i64...MAX_ENTRIES],
+        s.modules[0i64...MAX_MODULES], s.lines[0i64...67584i64], s.taken[0i64...73i64]);
+    if (status == Status.Ready) { s.handoff.record.start = source; }
+    pass status;
+};
+
+pub func:boot_setup_page = bool(uint64:source) never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.boot_stage.compare_exchange(0i64, 1i64) != 0i64) { pass false; }
+    Span:image = raw image_bounds();
+    int64:p = raw start_info_address();
+    if (p <= 0i64 || p > MAPPED - 73728i64 || (p =>! uint64) < image.start
+        || ((p + 73728i64) =>! uint64) > image.start + image.length
+        || source == 0u64 || source > 7FFFFFFFF000hexu64
+        || (source > 0FFFFF000hexu64 && source < 100000000hexu64)
+        || !(raw outside_image(image, source, 4096u64))) { pass false; }
+    wild uint8[]:page = #wild_slice<uint8>(#wild_ptr<uint8>(p), 4096i64);
+    wild uint8[]:data = #wild_slice<uint8>(#wild_ptr<uint8>(p + 4096i64), 69632i64);
+    Status:v = raw gather(s, image, source, p =>! uint64, page =>! uint8[], data =>! uint8[]);
+    if (v != Status.Ready) {
+        Uart:u = raw uart_console();
+        drop uart_write(@u, "npkos: invalid setup record\n");
+        pass false;
+    }
+    s.boot_stage.store(2i64);
+    pass true;
+};

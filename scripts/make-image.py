@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package a checked kernel ELF as an x64 EFI application, or test the PE reader."""
+"""Package the kernel as an EFI or x86 setup image, or test the PE reader."""
 
 import argparse
 import os
@@ -235,9 +235,11 @@ if __name__ == "__main__":
     mode.add_argument("--test", type=Path, metavar="PE_TEST")
     for level in ("O0", "O2"):
         mode.add_argument("-" + level, dest="level", action="store_const", const=level)
+    parser.add_argument("--setup", action="store_true", help="write a fixed-load bzImage")
+    parser.add_argument("--kvm", action="store_true", help="use KVM with --setup --boot")
     boots = parser.add_mutually_exclusive_group()
     boots.add_argument("--boot", dest="boots", action="store_const", const="all",
-                       help="run all OVMF tests")
+                       help="run the boot tests for the selected image")
     boots.add_argument("--boot-initrd", dest="boots", action="store_const", const="initrd",
                        help="run the LoadFile2 probe alone")
     boots.add_argument("--boot-exit", dest="boots", action="store_const", const="exit",
@@ -245,10 +247,17 @@ if __name__ == "__main__":
     boots.add_argument("--boot-entry", dest="boots", action="store_const", const="entry",
                        help="boot the kernel with stable and refreshed EFI maps")
     args = parser.parse_args()
+    if args.kvm and not (args.setup and args.boots):
+        parser.error("--kvm requires --setup --boot")
+    if args.setup and (args.test or args.boots not in (None, "all")):
+        parser.error("--setup requires a kernel level and accepts only --boot")
     if args.boots and args.test:
         parser.error("firmware boots need a kernel at -O0 or -O2")
     with TemporaryDirectory(dir=ROOT / "build") as directory:
-        if args.test:
+        if args.setup:
+            import setup_image
+            setup_image.build(Path(directory), args.level, args.boots, args.kvm)
+        elif args.test:
             exercise(Path(directory), args.test)
         else:
             build(Path(directory), args.level, args.boots)

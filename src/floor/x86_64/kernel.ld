@@ -29,7 +29,7 @@ SECTIONS {
     .boundary : AT(ADDR(.boundary) - KBASE) { *(.boundary) } :rodata
     . = ALIGN(4096);
     .data : AT(ADDR(.data) - KBASE) { data_start = .; *(.data .data.*) } :data
-    .bss : AT(ADDR(.bss) - KBASE) { *(.bss .bss.* COMMON) image_end = .; } :data
+    .bss : AT(ADDR(.bss) - KBASE) { bss_start = .; *(.bss .bss.* COMMON) image_end = .; } :data
 
     /DISCARD/ : { *(.comment) *(.note.GNU*) *(.eh_frame*) }
 }

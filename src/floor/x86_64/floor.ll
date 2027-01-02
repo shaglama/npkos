@@ -13,6 +13,7 @@ declare i32 @npk_failsafe(i32)
 declare { i32 } @"npk.pic.initialize"()
 declare { i8, i32 } @"npk.startup.boot_ready"()
 declare extern_weak dso_local { i8, i32 } @npk.efi_start.boot_efi()
+declare extern_weak dso_local { i8, i32 } @npk.setup_start.boot_setup_page(i64)
 declare { i64, i32 } @npk.trap.interrupt_return(i64, i64, i64)
 declare { i8, i32 } @"npk.trap.trap_handle"(ptr, i64)
 declare { i32 } @"npk.exceptions.report"(ptr, i64, i64)
@@ -63,9 +64,10 @@ declare i64 @boot_root(i64)
 @kernel_symbols_end = external dso_local constant i8
 @image_start = external dso_local constant i8
 ; Only images with a 64-bit handoff export these words to assembly.
-; Ordinary PVH kernels can fold both zeros into the fixed boot path.
+; PVH-only kernels can fold these zeros into the fixed boot path.
 @image_delta = dso_local global i64 0
 @moved_root = dso_local global i64 0
+@setup_source = dso_local global i64 0
 @image_end = external dso_local constant i8
 @text_start = external dso_local constant i8
 @constants_start = external dso_local constant i8
@@ -107,7 +109,17 @@ capture:
   ; install its own temporary root only later, after capture and main.
   %root = load i64, ptr @moved_root
   %moved = icmp ne i64 %root, 0
-  br i1 %moved, label %relocated, label %pvh
+  br i1 %moved, label %relocated, label %fixed
+fixed:
+  %source = load i64, ptr @setup_source
+  %setup = icmp ne i64 %source, 0
+  br i1 %setup, label %page, label %pvh
+page:
+  %decoder = icmp ne ptr @npk.setup_start.boot_setup_page, null
+  br i1 %decoder, label %decode, label %reject
+decode:
+  %params = call { i8, i32 } @npk.setup_start.boot_setup_page(i64 %source)
+  br label %checked
 relocated:
   %reader = icmp ne ptr @npk.efi_start.boot_efi, null
   br i1 %reader, label %efi, label %reject
@@ -118,7 +130,7 @@ pvh:
   %original = call { i8, i32 } @"npk.startup.boot_ready"()
   br label %checked
 checked:
-  %handoff = phi { i8, i32 } [ %record, %efi ], [ %original, %pvh ]
+  %handoff = phi { i8, i32 } [ %record, %efi ], [ %original, %pvh ], [ %params, %decode ]
   store i64 0, ptr @start_info
   %ready = extractvalue { i8, i32 } %handoff, 0
   %valid = icmp ne i8 %ready, 0
