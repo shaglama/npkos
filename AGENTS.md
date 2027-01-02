@@ -168,6 +168,8 @@ For the [EFI application](roadmap/patterns.md#building-the-efi-application) keep
 
 For [EFI commands](roadmap/patterns.md#keeping-the-efi-command) use the span of the private copy. Its count covers UTF-16 input bytes. The decoded length counts UTF-8 bytes. Keep the source stable and separate from the destination for both passes. Run the EFI checks above and `scripts/plant.py efi-borrow`.
 
+For [EFI tables](roadmap/patterns.md#reading-efi-tables-and-graphics) give the decoder only the published bytes. Keep the copied system table and the configuration array together. Use the physical system table span for reservations and the byte pitch for every row. A framebuffer description grants no device access. Run the EFI checks above and `scripts/plant.py efi-pitch`.
+
 For [EFI maps](roadmap/patterns.md#reading-an-efi-memory-map) keep the original bytes and the translated entries alive. Use the reported stride. Count the entries and live reservations together before calling `normalize`. Run `scripts/host-test.sh`, `scripts/compile-test.py` and `scripts/plant.py efi-stride`. The [captures](tests/data/efi/) include a map that changed before exit.
 
 For [Linux structures](roadmap/patterns.md#a-linux-structure) keep the C names in TOML. Use `scripts/abi.py add linux/fcntl.h 'O_*'` to import numeric macros. Their Nitpick names start with `LINUX_` ([N34](research/findings.md#n34-linux-constants-in-the-prelude)). Use the generated encoder for a structure and keep its gaps out of the output. Run `scripts/abi.py --check`, `scripts/host-test.sh` and `scripts/compile-test.py`.

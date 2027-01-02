@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 from efi_options import check, packet, LINE
+from efi_tables import live
 
 OVMF = Path(os.environ.get("OVMF", "/usr/share/OVMF")).resolve()
 MARKER = b"npkos EFI ready\r\n"
@@ -36,7 +37,7 @@ def fallback(command, folder):
             guest.kill()
 
 
-def boot(image, label, expected=None, fixed_up=True, options=b""):
+def boot(image, label, expected=None, fixed_up=True, options=b"", *, tables=None, display=False):
     with TemporaryDirectory() as directory:
         folder = Path(directory)
         (folder / "BOOTX64.EFI").write_bytes(image)
@@ -55,6 +56,8 @@ def boot(image, label, expected=None, fixed_up=True, options=b""):
             "-drive", "if=pflash,format=raw,file=vars.fd", "-drive", "format=raw,file=disk.img",
             "-serial", "stdio",
         ]
+        if display:
+            command.extend(["-device", "VGA"])
         if expected is None:
             fallback(command, folder)
             print("ok  OVMF  EFI/BOOT/BOOTX64.EFI reached the console")
@@ -63,32 +66,38 @@ def boot(image, label, expected=None, fixed_up=True, options=b""):
                         "isa-debug-exit,iobase=0x501,iosize=4"])
         guest = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, timeout=60)
         data = (folder / "report").read_bytes()
-        if guest.returncode != 1 or len(data) != REPORT.size + len(options):
+        stop = REPORT.size + len(options)
+        if guest.returncode != 1 or len(data) < stop or (expected != 0 and len(data) != stop):
             raise SystemExit(f"{label}: QEMU exit {guest.returncode}, report {data[:64]!r}")
         status, entry, pointer, address, size = REPORT.unpack_from(data)
         if not 0 < entry < 128 << 20 or pointer != (entry if fixed_up else 0x100001000):
             raise SystemExit(f"{label}: entry {entry:#x}, relocated pointer {pointer:#x}")
         if status != expected or (MARKER in guest.stdout) != (expected == 0):
             raise SystemExit(f"{label}: status {status:#x}, console {guest.stdout[-512:]!r}")
-        saved = data[REPORT.size:]
+        saved = data[REPORT.size:stop]
         if saved != options:
             raise SystemExit("EFI command changed when the caller reused its options")
         if size != len(saved) or address != (entry + 4096 + 20 if saved else 0):
             raise SystemExit(f"{label}: invalid command span {address:#x}, {size} bytes")
-        print(f"ok  OVMF  {label}, entry {entry:#x}, pointer {pointer:#x}, status {status:#x}")
+        detail = ""
+        if expected == 0:
+            if len(data) < stop + 212 or tables is None:
+                raise SystemExit(f"{label}: missing EFI tables or decoder")
+            detail = ", " + live(tables, data[stop:], display)
+        print(f"ok  OVMF  {label}, entry {entry:#x}, pointer {pointer:#x}, status {status:#x}{detail}")
         return saved, address
 
 
-def verify_options(program, manager):
+def verify_options(program, manager, tables):
     for label, text in (("UTF-16 options", "quiet café=界 🗺"), ("full command", "x" * LINE)):
         original = (text + "\0").encode("utf-16-le")
-        saved, address = boot(manager(original), label, 0, options=original)
+        saved, address = boot(manager(original), label, 0, options=original, tables=tables)
         check(program, packet(saved, text.encode(), start=address), label)
     boot(manager(b"x\0y"), "odd option length", LOAD_ERROR)
     boot(manager(bytes(2 * (LINE + 2))), "overlong options", LOAD_ERROR)
 
 
-def verify(image, original, probe, sections):
+def verify(image, original, probe, sections, tables):
     # Appending the test caller can use another file sector. All original
     # bytes still have to appear at the same relative virtual addresses.
     if sections.keys() != original.keys():
@@ -99,7 +108,8 @@ def verify(image, original, probe, sections):
                 or image[offset:offset + length] != probe[start:start + length]):
             raise SystemExit(f"test caller changed {name!r}")
     boot(image, "fallback")
-    boot(probe, "returned success", 0)
+    boot(probe, "returned success", 0, tables=tables)
+    boot(probe, "VGA display", 0, tables=tables, display=True)
     _, at, size, _ = sections[b".npkos"]
     changed = bytearray(probe)
     changed[at:at + 4] = b"\xff" * 4

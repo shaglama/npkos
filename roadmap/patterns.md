@@ -449,6 +449,14 @@ Supply [efi_command](../src/formats/efi_options.npk) with the physical span of t
 
 An embedded zero, an unpaired surrogate or a command longer than `LINE_BYTES` returns `NIL` without writing anything. The first pass checks the whole input and capacity. The second reads the same copy to encode it. Reserve the loaded image throughout both passes. The [test manager](../tests/boot/efi/parent.asm) uses `LoadImage` and `StartImage` so the source can be reused while the copy is still live.
 
+## Reading EFI tables and graphics
+
+Call [efi_tables](../src/formats/efi_tables.npk) on the exact published prefix from [save_tables](../src/floor/x86_64/efi/start.asm). A zero length means there is no complete capture. The first 92 bytes hold the length, graphics presence, original system table address and the active mode and information prefix. The system table occupies its reported `HeaderSize` bytes, followed by exactly `NumberOfTableEntries` records of 24 bytes. Read those counts only after checking the slice bounds. Keep all copies until decoding succeeds.
+
+On success copy `system_table`, `rsdp` and `framebuffer` into the [boot record](../src/formats/handoff.npk). ACPI 2.0 takes precedence in either order. A second entry of the same ACPI kind or a supplied zero address invalidates the capture. Leave the root pointer checks to [read_directory](../src/kernel/firmware.npk). For a GUID with bit 63 set in a word, [build the high bit](../research/findings.md#n41-the-high-bit-of-an-efi-guid).
+
+Only an absent graphics protocol or a blit-only mode leaves `framebuffer` empty on success. The [mode](https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html) gives scan line length in pixels. Use the returned `pitch` in bytes and reserve the whole reported span. A linear buffer can contain padding after the last visible pixel of every row, including the final row.
+
 ## Reading an EFI memory map
 
 Give [decode_efi_map](../src/formats/efi_map.npk) the exact bytes returned by `GetMemoryMap`, the reported descriptor size and version, and a writable `Entry[]`. Leave out any spare buffer capacity. A refusal returns `NIL` with the output unchanged. Keep both arrays alive and unchanged while using the view. Its `entries` slice covers only the translated rows. For row `i`, use `efi_attributes(@m, i)` for the full attribute word and `m.stride` to find the original record in `m.bytes`.

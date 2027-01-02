@@ -1,0 +1,132 @@
+mod:efi_tables;
+
+use "./memory_map.npk".{Span};
+use "./handoff.npk".{Framebuffer};
+
+// The x64 entry saves a length, presence flag, physical address, 40-byte
+// GOP mode and 36-byte information prefix. The system table follows at 92,
+// then the configuration array. No firmware pointer is dereferenced here.
+fixed int64:HEADER = 92i64;
+fixed int64:MAX_HEADER = 4096i64;
+fixed int64:MAX_TABLES = 256i64;
+pub fixed int64:TABLE_BYTES = HEADER + MAX_HEADER + MAX_TABLES * 24i64;
+
+pub struct:Tables = {
+    Span:system_table;
+    uint64?:rsdp;
+    Framebuffer?:framebuffer;
+};
+
+func:little = uint64(fixed uint8[]:b, int64:at, int64:n) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...n) {
+        v = v | ((b[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:extent = bool(uint64:base, uint64:length) never fails {
+    pass base != 0u64 && length > 0u64 && length - 1u64 <= ~0u64 - base;
+};
+
+// UEFI 2.11 section 4.2. Zero the checksum field for the calculation.
+func:checksum = bool(fixed uint8[]:h) never fails {
+    uint32:crc = ~0u32;
+    for (int64:i in 0i64...h.len) {
+        if (i < 16i64 || i >= 20i64) { crc = crc ^ (h[i] => uint32); }
+        for (int64:j in 0i64...8i64) {
+            bool:low = (crc & 1u32) != 0u32;
+            crc = crc >> 1u32;
+            if (low) { crc = crc ^ 0EDB88320hexu32; }
+        }
+    }
+    pass ((~crc) => uint64) == raw little(h, 16i64, 4i64);
+};
+
+func:display = bool(fixed uint8[]:b, Tables->:t) never fails {
+    uint64:present = raw little(b, 4i64, 4i64);
+    if (present == 0u64) {
+        for (int64:i in 16i64...HEADER) {
+            if (b[i] != 0u8) { pass false; }
+        }
+        pass true;
+    }
+    uint64:size = raw little(b, 32i64, 8i64);
+    if (present != 1u64 || raw little(b, 20i64, 4i64) >= raw little(b, 16i64, 4i64)
+        || size < 36u64 || !(raw extent(raw little(b, 24i64, 8i64), size))
+        || raw little(b, 56i64, 4i64) != 0u64) { pass false; }
+    uint64:width = raw little(b, 60i64, 4i64);
+    uint64:height = raw little(b, 64i64, 4i64);
+    uint64:fmt = raw little(b, 68i64, 4i64);
+    if (width == 0u64 || height == 0u64 || fmt > 3u64) { pass false; }
+    if (fmt == 3u64) { pass true; }    // PixelBltOnly
+
+    uint32[4]:masks = [255u32, 65280u32, 16711680u32, 4278190080u32];
+    uint64:bytes = 4u64;
+    if (fmt == 1u64) {
+        masks[0] = 16711680u32;
+        masks[2] = 255u32;
+    } else if (fmt == 2u64) {
+        uint64:used = 0u64;
+        for (int64:i in 0i64...4i64) {
+            uint64:m = raw little(b, 72i64 + 4i64 * i, 4i64);
+            if ((i < 3i64 && m == 0u64) || (m & used) != 0u64) { pass false; }
+            used = used | m;
+            masks[i] = m =>! uint32;
+        }
+        // The highest occupied bit, including reserved bits, sets the width.
+        if (used <= 255u64) { bytes = 1u64; }
+        else if (used <= 65535u64) { bytes = 2u64; }
+        else if (used <= 16777215u64) { bytes = 3u64; }
+    }
+    uint64:scan = raw little(b, 88i64, 4i64);
+    uint64:pitch = scan * bytes;
+    uint64:base = raw little(b, 40i64, 8i64);
+    uint64:length = raw little(b, 48i64, 8i64);
+    // Both factors fit 32 bits before the last multiplication.
+    if (scan < width || pitch > 0FFFFFFFFhexu64 || !(raw extent(base, length))
+        || pitch * height > length) { pass false; }
+    t.framebuffer = Framebuffer{ source: Span{ start: base, length: length },
+        width: width =>! uint32, height: height =>! uint32, pitch: pitch =>! uint32,
+        bits: (bytes * 8u64) =>! uint32, red: masks[0], green: masks[1],
+        blue: masks[2], reserved: masks[3] };
+    pass true;
+};
+
+pub func:efi_tables = Tables?(fixed uint8[]:b) never fails {
+    if (b.len < HEADER + 120i64 || b.len > TABLE_BYTES
+        || raw little(b, 0i64, 4i64) != (b.len =>! uint64)) { pass NIL; }
+    uint64:address = raw little(b, 8i64, 8i64);
+    uint64:size = raw little(b, HEADER + 12i64, 4i64);
+    uint64:count = raw little(b, HEADER + 104i64, 8i64);
+    if (raw little(b, HEADER, 8i64) != 5453595320494249hexu64
+        || raw little(b, HEADER + 20i64, 4i64) != 0u64
+        || size < 120u64 || size > (MAX_HEADER =>! uint64) || !(raw extent(address, size))
+        || count > (MAX_TABLES =>! uint64)
+        || (count != 0u64 && !(raw extent(raw little(b, HEADER + 112i64, 8i64), count * 24u64)))) {
+        pass NIL;
+    }
+    int64:start = HEADER + (size =>! int64);
+    if (b.len - start != (count =>! int64) * 24i64 || !(raw checksum(b[HEADER...start]))) {
+        pass NIL;
+    }
+    Tables:t = Tables{ system_table: Span{ start: address, length: size },
+        rsdp: NIL, framebuffer: NIL };
+    uint64?:legacy = NIL;
+    for (int64:i in 0i64...(count =>! int64)) {
+        int64:at = start + i * 24i64;
+        uint64:lo = raw little(b, at, 8i64);
+        uint64:hi = raw little(b, at + 8i64, 8i64);
+        uint64:p = raw little(b, at + 16i64, 8i64);
+        if (lo == 11D3E4F18868E871hexu64 && hi == ((1u64 << 63u64) | 1883CC7800022BChexu64)) {
+            if (p == 0u64 || t.rsdp != NIL) { pass NIL; }
+            t.rsdp = p;
+        } else if (lo == 11D32D88EB9D2D30hexu64 && hi == 4DC13F279000169Ahexu64) {
+            if (p == 0u64 || legacy != NIL) { pass NIL; }
+            legacy = p;
+        }
+    }
+    if (t.rsdp == NIL) { t.rsdp = legacy; }
+    if (!(raw display(b, @t))) { pass NIL; }
+    pass t;
+};

@@ -1,0 +1,7 @@
+name = "efi-pitch"
+file = "src/formats/efi_tables.npk"
+old = "pitch * height > length"
+new = "width * bytes * height > length"
+test = "host"
+case = "efi_tables_test"
+expect = "padded scan lines: EFI tables test exited 5"

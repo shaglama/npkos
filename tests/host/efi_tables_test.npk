@@ -1,0 +1,66 @@
+mod:efi_tables_test;
+
+use "../../src/formats/efi_tables.npk".{Tables, efi_tables};
+use "../../src/formats/handoff.npk".{Framebuffer};
+
+func:little = uint64(fixed uint8[]:b, int64:at, int64:n) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...n) {
+        v = v | ((b[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:matches = bool(Tables->:t, fixed uint8[]:b) never fails {
+    uint64:p = raw little(b, 16i64, 8i64);
+    if (t.system_table.start != raw little(b, 0i64, 8i64)
+        || t.system_table.length != raw little(b, 8i64, 8i64)
+        || (t.rsdp == NIL) != (p == 0u64) || (t.rsdp ?? 0u64) != p) { pass false; }
+    uint64:base = raw little(b, 24i64, 8i64);
+    if (t.framebuffer == NIL) { pass base == 0u64; }
+    Framebuffer:f = t.framebuffer ??! Unreachable;
+    uint32[8]:fields = [f.width, f.height, f.pitch, f.bits, f.red, f.green, f.blue, f.reserved];
+    for (int64:i in 0i64...8i64) {
+        if ((fields[i] => uint64) != raw little(b, 40i64 + 4i64 * i, 4i64)) { pass false; }
+    }
+    pass base != 0u64 && f.source.start == base && f.source.length == raw little(b, 32i64, 8i64);
+};
+
+func:inspect = int32(fixed uint8[]:b) never fails {
+    int64:i = 0i64;
+    while (i < b.len) decreases b.len - i {
+        if (b.len - i < 5i64) { pass 3i32; }
+        int64:n = raw little(b, i, 4i64) =>! int64;
+        bool:accept = b[i + 4i64] == 1u8;
+        i += 5i64;
+        if (n > b.len - i) { pass 4i32; }
+        Tables?:answer = raw efi_tables(b[i...i+n]);
+        if ((answer != NIL) != accept) { pass 5i32; }
+        i += n;
+        if (accept) {
+            Tables:t = answer ??! Unreachable;
+            if (b.len - i < 72i64 || !(raw matches(@t, b[i...i+72i64]))) { pass 6i32; }
+            i += 72i64;
+        }
+    }
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 2i32; }
+    if (input.value.len == 0i64) { exit 2i32; }
+    exit raw inspect(string_bytes(input.value));
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 1
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak) { exit 1i32; },
+        // until here
+        (*) { exit 1i32; }
+    }
+    pass 1i32;
+};

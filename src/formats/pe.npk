@@ -1,6 +1,7 @@
 mod:pe;
 
 use "./efi_options.npk".{OPTION_BYTES};
+use "./efi_tables.npk".{TABLE_BYTES};
 
 // The PE32+ profile emitted by make-image.py. Require the exact section order
 // and relocation inventory so that an omitted block cannot pass vacuously.
@@ -72,7 +73,7 @@ pub func:check_application = bool(fixed uint8[]:b, fixed uint8[]:kernel, uint64:
     string[5]:names = [".text", ".data", ".npkos", ".sbat", ".reloc"];
     uint64[5]:flags = [60000020hexu64, 0C0000040hexu64, 40000040hexu64,
         40000040hexu64, 42000040hexu64];
-    int64[5]:sizes = [code, 20i64 + OPTION_BYTES, kernel.len + 8i64,
+    int64[5]:sizes = [code, 20i64 + OPTION_BYTES + 2i64 + TABLE_BYTES, kernel.len + 8i64,
         SBAT.len + COMPONENT.len, 12i64];
     if (code <= 0i64 || code > PAGE || raw word(b, OPTION + 4i64) != raw rounded(code, SECTOR)
         || raw word(b, OPTION + 8i64) != b.len - HEADERS - raw rounded(code, SECTOR)) {
