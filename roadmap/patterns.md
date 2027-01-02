@@ -364,9 +364,17 @@ The [ELF reader](../src/formats/elf.npk) asks for at most three pieces of a file
 
 An image with `map_fault` still needs interpreter lookup. Handle errors there while the old program is intact. At mapping time fail the new program if `map_fault` is set. Otherwise check the chosen load bias, final page ranges and permissions before mapping anything.
 
+## A boot record
+
+The [shared record](../src/formats/handoff.npk) separates counts in the kernel copy from the physical spans occupied by the loader. Use `boot_entries()` and `boot_modules()` for the copied rows. Use the spans in `boot_info()` for reservations. Two 48-byte descriptors can occupy a 96-byte map. A 24-byte entry in the kernel copy says nothing about that count.
+
+Before copying, check `room` with the proposed counts and the actual array capacities. Slot zero holds the kernel command and slot `i + 1` holds module `i`'s name. A missing line has no source span. A supplied empty line occupies its terminator. Only the copied text length belongs in the slice.
+
+Validate the source format in its producer, then check `fits` before publishing. [PVH](../src/formats/pvh.npk) checks every module and name address even before the first write. The [boot CPU](../src/nucleus/boot.npk) takes the capture once, then publishes stage 2. Keep the arrays and reservation scratch in kernel state. For the common readers take a field pointer to the snapshot. Return a scalar count from the helper and slice permanent storage at the caller.
+
 ## Reading an ACPI table
 
-After `prepare_blocks` on the boot CPU with the kernel root active, pass `(raw boot_info()).rsdp` and caller storage to [read_directory](../src/kernel/firmware.npk). Zero as the address selects the BIOS search. Zero as the returned length means there is no usable copy. Only pass the exact successful prefix to `find_table`, together with a four-byte signature and a separate destination. That call returns the byte count of the first matching table it can copy, or zero. On failure either destination may contain partial data.
+After `prepare_blocks` on the boot CPU with the kernel root active, pass `raw boot_rsdp()` and caller storage to [read_directory](../src/kernel/firmware.npk). Only `NIL` selects the BIOS search. A supplied but unusable address, including zero, fails. Zero as the returned length means there is no usable copy. Only pass the exact successful prefix to `find_table`, together with a four-byte signature and a separate destination. That call returns the byte count of the first matching table it can copy, or zero. On failure either destination may contain partial data.
 
 The [guest test](../tests/kernel/areas_test.npk) uses small arrays for known Q35 tables. For larger requests use fallible storage. Check the whole header again after copying. The [host tests](../tests/host/acpi_test.npk) exercise the same decoder on truncated inputs.
 
@@ -377,6 +385,12 @@ Match `Item.Cpu` by ACPI UID or APIC ID only after checking availability. Only `
 Call [read_platform](../src/kernel/firmware.npk) with the directory prefix, scratch bytes, `cpu.physical_bits` and an `Ecam?[]`. Only the first `windows` slots are usable, at most 1,024. An address already includes the first bus offset. For bus `b` in that interval add `(b - first) * 1048576` bytes. Check the optional timer and console separately. The console's `stride` and `width` are in bytes. No description authorizes I/O.
 
 For [locality](../src/formats/locality.npk), pass the exact MADT item prefix to [read_locality](../src/kernel/firmware.npk) with the directory, scratch space, physical width and an `Affinity[]`. The view borrows both output arrays. Keep them unchanged until the last lookup. Empty entries select domain zero. With entries but no usable matrix, `side` is zero and `distance` gives `NIL`. A returned 255 means unreachable. Check `cpu_domain` only for processors from that MADT and `memory_domain` only for known RAM.
+
+## Reading an EFI memory map
+
+Give [decode_efi_map](../src/formats/efi_map.npk) the exact bytes returned by `GetMemoryMap`, the reported descriptor size and version, and a writable `Entry[]`. Leave out any spare buffer capacity. A refusal returns `NIL` with the output unchanged. Keep both arrays alive and unchanged while using the view. Its `entries` slice covers only the translated rows. For row `i`, use `efi_attributes(@m, i)` for the full attribute word and `m.stride` to find the original record in `m.bytes`.
+
+Use only the map whose key succeeded at `ExitBootServices`. Pass its entries and every live reservation to [normalize](../src/formats/memory_map.npk). They share a limit of 2,048 inputs. Count entries from the slice and reserve the physical storage by its actual size. Only the resulting free runs can supply frames. A withheld page grants no device access. The [host test](../tests/host/efi_map_test.npk) demonstrates the reservation for a live loader page.
 
 ## A Linux structure
 

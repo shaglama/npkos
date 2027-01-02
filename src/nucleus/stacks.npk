@@ -17,7 +17,8 @@ func:pages = uint64(int64:i) never fails {
 
 // Only boot code may abandon its caller. No borrowed storage or pending
 // cleanup may be carried into the continuation. Returning means failure.
-pub func:enter_stacks = NIL(func int32() never fails:resume) never fails {
+// Keep page table editors out of the caller as it prepares the new stacks.
+pub noinline func:enter_stacks = NIL(func int32() never fails:resume) never fails {
     KernelState->:s = raw kernel_state();
     if (raw in_interrupt() || raw cpu_number() != 0i64 || s.buddy_stage.load() != 2i64) {
         pass NIL;

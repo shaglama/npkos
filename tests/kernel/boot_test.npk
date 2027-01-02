@@ -8,7 +8,7 @@ use "../../src/nucleus/testing.npk".{processor_test};
 use "../../src/nucleus/boot.npk".{
     take_handoff, boot_info, boot_entries, boot_modules, command_line, command_bytes, module_command
 };
-use "../../src/formats/pvh.npk".{Snapshot, Module, Status};
+use "../../src/formats/handoff.npk".{Snapshot, Module, Status, Origin};
 use "../../src/formats/memory_map.npk".{Entry};
 use "../../src/formats/words.npk".{named};
 
@@ -19,7 +19,10 @@ func:main = int32(cstring[]:_~argv) {
     Snapshot:h = raw boot_info();
     fixed Entry[]:rows = raw boot_entries();
     fixed Module[]:mods = raw boot_modules();
-    drop check(@t, "PVH record", h.version >= 1u32 && h.record.start != 0u64
+    drop check(@t, "PVH record", h.origin == Origin.Pvh && h.pvh != NIL
+        && (h.pvh ??! Unreachable).version >= 1u32 && h.record.start != 0u64
+        && h.framebuffer == NIL && h.efi == NIL && h.system_table == NIL
+        && rows.len == h.entry_count && mods.len == h.module_count
         && h.record.length == 56u64 && h.map.start != 0u64);
     bool:ram = false;
     for (Entry:r in rows) {

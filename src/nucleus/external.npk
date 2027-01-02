@@ -10,7 +10,7 @@ use "./physical.npk".{memory_regions};
 use "./tables.npk".{PAGE};
 use "./pat.npk".{Cache};
 use "../formats/memory_map.npk".{Region, Kind, Span, Entry};
-use "../formats/pvh.npk".{Snapshot, Module};
+use "../formats/handoff.npk".{Snapshot, Module};
 
 pub struct:External = {
     sealed uint64:physical;
@@ -103,6 +103,13 @@ func:bios = bool(uint64:first, uint64:stop) never fails {
     Snapshot:h = raw boot_info();
     if (raw touches(first, stop, h.record) || raw touches(first, stop, h.map)
         || raw touches(first, stop, h.modules) || raw touches(first, stop, h.command.source)) {
+        pass false;
+    }
+    if (h.efi != NIL && raw touches(first, stop, (h.efi ??! Unreachable).source)) { pass false; }
+    if (h.system_table != NIL && raw touches(first, stop, h.system_table ??! Unreachable)) {
+        pass false;
+    }
+    if (h.framebuffer != NIL && raw touches(first, stop, (h.framebuffer ??! Unreachable).source)) {
         pass false;
     }
     for (Module:m in raw boot_modules()) {

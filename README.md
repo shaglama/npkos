@@ -25,7 +25,9 @@ panic: OutOfBounds
 
 A division by zero, an overflow and an error that nobody handled end the same way. A stack that runs full does too, but without a line. Each of these is [a test](tests/boot/cases.toml) that boots a kernel, with and without optimization.
 
-At startup the kernel [copies the loader’s memory map, module descriptors and command lines](src/nucleus/boot.npk) into its own storage. It requires a PVH memory map. A [boot test](tests/kernel/boot_test.npk) removes the low mapping before checking the saved data, including the address of a module beyond the first GiB.
+At startup the kernel [copies the loader’s memory map, module descriptors and command lines](src/nucleus/boot.npk) into its own storage. The [boot record](src/formats/handoff.npk) keeps the number of copied entries separate from the physical space occupied by the loader’s tables. The kernel still requires a PVH memory map. A [boot test](tests/kernel/boot_test.npk) removes the low mapping before checking the saved data, including the address of a module beyond the first GiB.
+
+The [UEFI memory map reader](src/formats/efi_map.npk) runs in host tests. They replay [two OVMF captures](tests/data/efi/) and check which frames remain free after reserving a live loader page.
 
 The kernel [reserves the memory in use at boot](src/formats/reservations.npk) and lists the whole frames that were free before the first allocation. In a 128 MiB guest a [test](tests/kernel/memory_test.npk) fills every free frame and checks that a module still contains every byte of the file QEMU loaded.
 
@@ -169,7 +171,9 @@ The physical map follows, with a start and a length in hexadecimal for each rang
 
 The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messages and `loglevel=N` to print levels below N, from 0 for silence to 8 for all messages. The last valid console setting before `--` wins. Try `scripts/run.sh quiet loglevel=7` to see the calibration, startup messages and RAM totals without the individual ranges. A panic still prints its report.
 
-`scripts/test.sh` runs all checks. CI runs the same script on every pull request. The [compiler tests](scripts/compile-test.py) check which uses of the [kernel guards](src/nucleus/lock.npk) compile and which must fail at a particular source line.
+`scripts/test.sh` runs the same checks as CI on every pull request. The [compiler tests](scripts/compile-test.py) check which uses of the [kernel guards](src/nucleus/lock.npk) compile and which must fail at a particular source line.
+
+Each night on `main`, [a separate job](.github/workflows/nightly.yml) puts [known mistakes](tests/faults/) back into temporary copies and checks that the tests catch them. Run `scripts/plant.py lost-trail` to try one, or `scripts/plant.py` for the set.
 
 Each kernel and host build checks the [error list in `failsafe`](roadmap/patterns.md#a-kernel-for-a-test) against the compiler's report for that program. Run `scripts/failsafe.py FILE` to refresh the list after a change.
 

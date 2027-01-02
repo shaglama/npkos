@@ -4,7 +4,21 @@ A kernel's mistakes show up late, far from their cause, and often only on one ma
 
 ## The rule of the planted fault
 
-Each card names a fault to plant, under **Must catch**. Before the pull request, put the fault into the code, run the test, and see it fail. A test that has never failed proves nothing. After [M1.10](steps/01-machine.md) these faults are kept in `tests/faults/`, and a script plants them again.
+Each card names a fault to plant, under **Must catch**. Put the fault into the code, run the test, and see it fail before requesting review. A test that has never failed proves nothing. The [nightly job](../.github/workflows/nightly.yml) replays the [saved faults](../tests/faults/) on `main`.
+
+For example, `scripts/plant.py lost-trail` tests interrupt return at both compiler levels. It first builds and boots the unchanged kernel in a temporary copy. It then removes the instruction that restores the interrupted error sites, rebuilds and expects the guest to report `FAIL interrupted error trail` both times. The runner leaves the original sources and images alone.
+
+To add a fault, copy [its definition](../tests/faults/m1.4-lost-trail.toml) to a file named with the card and a short name. Give `name` a unique command-line spelling. The text in `old` must occur exactly once in `file`. Include enough neighboring text to identify the operation. Use `new = ""` for a deletion. Pick a test and an `expect` string that identifies this particular failure.
+
+| `test` | What runs |
+| :--- | :--- |
+| `boot` | One exact `case` from [the boot tests](../tests/boot/cases.toml) on the emulated `max` CPU at both levels. Match one diagnostic line or the entire failure up to the expected output. |
+| `host` | One program in [tests/host](../tests/host/) at both levels. Set `case` to its name without `.npk`. Match the entire failure message, as in [efi-stride](../tests/faults/m12.22-efi-stride.toml). Use `{level}` for the exact `O0` or `O2` in a [status diagnostic](../tests/faults/m12.23-boot-count.toml). |
+| `registers` | The optimized `machine` image and the [load counter](../scripts/check-registers.py) |
+| `layout` | [Generated layout comparison](../scripts/layout.py) |
+| `failsafe` | [Error arm generation](../scripts/test-failsafe.py) with the pinned compiler |
+
+Run `scripts/plant.py --check` to check the sites and `scripts/plant.py NAME` to exercise the fault. A clean failure, a failed kernel build, an unexpected diagnostic and a test that still passes all fail the run. The [runner tests](../scripts/test-plant.py) include a comment change that must survive the layout check.
 
 ## Kinds of tests
 

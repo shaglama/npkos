@@ -6,6 +6,8 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M1.9](steps/01-machine.md#m19-the-list-of-errors-in-failsafe-writes-itself) generates [error arms](patterns.md#a-kernel-for-a-test). With [M1.16](steps/01-machine.md#m116-the-remaining-error-lists) every kernel and host build checks its own list before using the compiler output.
 
+[M1.10](steps/01-machine.md#m110-planted-faults) replays [ten faults](../tests/faults/) from M1.1 through M1.9 each night. Pull requests check the edit sites and the runner, including a harmless change that the runner must reject.
+
 [M1.15](steps/01-machine.md#m115-no-function-with-a-huge-frame) checks [stack frames](../scripts/stack-sizes.py) in every kernel at both optimization levels. The ten largest at each level show the change since `main`.
 
 [M2.16](steps/02-memory.md#m216-the-pvh-handoff) saves the PVH map, command lines and module descriptors before `main`. [M2.17](steps/02-memory.md#m217-memory-the-loader-and-kernel-occupy) uses [M2.1](steps/02-memory.md#m21-the-map-of-memory) to reserve the image and loader data and publish the physical map.
@@ -129,6 +131,8 @@ Preserve the PIC path for serial input and reserve vector 0xfb for deferred swit
 [M5.19](steps/05-first-programs.md#m519-complete-structures-and-terminated-text) copies [complete records and bounded names](patterns.md#records-and-names). [M5.20](steps/05-first-programs.md#m520-atomic-words-in-a-program) adds [atomic words](patterns.md#an-atomic-program-word) under a spin lock. M5.21 will let ordinary copies wait for a page and check the retry on shared pages.
 
 [M5.10](steps/05-first-programs.md#m510-reading-a-program) reads [ELF images](patterns.md#reading-an-elf-image) on the host. [M5.22](steps/05-first-programs.md#m522-scripts-and-interpreter-lookup) follows [script and ELF interpreter requests](patterns.md#following-an-interpreter) with a test file provider. M5.12 still needs to map the images and start the program.
+
+[M12.22](steps/12-native-drivers.md#m1222-uefi-memory-descriptors) decodes [OVMF maps](../tests/data/efi/) and checks the free runs on the host. [M12.23](steps/12-native-drivers.md#m1223-one-boot-record-for-every-loader) separates the copied entry counts from the physical spans reserved for the source tables. PVH is the only kernel entry. [M12.24](steps/12-native-drivers.md#m1224-the-x86-zero-page) will read the x86 zero page into the same [boot record](patterns.md#a-boot-record).
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

@@ -24,6 +24,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/abi.py` | regenerate the Linux ABI modules from `abi/*.toml` and verify with `scripts/abi.py --check` |
 | `scripts/failsafe.py ROOT…` | update the marked error arms after `scripts/toolchain.sh`. Add `--check` to report stale roots without writing |
 | `scripts/test.sh` | all checks, as in CI |
+| `scripts/plant.py [NAME]` | replay one [planted fault](tests/faults/) or the whole nightly set. Use `--check` to check definitions and edit sites without building |
 | `scripts/stack-sizes.py` | recheck the last full kernel build and compare its largest frames with `origin/main` or local `main` |
 | `scripts/build.sh -O2 src/npkos.npk` | one kernel, as `build/O2/npkos.elf` |
 | `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |
@@ -35,6 +36,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/guard-cost.py` | time the built `-O2` lock test on KVM, with one million guarded increments per sample at each level |
 | `scripts/turn-share.py` | measure three busy workers in the built `-O2` preemption test on KVM for two seconds |
 | `scripts/host-test.sh` | build and run the host tests at both levels |
+| `scripts/host-test.sh -O2 tests/host/efi_map_test.npk` | build and run one host test at one level |
 | `scripts/compile-test.py` | check the pinned compiler's acceptances and refusals |
 | `scripts/toolchain.sh` | build or verify the pinned compiler, assembler and linker in `.tools/` |
 
@@ -102,6 +104,8 @@ Create and free areas on the boot CPU with the kernel root active. Retain the wh
 
 `device_reserve` leaves the range empty. Use `area_of_device` for mappings. Add device authorizations in [external.npk](src/nucleus/external.npk) and check every touched page against the full map. Only the area registry can check other aliases. Read firmware with [firmware_copy](src/nucleus/firmware.npk).
 
+For [boot records](roadmap/patterns.md#a-boot-record) check the capacities before copying and call `fits` before publishing. Count copied rows independently of physical reservations. Keep the snapshot and all boot arrays in kernel state. Only `NIL` from `boot_rsdp()` selects the BIOS search. Run `scripts/host-test.sh`, `scripts/plant.py boot-count` and `scripts/boot-test.py 'PVH handoff' 'memory at' 'frame table' 'ACPI directory'` with and without `--kvm` for the boots.
+
 For [ACPI tables](roadmap/patterns.md#reading-an-acpi-table) keep the directory and child copies separate. Check the returned lengths before slicing. Use `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI directory' 'guarded areas'`. Repeat the boots with `--kvm`. To reproduce the Q35 fixtures run `research/pvh.py --acpi` after building the optimized kernel.
 
 For the [MADT](src/formats/madt.npk) use only the successful item prefix. Preserve both processor IDs at full width. Do not match disabled slots. Keep GSI bases separate from ISA source numbers. Run `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI MADT' 'ACPI directory' 'guarded areas'` with and without `--kvm` for the boots.
@@ -150,6 +154,8 @@ For the [scheduler handoff](src/nucleus/scheduler_tick.npk) prepare the local ti
 
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
 
+For [EFI maps](roadmap/patterns.md#reading-an-efi-memory-map) keep the original bytes and the translated entries alive. Use the reported stride. Count the entries and live reservations together before calling `normalize`. Run `scripts/host-test.sh`, `scripts/compile-test.py` and `scripts/plant.py efi-stride`. The [captures](tests/data/efi/) include a map that changed before exit.
+
 For [Linux structures](roadmap/patterns.md#a-linux-structure) keep the C names in TOML. Use `scripts/abi.py add linux/fcntl.h 'O_*'` to import numeric macros. Their Nitpick names start with `LINUX_` ([N34](research/findings.md#n34-linux-constants-in-the-prelude)). Use the generated encoder for a structure and keep its gaps out of the output. Run `scripts/abi.py --check`, `scripts/host-test.sh` and `scripts/compile-test.py`.
 
 For [Linux errors](roadmap/patterns.md#an-error-becomes-a-number) use `scripts/abi.py add errno.h 'E*'` and regenerate both declarations and mapping with `scripts/abi.py`. Handle `Restart` before `errno_of`. Only the system call boundary negates its answer. Check `scripts/abi.py --check` and `scripts/boot-test.py 'Linux errno'`.
@@ -168,6 +174,7 @@ For [interpreters](roadmap/patterns.md#following-an-interpreter) keep the script
 
 ## Tests
 
+- Save each reproducible fault in [tests/faults/](tests/faults/). Match one site, pick a specific diagnostic and run `scripts/plant.py NAME`. For a boot use the full case name from [cases.toml](tests/boot/cases.toml). The runner checks the clean kernel first. See [verification](roadmap/verification.md#the-rule-of-the-planted-fault).
 - Run `scripts/test.sh` for fresh [frame sizes](scripts/stack-sizes.py) across all images. Check the caller when a helper gets inlined, even in a test. Above 1 KiB at `-O2` or 3 KiB at `-O0`, look for unnecessary copies first. An unavoidable frame needs an exact name, a byte limit per affected level and a reason in [stack-sizes.toml](tests/stack-sizes.toml). Remove an exception when the frame fits again.
 - Every kernel and host program needs a [generated error arm](roadmap/patterns.md#a-kernel-for-a-test). Keep special cases and dynamic raises above the marks. Use the module's name for a declared error. Preserve the [runtime import](src/nucleus/runtime.npk) when the kernel needs the heap. Run `scripts/test-failsafe.py` and check the affected roots with `scripts/failsafe.py --check ROOT…`.
 - A kernel in `tests/kernel/` can use [check.npk](tests/kernel/check.npk). Start with `Checks:t = raw checks_start();` and end with `exit raw checks_finish(@t);`. Put the names in order in `checks` in [cases.toml](tests/boot/cases.toml). Use `serial` for exact output such as a panic. Use `{symbol: NAME}` for an instruction address. [faults.asm](tests/kernel/faults.asm) sends values that vary between builds or processors through a separate debug port for comparison.

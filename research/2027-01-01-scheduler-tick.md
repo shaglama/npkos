@@ -209,3 +209,8 @@ scripts/boot-test.py --kvm --cpu host,-x2apic "${cases[@]}"
 Both sets of 20 KVM boots passed. After emulation finished I repeated the three share commands
 above on CPU 9. Worker shares ranged from 33.196% to 33.465%. Before the runs, `mpstat -P ALL 3 1`
 reported 0.08% idle overall and 0.33% idle on CPU 9. The idle KVM timing check remains open.
+
+After merging main through #103 on 2027-01-01 on the same machine, the reservation array lives in
+kernel state. The two preemption exceptions remain unnecessary. `scripts/test.sh` passed 1,028 boots
+and both KVM commands above passed 20 each. I repeated the three share commands on CPU 3 and saw
+32.771% to 34.326%. Beforehand `mpstat -P ALL 3 1` reported 7.72% idle overall and 14.39% on CPU 3.

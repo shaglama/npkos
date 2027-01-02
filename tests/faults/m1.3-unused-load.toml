@@ -1,0 +1,6 @@
+name = "unused-load"
+file = "src/floor/x86_64/floor.ll"
+old = "%got8 = load volatile i8, ptr %from8"
+new = "%got8 = load i8, ptr %from8"
+test = "registers"
+expect = "expected two byte loads at 0x100000, found 0"

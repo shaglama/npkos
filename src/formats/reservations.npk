@@ -1,7 +1,7 @@
 mod:reservations;
 
 use "./memory_map.npk".{Entry, Span, Region, Boundary, Kind, MemoryMap, Totals, normalize};
-use "./pvh.npk".{Snapshot, Module};
+use "./handoff.npk".{Snapshot, Module};
 use "./words.npk".{Word, Words, Destination, words, next_word, named, parse_number};
 
 pub enum:Plan = { Ready; InvalidMap; ImageLimit; ModuleLimit; BadImage; BadModule; };
@@ -61,13 +61,15 @@ func:in_ram = bool(MemoryMap->:m, Span:s) never fails {
     pass false;
 };
 
-// Six fixed reservations and two per module. All addresses are physical.
+// Six fixed spans, up to three firmware spans and two per module.
 // The caller publishes the map only after the RAM checks succeed.
-pub func:reserve = Plan(Boundary[]:points, MemoryMap->:m, fixed Entry[]:rows, Snapshot:h,
-    fixed Module[]:mods, Span:image, uint64:cap) never fails {
-    if (cap == 0u64 || mods.len > 32i64) { pass Plan.InvalidMap; }
+pub func:reserve = Plan(Boundary[]:points, MemoryMap->:m, fixed Entry[]:rows, Snapshot->:h,
+    fixed Module[]:mods, Span:image, uint64:cap, Span[]:taken) never fails {
+    if (cap == 0u64 || mods.len > 32i64 || rows.len == 0i64 || rows.len != h.entry_count
+        || mods.len != h.module_count || taken.len < 9i64 + 2i64 * mods.len) {
+        pass Plan.InvalidMap;
+    }
     if (!(raw within(image, cap))) { pass Plan.ImageLimit; }
-    Span[70]:taken = [];
     taken[0] = Span{ start: 0u64, length: 1048576u64 };
     taken[1] = image;
     taken[2] = h.record;
@@ -75,6 +77,18 @@ pub func:reserve = Plan(Boundary[]:points, MemoryMap->:m, fixed Entry[]:rows, Sn
     taken[4] = h.command.source;
     taken[5] = h.modules;
     int64:n = 6i64;
+    if (h.efi != NIL) {
+        taken[n] = (h.efi ??! Unreachable).source;
+        n += 1i64;
+    }
+    if (h.system_table != NIL) {
+        taken[n] = h.system_table ??! Unreachable;
+        n += 1i64;
+    }
+    if (h.framebuffer != NIL) {
+        taken[n] = (h.framebuffer ??! Unreachable).source;
+        n += 1i64;
+    }
     for (Module:item in mods) {
         Span:p = item.payload;
         if (!(raw within(p, cap))) { pass Plan.ModuleLimit; }

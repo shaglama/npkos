@@ -92,7 +92,7 @@ Each page table records its number of present entries in the first kind-specific
 
 ## Memory
 
-**At entry.** The boot processor maps the first GiB at zero and at the base of the image. Before `main`, [the PVH handoff](../src/nucleus/boot.npk) copies the loader's metadata and command lines into the image. The kernel keeps the original physical extents for reservations. A high module has a descriptor at boot and becomes readable when its payload is mapped.
+**At entry.** The boot processor maps the first GiB at zero and at the base of the image. Before `main`, [the PVH handoff](../src/nucleus/boot.npk) copies the loader's metadata and command lines into the image. The [boot record](../src/formats/handoff.npk) keeps the copied entry and module counts separate from the original physical extents used for reservations. A high module has a descriptor at boot and becomes readable when its payload is mapped. Only PVH publishes a record in the kernel today.
 
 **The physical map.** [The range resolver](../src/formats/memory_map.npk) keeps two answers. The byte map records the resolved firmware ranges and marks RAM occupied by the kernel and loader. A device mapper must check the entire requested range against the `claimed` flag, including memory above the address ceiling. The free list contains only whole available frames below the ceiling. If more than 512 runs survive, the longest win, with lower addresses first on ties. The result lists them in address order.
 

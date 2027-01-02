@@ -1,0 +1,132 @@
+mod:efi_map_test;
+
+use "../../src/formats/efi_map.npk".{
+    EfiMap, decode_efi_map, efi_attributes, EFI_MEMORY_SP, EFI_MEMORY_HOT_PLUGGABLE
+};
+use "../../src/formats/memory_map.npk".{
+    Entry, Span, Kind, MemoryMap, Boundary, Region, memory_map, normalize
+};
+
+// scripts/check-efi-map.py supplies the expected entries and free runs as
+// little-endian words. The EFI table starts after the eight-word header.
+func:word = uint64(fixed uint8[]:b, int64:i) never fails {
+    uint64:v = 0u64;
+    for (int64:j in 0i64...8i64) {
+        v = v | ((b[8i64 * i + j] => uint64) << ((j * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:resolved = int32(fixed Entry[]:entries, uint64:held, uint64:forbidden, fixed uint8[]:want,
+    Boundary[]:work, Region[]:regions, Span[]:space) never fails {
+    Span[1]:extra = [];
+    int64:n = 0i64;
+    if (held != 0u64) {
+        extra[0] = Span{ start: held, length: 4096u64 };
+        n = 1i64;
+    }
+    MemoryMap:m = raw memory_map(regions, space);
+    if (!(raw normalize(work, @m, entries, extra[0i64...n], NIL))) {
+        pass 9i32;
+    }
+    // Exit 11 exclusively identifies the planted fault's lost runtime exclusion.
+    for (int64:i in 0i64...m.run_count) {
+        Span:r = m.runs[i];
+        if (forbidden != 0u64 && forbidden >= r.start && forbidden - r.start < r.length) {
+            pass 11i32;
+        }
+    }
+    if (m.run_count * 16i64 != want.len) { pass 10i32; }
+    for (int64:i in 0i64...m.run_count) {
+        if (m.runs[i].start != raw word(want, i * 2i64)
+            || m.runs[i].length != raw word(want, i * 2i64 + 1i64)) { pass 12i32; }
+    }
+    pass 0i32;
+};
+
+func:check_map = int32(fixed uint8[]:data, uint64:stride, uint32:version, Entry[]:storage,
+    uint64:held, uint64:forbidden, fixed uint8[]:rows, fixed uint8[]:runs) never fails {
+    EfiMap?:seen = raw decode_efi_map(data, stride, version, storage);
+    if (rows.len == 0i64) {
+        if (seen != NIL) { pass 2i32; }
+        pass 0i32;
+    }
+    if (seen == NIL) { pass 4i32; }
+    EfiMap:m = seen ??! Unreachable;
+    if (m.entries.len * 32i64 != rows.len || m.bytes.len != data.len
+        || (m.stride =>! uint64) != stride || m.version != version) { pass 5i32; }
+    // Check the allocator's answer before comparing individual fields.
+    List<Boundary>:work = raw list_init::<Boundary>(4096i64);
+    List<Region>:regions = raw list_init::<Region>(4096i64);
+    List<Span>:space = raw list_init::<Span>(512i64);
+    for (int64:i in 0i64...4096i64) {
+        drop list_push(@work, Boundary{ at: 0u64, kind: Kind.Gap, enter: false, claimed: false });
+        drop list_push(@regions, Region{ start: 0u64, length: 0u64, kind: Kind.Gap, claimed: false });
+    }
+    for (int64:i in 0i64...512i64) {
+        drop list_push(@space, Span{ start: 0u64, length: 0u64 });
+    }
+    int32:status = raw resolved(m.entries, held, forbidden, runs, work[0i64...work.count],
+        regions[0i64...regions.count], space[0i64...space.count]);
+    if (status != 0i32) { pass status; }
+    for (int64:i in 0i64...data.len) {
+        if (m.bytes[i] != data[i]) { pass 6i32; }
+    }
+    if (raw efi_attributes(@m, -1i64) != NIL
+        || raw efi_attributes(@m, m.entries.len) != NIL) { pass 7i32; }
+    for (int64:i in 0i64...m.entries.len) {
+        Entry:r = m.entries[i];
+        int64:j = 4i64 * i;
+        uint64:attr = raw efi_attributes(@m, i) ??! Unreachable;
+        if (r.start != raw word(rows, j) || r.length != raw word(rows, j + 1i64)
+            || (r.kind => uint64) != raw word(rows, j + 2i64)
+            || attr != raw word(rows, j + 3i64)) { pass 8i32; }
+    }
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    if (EFI_MEMORY_SP != 1u64 << 18u64 || EFI_MEMORY_HOT_PLUGGABLE != 1u64 << 20u64) {
+        exit 13i32;
+    }
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 1i32; }
+    fixed uint8[]:b = string_bytes(input.value);
+    if (b.len < 64i64) { exit 1i32; }
+    uint64:length = raw word(b, 0);
+    uint64:capacity = raw word(b, 3);
+    uint64:rows = raw word(b, 4);
+    uint64:runs = raw word(b, 5);
+    if (length > ((b.len - 64i64) =>! uint64) || capacity > 2049u64
+        || rows > capacity || runs > 512u64) { exit 1i32; }
+    int64:stop = 64i64 + (length =>! int64);
+    int64:n = (rows =>! int64) * 32i64;
+    if (b.len - stop != n + (runs =>! int64) * 16i64) { exit 1i32; }
+    int64:count = capacity =>! int64;
+    List<Entry>:storage = raw list_init::<Entry>(count);
+    for (int64:i in 0i64...count) {
+        drop list_push(@storage, Entry{ start: 1u64, length: 2u64, kind: 3u32 });
+    }
+    int32:status = raw check_map(b[64i64...stop], raw word(b, 1), raw word(b, 2) =>! uint32,
+        storage[0i64...count], raw word(b, 6), raw word(b, 7),
+        b[stop...stop + n], b[stop + n...b.len]);
+    if (status != 0i32) { exit status; }
+    // On rejection the unpublished suffix is the entire array.
+    for (int64:i in (rows =>! int64)...count) {
+        Entry:r = storage[i];
+        if (r.start != 1u64 || r.length != 2u64 || r.kind != 3u32) { exit 3i32; }
+    }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 70
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, LimitViolated, MachineFault, OutOfBounds, ShiftRange,
+         StackExhausted, Unreachable, WildLeak) { exit 70i32; },
+        // until here
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

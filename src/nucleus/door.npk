@@ -8,7 +8,7 @@ use "../formats/memory_map.npk".{Entry, Span, Boundary, Region};
 use "../formats/early_frames.npk".{Grant};
 use "../formats/frame_map.npk".{WINDOW_START};
 use "../formats/reservations.npk".{Summary};
-use "../formats/pvh.npk".{Snapshot, Module};
+use "../formats/handoff.npk".{Snapshot, Module};
 
 // The operations of the machine that Nitpick code can ask for. In a Linux program
 // `sys` makes a system call; in npkos it reaches npk_sys6 in the floor, and these are
@@ -423,8 +423,9 @@ pub struct:KernelState = {
     uint8[67584]:lines;                         // kernel and 32 modules, 2 KiB each
     atomic<int64>:memory_stage;
     Summary:memory;
-    Boundary[2188]:points;                      // two per 1,024 entries and 70 reservations
-    Region[2188]:regions;
+    Span[73]:taken;                             // physical reservations before allocation
+    Boundary[2194]:points;                      // two per 1,024 entries and 73 reservations
+    Region[2194]:regions;
     Span[512]:runs;
     atomic<int64>:early_busy;
     int64:early_count;

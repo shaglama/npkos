@@ -1,0 +1,7 @@
+name = "busy-tss"
+file = "src/floor/x86_64/boot.asm"
+old = "TSS_AVAILABLE   equ     0x89"
+new = "TSS_AVAILABLE   equ     0x8b"
+test = "boot"
+case = "active selectors, control registers and fault stacks"
+expect = "the machine reset itself"

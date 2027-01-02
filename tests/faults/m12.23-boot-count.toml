@@ -1,0 +1,7 @@
+name = "boot-count"
+file = "src/formats/handoff.npk"
+old = "int64:n = h.entry_count;"
+new = "int64:n = (h.map.length =>! int64) / 24i64;"
+test = "host"
+case = "reservations_test"
+expect = "npkos: tests/host/reservations_test.npk at -{level} failed with status 13"

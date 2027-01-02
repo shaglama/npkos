@@ -11,7 +11,7 @@ use "./tables.npk".{AREAS, PAGE, Mapping, lookup, EXTERNAL, OWNED, WRITE, NX, AD
 use "./edits.npk".{Tree, area_tree, table_look};
 use "./door.npk".{KernelState, kernel_state, load8, store8};
 use "./testing.npk".{test_range};
-use "./boot.npk".{boot_info};
+use "./boot.npk".{boot_rsdp};
 use "./physical.npk".{memory_regions};
 use "../formats/memory_map.npk".{Region, Kind};
 use "../formats/words.npk".{named};
@@ -146,7 +146,7 @@ pub func:acpi = bool() never fails {
             int64:at = j * 16i64;
             if (!(raw named(page[at...(at + 8i64)], "RSD PTR "))) { continue; }
             uint64:p = base + (at =>! uint64);
-            if (p != (raw boot_info()).rsdp || !(raw firmware_copy(p, page[0i64...20i64]))
+            if (p != (raw boot_rsdp() ?? 0u64) || !(raw firmware_copy(p, page[0i64...20i64]))
                 || raw sum(page[0i64...20i64]) != 0u8 || page[15] != 0u8) { pass false; }
             uint64:root = raw little(page[0i64...4096i64], 16i64);
             if (!(raw firmware_copy(root, page[0i64...36i64]))
