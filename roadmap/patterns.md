@@ -437,11 +437,17 @@ For [locality](../src/formats/locality.npk), pass the exact MADT item prefix to 
 
 ## Building the EFI application
 
-Use `scripts/build.sh --efi -O2 src/npkos.npk` for a fresh kernel and both host checkers. The [packager](../scripts/make-image.py) snapshots the ELF, runs the kernel planner on those bytes and assembles the [entry](../src/floor/x86_64/efi/start.asm) twice as Win64 COFF. It compares the complete PE files after linking. Keep the firmware objects out of the kernel's ELF link.
+Use `scripts/build.sh --efi -O2 src/npkos.npk` for a fresh kernel and its host checkers. The [packager](../scripts/make-image.py) snapshots the ELF, runs the kernel planner on those bytes and assembles the [entry](../src/floor/x86_64/efi/start.asm) twice as Win64 COFF. It compares the complete PE files after linking. Keep the firmware objects out of the kernel's ELF link.
 
 Pass [check_application](../src/formats/pe.npk) the original ELF bytes, their CRC32 and the code length from the input object. Keep the first instruction at RVA 4096. The reader reconstructs the two sets of section offsets using 512-byte file sectors and 4 KiB memory pages. Every absolute address needs a specific expected `DIR64` location and value. The zero entry after the current fixup is padding.
 
-Use `scripts/make-image.py -O2 --boot` after building. The [runner](../scripts/efi.py) boots the unmodified application first. For the return checks it appends a [test caller](../tests/boot/efi/return.asm) and compares the original bytes at each virtual address. Only this caller uses the QEMU report and exit ports. The [firmware convention](https://uefi.org/specs/UEFI/2.11/02_Overview.html) requires 32 bytes of home space and a 16-byte aligned stack before a call. Keep live locals clear of the outgoing arguments.
+Use `scripts/make-image.py -O2 --boot` after building. The [runner](../scripts/efi.py) boots the unmodified application first. For the return checks it appends a [test caller](../tests/boot/efi/return.asm) and compares the original bytes at each virtual address. Only test code uses the QEMU report and exit ports. The [firmware convention](https://uefi.org/specs/UEFI/2.11/02_Overview.html) requires 32 bytes of home space and a 16-byte aligned stack before a call. Keep live locals clear of the outgoing arguments.
+
+## Keeping the EFI command
+
+Supply [efi_command](../src/formats/efi_options.npk) with the physical span of the application's private copy, the matching stable byte slice and a separate writable command slot. The span covers the UTF-16LE input including any trailing zero. An absent command has a zero address and count. An empty command can occupy two bytes. The returned `Line.length` counts UTF-8 bytes without a terminator.
+
+An embedded zero, an unpaired surrogate or a command longer than `LINE_BYTES` returns `NIL` without writing anything. The first pass checks the whole input and capacity. The second reads the same copy to encode it. Reserve the loaded image throughout both passes. The [test manager](../tests/boot/efi/parent.asm) uses `LoadImage` and `StartImage` so the source can be reused while the copy is still live.
 
 ## Reading an EFI memory map
 

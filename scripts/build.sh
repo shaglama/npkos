@@ -101,5 +101,6 @@ if "$efi"; then
     export NPKOS_TOOLS_VERIFIED=1
     scripts/host-test.sh "$1" tests/host/kernel_image_test.npk
     scripts/host-test.sh "$1" tests/host/pe_test.npk
+    scripts/host-test.sh "$1" tests/host/efi_options_test.npk
     scripts/make-image.py "$1"
 fi

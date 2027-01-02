@@ -1,0 +1,6 @@
+name = "efi-borrow"
+file = "src/floor/x86_64/efi/start.asm"
+old = "mov     [option_address], r8"
+new = "mov     [option_address], rcx"
+test = "efi"
+expect = "EFI command changed when the caller reused its options"

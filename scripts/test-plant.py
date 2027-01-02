@@ -12,7 +12,8 @@ class PlantedFaults(unittest.TestCase):
     def test_inventory(self):
         names = {fault.name for fault in faults()}
         required = {"moved-field", "busy-tss", "unused-load", "swapped-registers",
-                    "moved-alias", "lost-trail", "double-fault-stack", "lost-limit", "missing-eoi", "kernel-tail",
+                    "moved-alias", "lost-trail", "double-fault-stack", "lost-limit", "missing-eoi",
+                    "kernel-tail", "efi-fixup", "efi-borrow",
                     "early-exit", "unqualified-errors", "efi-stride", "boot-count",
                     "setup-cycle", "placement-tail", "count-width", "count-retry"}
         self.assertFalse(required - names, required - names)
@@ -51,6 +52,17 @@ class PlantedFaults(unittest.TestCase):
         verify(fault, fault.expect)
         with self.assertRaises(RuntimeError):
             verify(fault, "build failed\n" + fault.expect)
+
+    def test_efi_diagnostic(self):
+        fault = next(item for item in faults() if item.name == "efi-borrow")
+        verify(fault, "ok  OVMF  returned success\n" + fault.expect)
+        for problem in (None, "missing EFI fallback marker", fault.expect + " extra"):
+            with self.subTest(problem=problem), self.assertRaises(RuntimeError):
+                verify(fault, problem)
+        with mock_patch("plant.run", return_value=fault.expect) as run:
+            with self.assertRaisesRegex(RuntimeError, "could not build the EFI application"):
+                replay(fault)
+            run.assert_called_once()
 
     def test_host_level(self):
         fault = next(item for item in faults() if item.name == "boot-count")

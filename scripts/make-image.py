@@ -19,6 +19,30 @@ class PayloadSizeError(ValueError):
     """A size that the entry would reject before computing its checksum."""
 
 
+def link(folder, entry, objects):
+    subprocess.run([LLVM / "lld-link", "/entry:" + entry, "/subsystem:efi_application",
+                    "/nodefaultlib", "/machine:x64", "/base:0x100000000", "/timestamp:0",
+                    "/out:app.efi", *objects], cwd=folder, check=True)
+    return (folder / "app.efi").read_bytes()
+
+
+def manager(folder, child, options):
+    (folder / "child.efi").write_bytes(child)
+    (folder / "options.bin").write_bytes(options)
+    images = []
+    for tool in (ROOT / ".tools/bin/npkasm", "nasm"):
+        subprocess.run([tool, "-fwin64", ROOT / "tests/boot/efi/parent.asm", "-o", "parent.obj"],
+                       cwd=folder, check=True)
+        images.append(link(folder, "manager", ["parent.obj"]))
+    if images[0] != images[1]:
+        raise SystemExit("npkasm and NASM produced different EFI test managers")
+    _, at, length, rva = sections(images[0])[b".data"]
+    if (rva != 0x2000 or length != 8 + len(options)
+            or images[0][at + 8:at + length] != options):
+        raise SystemExit("wrong location for the test manager's writable options")
+    return images[0]
+
+
 def assemble(folder, kernel, probe=False):
     if not 64 <= len(kernel) <= LIMIT:
         raise PayloadSizeError("EFI payload must occupy 64 bytes through 8 MiB")
@@ -41,10 +65,7 @@ def assemble(folder, kernel, probe=False):
         if name.rstrip(b"\0") != b".text":
             raise SystemExit("missing .text at the start of the Win64 section table")
         entry = "probe" if probe else "efi_main"
-        subprocess.run([LLVM / "lld-link", "/entry:" + entry, "/subsystem:efi_application",
-                        "/nodefaultlib", "/machine:x64", "/base:0x100000000", "/timestamp:0",
-                        "/out:app.efi", *objects], cwd=folder, check=True)
-        images.append(((folder / "app.efi").read_bytes(), code))
+        images.append((link(folder, entry, objects), code))
     if images[0] != images[1]:
         raise SystemExit("npkasm and NASM produced different EFI images")
     return images[0]
@@ -153,9 +174,11 @@ def build(folder, level, boot):
     image, code = assemble(folder, kernel)
     check(host / ("pe_test." + level), packet(image, kernel, code, True), "kernel application")
     if boot:
-        from efi import verify
+        from efi import verify, verify_options
         probe, _ = assemble(folder, kernel, probe=True)
         verify(image, sections(image), probe, sections(probe))
+        verify_options(host / ("efi_options_test." + level),
+                       lambda options: manager(folder, probe, options))
     (folder / "BOOTX64.EFI").write_bytes(image)
     (folder / "BOOTX64.EFI").replace(output)
     print(f"Built {output.relative_to(ROOT)} with {len(kernel)} kernel bytes")

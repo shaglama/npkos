@@ -12,7 +12,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 
 | Work | First checks | Integration |
 | :--- | :--- | :--- |
-| Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 leave UEFI, M12.29–M12.30 enter through setup | M12.1 and M12.2 |
+| Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 and M12.52–M12.53 leave UEFI, M12.29–M12.30 enter through setup | M12.1 and M12.2 |
 | Intel Ethernet | M12.31 for ownership, M12.32–M12.34 by family | M12.12 |
 | Storage | M12.35–M12.36 for NVMe, M12.37 for SCSI replies | M12.3–M12.5 and M12.9 |
 | USB | M12.38 for rings, M12.39–M12.40 for parsers, M12.41–M12.42 by interface | M12.6–M12.10 |
@@ -519,33 +519,37 @@ The [packager](../../scripts/make-image.py) embeds up to 8 MiB of checked kernel
 
 [Two OVMF versions](../../research/2027-01-02-efi.md) loaded the same files at different addresses. A [test caller](../../tests/boot/efi/return.asm) checks returned status, register preservation and both sides of the loaded size bound. Damaging the length, the last kernel byte or the `DIR64` entry returned `EFI_LOAD_ERROR` before leaving boot services. Removing the fixup at assembly time failed the host test with status 5 at both levels. Replay with `scripts/plant.py efi-fixup`.
 
-### M12.27 Options, configuration tables and the initramfs
+### M12.27 Keeping the EFI command
 
 **After** M12.26
 
 **Files** `src/floor/x86_64/efi/`, `src/formats/efi_options.npk`, `tests/host/efi_options_test.npk`, `tests/boot/efi/`
 
-**Read** [UEFI system tables](https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html), [graphics output](https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html) and [the EFI stub interface](https://docs.kernel.org/arch/x86/boot.html)
+**Read** [Loaded Image](https://uefi.org/specs/UEFI/2.11/09_Protocols_EFI_Loaded_Image.html), [UEFI image services](https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html) and [Unicode §3.9](https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/)
 
-**Do** Save bounded load options with checked UTF-16 conversion, ACPI 2.0 or legacy RSDP, system table address and GOP mode. Validate pitch, colour masks and framebuffer extent. A blit-only mode supplies no linear buffer. Find the Linux initrd media device path and use LoadFile2 with size discovery, a bounded allocation and checked returned length. Distinguish absent from failed. Copy data needed after exit and track each allocation for M12.23. Finish all protocol calls before the final map.
+**Do** Copy bounded options into storage that survives reuse of the caller's buffer. Convert the saved UTF-16 to UTF-8 within the common boot record's command limit. Distinguish an absent command from an empty one. M12.52 and M12.53 cover the separate firmware table, display and initramfs protocols before M12.28.
 
-**Done when** host fixtures reject broken lengths, strings, tables and resized replies. OVMF runs with and without a display, command and initramfs. The requested module bytes and command match the caller's originals.
+**Done when** host fixtures reject broken lengths and strings. OVMF runs with and without a command. Decode the actual saved bytes and compare with the original command after the source storage has changed.
 
 **Must catch** retaining a pointer to load options in boot-services memory that the next stage overwrites.
 
-**State** in work (m12.27/efi-options)
+**State** done (#110)
+
+**As built** The [firmware entry](../../src/floor/x86_64/efi/start.asm) saves up to 4,098 bytes in its writable section. It rejects an odd count, a null or wrapping nonempty span and any overlap with the saved command. A zero count clears the span. The [Nitpick decoder](../../src/formats/efi_options.npk) checks the entire copy and the size of the UTF-8 result before filling a command slot. It runs on the host until M12.28 supplies the kernel stack.
+
+The [test manager](../../tests/boot/efi/parent.asm) starts a child with a multilingual command or a command that fills the slot. The child overwrites the caller's bytes and reports the saved copy. [Both OVMF versions](../../research/2027-01-02-efi.md#reusing-the-command-buffer) preserved the two commands. Lending the original pointer failed the byte comparison at both levels. Replay with `scripts/plant.py efi-borrow`.
 
 ### M12.28 Leaving boot services
 
-**After** M12.22, M12.27
+**After** M12.22, M12.27, M12.52, M12.53
 
 **Files** `src/floor/x86_64/efi/`, `src/nucleus/boot.npk`, `tests/boot/efi/`, `scripts/boot-test.py`
 
 **Read** [UEFI §7.4.6](https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html) and [the stale key experiment](../../research/2027-01-01-firmware.md)
 
-**Do** Preallocate the destination, page tables, stack and map storage. Allow space for descriptors added by allocations. Recheck a growing map within explicit byte and retry bounds. Call ExitBootServices immediately with the latest successful key. On EFI_INVALID_PARAMETER refresh the full map and key. After the first attempt use only permitted memory services and the exit retry. No console, file access or return into a partly shut down loader. Stop safely on other errors or exhaustion. Switch to owned state and publish only the accepted map.
+**Do** Preallocate the destination, page tables, stack and map storage. Allow space for descriptors added by allocations. Recheck a growing map within explicit byte and retry bounds. Call ExitBootServices immediately with the latest successful key. On EFI_INVALID_PARAMETER refresh the full map and key. After the first attempt use only permitted memory services and the exit retry. No console, file access or return into a partly shut down loader. Stop safely on other errors or exhaustion. Switch to owned state and publish only the accepted map. Preserve the loaded application's storage through [command conversion](../patterns.md#keeping-the-efi-command) on the kernel stack. Refuse a malformed command before publishing the boot record.
 
-**Done when** the actual kernel reaches the normal start marker and validates reservations in OVMF with both a stable map and an injected allocation. Test repeated refusals, buffer growth and a different error with a fake service table. Check the post-exit path makes no boot service calls.
+**Done when** the actual kernel reaches the normal start marker and validates the saved command and reservations in OVMF with both a stable map and an injected allocation. Test repeated refusals, buffer growth and a different error with a fake service table. Check the post-exit path makes no boot service calls.
 
 **Must catch** a refreshed descriptor array paired with the previous key. Save the kernel fault for nightly replay.
 
@@ -894,3 +898,35 @@ Try 9 MiB plus one page as in the [host check](../../scripts/check-placement.py)
 [Temporary tables](../../src/nucleus/handoff_tables.npk) map the high image with 4 KiB leaves and leave both images out of the low mapping. A global bit on the last identity leaf blocks activation. The [kernel root](../../src/nucleus/tables.npk) can use a large page only when both addresses are aligned. The [host walker](../../scripts/loader.py) checks both trees and 3 MiB of untouched zero fill. It reconstructs the frame inventory from the ELF, Q35 RAM and the module descriptor. The original loader range stays reserved.
 
 Run `scripts/boot-test.py 'kernel handoff'` with and without `--kvm`. A write through the window faults at the shifted physical address. The trace still names the linked caller. Making the last read-only page writable in the window failed the independent walk at both levels. Replay with `scripts/plant.py moved-alias`.
+
+### M12.52 EFI configuration tables and display
+
+**After** M12.27
+
+**Files** `src/floor/x86_64/efi/`, `src/formats/efi_tables.npk`, `tests/host/efi_tables_test.npk`, `tests/boot/efi/`
+
+**Read** [UEFI system tables](https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html) and [graphics output](https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html)
+
+**Do** Save the system table address and extent, ACPI 2.0 or legacy RSDP and GOP mode for M12.23. Bound the configuration table walk. Validate pitch, colour masks and framebuffer extent. A blit-only mode supplies no linear buffer. Copy data needed after exit, track each allocation and finish every protocol call before the final map.
+
+**Done when** host fixtures reject broken lengths, tables, masks and pitches. OVMF runs with and without a display. Check the ACPI choice and the captured mode against the live configuration. Missing graphics leaves the serial path usable.
+
+**Must catch** calculating the framebuffer extent from visible width when the actual scan line is longer.
+
+**State** open
+
+### M12.53 An initramfs from EFI
+
+**After** M12.52
+
+**Files** `src/floor/x86_64/efi/`, `src/formats/efi_initrd.npk`, `tests/host/efi_initrd_test.npk`, `tests/boot/efi/`
+
+**Read** [UEFI file loading](https://uefi.org/specs/UEFI/2.11/13_Protocols_Media_Access.html) and [the EFI stub interface](https://docs.kernel.org/arch/x86/boot.html)
+
+**Do** Find the Linux initrd media device path and use LoadFile2 with size discovery, a bounded allocation and checked returned length. Distinguish absent from failed. Keep the bytes and every live allocation for M12.23. Release rejected allocations before returning. Finish all protocol calls before the final map.
+
+**Done when** host fixtures reject broken lengths and resized replies. OVMF runs with and without a display, command and initramfs. The requested module bytes and command match the caller's originals after it reuses its buffers.
+
+**Must catch** publishing a module longer than its allocation after a changed second reply.
+
+**State** open

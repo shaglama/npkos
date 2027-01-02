@@ -1,5 +1,7 @@
 mod:pe;
 
+use "./efi_options.npk".{OPTION_BYTES};
+
 // The PE32+ profile emitted by make-image.py. Require the exact section order
 // and relocation inventory so that an omitted block cannot pass vacuously.
 fixed int64:PE = 120i64;
@@ -70,7 +72,8 @@ pub func:check_application = bool(fixed uint8[]:b, fixed uint8[]:kernel, uint64:
     string[5]:names = [".text", ".data", ".npkos", ".sbat", ".reloc"];
     uint64[5]:flags = [60000020hexu64, 0C0000040hexu64, 40000040hexu64,
         40000040hexu64, 42000040hexu64];
-    int64[5]:sizes = [code, 8i64, kernel.len + 8i64, SBAT.len + COMPONENT.len, 12i64];
+    int64[5]:sizes = [code, 20i64 + OPTION_BYTES, kernel.len + 8i64,
+        SBAT.len + COMPONENT.len, 12i64];
     if (code <= 0i64 || code > PAGE || raw word(b, OPTION + 4i64) != raw rounded(code, SECTOR)
         || raw word(b, OPTION + 8i64) != b.len - HEADERS - raw rounded(code, SECTOR)) {
         pass false;
@@ -92,7 +95,12 @@ pub func:check_application = bool(fixed uint8[]:b, fixed uint8[]:kernel, uint64:
             || raw little(b, at + 24i64, 8i64) != 0u64 || raw word(b, at + 32i64) != 0i64
             || raw little(b, at + 36i64, 4i64) != flags[i]) { pass false; }
 
-        if (i == 1i64 && raw little(b, file, 8i64) != 100001000hexu64) { pass false; }
+        if (i == 1i64) {
+            if (raw little(b, file, 8i64) != 100001000hexu64) { pass false; }
+            for (int64:j in 8i64...n) {
+                if (b[file + j] != 0u8) { pass false; }
+            }
+        }
         if (i == 2i64 && (raw word(b, file) != kernel.len
             || raw little(b, file + 4i64, 4i64) != crc
             || !(raw same(b[file + 8i64...file + n], kernel)))) { pass false; }
@@ -101,7 +109,7 @@ pub func:check_application = bool(fixed uint8[]:b, fixed uint8[]:kernel, uint64:
             if (!(raw same(b[file...row], string_bytes(SBAT)))
                 || !(raw same(b[row...file + n], string_bytes(COMPONENT)))) { pass false; }
         }
-        // One DIR64 at offset zero in the eight-byte .data section. The
+        // One DIR64 at offset zero in .data. The rest starts zeroed. The
         // second entry is ABSOLUTE padding, never another patch location.
         if (i == 4i64 && (raw word(b, OPTION + 152i64) != rva
             || raw word(b, OPTION + 156i64) != n || raw word(b, file) != 2i64 * PAGE

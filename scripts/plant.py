@@ -61,8 +61,8 @@ def load(path):
         if (not re.fullmatch(r"[a-z0-9_]+", fault.case)
                 or not (ROOT / "tests/host" / (fault.case + ".npk")).is_file()):
             raise ValueError(f"expected one host test named {fault.case!r}")
-    elif fault.test not in ("layout", "registers", "failsafe") or fault.case:
-        raise ValueError("expected boot, host, layout, registers or failsafe")
+    elif fault.test not in ("layout", "registers", "failsafe", "efi") or fault.case:
+        raise ValueError("expected boot, host, layout, registers, failsafe or efi")
     patch((ROOT / relative).read_text(), fault.old, fault.new)
     return fault
 
@@ -100,6 +100,11 @@ def check(tree, fault, level):
         return run(tree, "scripts/test-failsafe.py")
     if fault.test == "host":
         return run(tree, "scripts/host-test.sh", "-" + level, f"tests/host/{fault.case}.npk")
+    if fault.test == "efi":
+        failure = run(tree, "scripts/build.sh", "--efi", "-" + level, "src/npkos.npk")
+        if failure:
+            raise RuntimeError(f"could not build the EFI application at -{level}\n{failure}")
+        return run(tree, "scripts/make-image.py", "-" + level, "--boot")
 
     # Use the boot harness's exact case, including its guest timeout and
     # serial comparison. A failed build never counts as a detected fault.
@@ -129,6 +134,8 @@ def verify(fault, problem, level=""):
         matched = fault.expect == actual or fault.expect in actual.splitlines()
     elif fault.test == "host":
         matched = fault.expect.replace("{level}", level) == problem
+    elif fault.test == "efi":
+        matched = fault.expect in problem.splitlines()
     else:
         matched = fault.expect in problem
     if not matched:
@@ -136,8 +143,8 @@ def verify(fault, problem, level=""):
 
 
 def replay(fault):
-    levels = {"boot": ("O0", "O2"), "host": ("O0", "O2"), "registers": ("O2",)}.get(
-        fault.test, ("",))
+    levels = {"boot": ("O0", "O2"), "host": ("O0", "O2"), "efi": ("O0", "O2"),
+              "registers": ("O2",)}.get(fault.test, ("",))
     (ROOT / "build").mkdir(exist_ok=True)
     with TemporaryDirectory(dir=ROOT / "build") as tmp:
         tree = Path(tmp)
