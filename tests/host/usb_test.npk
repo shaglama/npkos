@@ -1,0 +1,87 @@
+mod:usb_test;
+
+use "../../src/formats/usb.npk".{
+    Device, Configuration, Setting, Endpoint, usb_device, usb_configuration, usb_setting, usb_endpoint
+};
+
+func:word = uint16(fixed uint8[]:b, int64:at) never fails {
+    pass (b[at] => uint16) + 256u16 * (b[at + 1i64] => uint16);
+};
+
+func:device_case = int32(fixed uint8[]:b) never fails {
+    Device?:seen = raw usb_device(b);
+    if (seen == NIL) { pass 2i32; }
+    Device:d = seen ??! Unreachable;
+    if (d.usb != raw word(b, 2) || d.device_class != b[4] || d.subclass != b[5]
+        || d.protocol != b[6] || d.packet_code != b[7] || d.vendor != raw word(b, 8)
+        || d.product != raw word(b, 10) || d.revision != raw word(b, 12)
+        || d.manufacturer != b[14] || d.product_name != b[15] || d.serial != b[16]
+        || d.configurations != b[17]) { pass 4i32; }
+    pass 0i32;
+};
+
+// The expected offsets and sizes in the request come from the writer of
+// the example. They do not come from walking the descriptor lengths.
+func:selection = int32(fixed uint8[]:request, fixed uint8[]:b, Setting->:s) never fails {
+    int64:at = raw word(request, 5) => int64;
+    int64:size = raw word(request, 7) => int64;
+    int64:n = request[9] => int64;
+    if (at > b.len - size || size < 9i64 || s.bytes.len != size
+        || s.number != request[1] || s.alternate != request[2] || s.endpoints != request[9]
+        || s.interface_class != b[at + 5i64] || s.subclass != b[at + 6i64]
+        || s.protocol != b[at + 7i64] || s.name != b[at + 8i64]) { pass 6i32; }
+    for (int64:i in 0i64...size) {
+        if (s.bytes[i] != b[at + i]) { pass 7i32; }
+    }
+    if (raw usb_endpoint(s, -1i64) != NIL || raw usb_endpoint(s, n) != NIL) { pass 8i32; }
+    for (int64:i in 0i64...n) {
+        int64:p = raw word(request, 10i64 + 2i64 * i) => int64;
+        Endpoint?:found = raw usb_endpoint(s, i);
+        if (p > size - 7i64 || found == NIL) { pass 9i32; }
+        Endpoint:e = found ??! Unreachable;
+        if (e.offset != p || e.address != s.bytes[p + 2i64]
+            || e.attributes != s.bytes[p + 3i64] || e.packet != raw word(s.bytes, p + 4i64)
+            || e.interval != s.bytes[p + 6i64]) { pass 10i32; }
+    }
+    pass 0i32;
+};
+
+func:config_case = int32(fixed uint8[]:request, fixed uint8[]:b, uint64[]:scratch) never fails {
+    Configuration?:seen = raw usb_configuration(b, scratch);
+    if (seen == NIL) { pass 2i32; }
+    Configuration:c = seen ??! Unreachable;
+    if (c.bytes.len != b.len || c.interfaces != b[4] || c.value != b[5] || c.name != b[6]
+        || c.attributes != b[7] || c.power != b[8]) { pass 5i32; }
+    Setting?:found = raw usb_setting(@c, request[1], request[2]);
+    if (found == NIL) { pass 3i32; }
+    Setting:s = found ??! Unreachable;
+    pass raw selection(request, b, @s);
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 1i32; }
+    fixed uint8[]:b = string_bytes(input.value);
+    if (b.len < 1i64) { exit 1i32; }
+    if (b[0] == 0u8) { exit raw device_case(b[1i64...b.len]); }
+    if (b[0] != 1u8 || b.len < 10i64) { exit 1i32; }
+    int64:room = raw word(b, 3) => int64;
+    int64:at = 10i64 + 2i64 * (b[9] => int64);
+    if (room > 1020i64 || at > b.len) { exit 1i32; }
+    uint64[1022]:storage = [];
+    for (int64:i in 0i64...storage.len) { storage[i] = ~0u64; }
+    int32:status = raw config_case(b[0i64...at], b[at...b.len], storage[1i64...room + 1i64]);
+    if (storage[0] != ~0u64 || storage[room + 1i64] != ~0u64) { exit 11i32; }
+    exit status;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 70
+        (DecreasesViolated, HeapBadRequest, HeapOom, IntOverflow, MachineFault,
+         OutOfBounds, ShiftRange, StackExhausted, Unreachable, WildLeak) { exit 70i32; },
+        // until here
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

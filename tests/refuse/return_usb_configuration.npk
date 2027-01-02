@@ -1,0 +1,9 @@
+// NITPICK-BORROW-001
+mod:return_usb_configuration;
+
+use "../../src/formats/usb.npk".{Configuration, usb_configuration};
+
+func:escape = Configuration?(uint64[]:work) never fails {
+    uint8[18]:data = [];
+    pass raw usb_configuration(data[0i64...18i64], work); // refused
+};

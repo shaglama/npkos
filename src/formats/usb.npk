@@ -1,0 +1,159 @@
+mod:usb;
+
+// USB 2.0 sections 9.5 and 9.6. Work on a stable copy. Packet sizes,
+// intervals and power are raw fields until the bus speed is known.
+pub struct:Device = {
+    uint16:usb; uint8:device_class; uint8:subclass; uint8:protocol;
+    uint8:packet_code; uint16:vendor; uint16:product; uint16:revision;
+    uint8:manufacturer; uint8:product_name; uint8:serial; uint8:configurations;
+};
+
+pub struct:Configuration = {
+    fixed uint8[]:bytes;
+    sealed uint8:interfaces; sealed uint8:value; sealed uint8:name;
+    sealed uint8:attributes; sealed uint8:power;
+};
+
+pub struct:Setting = {
+    fixed uint8[]:bytes;
+    sealed uint8:number; sealed uint8:alternate; sealed uint8:endpoints;
+    sealed uint8:interface_class; sealed uint8:subclass; sealed uint8:protocol; sealed uint8:name;
+};
+
+pub struct:Endpoint = {
+    int64:offset;    // relative to the interface descriptor in Setting.bytes
+    uint8:address; uint8:attributes; uint16:packet; uint8:interval;
+};
+
+func:word = uint16(fixed uint8[]:b, int64:at) never fails {
+    pass (b[at] => uint16) | ((b[at + 1i64] => uint16) << 8u16);
+};
+
+pub func:usb_device = Device?(fixed uint8[]:b) never fails {
+    if (b.len < 18i64 || (b[0] => int64) != b.len || b[1] != 1u8 || b[17] == 0u8) {
+        pass NIL;
+    }
+    pass Device{ usb: raw word(b, 2), device_class: b[4], subclass: b[5], protocol: b[6],
+        packet_code: b[7], vendor: raw word(b, 8), product: raw word(b, 10),
+        revision: raw word(b, 12), manufacturer: b[14], product_name: b[15],
+        serial: b[16], configurations: b[17] };
+};
+
+// All three walks advance by the full returned length, including extensions.
+// A class or vendor descriptor needs at least the common prefix.
+func:stride = int64(fixed uint8[]:b, int64:at) never fails {
+    if (at > b.len - 2i64) { pass 0i64; }
+    int64:n = b[at] => int64;
+    if (n < 2i64 || n > b.len - at) { pass 0i64; }
+    uint8:k = b[at + 1i64];
+    if ((k == 4u8 && n < 9i64) || (k == 5u8 && n < 7i64)) { pass 0i64; }
+    // Other top-level replies cannot begin inside this configuration.
+    if (k <= 3u8 || k == 6u8 || k == 7u8 || k == 15u8) { pass 0i64; }
+    pass n;
+};
+
+// Slots 1..15 are OUT, 17..31 are IN. An endpoint may recur across
+// settings of its own interface only. A control endpoint owns both slots.
+func:claim = bool(uint8[]:owners, uint32->:used, uint8:owner, uint32:slot) never fails {
+    uint32:bit = 1u32 << slot;
+    uint8:prior = owners[slot => int64];
+    if (((<-used) & bit) != 0u32 || (prior != 0u8 && prior != owner)) { pass false; }
+    <-used = (<-used) | bit;
+    owners[slot => int64] = owner;
+    pass true;
+};
+
+// One bit per (interface, alternate) pair, four scratch words per interface.
+// All 256 alternates fit in any order. Word storage keeps writes separate
+// from the byte copy. Keep both arguments alive for the returned view.
+pub func:usb_configuration = Configuration?(fixed uint8[]:b, uint64[]:seen) never fails {
+    if (b.len < 9i64 || b[0] < 9u8 || (b[0] => int64) > b.len || b[1] != 2u8
+        || (raw word(b, 2) => int64) != b.len || b[4] == 0u8 || b[5] == 0u8) {
+        pass NIL;
+    }
+    int64:room = (b[4] => int64) * 4i64;
+    if (seen.len < room) { pass NIL; }
+    for (int64:i in 0i64...room) { seen[i] = 0u64; }
+
+    uint8[32]:owners = [];
+    uint8:owner = 0u8;
+    uint32:used = 0u32;
+    uint8:left = 0u8;
+    int64:at = b[0] => int64;
+    while (at < b.len) decreases b.len - at {
+        int64:n = raw stride(b, at);
+        if (n == 0i64) { pass NIL; }
+        uint8:k = b[at + 1i64];
+        if (k == 4u8) {
+            uint8:number = b[at + 2i64];
+            uint8:alt = b[at + 3i64];
+            if (left != 0u8 || number >= b[4]) { pass NIL; }
+            int64:index = (number => int64) * 4i64 + ((alt >> 6u8) => int64);
+            uint64:bit = 1u64 << ((alt & 63u8) => uint64);
+            if ((seen[index] & bit) != 0u64) { pass NIL; }
+            seen[index] = seen[index] | bit;
+            owner = number + 1u8;    // bNumInterfaces is at most 255
+            used = 0u32;
+            left = b[at + 4i64];
+        } else if (k == 5u8) {
+            uint8:address = b[at + 2i64];
+            uint32:slot = (address & 15u8) => uint32;
+            if (left == 0u8 || slot == 0u32 || (address & 112u8) != 0u8) { pass NIL; }
+            bool:control = (b[at + 3i64] & 3u8) == 0u8;
+            if (control || address < 128u8) {
+                if (!(raw claim(owners[0i64...32i64], @used, owner, slot))) { pass NIL; }
+            }
+            if (control || address >= 128u8) {
+                if (!(raw claim(owners[0i64...32i64], @used, owner, slot + 16u32))) { pass NIL; }
+            }
+            left -= 1u8;
+        }
+        at += n;
+    }
+    if (left != 0u8) { pass NIL; }
+    // Every advertised interface must have exactly one default setting.
+    for (int64:i in 0i64...(b[4] => int64)) {
+        if ((seen[4i64 * i] & 1u64) == 0u64) { pass NIL; }
+    }
+    pass Configuration{ bytes: b, interfaces: b[4], value: b[5], name: b[6],
+        attributes: b[7], power: b[8] };
+};
+
+pub func:usb_setting = Setting?(Configuration->:c, uint8:number, uint8:alternate) never fails {
+    fixed uint8[]:b = c.bytes;
+    if (b.len < 9i64 || number >= c.interfaces) { pass NIL; }
+    int64:at = b[0] => int64;
+    int64:first = -1i64;
+    while (at < b.len) decreases b.len - at {
+        int64:n = raw stride(b, at);
+        if (n == 0i64) { pass NIL; }
+        if (b[at + 1i64] == 4u8) {
+            if (first >= 0i64) { break; }
+            if (b[at + 2i64] == number && b[at + 3i64] == alternate) { first = at; }
+        }
+        at += n;
+    }
+    if (first < 0i64) { pass NIL; }
+    pass Setting{ bytes: b[first...at], number: number, alternate: alternate,
+        endpoints: b[first + 4i64], interface_class: b[first + 5i64],
+        subclass: b[first + 6i64], protocol: b[first + 7i64], name: b[first + 8i64] };
+};
+
+pub func:usb_endpoint = Endpoint?(Setting->:s, int64:index) never fails {
+    fixed uint8[]:b = s.bytes;
+    if (b.len < 9i64 || index < 0i64 || index >= (s.endpoints => int64)) { pass NIL; }
+    int64:at = b[0] => int64;
+    while (at < b.len) decreases b.len - at {
+        int64:n = raw stride(b, at);
+        if (n == 0i64 || b[at + 1i64] == 4u8) { pass NIL; }
+        if (b[at + 1i64] == 5u8) {
+            if (index == 0i64) {
+                pass Endpoint{ offset: at, address: b[at + 2i64], attributes: b[at + 3i64],
+                    packet: raw word(b, at + 4i64), interval: b[at + 6i64] };
+            }
+            index -= 1i64;
+        }
+        at += n;
+    }
+    pass NIL;
+};

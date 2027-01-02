@@ -42,6 +42,7 @@ Add a line with each new detour, in the same pull request. The findings have the
 | W34 | Associate LLVM frame records after jump tables with `.text` | [Build](../scripts/build.sh) | One assembly substitution | [Unadjusted assembly](../research/findings.md#n39-frame-records-after-jump-tables) gives complete frame records without warnings |
 | W35 | Use a separate Win64 assembly entry and link it with `lld-link` | [EFI build](../scripts/make-image.py) | An extra link and a separate calling convention | [N40](../research/findings.md#n40-a-separate-entry-for-firmware) is resolved for PE32+ and the compiled entry passes the relocation, stack and return tests |
 | W36 | Compare E820 continuation values in a loop | [Real-mode entry](../src/floor/x86_64/setup/real.asm) | A few extra instructions per token | All supported assemblers emit the same [prefix order](../research/findings.md#n42-prefix-order-in-a-16-bit-scan) for `repne scasd` |
+| W37 | Pass the full range of a mutable slice parameter explicitly | [USB view](../tests/accept/usb_views.npk) | An extra slice expression | The compiler also [refuses the write](../research/findings.md#n43-forwarding-a-mutable-slice-to-a-reader) when the parameter is passed directly |
 
 ## Planned
 

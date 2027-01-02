@@ -351,6 +351,17 @@ Here `bytes.len - size` can't overflow, and `at + i` is below `bytes.len`. Write
 
 When the caller owns the input, a parser can return a `fixed uint8[]` view of part of it. [The command line parser](../src/formats/words.npk) returns two such views in a `Word`. Bind the source before taking a view so its lifetime covers the result. `string_slice` copies nonempty text and needs a heap.
 
+## Reading a USB configuration
+
+Give the [reader](../src/formats/usb.npk) an unchanged private copy of the bytes received. Use `raw usb_device(b)` for a complete device descriptor. The result copies its fields. A short first read of the device or configuration header is insufficient.
+
+1. For a complete configuration, supply four `uint64` scratch words per advertised interface. Check that the header fits before reading the count at byte 4, or provide 1,020 words for any count. Use caller storage outside the kernel stack for the maximum. The reader clears the words it needs.
+2. Use `raw usb_configuration(data[0i64...data.len], work)` as in the [compile test](../tests/accept/usb_views.npk). The explicit slice matters for [mutable parameters](../research/findings.md#n43-forwarding-a-mutable-slice-to-a-reader). Keep both arguments live and the bytes unchanged. A short workspace or a malformed descriptor anywhere gives `NIL`.
+3. For a valid configuration `c`, call `raw usb_setting(@c, number, alternate)`. The default alternate is zero. A missing pair gives `NIL`. The setting's bytes start with its interface descriptor and stop immediately before the next interface descriptor or at the end of the configuration. They include intervening opaque descriptors.
+4. Use `raw usb_endpoint(@s, i)` with a zero-based index into that setting. A missing index gives `NIL`. The result copies the fields and gives a byte offset relative to `s.bytes`.
+
+The reader checks structure. Keep class data, packet sizes, intervals, power, companion descriptors and string indices untrusted until their own checks pass. Selecting a view sends no request to the device.
+
 ## Following an interpreter
 
 Read the first `SCRIPT_WINDOW` bytes or through EOF. Give just the bytes read to `Program:p = relay program_head(prefix);`. See the [test provider](../tests/host/script_test.npk) for both replies.

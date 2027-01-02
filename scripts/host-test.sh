@@ -53,6 +53,8 @@ for root in "${roots[@]}"; do
             scripts/check-efi-map.py "$test_program"
         elif [[ $root == tests/host/elf_test.npk ]]; then
             scripts/make-elf.py "$test_program"
+        elif [[ $root == tests/host/usb_test.npk ]]; then
+            scripts/check-usb.py "$test_program"
         elif [[ $root == tests/host/script_test.npk ]]; then
             scripts/make-scripts.py "$test_program"
         elif [[ -n $expected ]]; then

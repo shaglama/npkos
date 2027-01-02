@@ -1,0 +1,16 @@
+mod:usb_views;
+
+use "../../src/formats/usb.npk".{
+    Configuration, Setting, Endpoint, usb_configuration, usb_setting, usb_endpoint
+};
+
+// Keep both view owners in scope. Return only the endpoint fields by value.
+func:first = Endpoint?(uint8[]:data, uint64[]:work) never fails {
+    Configuration?:parsed = raw usb_configuration(data[0i64...data.len], work);
+    if (parsed == NIL) { pass NIL; }
+    Configuration:c = parsed ??! Unreachable;
+    Setting?:found = raw usb_setting(@c, 0u8, 0u8);
+    if (found == NIL) { pass NIL; }
+    Setting:s = found ??! Unreachable;
+    pass raw usb_endpoint(@s, 0i64);
+};

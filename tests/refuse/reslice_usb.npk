@@ -1,0 +1,10 @@
+// NITPICK-BORROW-015
+mod:reslice_usb;
+
+use "../../src/formats/usb.npk".{Configuration, usb_configuration};
+
+func:change = uint8(uint8[]:data, uint64[]:work) never fails {
+    Configuration:c = raw usb_configuration(data[0i64...data.len], work) ??! Unreachable;
+    data[4] = 3u8; // refused
+    pass c.bytes[4];
+};
