@@ -6,7 +6,7 @@ npkos starts on ordinary computers and uses what most of them have. The drivers 
 
 **Read first**: [Devices and drivers](../architecture.md#devices-and-drivers) and all of [M9](09-devices.md). The manual that a card names is the source. FreeBSD's and OpenBSD's drivers may be read to find out about broken hardware; name them in the file, and keep their notice if the code follows them closely.
 
-Most of these can be developed in QEMU, which emulates each controller of this milestone but the cards from Realtek and those of the clouds. [M12.18](#m1218-on-real-devices) tries them on real ones. A driver for a device that can be pulled out must end cleanly at any moment: reading `0xffffffff` from a register means that it is gone.
+Use QEMU where it models the device. Record the exact model and test unsupported features with a simulated peer and then on [real devices](#m1218-on-real-devices). A driver must tolerate removal during any operation. All ones can be a legal register value. Check the device's rules and the bus state before declaring it gone. Stop submissions, drain handlers and finish each request once. Keep every DMA owner until the nucleus can prove that the device has stopped or can no longer reach the memory.
 
 ### M12.1 Started by the firmware
 
