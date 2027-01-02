@@ -1,0 +1,7 @@
+name = "usb-transactions"
+file = "src/formats/usb.npk"
+old = "if (extra > 2u16 || n > 1024u16)"
+new = "if (extra > 3u16 || n > 1024u16)"
+test = "host"
+case = "usb_pipe_test"
+expect = "four transactions: USB pipe test exited 5"

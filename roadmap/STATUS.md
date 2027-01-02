@@ -156,7 +156,9 @@ Start [M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-l
 
 [M12.61](steps/12-native-drivers.md#m1261-usb-configuration-structure-and-alternate-settings) checks complete USB configurations and [selects one setting](patterns.md#reading-a-usb-configuration) in host tests.
 
-[M12.62](steps/12-native-drivers.md#m1262-usb-language-ids-and-counted-strings) reads [language IDs and counted strings](patterns.md#reading-usb-strings). [M12.39](steps/12-native-drivers.md#m1239-usb-configurations-from-bytes) still needs speed and companion checks, integration, 100 physical device captures and an hour of generated input before driver binding.
+[M12.62](steps/12-native-drivers.md#m1262-usb-language-ids-and-counted-strings) reads [language IDs and counted strings](patterns.md#reading-usb-strings).
+
+[M12.63](steps/12-native-drivers.md#m1263-usb-packet-sizes-and-service-intervals) checks [pipe limits](patterns.md#checking-usb-pipes) at the negotiated speed, including SuperSpeed companions. [M12.39](steps/12-native-drivers.md#m1239-usb-configurations-from-bytes) still needs integration, 100 physical device captures and an hour of generated input before driver binding.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

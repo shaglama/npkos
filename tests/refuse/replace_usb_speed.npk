@@ -1,0 +1,9 @@
+// NITPICK-TYPE-079
+// note ../../src/formats/usb.npk
+mod:replace_usb_speed;
+
+use "../../src/formats/usb.npk".{Speed, Pipes};
+
+func:change = NIL(Pipes->:p) never fails {
+    p.speed = Speed.Super; // refused
+};
