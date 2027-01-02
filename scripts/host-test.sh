@@ -57,6 +57,8 @@ for root in "${roots[@]}"; do
             scripts/check-usb.py "$test_program"
         elif [[ $root == tests/host/usb_pipe_test.npk ]]; then
             scripts/check-usb-pipes.py "$test_program"
+        elif [[ $root == tests/host/usb_bind_test.npk ]]; then
+            scripts/check-usb-bind.py "$test_program"
         elif [[ $root == tests/host/usb_string_test.npk ]]; then
             scripts/check-usb-strings.py "$test_program"
         elif [[ $root == tests/host/script_test.npk ]]; then

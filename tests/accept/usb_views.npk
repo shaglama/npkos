@@ -2,7 +2,9 @@ mod:usb_views;
 
 use "../../src/formats/usb.npk".{
     Configuration, Setting, Endpoint, usb_configuration, usb_setting, usb_endpoint, usb_string,
-    Device, Speed, Pipes, Pipe, usb_pipes, usb_pipe
+    Device, Speed, Pipes, Pipe, usb_pipes, usb_pipe,
+    Association, Feedback, Binding, usb_bind, usb_bound_setting, usb_bound_pipe,
+    usb_association, usb_association_at, usb_feedback, usb_string_indices, usb_choose_language
 };
 
 // Keep both view owners in scope. Return only the endpoint fields by value.
@@ -25,4 +27,20 @@ func:checked = Pipe?(Device:d, Configuration:c, Speed:speed) never fails {
     if (found == NIL) { pass NIL; }
     Pipes:p = found ??! Unreachable;
     pass raw usb_pipe(@p, 0u8, 0u8, 0i64);
+};
+
+func:bound_queries = Feedback?(Device:d, uint8[]:data, uint64[]:work,
+        uint8[]:indices, fixed uint8[]:langs) never fails {
+    Configuration?:parsed = raw usb_configuration(data[0i64...data.len], work);
+    if (parsed == NIL) { pass NIL; }
+    Binding?:found = raw usb_bind(d, parsed ??! Unreachable, Speed.High, 500u32);
+    if (found == NIL) { pass NIL; }
+    Binding:b = found ??! Unreachable;
+    discard(raw usb_bound_setting(@b, 0u8, 0u8));
+    discard(raw usb_bound_pipe(@b, 0u8, 0u8, 0i64));
+    discard(raw usb_association(@b, 0u8));
+    discard(raw usb_association_at(@b, 0i64));
+    discard(raw usb_string_indices(d, @b, indices[0i64...indices.len]));
+    discard(raw usb_choose_language(langs, 1033u16));
+    pass raw usb_feedback(@b, 0u8, 0u8, 0i64);
 };

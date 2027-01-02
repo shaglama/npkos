@@ -1,0 +1,10 @@
+// NITPICK-BORROW-001
+mod:return_usb_binding;
+
+use "../../src/formats/usb.npk".{Device, Configuration, Speed, Binding, usb_configuration, usb_bind};
+
+func:escape = Binding?(Device:d, uint64[]:work) never fails {
+    uint8[18]:data = [];
+    Configuration:c = raw usb_configuration(data[0i64...18i64], work) ??! Unreachable;
+    pass raw usb_bind(d, c, Speed.Full, 500u32); // refused
+};

@@ -1,0 +1,7 @@
+name = "usb-power"
+file = "src/formats/usb.npk"
+old = "if (raw enhanced(speed)) { step = 8u32; }"
+new = "if (raw enhanced(speed)) { step = 2u32; }"
+test = "host"
+case = "usb_bind_test"
+expect = "superspeed_power: USB bind test exited 5"
