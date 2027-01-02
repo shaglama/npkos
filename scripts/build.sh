@@ -20,9 +20,11 @@ if ! "$sizes_only"; then rm -f "$out.elf"; fi
 # image, so that LLVM can drop and inline it.
 entries=floor_start,floor_resume,floor_trap,floor_after_interrupt,floor_panic,floor_stack_exhausted,memcpy,memmove,memset,memcmp,bcmp
 # npkc omits noinline from IR (N15). Keep token cleanup out of the
-# ordinary free path. In the test images preserve the two stack sizes,
+# ordinary free path and the guarded stack setup's two page table
+# editors out of its callers. In the test images preserve the two stack sizes,
 # the register dump's breakpoint and the trace's three Nitpick callers.
-attributes=(-force-attribute=noredzone -force-attribute=npk.tokens.return_token:noinline)
+attributes=(-force-attribute=noredzone -force-attribute=npk.tokens.return_token:noinline
+    -force-attribute=npk.stacks.enter_stacks:noinline)
 case "$2" in
     */lock_test.npk) entries+=,npk.lock_probe.inside,npk.lock_probe.tick,npk_dalloc ;;
     */ref_test.npk) entries+=,npk.ref_probe.inspect ;;

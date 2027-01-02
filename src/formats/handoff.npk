@@ -1,0 +1,108 @@
+mod:handoff;
+
+use "./memory_map.npk".{Entry, Span};
+
+pub fixed int64:MAX_ENTRIES = 1024i64;
+pub fixed int64:MAX_MODULES = 32i64;
+pub fixed int64:LINE_BYTES = 2048i64;
+pub fixed int64:MAPPED = 40000000hexi64;    // bootstrap identity mapping
+
+pub enum:Origin = { Absent; Pvh; ZeroPage; Efi; };
+pub enum:Status = {
+    Ready; BadRecord; MissingMap; BadMap; BadModules; BadPayload; BadCommand; NoRoom;
+};
+
+pub struct:Line = { Span:source; int64:length; };
+pub struct:Module = { Span:payload; Line:command; };
+pub struct:PvhInfo = { uint32:version; uint32:flags; };
+pub struct:Descriptors = { Span:source; uint64:stride; uint32:version; };
+pub struct:Framebuffer = {
+    Span:source;
+    uint32:width;
+    uint32:height;
+    uint32:pitch;       // bytes per row
+    uint32:bits;        // bits per pixel
+    uint32:red;
+    uint32:green;
+    uint32:blue;
+    uint32:reserved;
+};
+
+// Counts describe the copied arrays. Spans describe physical storage
+// to keep out of the allocator, including any unused part still live.
+// Optional firmware data grants no access to the addresses it describes.
+pub struct:Snapshot = {
+    Origin:origin;
+    PvhInfo?:pvh;
+    int64:entry_count;
+    int64:module_count;
+    Span:record;
+    Span:map;
+    Span:modules;
+    Line:command;
+    uint64?:rsdp;
+    Framebuffer?:framebuffer;
+    Descriptors?:efi;
+    Span?:system_table;
+};
+
+// A present empty line still occupies its terminating byte.
+pub func:line_present = bool(Line:l) never fails { pass l.source.length != 0u64; };
+
+func:extent = bool(Span:s) never fails {
+    pass s.length != 0u64 && s.length - 1u64 <= ~0u64 - s.start;
+};
+
+func:source_fits = bool(Span:s) never fails {
+    pass (s.start == 0u64 && s.length == 0u64) || raw extent(s);
+};
+
+func:line_fits = bool(Line:l) never fails {
+    if (!(raw line_present(l))) { pass l.length == 0i64 && l.source.start == 0u64; }
+    pass l.length >= 0i64 && l.length <= LINE_BYTES && raw extent(l.source);
+};
+
+// Slot zero holds the kernel command. Each module owns one further slot.
+pub func:room = bool(int64:entries, int64:modules, int64:rows, int64:mods,
+    int64:bytes) never fails {
+    pass entries > 0i64 && entries <= MAX_ENTRIES && entries <= rows
+        && modules >= 0i64 && modules <= MAX_MODULES && modules <= mods
+        && modules + 1i64 <= bytes / LINE_BYTES;
+};
+
+// The producer validates the contents and encoding of its own records.
+// Check the bounds used by the shared readers before publishing the copy.
+pub func:fits = bool(Snapshot->:h, fixed Entry[]:rows, fixed Module[]:mods,
+    int64:bytes) never fails {
+    if (h.origin == Origin.Absent || !(raw room(h.entry_count, h.module_count,
+        rows.len, mods.len, bytes)) || !(raw line_fits(h.command))) { pass false; }
+    if (!(raw source_fits(h.record)) || !(raw source_fits(h.map))
+        || !(raw source_fits(h.modules))) { pass false; }
+    for (int64:i in 0i64...h.module_count) {
+        if (!(raw extent(mods[i].payload)) || !(raw line_fits(mods[i].command))) { pass false; }
+    }
+    if (h.rsdp != NIL && (h.rsdp ?? 0u64) == 0u64) { pass false; }
+    if (h.framebuffer != NIL && !(raw extent((h.framebuffer ??! Unreachable).source))) {
+        pass false;
+    }
+    if (h.system_table != NIL && !(raw extent(h.system_table ??! Unreachable))) { pass false; }
+    if (h.efi != NIL) {
+        Descriptors:d = h.efi ??! Unreachable;
+        if (!(raw extent(d.source)) || d.stride == 0u64 || d.source.length % d.stride != 0u64) {
+            pass false;
+        }
+    }
+    pass true;
+};
+
+pub func:entry_limit = int64(Snapshot->:h, int64:capacity) never fails {
+    int64:n = h.entry_count;
+    if (n < 0i64 || n > capacity) { pass 0i64; }
+    pass n;
+};
+
+pub func:module_limit = int64(Snapshot->:h, int64:capacity) never fails {
+    int64:n = h.module_count;
+    if (n < 0i64 || n > capacity) { pass 0i64; }
+    pass n;
+};

@@ -25,7 +25,7 @@ panic: OutOfBounds
 
 A division by zero, an overflow and an error that nobody handled end the same way. A stack that runs full does too, but without a line. Each of these is [a test](tests/boot/cases.toml) that boots a kernel, with and without optimization.
 
-At startup the kernel [copies the loader’s memory map, module descriptors and command lines](src/nucleus/boot.npk) into its own storage. It requires a PVH memory map. A [boot test](tests/kernel/boot_test.npk) removes the low mapping before checking the saved data, including the address of a module beyond the first GiB.
+At startup the kernel [copies the loader’s memory map, module descriptors and command lines](src/nucleus/boot.npk) into its own storage. The [boot record](src/formats/handoff.npk) keeps the number of copied entries separate from the physical space occupied by the loader’s tables. The kernel still requires a PVH memory map. A [boot test](tests/kernel/boot_test.npk) removes the low mapping before checking the saved data, including the address of a module beyond the first GiB.
 
 The [UEFI memory map reader](src/formats/efi_map.npk) runs in host tests. They replay [two OVMF captures](tests/data/efi/) and check which frames remain free after reserving a live loader page.
 

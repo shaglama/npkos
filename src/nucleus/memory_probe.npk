@@ -4,7 +4,7 @@ use "./door.npk".{DoorMismatch, OP_TEST, load8, KernelState, kernel_state, ACTIV
 use "./physical.npk".{free_runs};
 use "./boot.npk".{boot_modules};
 use "../formats/memory_map.npk".{Span};
-use "../formats/pvh.npk".{Module};
+use "../formats/handoff.npk".{Module};
 
 pub enum:Sweep = { Verified; BadRun; BadModule; };
 

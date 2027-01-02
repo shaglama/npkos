@@ -3,7 +3,9 @@ mod:reservations_test;
 use "../../src/formats/memory_map.npk".{
     Entry, Span, Region, Boundary, MemoryMap, Kind, memory_map
 };
-use "../../src/formats/pvh.npk".{Snapshot, Module};
+use "../../src/formats/handoff.npk".{
+    Snapshot, Module, Origin, Descriptors, Framebuffer, entry_limit, module_limit, fits
+};
 use "../../src/formats/reservations.npk".{Plan, reserve, address_ceiling, ram_below};
 
 fixed uint64:MIB = 1048576u64;
@@ -22,6 +24,80 @@ func:limits = bool() never fails {
         && raw address_ceiling(44i64, string_bytes("mem=-1 mem=0 mem=8192K")) == 8u64 * MIB;
 };
 
+func:plan = Plan(Boundary[]:w, MemoryMap->:m, fixed Entry[]:rows, Snapshot:h,
+    fixed Module[]:mods, Span:image, uint64:cap) never fails {
+    Span[73]:taken = [];
+    pass raw reserve(w, m, rows, @h, mods, image, cap, taken[0i64...73i64]);
+};
+
+func:display = Framebuffer(uint64:address) never fails {
+    pass Framebuffer{ source: raw span(address, 4096u64),
+        width: 32u32, height: 32u32, pitch: 128u32, bits: 32u32,
+        red: 0FF0000hexu32, green: 0FF00hexu32, blue: 0FFhexu32, reserved: 0FF000000hexu32 };
+};
+
+// The loader reserved the same physical buffers for two maps. Neither the
+// copied count nor the last occupied page depends on the descriptor stride.
+func:other_loader = int32(Boundary[]:w, MemoryMap->:m, uint64:stride) never fails {
+    Entry[4]:storage = [];
+    storage[0] = Entry{ start: 0u64, length: 4u64 * MIB, kind: 1u32 };
+    storage[1] = Entry{ start: 4u64 * MIB, length: 4u64 * MIB, kind: 1u32 };
+    storage[2] = Entry{ start: MIB, length: MIB, kind: 2u32 };
+    Module[2]:items = [];
+    items[0].payload = raw span(5u64 * MIB, 1u64);
+    Snapshot[1]:info = [];
+    Snapshot:h = info[0];
+    h.origin = Origin.Efi;
+    h.entry_count = 2i64;
+    h.module_count = 1i64;
+    h.map = raw span(3u64 * MIB - 95u64, 96u64);
+    h.modules = raw span(4u64 * MIB, 64u64);
+    h.efi = Descriptors{ source: raw span(h.map.start, 2u64 * stride),
+        stride: stride, version: 1u32 };
+    h.system_table = raw span(6u64 * MIB, 64u64);
+    h.framebuffer = raw display(7u64 * MIB);
+    fixed Entry[]:rows = storage[0i64...raw entry_limit(@h, 4i64)];
+    if (rows.len != 2i64) { pass 13i32; }
+    fixed Module[]:mods = items[0i64...raw module_limit(@h, 2i64)];
+    if (mods.len != 1i64 || !(raw fits(@h, rows, mods, 4096i64))
+        || raw fits(@h, rows, mods, 4095i64)
+        || raw fits(@h, rows[0i64...1i64], mods, 4096i64)
+        || raw fits(@h, rows, mods[0i64...0i64], 4096i64)) { pass 14i32; }
+    Span:image = raw span(MIB, MIB);
+    uint64:cap = 8u64 * MIB;
+    if (raw plan(w, m, rows, h, mods, image, cap) != Plan.Ready
+        || m.run_count != 6i64 || m.totals.occupied_bytes != 2u64 * MIB + 4321u64
+        || m.runs[0].start != 2u64 * MIB || m.runs[0].length != MIB - 4096u64) { pass 15i32; }
+    for (int64:i in 1i64...6i64) {
+        if (m.runs[i].start != ((i =>! uint64) + 2u64) * MIB + 4096u64
+            || m.runs[i].length != MIB - 4096u64) { pass 16i32; }
+    }
+    if (raw plan(w, m, rows, h, mods[0i64...0i64], image, cap) != Plan.InvalidMap
+        || raw plan(w, m, rows[0i64...1i64], h, mods, image, cap) != Plan.InvalidMap) {
+        pass 17i32;
+    }
+    h.efi = Descriptors{ source: raw span(h.map.start, 95u64), stride: stride, version: 1u32 };
+    if (raw fits(@h, rows, mods, 4096i64)) { pass 18i32; }
+    h.efi = NIL;
+    h.framebuffer = raw display(~0u64);
+    if (raw fits(@h, rows, mods, 4096i64)) { pass 19i32; }
+    h.framebuffer = NIL;
+    h.system_table = raw span(~0u64, 2u64);
+    if (raw fits(@h, rows, mods, 4096i64)) { pass 20i32; }
+    h.system_table = NIL;
+    h.rsdp = 0u64;
+    if (raw fits(@h, rows, mods, 4096i64)) { pass 21i32; }
+    h.rsdp = NIL;
+    h.map = raw span(~0u64, 2u64);
+    if (raw fits(@h, rows, mods, 4096i64)) { pass 22i32; }
+    h.map = raw span(0u64, 0u64);
+    if (!(raw fits(@h, rows, mods, 4096i64))) { pass 23i32; }
+    h.command.source = raw span(8192u64, 2049u64);
+    h.command.length = 2049i64;
+    if (raw fits(@h, rows, mods, 4096i64)) { pass 24i32; }
+    pass 0i32;
+};
+
 func:cases = int32(Boundary[]:w, MemoryMap->:m) never fails {
     Entry[3]:input = [];
     Entry[]:rows = input[0i64...3i64];
@@ -29,6 +105,9 @@ func:cases = int32(Boundary[]:w, MemoryMap->:m) never fails {
     rows[1] = Entry{ start: 6u64 * MIB, length: 2u64 * MIB, kind: 1u32 };
     Snapshot[1]:info = [];
     Snapshot:h = info[0];
+    h.origin = Origin.Pvh;
+    h.entry_count = rows.len;
+    h.module_count = 1i64;
     // Put each loader object in a separate frame above the blanket reservation.
     h.record = raw span(3u64 * MIB, 56u64);
     h.map = raw span(3u64 * MIB + 4096u64, 72u64);
@@ -40,7 +119,7 @@ func:cases = int32(Boundary[]:w, MemoryMap->:m) never fails {
     mods[0].payload = raw span(6u64 * MIB - 1u64, 2u64);
     Span:image = raw span(MIB, MIB + 1u64);
     uint64:cap = 7u64 * MIB;
-    if (raw reserve(w, m, rows, h, mods, image, cap) != Plan.Ready) { pass 2i32; }
+    if (raw plan(w, m, rows, h, mods, image, cap) != Plan.Ready) { pass 2i32; }
     if (m.run_count != 3i64 || m.runs[0].start != 2u64 * MIB + 4096u64
         || m.runs[0].length != MIB - 4096u64 || m.runs[1].start != 3u64 * MIB + 20480u64
         || m.runs[1].length != 3u64 * MIB - 24576u64 || m.runs[2].start != 6u64 * MIB + 4096u64
@@ -50,25 +129,26 @@ func:cases = int32(Boundary[]:w, MemoryMap->:m) never fails {
     if (last.kind != Kind.Ram || !last.claimed || last.start + last.length != 8u64 * MIB) {
         pass 4i32;
     }
-    if (raw reserve(w, m, rows, h, mods, image, 2u64 * MIB) != Plan.ImageLimit
-        || raw reserve(w, m, rows, h, mods, image, 6u64 * MIB) != Plan.ModuleLimit) { pass 5i32; }
+    if (raw plan(w, m, rows, h, mods, image, 2u64 * MIB) != Plan.ImageLimit
+        || raw plan(w, m, rows, h, mods, image, 6u64 * MIB) != Plan.ModuleLimit) { pass 5i32; }
     // A ceiling exactly at the exclusive end still keeps the complete module.
-    if (raw reserve(w, m, rows, h, mods, image, 6u64 * MIB + 1u64) != Plan.Ready
+    if (raw plan(w, m, rows, h, mods, image, 6u64 * MIB + 1u64) != Plan.Ready
         || m.run_count != 2i64 || m.totals.limited_bytes != 2u64 * MIB - 1u64) { pass 10i32; }
     // The loader record crosses the ceiling. Only its first byte
     // counts, even though the entire record is marked occupied.
     h.record = raw span(cap - 1u64, 56u64);
-    if (raw reserve(w, m, rows, h, mods, image, cap) != Plan.Ready
+    if (raw plan(w, m, rows, h, mods, image, cap) != Plan.Ready
         || m.totals.limited_bytes != MIB - 55u64
         || raw ram_below(m.regions[0i64...m.count], cap) != cap) { pass 12i32; }
     rows[2] = Entry{ start: 6u64 * MIB, length: 1u64, kind: 2u32 };
-    if (raw reserve(w, m, rows, h, mods, image, cap) != Plan.BadModule) { pass 6i32; }
+    if (raw plan(w, m, rows, h, mods, image, cap) != Plan.BadModule) { pass 6i32; }
     mods[0].payload = raw span(2u64 * MIB, 2u64);
-    if (raw reserve(w, m, rows, h, mods, image, cap) != Plan.BadModule) { pass 7i32; }
+    if (raw plan(w, m, rows, h, mods, image, cap) != Plan.BadModule) { pass 7i32; }
     mods[0].payload = raw span(8u64 * MIB - 1u64, 2u64);
-    if (raw reserve(w, m, rows, h, mods, image, 9u64 * MIB) != Plan.BadModule) { pass 8i32; }
+    if (raw plan(w, m, rows, h, mods, image, 9u64 * MIB) != Plan.BadModule) { pass 8i32; }
     rows[2] = Entry{ start: MIB, length: 1u64, kind: 3u32 };
-    if (raw reserve(w, m, rows, h, mods[0i64...0i64], image, cap) != Plan.BadImage) { pass 9i32; }
+    h.module_count = 0i64;
+    if (raw plan(w, m, rows, h, mods[0i64...0i64], image, cap) != Plan.BadImage) { pass 9i32; }
     pass 0i32;
 };
 
@@ -83,6 +163,9 @@ func:full_map = bool(Boundary[]:points, MemoryMap->:m) never fails {
     }
     Snapshot[1]:info = [];
     Snapshot:h = info[0];
+    h.origin = Origin.Pvh;
+    h.entry_count = rows.count;
+    h.module_count = 32i64;
     h.record = raw span(8192u64, 56u64);
     h.map = raw span(16384u64, 24576u64);
     h.modules = raw span(4096u64, 1024u64);
@@ -96,29 +179,51 @@ func:full_map = bool(Boundary[]:points, MemoryMap->:m) never fails {
     }
     Span:image = raw span(MIB, MIB);
     uint64:cap = 4u64 * MIB + 1022u64 * 8192u64;
-    Plan:p = raw reserve(points, m, rows[0i64...rows.count], h, mods, image, cap);
+    Plan:p = raw plan(points, m, rows[0i64...rows.count], h, mods, image, cap);
     // Of 1,023 disjoint pages, 64 hold modules and their lines, one lies
     // at the ceiling and 512 fit in the run table. That leaves 446 omitted.
-    pass p == Plan.Ready && m.run_count == 512i64
+    bool:original = p == Plan.Ready && m.run_count == 512i64
         && raw ram_below(m.regions[0i64...m.count], cap) == 2u64 * MIB + 1022u64 * 4096u64
         && m.runs[0].start == 4u64 * MIB + 64u64 * 8192u64
         && m.totals.occupied_bytes == 2u64 * MIB + 32u64 * 4097u64
         && m.totals.limited_bytes == 4096u64 && m.totals.alignment_bytes == 32u64 * 4095u64
         && m.totals.omitted_runs == 446i64 && m.totals.omitted_bytes == 446u64 * 4096u64
         && m.totals.free_bytes == 512u64 * 4096u64;
+    if (!original) { pass false; }
+
+    // An independent EFI table, a display and a system table use the
+    // last three reservations. Check both scratch limits one slot short.
+    h.origin = Origin.ZeroPage;
+    uint64:base = 4u64 * MIB + 64u64 * 8192u64;
+    h.efi = Descriptors{ source: raw span(base, 96u64), stride: 48u64, version: 1u32 };
+    h.framebuffer = raw display(base + 8192u64);
+    h.system_table = raw span(base + 16384u64, 64u64);
+    Span[72]:short = [];
+    fixed Entry[]:all_rows = rows[0i64...rows.count];
+    if (raw reserve(points, m, all_rows, @h, mods, image, cap, short[0i64...72i64])
+        != Plan.InvalidMap || raw plan(points[0i64...2193i64], m, all_rows, h, mods, image, cap)
+        != Plan.InvalidMap) { pass false; }
+    pass raw plan(points, m, all_rows, h, mods, image, cap) == Plan.Ready
+        && m.run_count == 512i64 && m.runs[0].start == base + 3u64 * 8192u64
+        && m.totals.occupied_bytes == 2u64 * MIB + 32u64 * 4097u64 + 4256u64
+        && m.totals.omitted_runs == 443i64;
 };
 
 func:run_cases = int32(Boundary[]:work, Region[]:regions, Span[]:runs) never fails {
     MemoryMap:m = raw memory_map(regions, runs);
+    int32:status = raw other_loader(work, @m, 48u64);
+    if (status != 0i32) { pass status; }
+    status = raw other_loader(work, @m, 40u64);
+    if (status != 0i32) { pass status; }
     if (!(raw full_map(work, @m))) { pass 11i32; }
     pass raw cases(work, @m);
 };
 
 func:main = int32(cstring[]:_~argv) {
     if (!(raw limits())) { exit 1i32; }
-    List<Boundary>:work = raw list_init::<Boundary>(2188i64);
-    List<Region>:regions = raw list_init::<Region>(2188i64);
-    for (int64:i in 0i64...2188i64) {
+    List<Boundary>:work = raw list_init::<Boundary>(2194i64);
+    List<Region>:regions = raw list_init::<Region>(2194i64);
+    for (int64:i in 0i64...2194i64) {
         drop list_push(@work, Boundary{ at: 0u64, kind: Kind.Gap, enter: false, claimed: false });
         drop list_push(@regions, Region{ start: 0u64, length: 0u64, kind: Kind.Gap, claimed: false });
     }

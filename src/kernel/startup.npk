@@ -1,7 +1,7 @@
 mod:startup;
 
 use "../nucleus/boot.npk".{take_handoff};
-use "../formats/pvh.npk".{Status};
+use "../formats/handoff.npk".{Status};
 use "../drivers/uart.npk".{Uart, uart_console, uart_write};
 
 // The command line itself may be unreadable. Report directly and let

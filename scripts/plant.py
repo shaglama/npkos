@@ -119,7 +119,7 @@ def check(tree, fault, level):
     return harness["boot"](level, case, False, "max")
 
 
-def verify(fault, problem):
+def verify(fault, problem, level=""):
     if problem is None:
         raise RuntimeError("test passed with the fault in place")
     if fault.test == "boot":
@@ -128,7 +128,7 @@ def verify(fault, problem):
         actual = problem.partition("\ninstead of\n")[0]
         matched = fault.expect == actual or fault.expect in actual.splitlines()
     elif fault.test == "host":
-        matched = fault.expect == problem
+        matched = fault.expect.replace("{level}", level) == problem
     else:
         matched = fault.expect in problem
     if not matched:
@@ -154,7 +154,7 @@ def replay(fault):
         target.write_text(patch(target.read_text(), fault.old, fault.new))
         for level in levels:
             try:
-                verify(fault, check(tree, fault, level))
+                verify(fault, check(tree, fault, level), level)
             except RuntimeError as error:
                 raise RuntimeError(f"{level or fault.test}  {error}") from error
 

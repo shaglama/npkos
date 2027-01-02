@@ -18,7 +18,7 @@ use "../../src/nucleus/tables.npk".{build_root, activate};
 use "../../src/nucleus/frames.npk".{prepare_frames, prepare_blocks};
 use "../../src/nucleus/area_probe.npk".{shortage, guards, capacity, delays, stress, recovered};
 use "../../src/nucleus/external_probe.npk".{edges, temporary, display, acpi, firmware_released};
-use "../../src/nucleus/boot.npk".{boot_info};
+use "../../src/nucleus/boot.npk".{boot_rsdp};
 use "../../src/kernel/firmware.npk".{
     read_pointer, read_directory, find_table, read_madt, Platform, read_platform, read_locality
 };
@@ -53,7 +53,7 @@ func:extended = bool(fixed uint8[]:root, uint8[]:out) never fails {
 };
 
 func:discovery = bool() never fails {
-    uint64:p = (raw boot_info()).rsdp;
+    uint64:p = raw boot_rsdp() ?? 0u64;
     if (p == 0u64) { pass false; }
     uint8[20]:legacy = [];
     Root?:r = raw read_pointer(p, legacy[0i64...20i64]);
@@ -62,10 +62,11 @@ func:discovery = bool() never fails {
     uint8[512]:a = [];
     uint8[512]:b = [];
     uint8[1024]:out = [];
-    if (raw read_directory(~0u64, a[0i64...512i64]) != 0i64
+    if (raw read_directory(0u64, a[0i64...512i64]) != 0i64
+        || raw read_directory(~0u64, a[0i64...512i64]) != 0i64
         || raw read_directory(p, a[0i64...36i64]) != 0i64) { pass false; }
     int64:n = raw read_directory(p, a[0i64...512i64]);
-    if (n <= 36i64 || raw read_directory(0u64, b[0i64...512i64]) != n) { pass false; }
+    if (n <= 36i64 || raw read_directory(NIL, b[0i64...512i64]) != n) { pass false; }
     for (int64:i in 0i64...n) {
         if (a[i] != b[i]) { pass false; }
     }
@@ -146,7 +147,7 @@ func:describe = NIL(Uart->:u, Item:x) never fails {
 
 func:listing = bool(Uart->:u) never fails {
     uint8[512]:root = [];
-    int64:n = raw read_directory((raw boot_info()).rsdp, root[0i64...512i64]);
+    int64:n = raw read_directory(raw boot_rsdp(), root[0i64...512i64]);
     if (n == 0i64) { pass false; }
     uint8[1024]:scratch = [];
     Item[16]:items = [];
@@ -167,7 +168,7 @@ func:nearby = bool(int64:bits, bool:split) never fails {
     uint8[512]:scratch = [];
     Item[16]:items = [];
     Affinity[8]:out = [];
-    int64:n = raw read_directory((raw boot_info()).rsdp, root[0i64...512i64]);
+    int64:n = raw read_directory(raw boot_rsdp(), root[0i64...512i64]);
     if (n == 0i64) { pass false; }
     Topology?:found = raw read_madt(root[0i64...n], scratch[0i64...512i64], items[0i64...16i64]);
     if (found == NIL) { pass false; }
@@ -205,7 +206,7 @@ func:devices = bool(int64:bits, bool:serial) never fails {
     uint8[512]:a = [];
     uint8[512]:b = [];
     Ecam?[2]:items = [];
-    int64:n = raw read_directory((raw boot_info()).rsdp, a[0i64...512i64]);
+    int64:n = raw read_directory(raw boot_rsdp(), a[0i64...512i64]);
     if (n == 0i64) { pass false; }
     Platform:p = raw read_platform(a[0i64...n], b[0i64...512i64], bits, items[0i64...2i64]);
     if (p.windows != 1i64) { pass false; }
@@ -253,8 +254,8 @@ func:main = int32(cstring[]:_~argv) {
         uint8[512]:scratch = [];
         // The invalidation probe requires the first slot before any search.
         drop check(@t, "temporary firmware pages", raw temporary());
-        drop check(@t, "no ACPI directory", (raw boot_info()).rsdp == 0u64
-            && raw read_directory(0u64, scratch[0i64...512i64]) == 0i64);
+        drop check(@t, "no ACPI directory", raw boot_rsdp() == NIL
+            && raw read_directory(NIL, scratch[0i64...512i64]) == 0i64);
         drop check(@t, "search released every mapping", raw firmware_released());
         drop check(@t, "kernel root and free lists", raw recovered());
         exit raw checks_finish(@t);

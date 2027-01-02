@@ -13,7 +13,7 @@ use "./door.npk".{
 use "../formats/memory_map.npk".{Span, Region};
 use "../formats/frame_map.npk".{Cursor, whole_pages, RECORDS, CHUNK, chunk_present, note_chunk};
 use "../formats/reservations.npk".{Summary};
-use "../formats/pvh.npk".{MAPPED, Module};
+use "../formats/handoff.npk".{MAPPED, Module};
 
 pub fixed uint64:WINDOW = RAM_BASE;
 pub fixed uint64:AREAS = 0u64 -% 70368744177664u64;
