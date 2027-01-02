@@ -533,7 +533,7 @@ The [packager](../../scripts/make-image.py) embeds up to 8 MiB of checked kernel
 
 **Must catch** retaining a pointer to load options in boot-services memory that the next stage overwrites.
 
-**State** open
+**State** in work (m12.27/efi-options)
 
 ### M12.28 Leaving boot services
 
