@@ -11,7 +11,9 @@ use "./timekeeper.npk".{monotonic, deadline_tick};
 use "../formats/apic_registers.npk".{TIMER_VECTOR};
 use "../formats/clock.npk".{Instant};
 use "../formats/monotonic.npk".{Moment, Health};
-use "../formats/one_shot.npk".{due_value, count_for};
+use "../formats/one_shot.npk".{
+    CountRead, CountPoint, COUNT_MIN_NS, count_point, count_interval, due_value, count_for
+};
 
 fixed int64:LVT = 320hexi64;
 fixed int64:INITIAL = 380hexi64;
@@ -21,32 +23,28 @@ fixed int64:DEADLINE = 6E0hexi64;
 fixed uint32:MASK = 10000hexu32;
 fixed uint32:ABSOLUTE = 40000hexu32;
 
-struct:Point = { uint64:ns; uint32:count; };
-
-// The two reads bound the sample even across a VM exit. Reject a long
-// pause instead of letting it dominate the estimate.
-func:point = Point?(LocalApic->:a) never fails {
+// During timer_start the local controller is ready, IF is clear and
+// the one-shot countdown runs behind a masked LVT.
+func:sample_count = CountRead(int64:_~i) never fails {
+    KernelState->:s = raw kernel_state();
     Moment:left = raw monotonic();
-    uint32:n = raw reg_get(a, CURRENT);
+    uint32:n = raw reg_get(@s.apic, CURRENT);
     Moment:right = raw monotonic();
-    if (left.status != Health.Ready || right.status != Health.Ready || n == 0u32
-        || right.time.ns < left.time.ns || right.time.ns - left.time.ns > 50000u64) { pass NIL; }
-    pass Point{ ns: left.time.ns + (right.time.ns - left.time.ns) / 2u64, count: n };
+    pass CountRead{ left: left, count: n, right: right };
 };
 
-func:measure = bool(LocalApic->:a, LocalTimer->:t) never fails {
-    Point?:first = raw point(a);
+func:measure = bool(LocalTimer->:t) never fails {
+    CountPoint?:first = raw count_point(0u64, sample_count);
     if (first == NIL) { pass false; }
-    Point:start = first ??! Unreachable;
+    CountPoint:start = first ??! Unreachable;
     for (int64:i in 0i64...2000000i64) {
         Moment:m = raw monotonic();
         if (m.status != Health.Ready || m.time.ns < start.ns) { pass false; }
-        if (m.time.ns - start.ns >= 10000000u64) {
-            Point?:last = raw point(a);
+        if (m.time.ns - start.ns >= COUNT_MIN_NS) {
+            CountPoint?:last = raw count_point(m.time.ns, sample_count);
             if (last == NIL) { pass false; }
-            Point:stop = last ??! Unreachable;
-            if (stop.count >= start.count || stop.ns <= start.ns
-                || stop.ns - start.ns > 50000000u64) { pass false; }
+            CountPoint:stop = last ??! Unreachable;
+            if (!(raw count_interval(start, stop))) { pass false; }
             t.counts = (start.count - stop.count) => uint64;
             t.elapsed = stop.ns - start.ns;
             pass true;
@@ -83,7 +81,7 @@ pub func:timer_start = bool(Processor->:cpu, func NIL(uint64) never fails:expire
         bool:ok = false;
         for (int64:i in 0i64...3i64) {
             drop reg_put(a, INITIAL, ~0u32);
-            ok = raw measure(a, t);
+            ok = raw measure(t);
             drop reg_put(a, INITIAL, 0u32);
             if (ok) { break; }
         }

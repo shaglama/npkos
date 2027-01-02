@@ -152,6 +152,8 @@ For [monotonic time](src/nucleus/timekeeper.npk) install the successful survey o
 
 Only the [APIC test](tests/kernel/apic_test.npk) starts the [local controller](src/nucleus/apic.npk). Use the boot CPU with IF clear, the kernel root active and IRQ0 idle. Keep the xAPIC area owner for the whole boot. Only use x2APIC MSRs after checking the live mode. A spurious `0xff` must leave the ISR intact. Run `scripts/boot-test.py 'local APIC'` with and without `--kvm` and `scripts/host-test.sh`.
 
+For [countdown calibration](roadmap/patterns.md#calibrating-the-local-countdown) resample only a valid read wider than 50 µs, with a fresh count between fresh clock readings. Keep the timer running and masked. Check both endpoints before publishing a rate. Run `scripts/plant.py count-width`, `scripts/plant.py count-retry` and the local deadline boots below.
+
 For [local deadlines](src/nucleus/apic_timer.npk) install the clock and APIC before `timer_start`. The handler acknowledges vector `0xf1` before checking the live target. Keep IF clear through clearing the expired arm and calling its callback. Zero disarms both hardware modes. Keep the xAPIC memory fence before writing the deadline MSR. Run `scripts/boot-test.py 'local APIC timer'` with and without `--kvm`. On idle KVM run `scripts/timer-latency.py` and repeat with `--classic`.
 
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.

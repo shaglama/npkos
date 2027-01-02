@@ -122,6 +122,8 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.6](steps/03-threads-and-time.md#m36-the-processors-own-interrupt-controller-and-timer) starts the local APIC in its test kernel. [Both register interfaces](../research/2027-01-01-local-apic.md) delivered self interrupts with a nested spurious vector. Setup masks all local sources.
 
+[M3.41](steps/03-threads-and-time.md#m341-resample-a-delayed-apic-counter-read) allows a fresh [countdown sample](patterns.md#calibrating-the-local-countdown) after a slow register read. The 50 µs calibration bound and the 100 µs delivery check are independent.
+
 [M3.24](steps/03-threads-and-time.md#m324-one-interrupt-at-a-deadline) adds local one-shot timers in the APIC test. The [strict timing check](../research/2027-01-01-local-timer.md) found late deliveries under nested KVM. The scheduler still uses IRQ0.
 
 Start [M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-local-timer) with the old timer claim and a pending reschedule across handoff. Keep the 100 µs bound for every request on idle KVM. Preserve the PIC path for serial input and reserve vector 0xfb for deferred switches. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers).
