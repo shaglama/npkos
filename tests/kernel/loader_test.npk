@@ -8,7 +8,12 @@ use "../../src/nucleus/cpu.npk".{Processor};
 use "../../src/nucleus/door.npk".{DoorMismatch};
 use "../../src/nucleus/ports.npk".{PortUnavailable};
 use "../../src/nucleus/loader_probe.npk".{Stage, stage_kernel};
-use "../../src/nucleus/physical.npk".{free_runs, memory_regions};
+use "../../src/nucleus/physical.npk".{free_runs, memory_regions, prepare_memory};
+use "../../src/nucleus/tables.npk".{build_root, activate};
+use "../../src/nucleus/testing.npk".{processor_test};
+use "../../src/nucleus/frames.npk".{prepare_frames};
+use "../../src/nucleus/frame_errors.npk".{EarlyClosed};
+use "../../src/formats/reservations.npk".{Plan};
 use "../../src/formats/memory_map.npk".{Region, Kind, Span};
 
 func:reserved = bool(Span:pages) never fails {
@@ -26,18 +31,50 @@ func:reserved = bool(Span:pages) never fails {
     pass false;
 };
 
-func:main = int32(cstring[]:_~argv) {
+func:run_image = int32(Processor->:cpu, bool:fixed_base, bool:fault) never fails {
+    if (fixed_base) {
+        if (raw prepare_memory(cpu) != Plan.Ready) { pass 2i32; }
+    } else {
+        Span:pages = Span{ start: 0u64, length: 0u64 };
+        if (raw stage_kernel(cpu, @pages, true) != Stage.Loaded
+            || !(raw reserved(pages))) { pass 2i32; }
+    }
+    // Preserve the candidate for host inspection even if activation refuses it.
+    uint64:root = (raw build_root(cpu)) ?? 0u64;
+    if (root == 0u64 || raw processor_test(root =>! int64) != 1i64) { pass 2i32; }
+    if (!fixed_base && (raw processor_test(4i64) != 1i64 || raw activate(cpu)
+        || raw processor_test(4i64) != 1i64)) { pass 2i32; }
+    if (!(raw activate(cpu)) || raw processor_test(0i64) != (root =>! int64)) { pass 2i32; }
+    if (raw activate(cpu) || !(raw prepare_frames())) { pass 2i32; }
+    if (fault) { discard(raw processor_test(3i64)); pass 2i32; }
     Checks:t = raw checks_start();
+    drop check(@t, "active kernel image", (fixed_base && raw word_is("fixed"))
+        || (!fixed_base && raw word_is("moved")));
+    drop check(@t, "frame inventory", raw prepare_frames());
+    pass raw checks_finish(@t);
+};
+
+func:main = int32(cstring[]:_~argv) {
     Processor:cpu = raw boot_processor();
+    if (raw word_is("fixed") || raw word_is("moved") || raw word_is("alias")) {
+        exit raw run_image(@cpu, raw word_is("fixed"), raw word_is("alias"));
+    }
+    Checks:t = raw checks_start();
     Span:pages = Span{ start: 0u64, length: 0u64 };
-    Stage:answer = raw stage_kernel(@cpu, @pages);
+    bool:changed = raw word_is("changed");
+    Stage:answer = raw stage_kernel(@cpu, @pages, changed);
+    if (changed) {
+        drop check(@t, "different image refused", answer == Stage.Different
+            && (raw memory_regions()).len == 0i64);
+        exit raw checks_finish(@t);
+    }
     if (raw word_is("copy") || raw word_is("bss")) {
         drop check(@t, "copy into reserved pages", answer == Stage.Loaded && raw reserved(pages));
     } else {
         drop check(@t, "refuse before copying", answer == Stage.Refused
             && pages.length == 0u64 && (raw memory_regions()).len == 0i64);
     }
-    drop check(@t, "single loader claim", raw stage_kernel(@cpu, @pages) == Stage.Unavailable);
+    drop check(@t, "single loader claim", raw stage_kernel(@cpu, @pages, false) == Stage.Unavailable);
     exit raw checks_finish(@t);
 };
 
@@ -48,7 +85,8 @@ func:failsafe = int32(Error:e) {
         (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
          IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
          Unreachable, WildLeak, door.DoorMismatch, errors.EACCES, errors.EINVAL,
-         errors.EIO, errors.ENOEXEC, ports.PortUnavailable) { exit 1i32; },
+         errors.EIO, errors.ENOEXEC, frame_errors.EarlyClosed,
+         frame_errors.FrameBadGive, ports.PortUnavailable) { exit 1i32; },
         // until here
         (*) { exit 1i32; }
     }

@@ -20,14 +20,15 @@ BLOCK_KERNELS = (
 )
 
 
-def verify_frames(path, ram, size, kernel, *, acpi):
+def verify_frames(path, ram, size, kernel, *, acpi, slide=0, payload=None):
     blocks = kernel in BLOCK_KERNELS
     image = Image(path)
     model = BlockModel() if blocks else None
     low = {"64M": 64 * MIB, "128M": 128 * MIB, "6G": 2 * GIB}[size]
-    first = (image.end + PAGE - 1) & -PAGE
-    module = low - 0x2c000
-    after = (module + len(MODULE) + PAGE - 1) & -PAGE
+    # The handoff guest retains its entire low loader reservation.
+    first = (image.end + slide + PAGE - 1) & -PAGE
+    module, length = payload if payload is not None else (low - 0x2c000, len(MODULE))
+    after = (module + length + PAGE - 1) & -PAGE
     # Only the ACPI-off guest with the pinned SeaBIOS reports all of
     # low RAM here. The initrd stays at the same address in either case.
     usable = [(first, module), (after, low - 0x20000 if acpi else low)]
@@ -105,7 +106,7 @@ def verify_frames(path, ram, size, kernel, *, acpi):
                 claim(frame, LARGE)
                 backing[(address - RECORDS) // LARGE] = frame
 
-    root, = struct.unpack("<Q", read(image.names["live_root"] - image.names["KBASE"], 8))
+    root, = struct.unpack("<Q", read(image.names["live_root"] - image.names["KBASE"] + slide, 8))
     visit(root, 4, 0xffff000000000000)
     if backing.keys() != chunks or len(set(backing.values())) != len(chunks):
         raise ValueError(f"unexpected frame table backing {backing}")

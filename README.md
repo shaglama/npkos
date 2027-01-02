@@ -29,7 +29,7 @@ At startup the kernel [copies the loader’s memory map, module descriptors and 
 
 The [UEFI memory map reader](src/formats/efi_map.npk) runs in host tests. They replay [two OVMF captures](tests/data/efi/) and check which frames remain free after reserving a live loader page. The [x86 zero page reader](src/formats/boot_params.npk) also runs on the host. Its [tests](tests/host/boot_params_test.npk) compare the same boot described by PVH and by the x86 setup protocol.
 
-A [host test](tests/host/placement_test.npk) checks where each linked kernel could fit in RAM. The [loader test](tests/kernel/loader_test.npk) copies a second kernel from a PVH module to 9 MiB plus one page. After the guest exits, the [host](scripts/loader.py) checks the copied bytes, zero fill and padding against the ELF file. Execution still starts at the fixed PVH location at 1 MiB.
+A [host test](tests/host/placement_test.npk) checks where each linked kernel could fit in RAM. PVH starts the kernel at 1 MiB. The [loader test](tests/kernel/loader_test.npk) can continue in a checked copy of itself at 9 MiB plus one page. Its code keeps the same virtual addresses. The [host](scripts/loader.py) checks the copied bytes, page permissions and free frames. A write through the second mapping of the code triggers a page fault with a symbolic backtrace.
 
 The kernel [reserves the memory in use at boot](src/formats/reservations.npk) and lists the whole frames that were free before the first allocation. In a 128 MiB guest a [test](tests/kernel/memory_test.npk) fills every free frame and checks that a module still contains every byte of the file QEMU loaded.
 

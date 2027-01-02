@@ -1,8 +1,13 @@
 mod:loader_probe;
 
-use "./door.npk".{KernelState, kernel_state, bootstrap_root, image_bounds};
+use "./door.npk".{
+    KernelState, kernel_state, bootstrap_root, image_bounds, OP_TEST, load64, store64, DoorMismatch
+};
+use "./tables.npk".{bootstrap_intact};
 use "./percpu.npk".{cpu_number, in_interrupt};
-use "./cpu.npk".{Processor};
+use "./cpu.npk".{Processor, Feature, has};
+use "./handoff_tables.npk".{TABLE_BYTES, Handoff, handoff_layout, handoff_word};
+use "./testing.npk".{processor_test};
 use "./boot.npk".{boot_entries, boot_modules, command_bytes};
 use "../formats/handoff.npk".{Snapshot, Module, Origin, MAPPED};
 use "../formats/memory_map.npk".{Span, Boundary, Region, MemoryMap, memory_map};
@@ -10,7 +15,7 @@ use "../formats/reservations.npk".{Summary, Plan, address_ceiling, reserve_loade
 use "../formats/placement.npk".{Transfer, Placement};
 use "../formats/kernel_image.npk".{kernel_plan};
 
-pub enum:Stage = { Unavailable; Refused; Loaded; };
+pub enum:Stage = { Unavailable; Refused; Loaded; Different; };
 
 // The entire file was checked against the RAM map and the identity mapping.
 // Do not retain a view across the copy or publish physical write access.
@@ -77,11 +82,44 @@ func:load = Stage(Boundary[]:points, Region[]:regions, Span[]:runs, Span[]:taken
     pass Stage.Loaded;
 };
 
+// The temporary tables belong to loader_test, inside its writable load.
+// Fill the original array with the addresses it will have after the move.
+// Check every entry before the assembly handoff copies the live state.
+func:enter = Stage(Processor->:cpu, Span:pages) never fails {
+    Span:live = raw image_bounds();
+    if (live.start != 1048576u64 || pages.start != 901000hexu64
+        || pages.length != ((live.length + 4095u64) & ~4095u64)) { pass Stage.Unavailable; }
+    uint64:tables = (raw processor_test(1i64)) =>! uint64;
+    if (tables < live.start || tables >= live.start + live.length) { pass Stage.Unavailable; }
+    uint64:root = pages.start + (tables - live.start);
+    Handoff?:layout = raw handoff_layout(root, pages.start);
+    if (layout == NIL) { pass Stage.Unavailable; }
+    Handoff:h = layout ??! Unreachable;
+    for (uint64:i in 0u64...(TABLE_BYTES / 8u64)) {
+        drop store64((tables + i * 8u64) =>! int64, raw handoff_word(@h, i));
+    }
+    for (uint64:i in 0u64...(TABLE_BYTES / 8u64)) {
+        if (raw load64((tables + i * 8u64) =>! int64) != raw handoff_word(@h, i)) {
+            pass Stage.Unavailable;
+        }
+    }
+    int64:patch = 0i64;
+    if (raw has(cpu, Feature.Smap)) { patch = 1i64; }
+    Result<int64>:r = sys(OP_TEST, 2i64, pages.start, patch, root);
+    if (r.is_error) { !!! DoorMismatch; }
+    if (r.value == 0i64) { pass Stage.Different; }
+    if (raw bootstrap_root() != root || (raw image_bounds()).start != pages.start
+        || !(raw bootstrap_intact())) {
+        pass Stage.Unavailable;
+    }
+    pass Stage.Loaded;
+};
+
 // Only loader_test can claim the unpublished map. bootstrap_root checks
 // the boot stack, IF and CR3. A refusal leaves allocation closed.
-pub func:stage_kernel = Stage(Processor->:cpu, Span->:pages) never fails {
+pub func:stage_kernel = Stage(Processor->:cpu, Span->:pages, bool:run) never fails {
     KernelState->:s = raw kernel_state();
-    if (raw cpu_number() != 0i64 || raw in_interrupt() || raw bootstrap_root() == 0u64
+    if (raw cpu_number() != 0i64 || raw in_interrupt() || !(raw bootstrap_intact())
         || s.boot_stage.load() != 2i64 || s.table_stage.load() != 0i64
         || s.memory_stage.compare_exchange(0i64, 1i64) != 0i64) { pass Stage.Unavailable; }
     uint64:cap = raw address_ceiling(cpu.physical_bits, raw command_bytes());
@@ -89,6 +127,7 @@ pub func:stage_kernel = Stage(Processor->:cpu, Span->:pages) never fails {
     Stage:answer = raw load(s.points[0i64...2194i64], s.regions[0i64...2194i64],
         s.runs[0i64...512i64], s.taken[0i64...73i64], steps[0i64...4i64],
         @s.memory, cap, pages);
+    if (run && answer == Stage.Loaded) { answer = raw enter(cpu, <-pages); }
     if (answer == Stage.Loaded) { s.memory_stage.store(2i64); }
     pass answer;
 };

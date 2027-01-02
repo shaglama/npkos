@@ -112,6 +112,8 @@ For [kernel placement](roadmap/patterns.md#placing-the-kernel) give `place` the 
 
 For a [kernel copy](roadmap/patterns.md#copying-a-kernel) use the whole file and keep the source stable until the last transfer. Preserve the setup prefix across both surveys. Only the loader test may claim the unpublished map for a copy. Run the placement and boot record checks above, `scripts/plant.py kernel-tail` and `scripts/boot-test.py 'kernel copy'` with and without `--kvm` for the boots.
 
+For the [64-bit handoff](roadmap/patterns.md#running-the-copy) only the loader test may run a checked copy of itself. Only that image exports `image_delta` and `moved_root` to assembly. Keep IF clear through the stack copy and CR3 write. Check every temporary entry before switching. Use `image_offset()` for the high image and `WINDOW` for the RAM alias. Run `scripts/plant.py moved-alias` and `scripts/boot-test.py 'kernel handoff' 'live root' 'frame table' 'program copy'` with and without `--kvm` for the boots.
+
 For [ACPI tables](roadmap/patterns.md#reading-an-acpi-table) keep the directory and child copies separate. Check the returned lengths before slicing. Use `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI directory' 'guarded areas'`. Repeat the boots with `--kvm`. To reproduce the Q35 fixtures run `research/pvh.py --acpi` after building the optimized kernel.
 
 For the [MADT](src/formats/madt.npk) use only the successful item prefix. Preserve both processor IDs at full width. Do not match disabled slots. Keep GSI bases separate from ISA source numbers. Run `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI MADT' 'ACPI directory' 'guarded areas'` with and without `--kvm` for the boots.

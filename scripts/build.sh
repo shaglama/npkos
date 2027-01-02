@@ -26,6 +26,7 @@ entries=floor_start,floor_resume,floor_trap,floor_after_interrupt,floor_panic,fl
 attributes=(-force-attribute=noredzone -force-attribute=npk.tokens.return_token:noinline
     -force-attribute=npk.stacks.enter_stacks:noinline)
 case "$2" in
+    */loader_test.npk) entries+=,image_delta,moved_root ;;
     */lock_test.npk) entries+=,npk.lock_probe.inside,npk.lock_probe.tick,npk_dalloc ;;
     */ref_test.npk) entries+=,npk.ref_probe.inspect ;;
     */reserve_test.npk) entries+=,npk.reserve_probe.inspect ;;

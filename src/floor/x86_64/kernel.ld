@@ -1,4 +1,4 @@
-/* The kernel image: loaded at 1 MiB, run at the same address plus KBASE. */
+/* The fixed PVH load starts at 1 MiB. Linked addresses survive a physical move. */
 
 ENTRY(pvh_start)
 

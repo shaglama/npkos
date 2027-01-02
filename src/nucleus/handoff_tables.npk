@@ -1,0 +1,91 @@
+mod:handoff_tables;
+
+use "./door.npk".{image_bounds, image_sections, Sections, bootstrap_root, load64};
+use "../formats/memory_map.npk".{Span};
+
+fixed uint64:PAGE = 4096u64;
+fixed uint64:LARGE = 2097152u64;
+fixed uint64:NX = 1u64 << 63u64;
+fixed uint64:FIRST = 1048576u64;
+fixed uint64:LINK = 0u64 -% 2146435072u64;
+pub fixed uint64:TABLE_BYTES = 9u64 * PAGE;
+
+pub struct:Handoff = {
+    uint64:root;
+    uint64:delta;
+    uint64:stop;
+    Sections:linked;
+};
+
+// Nine pages inside the test image. One root, two separate branches,
+// one split identity leaf and three tables for the first 6 MiB at KBASE.
+pub func:handoff_layout = Handoff?(uint64:root, uint64:base) never fails {
+    Span:live = raw image_bounds();
+    Sections:s = raw image_sections();
+    if (base <= FIRST || base % PAGE != 0u64 || base >= 1073741824u64
+        || live.start < FIRST || live.start > base || live.length > 3u64 * LARGE - FIRST
+        || live.length > 1073741824u64 - base) { pass NIL; }
+    uint64:delta = live.start - FIRST;
+    if (root % PAGE != 0u64 || root < base + (s.data - live.start)
+        || root > base + live.length || TABLE_BYTES > base + live.length - root) { pass NIL; }
+    pass Handoff{ root: root, delta: base - FIRST,
+        stop: (base + live.length + PAGE - 1u64) & (~4095u64),
+        linked: Sections{ text: s.text - delta, constants: s.constants - delta,
+            data: s.data - delta } };
+};
+
+// The identity side starts at the first possible early grant. All lower
+// bytes, including both images and the loader's stacks, have no low alias.
+// No global leaf may survive the subsequent switch to the kernel root.
+pub func:handoff_word = uint64(Handoff->:h, uint64:slot) never fails {
+    uint64:p = h.root;
+    uint64:i = slot % 512u64;
+    uint64:level = slot / 512u64;
+    if (level == 0u64) {
+        if (i == 0u64) { pass (p + PAGE) | 3u64; }
+        if (i == 511u64) { pass (p + 4u64 * PAGE) | 3u64; }
+    }
+    if (level == 1u64 && i == 0u64) { pass (p + 2u64 * PAGE) | 3u64; }
+    if (level == 2u64) {
+        if (i * LARGE >= h.stop) { pass i * LARGE | NX | 83hexu64; }
+        if ((i + 1u64) * LARGE > h.stop) { pass (p + 3u64 * PAGE) | 3u64; }
+    }
+    if (level == 3u64 && h.stop % LARGE != 0u64) {
+        uint64:low = h.stop - h.stop % LARGE + i * PAGE;
+        if (low >= h.stop) { pass low | NX | 3u64; }
+    }
+    if (level == 4u64 && i == 510u64) { pass (p + 5u64 * PAGE) | 3u64; }
+    if (level == 5u64 && i < 3u64 && i * LARGE + h.delta < h.stop) {
+        pass (p + (6u64 + i) * PAGE) | 3u64;
+    }
+    if (level >= 6u64 && level < 9u64) {
+        uint64:v = (level - 6u64) * LARGE + i * PAGE;
+        uint64:at = v + h.delta;
+        if (v < h.linked.text || at >= h.stop) { pass 0u64; }
+        if (v < h.linked.constants) { pass at | 1u64; }
+        if (v < h.linked.data) { pass at | NX | 1u64; }
+        pass at | NX | 3u64;
+    }
+    pass 0u64;
+};
+
+// Only inspect the array in the current image. Never follow an entry.
+pub func:check_handoff = bool() never fails {
+    Span:image = raw image_bounds();
+    Handoff?:layout = raw handoff_layout(raw bootstrap_root(), image.start);
+    if (layout == NIL) { pass false; }
+    Handoff:h = layout ??! Unreachable;
+    uint64:address = LINK + (h.root - image.start);
+    for (uint64:i in 0u64...(TABLE_BYTES / 8u64)) {
+        uint64:word = raw load64((address + i * 8u64) =>! int64);
+        uint64:expected = raw handoff_word(@h, i);
+        if (expected != 0u64) {
+            word = word & (~20hexu64);
+            if ((expected & NX) != 0u64 && (expected & 2u64) != 0u64) {
+                word = word & (~40hexu64);
+            }
+        }
+        if (word != expected) { pass false; }
+    }
+    pass true;
+};

@@ -4,7 +4,7 @@
 ; QEMU and other PVH loaders start at pvh_start in 32-bit protected mode with paging
 ; off, flat segments, and the physical address of the start info block in ebx.
 
-KBASE           equ     0xffffffff80000000      ; a kernel address is a physical one plus this
+KBASE           equ     0xffffffff80000000      ; fixed PVH entry only
 %define phys(x) ((x) - KBASE)
 
 BOOT_STACK      equ     64 * 1024
@@ -256,9 +256,9 @@ high_start:
         call    floor_start
         ud2
 
-; Return the location of the three contiguous bootstrap tables only while
-; the live registers still name the objects installed by high_start. The
-; nucleus checks the mapping of the entire linked image before switching.
+; RDI is zero for PVH or the physical root from the 64-bit handoff.
+; Verify the live registers still name the objects installed by high_start.
+; The nucleus checks every mapping before switching.
         global  boot_root
 boot_root:
         lea     rcx, [rel boot_stack + RESERVE]
@@ -303,8 +303,12 @@ boot_root:
         jne     .wrong
         add     rsp, 16
         mov     rax, cr3
+        mov     rcx, rdi
+        test    rcx, rcx
+        jnz     .compare
         lea     rcx, [rel pml4]
         and     ecx, 0x7fffffff
+.compare:
         cmp     rax, rcx
         jne     .bad
         ret

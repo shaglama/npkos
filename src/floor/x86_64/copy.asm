@@ -138,7 +138,8 @@ floor_copy_fault:
         mov     eax, 1
 .out:   ret
 
-; The boot CPU still has writable bootstrap mappings and IF clear.
+; IF is clear. PVH still has writable bootstrap mappings. A moved
+; image already has the replacements in its read-only code pages.
 ; Each aligned store replaces a whole instruction sequence in one
 ; word, including the entry an NMI could reach. Serialize before
 ; enabling the protection or executing the new instructions.
@@ -148,7 +149,10 @@ floor_prepare_smap:
         lea     rsi, [rel smap_end]
 .next:  mov     rax, [rdi]
         mov     rdx, [rdi + 8]
+        cmp     [rax], rdx
+        je      .installed
         mov     [rax], rdx
+.installed:
         add     rdi, 16
         cmp     rdi, rsi
         jb      .next

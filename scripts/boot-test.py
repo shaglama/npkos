@@ -22,7 +22,7 @@ from itertools import groupby, islice
 from pathlib import Path
 
 from frames import BLOCK_KERNELS, verify_frames
-from loader import fixture as loader_fixture, verify_copy
+from loader import BOOTS, DELTA, fixture as loader_fixture, verify_copy, verify_boot
 from q35 import MODULE, memory_report
 from tables import verify_tables
 
@@ -187,6 +187,8 @@ def expected(case, image, kvm):
         address = int(symbols(image, "tTrRbB")[match[2]], 16)
         if match[1] == "window":
             address = 0xffff800000000000 + (address - 0xffffffff80000000)
+            if case["kernel"] == "loader_test" and case["command"] in BOOTS - {"fixed"}:
+                address += DELTA
         return f"{address:016x}"
 
     text = re.sub(r"\{at: (?:([\w./-]+\.npk)#)?(\w+)\}", number, case["serial"].removeprefix("\n"))
@@ -317,9 +319,12 @@ def boot(level, case, kvm, cpu):
                 check=False,
             )
             sample = port.read(FAULT_SAMPLE.size + 1) if faults else None
-            if loader and run.returncode in (1, 5):
+            if loader and run.returncode in (1, 3, 5):
                 try:
-                    verify_copy(ram, case["command"], payload, loads, size)
+                    if case["command"] in BOOTS:
+                        verify_boot(image, ram, case["command"], payload, size)
+                    else:
+                        verify_copy(ram, case["command"], payload, loads, size)
                 except ValueError as error:
                     problems.append(f"kernel copy: {error}")
             if tables and run.returncode in (1, 5):

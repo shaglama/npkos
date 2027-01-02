@@ -197,7 +197,7 @@ pub func:install_root = NIL(uint64:physical, int64:control, bool:program) never 
     pass NIL;
 };
 
-// Only before the final root makes the text read-only.
+// Only at root activation. A moved image already has read-only text.
 pub func:prepare_smap = NIL() never fails {
     Result<int64>:r = sys(OP_PREPARE_SMAP);
     if (r.is_error) { !!! DoorMismatch; }
