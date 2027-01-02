@@ -577,7 +577,7 @@ The [firmware runs](../../research/2027-01-02-efi.md#leaving-boot-services) stop
 
 **State** done (#117)
 
-**As built** The [image builder](../../scripts/setup_image.py) checks the header against the linked kernel and emits an uncompressed fixed-load image for protocol 2.12. Its [two entries](../patterns.md#using-the-protected-entries) share the fixed bootstrap with PVH. The [Nitpick reader](../../src/nucleus/setup_start.npk) keeps the original zero page address for reservations, even when long mode copied it from above the initial mapping. The real-mode jump stops until M12.30.
+**As built** The [image builder](../../scripts/setup_image.py) checks the header against the linked kernel and emits an uncompressed fixed-load image for protocol 2.12. Its [two entries](../patterns.md#using-the-protected-entries) share the fixed bootstrap with PVH. The [Nitpick reader](../../src/nucleus/setup_start.npk) keeps the original zero page address for reservations, even when long mode copied it from above the initial mapping. M12.30 supplies the separate real-mode entry.
 
 The [Q35 tests](../../research/2027-01-02-setup.md) use separate 32-bit and 64-bit builds of a test ROM. They check the saved module, E820 extensions, command and initial memory bounds. Counting from the start of the file put the 64-bit target inside the ROM. Replay with `scripts/plant.py setup-offset`.
 
@@ -585,7 +585,7 @@ The [Q35 tests](../../research/2027-01-02-setup.md) use separate 32-bit and 64-b
 
 **After** M12.29
 
-**Files** `src/floor/x86_64/setup/real.asm`, `tests/boot/setup/`, `scripts/make-image.py`
+**Files** `src/floor/x86_64/setup/real.asm`, `tests/boot/setup/`, `scripts/setup_real.py`, `scripts/setup_image.py`
 
 **Do** Enter at setup segment + 0x20, offset zero. Keep the stack and copied data clear of the boot sector, BIOS workspace, command and payload. Collect E820 with its continuation and returned lengths checked, enable A20, mask interrupts, load a GDT and continue through the protected entry. Report unsupported firmware on screen before stopping. Keep the setup header jump and the payload's 64-bit entry distinct.
 
@@ -593,7 +593,11 @@ The [Q35 tests](../../research/2027-01-02-setup.md) use separate 32-bit and 64-b
 
 **Must catch** assuming a successful final E820 reply with zero continuation contains no data. Reserve a page in that last reply.
 
-**State** in work (m12.30/real-setup)
+**State** done (#118)
+
+**As built** [Real-mode setup](../patterns.md#entering-in-real-mode) builds a fresh zero page, checks up to 128 E820 rows and enables A20 through port 92h. It passes ESI to the same 32-bit entry as M12.29. It requires an explicit final zero continuation. A carry, even after good rows, gives a screen diagnostic and a halt.
+
+The [SeaBIOS tests](../../research/2027-01-02-setup.md#real-mode-under-seabios) use a small disk loader, real and scripted firmware replies and QEMU's own loader. Skipping the last successful reply left the page at 6 MiB free in both builds. Replay with `scripts/plant.py e820-last`.
 
 ### M12.31 Intel descriptor ownership
 

@@ -28,7 +28,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/stack-sizes.py` | recheck the last full kernel build and compare its largest frames with `origin/main` or local `main` |
 | `scripts/build.sh -O2 src/npkos.npk` | one kernel, as `build/O2/npkos.elf` |
 | `scripts/build.sh --setup -O2 src/npkos.npk` | also build and check `build/O2/bzImage` |
-| `scripts/make-image.py -O2 --setup --boot` | repackage the built kernel and run the protected entries in Q35 |
+| `scripts/make-image.py -O2 --setup --boot` | repackage the built kernel and run all three setup entries in Q35 |
 | `scripts/build.sh --efi -O2 src/npkos.npk` | also build and check `build/O2/BOOTX64.EFI` |
 | `scripts/make-image.py -O2 --boot` | repackage the built kernel and check the fallback path and returns in OVMF |
 | `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |
@@ -113,6 +113,8 @@ For [boot records](roadmap/patterns.md#a-boot-record) check the capacities befor
 For [x86 zero pages](roadmap/patterns.md#reading-an-x86-zero-page) keep each input record in one physical span. On `Ready` give `reserve` the same `taken` array with the setup prefix intact. Discard all scratch output on failure. Run the boot record checks above and `scripts/plant.py setup-cycle`. For 6,000 generated cases run `scripts/check-boot-params.py --batches 60 build/host/boot_params_test.O{0,2}`.
 
 For [protected setup](roadmap/patterns.md#using-the-protected-entries) measure both entries from the protected payload. Keep the copied page and command inside the image and preserve the original physical spans. Keep the bootstrap root page aligned. Run the setup commands above at both levels, repeat the boots with `--kvm` and run `scripts/plant.py setup-offset` and the zero page checks above.
+
+For [real-mode setup](roadmap/patterns.md#entering-in-real-mode) keep the entire workspace below the command and firmware data. Check every E820 result before using the continuation. Publish the count only after the last successful reply and the A20 check. Run the protected setup checks above and `scripts/plant.py e820-last`.
 
 For [kernel placement](roadmap/patterns.md#placing-the-kernel) give `place` the complete normalized map with every active reservation, the same address ceiling, the source file span and all four loads in order. Keep `footprint` reserved through the end of its last page. Only use the transfers on success. Run `scripts/host-test.sh` and `scripts/plant.py placement-tail`. The full suite also checks each linked image.
 

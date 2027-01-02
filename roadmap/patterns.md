@@ -394,6 +394,14 @@ Use ESI for the 32-bit entry at the start of the payload. For the 64-bit entry a
 
 Run `scripts/make-image.py -O2 --setup --boot` with and without `--kvm`. Repeat the build and boots at `-O0`. Replay the file-relative offset with `scripts/plant.py setup-offset`.
 
+## Entering in real mode
+
+Use the [same file](#using-the-protected-entries) for all three entries. The [disk test](../tests/boot/setup/disk.asm) loads the four-sector prefix into segment 0x5000. QEMU supplies the protected bytes at 1 MiB and the initramfs separately. Another test uses QEMU's own `-kernel` loader.
+
+- Choose a setup segment from 0x1000 through 0x9000 with 16 KiB free below both the conventional memory limit and the extended BIOS data area. Set the `CAN_USE_HEAP` bit and give `heap_end_ptr` a value of at least 0x3e00. Put any command after the heap within conventional RAM. Include its terminator. Put any initramfs after the entire kernel extent through at most 0x37ffffff.
+- Enter with IF clear, DS, ES and SS at the setup base, a valid stack and CS at the setup segment plus 0x20 with IP zero. The [entry](../src/floor/x86_64/setup/real.asm) uses a separate page at offset 0x1000. Its stack grows down from 0x4000. Keep offsets relative to DS when building the far pointer.
+- Request 24 bytes with a fresh SMAP signature. Only accept complete 20-byte replies or 24-byte replies with attributes equal to one. Keep all 32 bits of each continuation. Count the current row before testing for zero. A carry at any point discards the map. See [the firmware tests](../research/2027-01-02-setup.md#real-mode-under-seabios) and replay with `scripts/plant.py e820-last`.
+
 ## Placing the kernel
 
 The [placement model](../src/formats/placement.npk) takes the four `PT_LOAD` headers in [link order](../src/floor/x86_64/kernel.ld). Pass the physical span of the complete readable ELF file. Offsets in the headers are relative to that file. The caller supplies the headers and ensures they belong to it.

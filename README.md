@@ -4,7 +4,7 @@
 
 npkos is an operating system for x86-64, written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick). It is meant to run Linux programs as they are, with the same system calls and the same binary formats.
 
-> **It has just begun.** Today npkos boots in QEMU through PVH, UEFI or x86 protected-mode loaders, writes to the serial port, and stops. It runs no programs yet.
+> **It has just begun.** Today npkos boots in QEMU through PVH, UEFI or the x86 boot protocol, writes to the serial port, and stops. It runs no programs yet.
 
 ## Why
 
@@ -39,7 +39,7 @@ An [OVMF test caller](tests/boot/efi/exit.asm) boots with a stable map and with 
 
 The [Nitpick EFI reader](src/formats/efi_boot.npk) runs on the kernel stack and on the host against the same guest records. It combines the accepted map, saved command, firmware tables and optional archive into the common boot record. The [test](scripts/efi_boot.py) checks every free range after reserving the live pages. The [map tests](scripts/check-efi-map.py) also replay [two saved OVMF captures](tests/data/efi/).
 
-The [x86 setup image](src/floor/x86_64/setup/header.asm) loads at 1 MiB. In QEMU a [test ROM](tests/boot/setup/loader.asm) starts it in 32-bit protected mode or 64-bit long mode. The 64-bit test puts the zero page at 4 GiB. Both entries save the inputs and call the [same Nitpick decoder](src/formats/boot_params.npk) used in the [host tests](tests/host/boot_params_test.npk). Real-mode setup is still to come.
+The [x86 setup image](src/floor/x86_64/setup/header.asm) has three entries. Under SeaBIOS, QEMU’s `-kernel` loader and a [test boot sector](tests/boot/setup/disk.asm) start in real mode. The [16-bit setup code](src/floor/x86_64/setup/real.asm) collects the BIOS memory map and switches to protected mode. A separate [test ROM](tests/boot/setup/loader.asm) enters directly in 32-bit protected mode or 64-bit long mode. All three load the kernel at 1 MiB and use the [same Nitpick decoder](src/formats/boot_params.npk) for the zero page. The 64-bit test puts that page at 4 GiB.
 
 A [host test](tests/host/placement_test.npk) checks where each linked kernel could fit in RAM. PVH starts the kernel at 1 MiB. The [loader test](tests/kernel/loader_test.npk) can continue in a checked copy of itself at 9 MiB plus one page. Its code keeps the same virtual addresses. The [host](scripts/loader.py) checks the copied bytes, page permissions and free frames. A write through the second mapping of the code triggers a page fault with a symbolic backtrace.
 
@@ -200,7 +200,7 @@ scripts/make-elf.py --system build/host/elf_test.O{0,2}
 scripts/make-scripts.py --system build/host/script_test.O{0,2}
 ```
 
-The [ACPI-off test](research/2027-01-01-acpi.md) needs SeaBIOS 1.17.0. Its [setup script](scripts/acpi-bios.sh) copies a matching system ROM or uses curl, `dpkg-deb` and tar to extract it from a verified Ubuntu package. It caches the ROM in `.tools/bin/`.
+The [ACPI-off test](research/2027-01-01-acpi.md) and [real-mode boots](research/2027-01-02-setup.md#real-mode-under-seabios) need SeaBIOS 1.17.0. Its [setup script](scripts/acpi-bios.sh) copies a matching system ROM or uses curl, `dpkg-deb` and tar to extract it from a verified Ubuntu package. It caches the ROM in `.tools/bin/`.
 
 The [EFI tests](scripts/efi.py) in the full suite need LLVM's `lld-link`, mtools and OVMF. On Ubuntu install `mtools` and `ovmf` alongside LLVM. Set `OVMF` to the directory containing `OVMF_CODE_4M.fd` and `OVMF_VARS_4M.fd` if it differs from `/usr/share/OVMF`. To build the unsigned `build/O2/BOOTX64.EFI` and try it on a temporary FAT volume, run
 
@@ -209,11 +209,19 @@ scripts/build.sh --efi -O2 src/npkos.npk
 scripts/make-image.py -O2 --boot
 ```
 
-To build `build/O2/bzImage` and try both [protected entries](research/2027-01-02-setup.md) in QEMU, run
+To build `build/O2/bzImage` and try [all three entries](research/2027-01-02-setup.md) in QEMU, run
 
 ```sh
 scripts/build.sh --setup -O2 src/npkos.npk
 scripts/make-image.py -O2 --setup --boot
+```
+
+To see the serial report through SeaBIOS, start the same image with QEMU's own loader. The debug exit device gives QEMU status 1 on a normal kernel stop.
+
+```sh
+qemu-system-x86_64 -nodefaults -display none -serial stdio -no-reboot \
+    -machine q35 -m 128M -cpu max -accel tcg -bios "$(scripts/acpi-bios.sh)" \
+    -device isa-debug-exit,iobase=0x501,iosize=4 -kernel build/O2/bzImage -append hello
 ```
 
 [Repository checks](scripts/sharing.py) cover rules for sharing an object across threads. They follow a shared trait to the types that implement it and check how each one protects its fields. A [test kernel](tests/kernel/ref_test.npk) uses [counted owners](src/nucleus/ref.npk) for 3,000 lookups across two locks. It also releases a chain of 100,000 objects without growing the stack. Cleanup waits for the last spin guard and the outermost interrupt to finish.

@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = 1 << 20
 LINK = 0xffffffff80100000
 PAGE = 4096
+PREFIX = 2048
 
 
 def binary(folder, source, *args):
@@ -30,14 +31,15 @@ def check(data, image):
     start = ((data[0x1f1] or 4) + 1) * 512
     size = unpack_from("<I", data, 0x1f4)[0] * 16
     memory = unpack_from("<I", data, 0x260)[0]
-    if (start != 1024 or start + size != len(data) or size > memory
+    if (start != PREFIX or start + size != len(data) or size > memory
             or size != image.names["bss_start"] - LINK + 16
             or memory != (image.end - BASE + PAGE - 1) & -PAGE
             or data[0x1fe:0x208] != b"\x55\xaa\xeb\x66HdrS\x0c\x02"
             or data[0x211] != 1 or unpack_from("<I", data, 0x214)[0] != BASE
             or unpack_from("<IIBBHI", data, 0x22c) != (0x37ffffff, PAGE, 0, 0, 1, 2048)
             or any(data[0x23c:0x258]) or unpack_from("<Q", data, 0x258)[0] != BASE
-            or any(data[0x264:0x268]) or crc32(data) != 0xffffffff):
+            or any(data[0x264:0x268]) or data[0x268:0x26a] != b"\xfa\xfc"
+            or crc32(data) != 0xffffffff):
         raise ValueError("invalid setup header, image size or checksum")
     if (data[start] != 0xe9 or start + 5 + unpack_from("<i", data, start + 1)[0]
             != start + image.names["setup32"] - LINK):
@@ -74,11 +76,12 @@ def build(folder, level, boots, kvm):
     # The flat copy needs no Xen note. Leave the original ELF untouched.
     payload[:5] = pack("<Bi", 0xe9, image.names["setup32"] - LINK - 5)
     data = binary(folder, "src/floor/x86_64/setup/header.asm",
+                  f"-I{ROOT}/src/floor/x86_64/setup/",
                   f"-DPARAGRAPHS={(len(payload) + 4) // 16}", f"-DINIT_BYTES={memory}") + payload
     data += pack("<I", crc32(data) ^ 0xffffffff)
     check(data, image)
     for offset in (0x1f1, 0x1f4, 0x201, 0x211, 0x214, 0x22c, 0x230, 0x234, 0x236,
-                   0x238, 0x258, 0x260, 0x264, 1025, 1536, -1):
+                   0x238, 0x258, 0x260, 0x264, 0x268, PREFIX + 1, PREFIX + 512, -1):
         bad = bytearray(data)
         bad[offset] ^= 1
         if offset != -1:
@@ -92,6 +95,8 @@ def build(folder, level, boots, kvm):
     path.write_bytes(data)
     if boots:
         from setup_boot import verify
-        verify(folder, image, memory, kvm)
+        from setup_real import verify_real
+        module = verify(folder, image, memory, kvm)
+        verify_real(folder, image, memory, module, kvm)
     path.replace(out)
-    print(f"Built {out.relative_to(ROOT)} with {len(data) - 1024} protected bytes, init_size {memory}")
+    print(f"Built {out.relative_to(ROOT)} with {len(data) - PREFIX} protected bytes, init_size {memory}")
