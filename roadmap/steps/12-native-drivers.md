@@ -12,7 +12,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 
 | Work | First checks | Integration |
 | :--- | :--- | :--- |
-| Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 and M12.52–M12.56 leave UEFI, M12.29–M12.30 enter through setup, M12.57 checks GRUB under SeaBIOS | M12.1 and M12.2 |
+| Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 and M12.52–M12.56 leave UEFI, M12.29–M12.30 enter through setup, M12.57 checks GRUB under SeaBIOS, M12.58 checks EFI boot managers | M12.1 and M12.2 |
 | Intel Ethernet | M12.31 for ownership, M12.32–M12.34 by family | M12.12 |
 | Storage | M12.35–M12.36 for NVMe, M12.37 for SCSI replies | M12.3–M12.5 and M12.9 |
 | USB | M12.38 for rings, M12.39–M12.40 for parsers, M12.41–M12.42 by interface | M12.6–M12.10 |
@@ -21,7 +21,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 
 ### M12.1 Started by the firmware
 
-**After** M1.12, M2.7, M4.1, M12.56, M12.30, M12.57
+**After** M1.12, M2.7, M4.1, M12.56, M12.30, M12.57, M12.58
 
 **Files** `src/floor/x86_64/{efi,setup}/`, `src/formats/{handoff,pe,boot_params}.npk`, `src/nucleus/boot.npk`, `scripts/{build.sh,make-image.py}`, `tests/boot/loaders/`
 
@@ -1027,7 +1027,7 @@ Publishing the previous key alongside the refreshed descriptors stopped both ker
 
 **After** M12.30
 
-**Files** `scripts/setup*.py`, `scripts/grub-bios.sh`, `src/floor/x86_64/{boot.asm,setup/}`, `tests/boot/{loaders,setup}/`, `.github/ci/`
+**Files** `scripts/setup*.py`, `scripts/loader-tools.sh`, `src/floor/x86_64/{boot.asm,setup/}`, `tests/boot/{loaders,setup}/`, `.github/ci/`
 
 **Read** [the GRUB command pairs](https://www.gnu.org/software/grub/manual/grub/grub.pdf#page=27), [the x86 boot protocol](https://docs.kernel.org/arch/x86/boot.html) and [the GRUB probe](../../research/2027-01-02-setup.md#grub-on-the-bios-path)
 
@@ -1042,3 +1042,23 @@ Publishing the previous key alongside the refreshed descriptors stopped both ker
 **As built** The [GRUB BIOS tests](../patterns.md#checking-the-grub-bios-entry) use GRUB 2.12-1ubuntu7 with SeaBIOS 1.17.0. The `linux16` pair reaches the normal report. The `linux` pair enters setup32 with a zero `boot_flag` and stops before publishing a record. The [test ROM](../../research/2027-01-02-setup.md#checking-both-grub-commands) reproduces that refusal. Restoring only the file signature in a separate control copy yields the normal report and the expected free pages.
 
 Substituting the real-mode commands for the direct pair left the menu label, command and archive unchanged. The real-mode workspace exposed the wrong entry at both levels. Replay with `scripts/plant.py grub-entry`.
+
+### M12.58 EFI boot managers
+
+**After** M12.56, M12.57
+
+**Files** `scripts/efi*.py`, `scripts/make-image.py`, `scripts/loader-tools.sh`, `tests/boot/loaders/`, `.github/ci/`
+
+**Read** [GRUB chainloader](https://www.gnu.org/software/grub/manual/grub/grub.pdf#page=85), [boot loader entries](https://uapi-group.org/specifications/specs/boot_loader_specification/), [systemd-boot configuration](https://www.freedesktop.org/software/systemd/man/255/loader.conf.html), [EFI loaded images](https://uefi.org/specs/UEFI/2.11/09_Protocols_EFI_Loaded_Image.html) and [the EFI entry tests](../patterns.md#entering-from-efi)
+
+**Do** Start the ordinary PE application through GRUB EFI and systemd-boot with pinned packages and firmware on disposable FAT volumes. Keep the manager at the fallback path and the kernel elsewhere. Confirm the selected route and command. Give systemd-boot an initramfs. Compare with a boot that supplies the option without a provider. Check the accepted record, published reservations and free pages against each guest's own map.
+
+**Done when** both managers start the same kernel at both optimization levels. The host verifies ACPI, the display when present and every delivered archive byte and page. Keep the direct firmware and synthetic service checks. Leave cross-protocol comparisons and five physical machines in M12.1.
+
+**Must catch** a correct-looking initrd option without the expected LoadFile2 payload, even when the kernel reaches its normal startup message.
+
+**State** done (#120)
+
+**As built** [GRUB EFI and systemd-boot](../../research/2027-01-02-efi.md#efi-boot-managers) start the same application with and without VGA. The [runner](../patterns.md#testing-efi-boot-managers) checks the accepted map and live reservations against guest memory and compares every free range. All three configurations pass the same command. Only the systemd-boot Linux entry supplies the archive.
+
+Replacing the `initrd` directive with a literal option preserved the command and allowed normal startup. The missing two-page allocation failed the check at both levels. Replay with `scripts/plant.py efi-option`.

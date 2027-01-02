@@ -55,7 +55,7 @@ def check(program, case, label):
         raise SystemExit(f"{label}: EFI boot test exited {result.returncode}")
 
 
-def live(program, ram, snapshot, sections, work, staged, raw, submitted, extra, display):
+def live(program, ram, snapshot, sections, work, staged, raw, submitted, extra, display, text=TEXT):
     # Read the retained objects, including the application's .data after the
     # firmware stack has been abandoned. Check them against the port report.
     from symbols import Image
@@ -64,16 +64,18 @@ def live(program, ram, snapshot, sections, work, staged, raw, submitted, extra, 
     size, offset = sections[b".data"][2:]
     record = ram[work:work + 152]
     data = ram[app + offset:app + offset + INPUT]
+    options = (text + "\0").encode("utf-16le")
     if (size != DATA or offset != 3 * PAGE or sections[b".npkos"][3] != offset + 4 * PAGE
             or unpack_from("<3Q", record, 128) != (app, submitted, extra)
             or ram[work + PAGE:work + PAGE + len(raw)] != raw
-            or data[20:20 + len(OPTIONS)] != OPTIONS):
+            or unpack_from("<I", data, 16)[0] != len(options)
+            or data[20:20 + len(options)] != options):
         raise SystemExit("inconsistent EFI handoff in guest RAM")
     length, = unpack_from("<I", data, 4120)
     if not 212 <= length <= DATA - 4120:
         raise SystemExit("invalid saved EFI table length")
     rsdp, screen, addr, n = efi_tables.live_values(data[4120:4120 + length], display)
-    want = (TEXT, addr, n, rsdp, *(screen[:2] if screen else (0, 0)))
+    want = (text, addr, n, rsdp, *(screen[:2] if screen else (0, 0)))
     image = (kernel, Image(snapshot).end - (1 << 20))
     check(program, packet(work, image, root, stack, record, data, raw, want), "OVMF")
     if extra:

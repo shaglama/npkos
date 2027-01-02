@@ -206,6 +206,9 @@ def build(folder, level, boots):
         verify_options(host / ("efi_options_test." + level),
                        lambda options, reply=0: manager(folder, trial, options, reply), tables)
         run_boot(manager(folder, image, OPTIONS, 1), "efi_main with initramfs", options=OPTIONS)
+    if boots in ("all", "managers"):
+        from efi_managers import verify_managers
+        verify_managers(folder, host, level, snapshot, image, sections(image))
     if boots in ("all", "initrd"):
         child, _ = assemble(folder, kernel, probe=True, provider=True)
         verify_prefix(image, sections(image), child, sections(child))
@@ -246,6 +249,8 @@ if __name__ == "__main__":
                        help="run the exit probes alone")
     boots.add_argument("--boot-entry", dest="boots", action="store_const", const="entry",
                        help="boot the kernel with stable and refreshed EFI maps")
+    boots.add_argument("--boot-managers", dest="boots", action="store_const", const="managers",
+                       help="boot the kernel through GRUB EFI and systemd-boot")
     args = parser.parse_args()
     if args.kvm and not (args.setup and args.boots):
         parser.error("--kvm requires --setup --boot")

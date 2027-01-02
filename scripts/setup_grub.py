@@ -102,7 +102,7 @@ def inspect(ram, image, memory, data, module, guest, request, replay):
 
 
 def verify_grub(folder, image, memory, module, kvm):
-    subprocess.run([ROOT / "scripts/grub-bios.sh", folder / "grub"], check=True)
+    subprocess.run([ROOT / "scripts/loader-tools.sh", "bios", folder / "grub"], check=True)
     data = (folder / "bzImage").read_bytes()
 
     def run(args, request, replay=None):
