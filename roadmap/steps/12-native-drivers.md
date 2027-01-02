@@ -853,6 +853,8 @@ Counting only file bytes admitted a destination that would overwrite a module wi
 
 Carry the actual base through the temporary and final roots, aliases, frame reservations, symbol lookup and panic bounds. Remove assumptions that subtracting KBASE gives a live physical address outside the fixed PVH path. Leave PVH's ELF note and entry working. Keep page permissions on the image and its aliases consistent.
 
+Try 9 MiB plus one page as in the [host check](../../scripts/check-placement.py). The current [bootstrap](../../src/floor/x86_64/boot.asm) shares a directory of 2 MiB leaves between the high and identity mappings. This displacement breaks that shortcut. In the [final root](../../src/nucleus/tables.npk) and the [independent walker](../../scripts/tables.py), a large leaf needs both virtual and physical alignment.
+
 **Done when** QEMU boots the same test kernel at two physical bases including one away from 1 MiB. Independently check the new mappings, zero fill, code protection, backtrace and free-frame inventory.
 
 **Must catch** a read-only image page whose window alias becomes writable when the physical base moves. Keep the M12.25 test for a module on the last zero-filled page.
