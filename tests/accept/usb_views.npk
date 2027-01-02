@@ -1,7 +1,8 @@
 mod:usb_views;
 
 use "../../src/formats/usb.npk".{
-    Configuration, Setting, Endpoint, usb_configuration, usb_setting, usb_endpoint, usb_string
+    Configuration, Setting, Endpoint, usb_configuration, usb_setting, usb_endpoint, usb_string,
+    Device, Speed, Pipes, Pipe, usb_pipes, usb_pipe
 };
 
 // Keep both view owners in scope. Return only the endpoint fields by value.
@@ -17,4 +18,11 @@ func:first = Endpoint?(uint8[]:data, uint64[]:work) never fails {
 
 func:decode = int64?(uint8:index, uint8[]:b, uint8[]:out) never fails {
     pass raw usb_string(index, b[0i64...b.len], out[0i64...out.len]);
+};
+
+func:checked = Pipe?(Device:d, Configuration:c, Speed:speed) never fails {
+    Pipes?:found = raw usb_pipes(d, c, speed);
+    if (found == NIL) { pass NIL; }
+    Pipes:p = found ??! Unreachable;
+    pass raw usb_pipe(@p, 0u8, 0u8, 0i64);
 };

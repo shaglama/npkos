@@ -1,0 +1,89 @@
+mod:usb_pipe_test;
+
+use "../../src/formats/usb.npk".{
+    Device, Configuration, Speed, Pipes, Pipe, usb_device, usb_configuration, usb_pipes, usb_pipe
+};
+
+func:link_speed = Speed(uint8:code) never fails {
+    if (code == 0u8) { pass Speed.Low; }
+    if (code == 1u8) { pass Speed.Full; }
+    if (code == 2u8) { pass Speed.High; }
+    if (code == 3u8) { pass Speed.Super; }
+    if (code == 4u8) { pass Speed.Plus10; }
+    pass Speed.Plus20;
+};
+
+func:little = uint32(fixed uint8[]:b, int64:at, int64:size) never fails {
+    uint32:v = 0u32;
+    for (int64:i in 0i64...size) {
+        v = v | ((b[at + i] => uint32) << ((i * 8i64) =>! uint32));
+    }
+    pass v;
+};
+
+// A speed refusal must be distinguishable from a structurally bad fixture
+// and from a failed lookup in a good configuration.
+func:check_case = int32(fixed uint8[]:h, fixed uint8[]:b, uint64[]:work) never fails {
+    if (h[0] > 5u8 || h[4] > 2u8) { pass 2i32; }
+    Device?:device = raw usb_device(h[9i64...27i64]);
+    Configuration?:config = raw usb_configuration(b, work);
+    if (device == NIL || config == NIL) { pass 3i32; }
+    Speed:speed = raw link_speed(h[0]);
+    Pipes?:found = raw usb_pipes(device ??! Unreachable, config ??! Unreachable, speed);
+    if (h[4] == 0u8) {
+        if (found != NIL) { pass 5i32; }
+        pass 0i32;
+    }
+    if (found == NIL) { pass 6i32; }
+    Pipes:p = found ??! Unreachable;
+    if (p.speed != speed || (p.control => uint32) != raw little(h, 7, 2)) { pass 7i32; }
+    if (raw usb_pipe(@p, h[1], h[2], -1i64) != NIL) { pass 8i32; }
+    Pipe?:selected = raw usb_pipe(@p, h[1], h[2], h[3] => int64);
+    if (h[4] == 1u8) {
+        if (selected != NIL) { pass 9i32; }
+        pass 0i32;
+    }
+    if (selected == NIL) { pass 10i32; }
+    Pipe:q = selected ??! Unreachable;
+    if (q.address != h[27] || q.attributes != h[28]
+        || (q.packet => uint32) != raw little(h, 29, 2)) { pass 11i32; }
+    if (q.burst != h[31] || q.transactions != h[32]) { pass 12i32; }
+    if (q.period_us != raw little(h, 33, 4)) { pass 13i32; }
+    if (q.bytes != raw little(h, 37, 4)) { pass 14i32; }
+    if (q.streams != raw little(h, 41, 4)) { pass 15i32; }
+    pass 0i32;
+};
+
+func:inspect = int32(fixed uint8[]:b, uint64[]:work) never fails {
+    int64:i = 0i64;
+    while (i < b.len) decreases b.len - i {
+        if (b.len - i < 45i64) { pass 2i32; }
+        int64:at = i + 45i64;
+        int64:n = raw little(b, i + 5i64, 2) => int64;
+        if (n > b.len - at) { pass 2i32; }
+        int32:status = raw check_case(b[i...at], b[at...at + n], work);
+        if (status != 0i32) { pass status; }
+        i = at + n;
+    }
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 1i32; }
+    if (input.value.len == 0i64) { exit 1i32; }
+    uint64[1020]:work = [];
+    exit raw inspect(string_bytes(input.value), work[0i64...1020i64]);
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 70
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak) { exit 70i32; },
+        // until here
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};
