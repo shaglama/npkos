@@ -511,7 +511,7 @@ Counting only file bytes admitted a destination that would overwrite a module wi
 
 **Must catch** omitting a necessary DIR64 fixup. The image check or the live pointer comparison must fail.
 
-**State** open
+**State** in work (m12.26/efi-application)
 
 ### M12.27 Options, configuration tables and the initramfs
 
