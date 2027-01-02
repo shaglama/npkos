@@ -48,7 +48,7 @@ def manager(folder, child, options, provider=0):
     return images[0]
 
 
-def assemble(folder, kernel, probe=False, provider=False):
+def assemble(folder, kernel, probe=False, provider=False, exit_mode=None):
     if not 64 <= len(kernel) <= LIMIT:
         raise PayloadSizeError("EFI payload must occupy 64 bytes through 8 MiB")
     (folder / "payload.elf").write_bytes(kernel)
@@ -56,11 +56,14 @@ def assemble(folder, kernel, probe=False, provider=False):
     for tool in (ROOT / ".tools/bin/npkasm", "nasm"):
         objects = []
         sources = [ROOT / "src/floor/x86_64/efi/start.asm"]
-        if probe:
+        if exit_mode is not None:
+            sources.append(ROOT / "tests/boot/efi/exit.asm")
+        elif probe:
             sources.append(ROOT / "tests/boot/efi/return.asm")
         for source in sources:
             obj = source.stem + ".obj"
-            subprocess.run([tool, "-fwin64", f"-I{source.parent}/", f"-DPROVIDER={int(provider)}",
+            subprocess.run([tool, "-fwin64", f"-I{sources[0].parent}/", f"-DPROVIDER={int(provider)}",
+                            f"-DEXIT_MODE={exit_mode or 0}",
                             f"-DPAYLOAD_CRC={crc32(kernel)}", source,
                             "-o", obj], cwd=folder, check=True)
             objects.append(obj)
@@ -70,7 +73,7 @@ def assemble(folder, kernel, probe=False, provider=False):
             name, code = unpack_from("<8s8xI", source.read(40), 20)
         if name.rstrip(b"\0") != b".text":
             raise SystemExit("missing .text at the start of the Win64 section table")
-        entry = "probe" if probe else "efi_main"
+        entry = "probe" if probe or exit_mode is not None else "efi_main"
         images.append((link(folder, entry, objects), code))
     if images[0] != images[1]:
         raise SystemExit("npkasm and NASM produced different EFI images")
@@ -171,7 +174,7 @@ def exercise(folder, program):
     print(f"Checked the linked application, eight payload bounds and {len(cases)} PE refusals")
 
 
-def build(folder, level, boot, initrd):
+def build(folder, level, boots):
     output = ROOT / "build" / level / "BOOTX64.EFI"
     output.unlink(missing_ok=True)
     elf = output.with_name("npkos.elf")
@@ -187,18 +190,26 @@ def build(folder, level, boot, initrd):
                     "--images", snapshot], check=True)
     image, code = assemble(folder, kernel)
     check(host / ("pe_test." + level), packet(image, kernel, code, True), "kernel application")
-    if boot:
+    if boots == "all":
         from efi import verify, verify_options
         probe, _ = assemble(folder, kernel, probe=True)
         tables = host / ("efi_tables_test." + level)
         verify(image, sections(image), probe, sections(probe), tables)
         verify_options(host / ("efi_options_test." + level),
                        lambda options, reply=0: manager(folder, probe, options, reply), tables)
-    if boot or initrd:
+    if boots in ("all", "initrd"):
         from efi import verify_initrd, verify_prefix
         child, _ = assemble(folder, kernel, probe=True, provider=True)
         verify_prefix(image, sections(image), child, sections(child))
         verify_initrd(host, level, lambda options, reply: manager(folder, child, options, reply))
+    if boots in ("all", "exit"):
+        from efi import boot as run_boot, verify_prefix
+        from efi_exit import live
+        for mode, label in ((1, "changed map"), (0, "stable map"), (2, "exit errors")):
+            child, _ = assemble(folder, kernel, exit_mode=mode)
+            verify_prefix(image, sections(image), child, sections(child))
+            run_boot(manager(folder, child, b"", 1), label, 0,
+                     exit_check=lambda data, m=mode: live(host, level, m, data))
     (folder / "BOOTX64.EFI").write_bytes(image)
     (folder / "BOOTX64.EFI").replace(output)
     print(f"Built {output.relative_to(ROOT)} with {len(kernel)} kernel bytes")
@@ -211,13 +222,17 @@ if __name__ == "__main__":
     for level in ("O0", "O2"):
         mode.add_argument("-" + level, dest="level", action="store_const", const=level)
     boots = parser.add_mutually_exclusive_group()
-    boots.add_argument("--boot", action="store_true", help="run all OVMF tests")
-    boots.add_argument("--boot-initrd", action="store_true", help="run the LoadFile2 probe alone")
+    boots.add_argument("--boot", dest="boots", action="store_const", const="all",
+                       help="run all OVMF tests")
+    boots.add_argument("--boot-initrd", dest="boots", action="store_const", const="initrd",
+                       help="run the LoadFile2 probe alone")
+    boots.add_argument("--boot-exit", dest="boots", action="store_const", const="exit",
+                       help="run the exit probes alone")
     args = parser.parse_args()
-    if (args.boot or args.boot_initrd) and args.test:
+    if args.boots and args.test:
         parser.error("firmware boots need a kernel at -O0 or -O2")
     with TemporaryDirectory(dir=ROOT / "build") as directory:
         if args.test:
             exercise(Path(directory), args.test)
         else:
-            build(Path(directory), args.level, args.boot, args.boot_initrd)
+            build(Path(directory), args.level, args.boots)

@@ -62,7 +62,7 @@ def load(path):
                 or not (ROOT / "tests/host" / (fault.case + ".npk")).is_file()):
             raise ValueError(f"expected one host test named {fault.case!r}")
     elif fault.test == "efi":
-        if fault.case not in ("", "initrd"):
+        if fault.case not in ("", "initrd", "exit"):
             raise ValueError("unknown EFI boot selection")
     elif fault.test not in ("layout", "registers", "failsafe") or fault.case:
         raise ValueError("expected boot, host, layout, registers, failsafe or efi")
@@ -108,7 +108,7 @@ def check(tree, fault, level):
         if failure:
             raise RuntimeError(f"could not build the EFI application at -{level}\n{failure}")
         return run(tree, "scripts/make-image.py", "-" + level,
-                   "--boot-initrd" if fault.case == "initrd" else "--boot")
+                   "--boot-" + fault.case if fault.case else "--boot")
 
     # Use the boot harness's exact case, including its guest timeout and
     # serial comparison. A failed build never counts as a detected fault.

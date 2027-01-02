@@ -285,6 +285,7 @@ save_tables:
         ret
 
 %include "initrd.inc"
+%include "exit.inc"
 
 align 4
 graphics_output:

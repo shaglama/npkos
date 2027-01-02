@@ -431,7 +431,7 @@ Keep memory that cannot support the window's write-back policy out of the free r
 
 **State** done (#102)
 
-**As built** [decode_efi_map](../../src/formats/efi_map.npk) checks the entire copy before writing any entry. Its view borrows the original bytes and the translated prefix. Loader, boot services and conventional memory need write-back support and neither the runtime nor the nonvolatile bit to become RAM candidates. The [host test](../../tests/host/efi_map_test.npk) passes them to M2.1 with a reservation for the probe's live loader page. The [independent check](../../scripts/check-efi-map.py) uses [two saved OVMF maps](../../tests/data/efi/) and synthetic cases. With a fixed 40-byte step, the second row's runtime page appeared in a free run at both levels. Replay with `scripts/plant.py efi-stride`. PVH remains the only kernel entry. M12.28 will supply the final EFI map after exit.
+**As built** [decode_efi_map](../../src/formats/efi_map.npk) checks the entire copy before writing any entry. Its view borrows the original bytes and the translated prefix. Loader, boot services and conventional memory need write-back support and neither the runtime nor the nonvolatile bit to become RAM candidates. The [host test](../../tests/host/efi_map_test.npk) passes them to M2.1 with a reservation for the probe's live loader page. The [independent check](../../scripts/check-efi-map.py) uses [two saved OVMF maps](../../tests/data/efi/) and synthetic cases. With a fixed 40-byte step, the second row's runtime page appeared in a free run at both levels. Replay with `scripts/plant.py efi-stride`. PVH remains the only kernel entry. M12.28 supplies the accepted EFI map to the host test.
 
 ### M12.23 One boot record for every loader
 
@@ -535,7 +535,7 @@ The [packager](../../scripts/make-image.py) embeds up to 8 MiB of checked kernel
 
 **State** done (#110)
 
-**As built** The [firmware entry](../../src/floor/x86_64/efi/start.asm) saves up to 4,098 bytes in its writable section. It rejects an odd count, a null or wrapping nonempty span and any overlap with the saved command. A zero count clears the span. The [Nitpick decoder](../../src/formats/efi_options.npk) checks the entire copy and the size of the UTF-8 result before filling a command slot. It runs on the host until M12.28 supplies the kernel stack.
+**As built** The [firmware entry](../../src/floor/x86_64/efi/start.asm) saves up to 4,098 bytes in its writable section. It rejects an odd count, a null or wrapping nonempty span and any overlap with the saved command. A zero count clears the span. The [Nitpick decoder](../../src/formats/efi_options.npk) checks the entire copy and the size of the UTF-8 result before filling a command slot. It runs on the host until M12.55 supplies the kernel stack.
 
 The [test manager](../../tests/boot/efi/parent.asm) starts a child with a multilingual command or a command that fills the slot. The child overwrites the caller's bytes and reports the saved copy. [Both OVMF versions](../../research/2027-01-02-efi.md#reusing-the-command-buffer) preserved the two commands. Lending the original pointer failed the byte comparison at both levels. Replay with `scripts/plant.py efi-borrow`.
 
@@ -553,7 +553,13 @@ The [test manager](../../tests/boot/efi/parent.asm) starts a child with a multil
 
 **Must catch** a refreshed descriptor array paired with the previous key. Save the fault for nightly replay.
 
-**State** in work (m12.28/efi-exit)
+**State** done (#113)
+
+**As built** The [exit routine](../../src/floor/x86_64/efi/exit.inc) uses 49 loader pages. It offers up to 128 KiB to GetMemoryMap in at most eight reads. A stale key permits a fresh read and another exit attempt, up to four attempts. Once exit has been attempted, control passes to a continuation on the new stack even on failure. A failed exit leaves no published map.
+
+The [OVMF probe](../../tests/boot/efi/exit.asm) uses the real firmware with and without one injected allocation. The [host](../../scripts/efi_exit.py) checks the resulting map, workspace, initramfs and added page. A substitute service table exercises growth, exhaustion and invalid replies. Reusing the first key on retry stopped both builds at the stale key check. Replay with `scripts/plant.py efi-key`.
+
+The [firmware runs](../../research/2027-01-02-efi.md#leaving-boot-services) stop in the probe. The ordinary application still returns to firmware. The original kernel placement and startup checks continue in M12.54 and M12.55.
 
 ### M12.29 The setup header and two protected entries
 
@@ -917,7 +923,7 @@ Run `scripts/boot-test.py 'kernel handoff'` with and without `--kvm`. A write th
 
 **As built** The [entry](../../src/floor/x86_64/efi/start.asm) looks up the first graphics output and copies the mode, its information prefix, the system table and up to 256 configuration entries. It uses storage in the loaded application. The [reader](../../src/formats/efi_tables.npk) checks the header CRC, prefers ACPI 2.0 and derives the byte pitch and masks from the active mode. Neither a missing protocol nor a blit-only mode supplies a linear buffer.
 
-The [OVMF test](../../tests/boot/efi/return.asm) compares the capture with the live tables and a fresh graphics lookup. The [host test](../../scripts/efi_tables.py) checks the resulting addresses and fields. It runs the same decoder that M12.28 will need on the kernel stack. See the [firmware runs](../../research/2027-01-02-efi.md#configuration-tables-and-current-mode).
+The [OVMF test](../../tests/boot/efi/return.asm) compares the capture with the live tables and a fresh graphics lookup. The [host test](../../scripts/efi_tables.py) checks the resulting addresses and fields. It runs the same decoder that M12.55 will need on the kernel stack. See the [firmware runs](../../research/2027-01-02-efi.md#configuration-tables-and-current-mode).
 
 A seven-pixel row at four bytes per pixel needs 32 bytes when the scan line holds eight pixels. Using the visible width accepted an 84-byte buffer for three rows. The test expects refusal at both levels. Replay with `scripts/plant.py efi-pitch`.
 
@@ -937,7 +943,7 @@ A seven-pixel row at four bytes per pixel needs 32 bytes when the scan line hold
 
 **State** done (#112)
 
-**As built** The [EFI loader](../../src/floor/x86_64/efi/initrd.inc) looks up the vendor media path before loading. A matched provider must give the same nonzero size twice. The loader caps the request at 64 MiB, saves the page count before reading and releases the full allocation on return to firmware. The [Nitpick decoder](../../src/formats/efi_initrd.npk) gives M12.28 separate spans for the module and all its pages. It runs on the host until the kernel stack is available.
+**As built** The [EFI loader](../../src/floor/x86_64/efi/initrd.inc) looks up the vendor media path before loading. A matched provider must give the same nonzero size twice. The loader caps the request at 64 MiB, saves the page count before reading and releases the full allocation on return to firmware. The [Nitpick decoder](../../src/formats/efi_initrd.npk) gives M12.55 separate spans for the module and all its pages. It runs on the host until the kernel stack is available.
 
 The [OVMF manager](../../tests/boot/efi/parent.asm) overwrites its archive before the read returns. The [probe](../../tests/boot/efi/return.asm) reports the live bytes and reclaims the same pages after cleanup on success, two size changes and a read error. See the [firmware runs](../../research/2027-01-02-efi.md#an-initramfs-from-the-boot-manager).
 

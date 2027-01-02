@@ -14,7 +14,7 @@ To add a fault, copy [its definition](../tests/faults/m1.4-lost-trail.toml) to a
 | :--- | :--- |
 | `boot` | One exact `case` from [the boot tests](../tests/boot/cases.toml) on the emulated `max` CPU at both levels. Match one diagnostic line or the entire failure up to the expected output. |
 | `host` | One program in [tests/host](../tests/host/) at both levels. Set `case` to its name without `.npk`. Match the entire failure message, as in [efi-stride](../tests/faults/m12.22-efi-stride.toml). Use `{level}` for the exact `O0` or `O2` in a [status diagnostic](../tests/faults/m12.23-boot-count.toml). |
-| `efi` | The EFI application at both levels. The build must succeed before the [OVMF tests](../scripts/efi.py) run. Match a complete diagnostic line. Leave `case` empty for all firmware boots or use `initrd` for the LoadFile2 ownership tests. |
+| `efi` | The EFI application at both levels. The build must succeed before the [OVMF tests](../scripts/efi.py) run. Match a complete diagnostic line. Leave `case` empty for all firmware boots, use `initrd` for the LoadFile2 ownership tests or `exit` for the [exit probes](../scripts/efi_exit.py). |
 | `registers` | The optimized `machine` image and the [load counter](../scripts/check-registers.py) |
 | `layout` | [Generated layout comparison](../scripts/layout.py) |
 | `failsafe` | [Error arm generation](../scripts/test-failsafe.py) with the pinned compiler |
