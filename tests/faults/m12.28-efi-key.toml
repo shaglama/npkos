@@ -1,0 +1,7 @@
+name = "efi-key"
+file = "src/floor/x86_64/efi/exit.inc"
+old = "mov     rdx, [rsp + 64]         ; latest map key"
+new = "mov     rdx, [rbx + ExitFirst]"
+test = "efi"
+case = "exit"
+expect = "EFI exit resubmitted the stale key"

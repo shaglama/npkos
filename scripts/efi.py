@@ -39,7 +39,7 @@ def fallback(command, folder):
 
 
 def boot(image, label, expected=None, fixed_up=True, options=b"", *, tables=None, display=False,
-         initrd=None):
+         initrd=None, exit_check=None):
     with TemporaryDirectory() as directory:
         folder = Path(directory)
         (folder / "BOOTX64.EFI").write_bytes(image)
@@ -68,6 +68,13 @@ def boot(image, label, expected=None, fixed_up=True, options=b"", *, tables=None
                         "isa-debug-exit,iobase=0x501,iosize=4"])
         guest = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, timeout=60)
         data = (folder / "report").read_bytes()
+        if exit_check is not None:
+            if guest.returncode == 9 and data == b"stale" and MARKER in guest.stdout:
+                raise SystemExit("EFI exit resubmitted the stale key")
+            if guest.returncode != 1 or MARKER not in guest.stdout:
+                raise SystemExit(f"{label}: QEMU exit {guest.returncode}, report {data[:128]!r}")
+            print(f"ok  OVMF  {label}, {exit_check(data)}")
+            return
         if initrd is not None and guest.returncode == 3 and data == bytes(32):
             raise SystemExit("EFI lookup missed the installed initramfs provider")
         if initrd is not None and guest.returncode == 1:

@@ -471,6 +471,14 @@ Give [decode_efi_map](../src/formats/efi_map.npk) the exact bytes returned by `G
 
 Use only the map whose key succeeded at `ExitBootServices`. Pass its entries and every live reservation to [normalize](../src/formats/memory_map.npk). They share a limit of 2,048 inputs. Count entries from the slice and reserve the physical storage by its actual size. Only the resulting free runs can supply frames. A withheld page grants no device access. The [host test](../tests/host/efi_map_test.npk) demonstrates the reservation for a live loader page.
 
+## Leaving boot services
+
+Only the [exit probe](../tests/boot/efi/exit.asm) currently uses [efi_exit](../src/floor/x86_64/efi/exit.inc). Pass the boot services pointer to `efi_workspace`. Zero means failure. A successful allocation has [49 pages](../src/floor/x86_64/efi/exit_layout.inc) below the first GiB. Give `efi_prepare` the record at `base + ExitInitrd`. On a return to firmware, call `efi_finish` before releasing the entire workspace.
+
+Finish all allocations and protocol calls. Call `efi_exit` at application priority with the image handle, boot services, workspace base and address of a continuation. The loader offers one page first. On a larger size request it offers the requested bytes plus up to a page of slack from the preallocated 128 KiB. A stale key requires another full map read. The limits are eight map calls and four exit attempts in total.
+
+A return to the caller can only report failure before the first attempt. Otherwise the continuation starts with IF and DF clear on the workspace's 64 KiB stack. RCX holds the workspace base and RDX the status. A nonzero status means stop. Never call firmware or return from the continuation. On success pass the first `ExitSize` bytes at `base + ExitMap` to the decoder with `ExitStride` and `ExitVersion`. Keep the whole allocation reserved. This stack switch alone does not set up the kernel environment for Nitpick.
+
 ## A Linux structure
 
 Describe each structure above the generated constants in its [ABI file](../abi). Use `member:type`, an optional array count as in `c_cc:u8[19]`, and a third part for a Nitpick spelling such as `stack:u64:stack_address`. Mark reserved fields with `:gap`. The generator also names any padding needed for alignment. Handler and restorer addresses are plain numbers.
