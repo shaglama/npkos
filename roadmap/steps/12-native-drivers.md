@@ -30,7 +30,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 **Do** Test the same kernel payload, command line and initramfs through every loader. Pin test firmware and loader versions. Build temporary media without root. Record the entry actually taken so a fallback to another route fails the test.
 
 - Boot a relocatable PE32+ application with `.text`, `.data`, `.reloc` and `.sbat` via OVMF, systemd-boot and GRUB EFI. Use the normal PE entry. The [EFI handover protocol](https://docs.kernel.org/arch/x86/boot.html) is deprecated. Exercise LoadFile2 with the Linux initrd GUID and a direct boot with no provider. Check GOP and ACPI when available.
-- Boot the setup image with GRUB and SeaBIOS. Test all three entries directly, distinguishing setup + 0x200 in real mode from payload + 0x200 in long mode. Record whether GRUB chose setup or the protected entry.
+- Boot the setup image with GRUB and SeaBIOS. Test all three entries directly, distinguishing setup + 0x200 in real mode from payload + 0x200 in long mode. Record whether GRUB chose setup or the protected entry. Repeat [the GRUB probe](../../research/2027-01-02-setup.md#grub-on-the-bios-path) and account for the absent boot signature on the direct path.
 - Preserve QEMU `-kernel` with the PVH ELF note and check the setup image separately.
 
 Compare the common record, module contents, reservations and first allocations. Compare memory ownership against the input for each route. Different firmware allocations and device holes can legitimately move ranges. For physical maps keep the raw start, inclusive end and type, provenance and any redaction. Convert the end once with checked arithmetic. Virtual maps cannot substitute for the five computers.
