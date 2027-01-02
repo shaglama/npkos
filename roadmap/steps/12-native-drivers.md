@@ -15,7 +15,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 | Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 and M12.52–M12.56 leave UEFI, M12.29–M12.30 enter through setup, M12.57 checks GRUB under SeaBIOS, M12.58 checks EFI boot managers, M12.59 compares handoffs, M12.60 replays firmware maps | M12.1 and M12.2 |
 | Intel Ethernet | M12.31 for ownership, M12.32–M12.34 by family | M12.12 |
 | Storage | M12.35–M12.36 for NVMe, M12.37 for SCSI replies | M12.3–M12.5 and M12.9 |
-| USB | M12.38 for rings, M12.39–M12.40 for parsers, M12.41–M12.42 by interface | M12.6–M12.10 |
+| USB | M12.38 for rings, M12.61 for configuration structure, M12.39–M12.40 for parsers, M12.41–M12.42 by interface | M12.6–M12.10 |
 | Clocks and watchdogs | M12.43–M12.44 | M12.16 |
 | Hosted machines | M12.45–M12.46 for the two NICs, M12.47–M12.49 for Hyper-V | M12.20 and M12.21 |
 
@@ -713,7 +713,7 @@ The [SeaBIOS tests](../../research/2027-01-02-setup.md#real-mode-under-seabios) 
 
 ### M12.39 USB configurations from bytes
 
-**After** M1.8
+**After** M1.8, M12.61
 
 **Files** `src/formats/usb.npk`, `tests/host/usb_test.npk`, `tests/data/usb/`
 
@@ -1102,3 +1102,19 @@ Moving the first grant by one free page preserved startup and the initial free r
 **As built** Use the [standalone collector](../../scripts/firmware_map.py) on a running Linux machine. The [replay](../patterns.md#replaying-a-firmware-memory-map) compares every region, claim, run and total before boot reservations. Both optimization levels accept the [KVM control](../../tests/data/memmap/README.md) in either order. No physical machine is credited by this card.
 
 The [fault](../../tests/faults/m12.60-inclusive-end.toml) turned the final byte of a reservation into free RAM. Both builds rejected the extra page with exit 11.
+
+### M12.61 USB configuration structure and alternate settings
+
+**After** M1.8
+
+**Files** `src/formats/usb.npk`, `tests/host/usb_test.npk`, `scripts/check-usb.py`
+
+**Read** [USB 2.0](https://www.usb.org/document-library/usb-20-specification), chapter 9, especially sections 9.5 and 9.6, and [bytes from outside](../patterns.md#bytes-from-outside).
+
+**Do** Decode a complete device descriptor and walk one complete configuration in a stable copy. Bound every descriptor by the returned total. Skip extensions and unknown descriptors by their declared lengths. Check interface numbers, default and alternate settings, endpoint counts and ownership before returning a view. Control endpoints use both directions.
+
+**Done when** both host builds check every prefix of small examples, a descriptor above byte 255, exhausted scratch space, unknown types, repeated endpoints, different alternates and malformed tails. No endpoint of an unselected setting is returned. M12.39 retains speed and companion checks, strings, the hundred real captures and the hour of generated inputs before binding.
+
+**Must catch** a descriptor of length zero in a configuration with a correct total, after a complete default setting.
+
+**State** in work (m12.61/usb-configuration)
