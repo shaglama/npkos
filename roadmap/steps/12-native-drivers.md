@@ -12,7 +12,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 
 | Work | First checks | Integration |
 | :--- | :--- | :--- |
-| Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 and M12.52–M12.53 leave UEFI, M12.29–M12.30 enter through setup | M12.1 and M12.2 |
+| Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 and M12.52–M12.55 leave UEFI, M12.29–M12.30 enter through setup | M12.1 and M12.2 |
 | Intel Ethernet | M12.31 for ownership, M12.32–M12.34 by family | M12.12 |
 | Storage | M12.35–M12.36 for NVMe, M12.37 for SCSI replies | M12.3–M12.5 and M12.9 |
 | USB | M12.38 for rings, M12.39–M12.40 for parsers, M12.41–M12.42 by interface | M12.6–M12.10 |
@@ -21,7 +21,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 
 ### M12.1 Started by the firmware
 
-**After** M1.12, M2.7, M4.1, M12.28, M12.30
+**After** M1.12, M2.7, M4.1, M12.55, M12.30
 
 **Files** `src/floor/x86_64/{efi,setup}/`, `src/formats/{handoff,pe,boot_params}.npk`, `src/nucleus/boot.npk`, `scripts/{build.sh,make-image.py}`, `tests/boot/loaders/`
 
@@ -543,19 +543,17 @@ The [test manager](../../tests/boot/efi/parent.asm) starts a child with a multil
 
 **After** M12.22, M12.27, M12.52, M12.53
 
-**Files** `src/floor/x86_64/efi/`, `src/nucleus/boot.npk`, `tests/boot/efi/`, `scripts/boot-test.py`
+**Files** `src/floor/x86_64/efi/`, `tests/boot/efi/`, `scripts/{make-image,efi}.py`
 
-**Read** [UEFI §7.4.6](https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html) and [the stale key experiment](../../research/2027-01-01-firmware.md)
+**Read** [UEFI §7.2.3 and §7.4.6](https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html) and [the stale key experiment](../../research/2027-01-01-firmware.md)
 
-**Do** Preallocate the destination, page tables, stack and map storage. Allow space for descriptors added by allocations. Recheck a growing map within explicit byte and retry bounds. Call ExitBootServices immediately with the latest successful key. On EFI_INVALID_PARAMETER refresh the full map and key. After the first attempt use only permitted memory services and the exit retry. No console, file access or return into a partly shut down loader. Stop safely on other errors or exhaustion. Switch to owned state and publish only the accepted map. Preserve the loaded application's storage through [command conversion](../patterns.md#keeping-the-efi-command) and [table decoding](../patterns.md#reading-efi-tables-and-graphics) on the kernel stack. Refuse malformed records before publishing. Include the original system table and any framebuffer in the reservations.
+**Do** Preallocate the map storage, retained record and a stack. Allow space for added descriptors. Handle growth within explicit byte and retry bounds. Call ExitBootServices immediately with the latest successful key. On EFI_INVALID_PARAMETER refresh the full map and key. After the first attempt use only permitted memory services and the exit retry. No console, file access or return into a partly shut down loader. Stop safely on other errors or exhaustion. Switch to owned state and publish only the accepted map. Keep the initramfs owner off the firmware stack. M12.54 and M12.55 cover the kernel destination, page tables and entry.
 
-Transfer the [initramfs record](../patterns.md#loading-an-efi-initramfs) off the firmware stack before the final map. Keep the pages through every exit attempt. On the kernel stack check the record, pass the full allocation including any padding to [reserve_loader](../../src/formats/reservations.npk) in the live prefix and publish only the exact module bytes. Use `efi_finish` only when returning to firmware before the first exit attempt.
+**Done when** an OVMF test caller leaves boot services with both a stable map and an injected allocation. Check the accepted map and retained pages on the new stack. Test repeated refusals, buffer growth and a different error with a fake service table. Check the post-exit path makes no boot service calls.
 
-**Done when** the actual kernel reaches the normal start marker and validates the saved command and reservations in OVMF with both a stable map and an injected allocation. Verify the initramfs bytes and the reservation through the last page with a provider installed. Test repeated refusals, buffer growth and a different error with a fake service table. Check the post-exit path makes no boot service calls.
+**Must catch** a refreshed descriptor array paired with the previous key. Save the fault for nightly replay.
 
-**Must catch** a refreshed descriptor array paired with the previous key. Save the kernel fault for nightly replay.
-
-**State** open
+**State** in work (m12.28/efi-exit)
 
 ### M12.29 The setup header and two protected entries
 
@@ -813,7 +811,7 @@ Transfer the [initramfs record](../patterns.md#loading-an-efi-initramfs) off the
 
 ### M12.47 Time without a PIT on Hyper-V
 
-**After** M3.39, M4.8, M12.28
+**After** M3.39, M4.8, M12.55
 
 **Files** `src/formats/hyperv.npk`, `src/nucleus/{clock,hypercall}.npk`, `tests/host/hyperv_clock.npk`
 
@@ -944,3 +942,35 @@ A seven-pixel row at four bytes per pixel needs 32 bytes when the scan line hold
 The [OVMF manager](../../tests/boot/efi/parent.asm) overwrites its archive before the read returns. The [probe](../../tests/boot/efi/return.asm) reports the live bytes and reclaims the same pages after cleanup on success, two size changes and a read error. See the [firmware runs](../../research/2027-01-02-efi.md#an-initramfs-from-the-boot-manager).
 
 Removing the size check published 8,193 bytes in two pages. Using the wrong boot service missed the installed provider. Both faults failed at both levels. Replay with `scripts/plant.py efi-growth` and `scripts/plant.py efi-path`.
+
+### M12.54 Reserving the EFI kernel destination and page tables
+
+**After** M12.28, M12.51
+
+**Files** `src/floor/x86_64/efi/`, `src/formats/{kernel_image,placement}.npk`, `scripts/make-image.py`, `tests/boot/efi/`
+
+**Read** [Placing the kernel](../patterns.md#placing-the-kernel), [running the copy](../patterns.md#running-the-copy) and [UEFI memory services](https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html)
+
+**Do** Before the final map reserve space for all four loads, the temporary page tables and the kernel stack. Check the placement against the embedded ELF and M12.25. Retain the application, M12.28 storage and every allocation. Check the copy, zero fill and temporary mappings before loading CR3. Release rejected claims on any return to firmware before the first exit attempt.
+
+**Done when** the OVMF probe verifies the copied kernel, owned tables, stack and the whole footprint in the accepted map. Cover no room, a conflicting allocation and a destination crossing the bootstrap limit. Check both optimization levels against the host planner.
+
+**Must catch** a page table covering the last destination page with the wrong physical frame.
+
+**State** open
+
+### M12.55 Entering the kernel after EFI exit
+
+**After** M12.54
+
+**Files** `src/floor/x86_64/efi/`, `src/nucleus/boot.npk`, `tests/boot/efi/`, `scripts/boot-test.py`
+
+**Read** [UEFI §7.4.6](https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html), [the boot record](../patterns.md#a-boot-record) and [the EFI map](../patterns.md#reading-an-efi-memory-map)
+
+**Do** Connect M12.28 and M12.54 to the ordinary application. Finish protocol calls and allocation before the final map. Use `efi_finish` only when returning to firmware before the first exit attempt. Keep the loaded application and the [initramfs record](../patterns.md#loading-an-efi-initramfs) through every attempt. Switch to owned tables and stack. On the kernel stack decode only the accepted map, convert the saved command and validate the tables and initramfs before publishing. Pass every live allocation including the full module pages to [reserve_loader](../../src/formats/reservations.npk) in the live prefix. Include the original system table and any framebuffer. Publish only the exact module bytes.
+
+**Done when** the actual kernel reaches the normal start marker and validates the saved command and reservations in OVMF with both a stable map and an injected allocation. Verify the initramfs bytes and the reservation through the last page with a provider installed. Check the post-exit path makes no boot service calls. Keep the M12.28 refusal and growth tests.
+
+**Must catch** a refreshed descriptor array paired with the previous key on the kernel boot path. Save the kernel fault for nightly replay.
+
+**State** open
