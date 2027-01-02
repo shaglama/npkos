@@ -6,10 +6,10 @@ from struct import Struct, unpack_from
 import subprocess
 from tempfile import TemporaryDirectory
 
+import boot_compare
 import efi
 import efi_boot
 import efi_exit
-import efi_initrd
 import efi_kernel
 import efi_tables
 from efi_kernel import FIRST, LINK, PAGE, TABLES
@@ -74,7 +74,9 @@ def locate(ram, image):
     return base, base + span, base + image.names["boot_stack_top"] - LINK, record, work
 
 
-def check_snapshot(ram, record, work, app, raw, stride, display, supplied):
+def inputs(ram, record, work, h, raw, display, text):
+    app = h[16]
+    stride = h[1]
     # Compare what the live kernel published with the original EFI bytes.
     # The host Nitpick test below independently decodes and reserves them.
     tables = app + 3 * PAGE + 4120
@@ -82,28 +84,31 @@ def check_snapshot(ram, record, work, app, raw, stride, display, supplied):
     if not 212 <= size <= efi_boot.DATA - 4120:
         raise SystemExit("invalid EFI table capture")
     rsdp, screen, address, length = efi_tables.live_values(ram[tables:tables + size], display)
-    words = unpack_from("<31Q", ram, record)
-    command = COMMAND.encode()
-    source = (app + 3 * PAGE + 20, 2 * (len(COMMAND) + 1), len(command))
-    if (words[2] != len(raw) // stride or words[7:9] != (work + PAGE, len(raw))
-            or words[9:11] != ((work + 56, 32) if supplied else (0, 0))
-            or words[11:14] != source or words[14:17] != (1, rsdp, int(display))
-            or words[23:] != (1, work + PAGE, len(raw), stride, 1, 1, address, length)
-            or ram[rsdp:rsdp + 8] != b"RSD PTR "):
-        raise SystemExit("wrong published EFI map, command, module or firmware tables")
+    # These optionals have no counterpart in a BIOS boot record.
+    if (unpack_from("<3Q", ram, record + 112) != (1, rsdp, int(display))
+            or unpack_from("<8Q", ram, record + 184)
+            != (1, work + PAGE, len(raw), stride, 1, 1, address, length)):
+        raise SystemExit("wrong published EFI descriptors or firmware tables")
     if screen and unpack_from("<2Q8I", ram, record + 17 * 8) != screen:
         raise SystemExit("wrong published EFI framebuffer")
-    rows = record + 248
-    for i, row in enumerate(efi_boot.MODEL["expected"](raw, stride)):
-        if unpack_from("<QQI", ram, rows + 24 * i) != row[:3]:
-            raise SystemExit(f"wrong published EFI memory row {i}")
-    lines = rows + 1024 * 24 + 32 * 40
-    if ram[lines:lines + len(command)] != command:
-        raise SystemExit("wrong published EFI command bytes")
+    rows = [row[:3] for row in efi_boot.MODEL["expected"](raw, stride)]
+    source = (app + 3 * PAGE + 20, 2 * (len(text) + 1)) if text else (0, 0)
+    prefix = [(app, h[15] - app), (work, 49 * PAGE), (h[11], h[12] * PAGE)]
+    if h[7]:
+        prefix.append((h[7], h[8] * PAGE))
+    table = (work + PAGE, len(raw))
+    firmware = [table, (address, length)]
+    if screen:
+        firmware.append(screen[:2])
+    return boot_compare.Inputs(3, (work, HEADER.size), rows, source, (h[7], h[10]),
+                               memory_map=table, modules=(work + 56, 32) if h[7] else (0, 0),
+                               prefix=tuple(prefix), firmware=tuple(firmware), rsdp=rsdp,
+                               base=h[11])
 
 
-def handoff(ram, output, program, snapshot, image, sections, archive, display, supplied):
-    base, root, stack, record, work = locate(ram, Image(snapshot))
+def handoff(ram, output, program, snapshot, image, sections, archive, display, supplied, text):
+    kernel = Image(snapshot)
+    base, root, stack, record, work = locate(ram, kernel)
     h = HEADER.unpack_from(ram, work)
     size, stride, version, key, first, reads, tries = h[:7]
     module, pages, requested, length = h[7:11]
@@ -131,35 +136,44 @@ def handoff(ram, output, program, snapshot, image, sections, archive, display, s
         raise SystemExit("unexpected module from the initrd option alone")
 
     raw = ram[work + PAGE:work + PAGE + size]
-    check_snapshot(ram, record, work, app, raw, stride, display, supplied)
+    source = inputs(ram, record, work, h, raw, display, text)
     staged = (*h[11:16], app + PAGE, app + sections[b".npkos"][3] + 8)
     efi_kernel.running(snapshot, ram, staged, work, module, pages, length, extra)
     runs = efi_boot.live(program, ram, snapshot, sections, work, staged, raw,
-                         submitted, extra, display, COMMAND)
+                         submitted, extra, display, text)
     efi_exit.check_runs(output, runs)
-    return f"{size // stride} rows, {len(runs)} free runs, {length} initrd bytes"
+    checked = boot_compare.verify(ram, output, kernel, source, text, archive if supplied else b"")
+    return f"{size // stride} rows, {len(runs)} free runs, {length} initrd bytes, {checked}"
 
 
-def verify_managers(folder, host, level, snapshot, image, sections):
+def verify_managers(folder, host, level, snapshot, image, sections, archive, *, compare, kvm):
     subprocess.run([ROOT / "scripts/loader-tools.sh", "efi", folder / "tools"], check=True)
     tools = folder / "tools/usr"
     systemd = (tools / "lib/systemd/boot/efi/systemd-bootx64.efi").read_bytes()
-    archive = efi_initrd.archive()
     cases = [("GRUB chainloader", grub(folder, tools), None, False),
              ("systemd-boot EFI", systemd, "efi.conf", False),
              ("systemd-boot Linux", systemd, "linux.conf", True)]
+    if compare:
+        cases.append(("direct fallback", None, None, False))
     for label, manager, menu, supplied in cases:
-        for display in (False, True):
+        direct = manager is None
+        text = "" if direct else COMMAND
+        for display in ((False,) if direct else (False, True)):
             with TemporaryDirectory(dir=folder) as directory:
                 disk = Path(directory)
-                media(disk, manager, menu, image, archive)
-                guest = efi.run_disk(disk, tools / "share/OVMF", display, True)
+                if direct:
+                    efi.volume(disk, image)
+                else:
+                    media(disk, manager, menu, image, archive)
+                guest = efi.run_disk(disk, tools / "share/OVMF", display, True, kvm=kvm)
                 output = guest.stdout
                 if (guest.returncode != 1 or output.count(efi.MARKER) != 1
-                        or output.count(GRUB) != int(menu is None) or (disk / "report").read_bytes()):
+                        or output.count(GRUB) != int(not direct and menu is None)
+                        or (disk / "report").read_bytes()):
                     raise SystemExit(f"{label} exit {guest.returncode}, {output[-480:]!r}")
-                efi.started(output, COMMAND)
-                with (disk / "ram.bin").open("rb") as file, mmap(file.fileno(), 0, access=ACCESS_READ) as ram:
+                efi.started(output, text)
+                with ((disk / "ram.bin").open("rb") as file,
+                      mmap(file.fileno(), 0, access=ACCESS_READ) as ram):
                     result = handoff(ram, output, host / ("efi_boot_test." + level), snapshot,
-                                     image, sections, archive, display, supplied)
+                                     image, sections, archive, display, supplied, text)
                 print(f"ok  OVMF  {label} {'VGA' if display else 'headless'}, {result}")

@@ -36,12 +36,13 @@ def volume(folder, image):
                    cwd=folder, check=True)
 
 
-def run_disk(folder, firmware, display, capture, cpu="max"):
+def run_disk(folder, firmware, display, capture, cpu="max", *, kvm=False):
     (folder / "code.fd").symlink_to(firmware / "OVMF_CODE_4M.fd")
     shutil.copyfile(firmware / "OVMF_VARS_4M.fd", folder / "vars.fd")
     command = [
         "qemu-system-x86_64", "-nodefaults", "-no-user-config", "-no-reboot",
-        "-display", "none", "-machine", "q35,accel=tcg", "-cpu", cpu, "-m", "128M",
+        "-display", "none", "-machine", "q35,accel=kvm" if kvm else "q35,accel=tcg",
+        "-cpu", "host" if kvm else cpu, "-m", "128M",
         "-drive", "if=pflash,format=raw,readonly=on,file=code.fd",
         "-drive", "if=pflash,format=raw,file=vars.fd", "-drive", "format=raw,file=disk.img",
         "-serial", "stdio",

@@ -70,25 +70,30 @@ def report(ram, output, image, page, command, module, address=MODULE):
     return [(int(p, 16), int(n, 16)) for p, n in runs]
 
 
+def protected_args(folder, mode, cycle, command, module, kvm):
+    (folder / "line").write_bytes(command + b"\0")
+    rom = binary(folder, "tests/boot/setup/loader.asm", f"-DMODE={mode}",
+                 f"-DMODULE_BYTES={len(module)}", f"-DCYCLE={int(cycle)}")
+    (folder / "rom").write_bytes(rom)
+    args = [
+        "qemu-system-x86_64", "-nodefaults", "-no-user-config", "-no-reboot",
+        "-display", "none", "-serial", "stdio", "-bios", "rom",
+        "-device", "isa-debug-exit,iobase=0x501,iosize=4",
+        "-machine", "q35,max-ram-below-4g=128M,memory-backend=mem",
+        "-m", "130M", "-object", "memory-backend-file,id=mem,size=130M,share=on,mem-path=ram",
+        "-accel", "kvm" if kvm else "tcg", "-cpu", "host" if kvm else "max",
+    ]
+    for name, at in (("bzImage", 16 << 20), ("module", MODULE), ("line", LINE)):
+        args += ["-device", f"loader,file={name},addr={at},force-raw=on"]
+    return args
+
+
 def verify(folder, image, memory, kvm):
     module = archive()
     (folder / "module").write_bytes(module)
     for mode, cycle in ((32, False), (64, False), (32, True)):
         command = f"npkos=setup{mode} café".encode()
-        (folder / "line").write_bytes(command + b"\0")
-        rom = binary(folder, "tests/boot/setup/loader.asm", f"-DMODE={mode}",
-                     f"-DMODULE_BYTES={len(module)}", f"-DCYCLE={int(cycle)}")
-        (folder / "rom").write_bytes(rom)
-        args = [
-            "qemu-system-x86_64", "-nodefaults", "-no-user-config", "-no-reboot",
-            "-display", "none", "-serial", "stdio", "-bios", "rom",
-            "-device", "isa-debug-exit,iobase=0x501,iosize=4",
-            "-machine", "q35,max-ram-below-4g=128M,memory-backend=mem",
-            "-m", "130M", "-object", "memory-backend-file,id=mem,size=130M,share=on,mem-path=ram",
-            "-accel", "kvm" if kvm else "tcg", "-cpu", "host" if kvm else "max",
-        ]
-        for name, at in (("bzImage", 16 << 20), ("module", MODULE), ("line", LINE)):
-            args += ["-device", f"loader,file={name},addr={at},force-raw=on"]
+        args = protected_args(folder, mode, cycle, command, module, kvm)
         (folder / "ram").unlink(missing_ok=True)
         guest = subprocess.run(args, cwd=folder, stdout=subprocess.PIPE, timeout=30)
         with (folder / "ram").open("rb") as file, mmap(file.fileno(), 0, access=ACCESS_READ) as ram:

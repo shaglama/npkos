@@ -51,12 +51,26 @@ def check(data, image):
 def build(folder, level, boots, kvm):
     out = ROOT / "build" / level / "bzImage"
     out.unlink(missing_ok=True)
-    kernel = out.with_name("npkos.elf").read_bytes()
     snapshot = folder / "kernel.elf"
-    snapshot.write_bytes(kernel)
+    snapshot.write_bytes(out.with_name("npkos.elf").read_bytes())
     subprocess.run([ROOT / "scripts/check-kernel-image.py",
                     ROOT / "build/host" / ("kernel_image_test." + level),
                     "--images", snapshot], check=True)
+    image, memory, data = package(folder, snapshot)
+    if boots:
+        from setup_boot import verify
+        from setup_grub import verify_grub
+        from setup_real import verify_real
+        module = verify(folder, image, memory, kvm)
+        verify_real(folder, image, memory, module, kvm)
+        verify_grub(folder, image, memory, module, kvm)
+    (folder / "bzImage").replace(out)
+    print(f"Built {out.relative_to(ROOT)} with {len(data) - PREFIX} protected bytes, init_size {memory}")
+
+
+def package(folder, snapshot):
+    # Both the standalone builder and the comparison use a checked ELF copy.
+    kernel = snapshot.read_bytes()
     image = Image(snapshot)
     memory = (image.end - BASE + PAGE - 1) & -PAGE
     bss = image.names["bss_start"] - LINK
@@ -91,14 +105,5 @@ def build(folder, level, boots, kvm):
         except ValueError:
             continue
         raise SystemExit(f"accepted setup mutation at {offset:#x}")
-    path = folder / "bzImage"
-    path.write_bytes(data)
-    if boots:
-        from setup_boot import verify
-        from setup_grub import verify_grub
-        from setup_real import verify_real
-        module = verify(folder, image, memory, kvm)
-        verify_real(folder, image, memory, module, kvm)
-        verify_grub(folder, image, memory, module, kvm)
-    path.replace(out)
-    print(f"Built {out.relative_to(ROOT)} with {len(data) - PREFIX} protected bytes, init_size {memory}")
+    (folder / "bzImage").write_bytes(data)
+    return image, memory, data

@@ -12,9 +12,9 @@ COMMAND = b"BOOT_IMAGE=/bzimage npkos=grub"
 MENU = ROOT / "tests/boot/loaders/grub-bios.cfg"
 
 
-def media(folder, real, request):
+def media(folder, real, request, options="npkos=grub"):
     kernel, archive = ("linux16", "initrd16") if real else ("linux", "initrd")
-    menu = MENU.read_text().format(request=request, kernel=kernel, archive=archive)
+    menu = MENU.read_text().format(request=request, kernel=kernel, archive=archive, options=options)
     (folder / "menu.cfg").write_text(menu)
     modules = f"biosdisk iso9660 serial terminal search search_fs_file {kernel} normal halt echo"
     grub = folder / "grub/usr"

@@ -50,7 +50,7 @@ def synthetic(data):
 def check_runs(output, runs):
     free = re.findall(rb"\] memory free (0x[0-9a-f]+) \+(0x[0-9a-f]+)\r?\n", output)
     if not runs or runs != [(int(p, 16), int(n, 16)) for p, n in free]:
-        raise SystemExit(f"EFI kernel free ranges {free!r} differ from {runs}")
+        raise SystemExit(f"kernel free ranges {free!r} differ from {runs}")
 
 
 def live(host, level, mode, data, ram, snapshot, sections, output=None):
