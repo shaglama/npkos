@@ -14,7 +14,7 @@ class PlantedFaults(unittest.TestCase):
         required = {"moved-field", "busy-tss", "unused-load", "swapped-registers",
                     "lost-trail", "double-fault-stack", "lost-limit", "missing-eoi",
                     "early-exit", "unqualified-errors", "efi-stride", "boot-count",
-                    "setup-cycle"}
+                    "setup-cycle", "placement-tail"}
         self.assertFalse(required - names, required - names)
 
     def test_unique_site(self):
