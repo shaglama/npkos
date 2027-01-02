@@ -1027,7 +1027,7 @@ Publishing the previous key alongside the refreshed descriptors stopped both ker
 
 **After** M12.30
 
-**Files** `scripts/setup*.py`, `scripts/grub-bios.sh`, `src/floor/x86_64/setup/`, `tests/boot/loaders/`, `.github/ci/`
+**Files** `scripts/setup*.py`, `scripts/grub-bios.sh`, `src/floor/x86_64/{boot.asm,setup/}`, `tests/boot/{loaders,setup}/`, `.github/ci/`
 
 **Read** [the GRUB command pairs](https://www.gnu.org/software/grub/manual/grub/grub.pdf#page=27), [the x86 boot protocol](https://docs.kernel.org/arch/x86/boot.html) and [the GRUB probe](../../research/2027-01-02-setup.md#grub-on-the-bios-path)
 
@@ -1037,4 +1037,8 @@ Publishing the previous key alongside the refreshed descriptors stopped both ker
 
 **Must catch** silently substituting the real-mode command pair for the direct pair, even when that preserves the requested text and module.
 
-**State** in work (m12.57/grub-bios)
+**State** done (#119)
+
+**As built** The [GRUB BIOS tests](../patterns.md#checking-the-grub-bios-entry) use GRUB 2.12-1ubuntu7 with SeaBIOS 1.17.0. The `linux16` pair reaches the normal report. The `linux` pair enters setup32 with a zero `boot_flag` and stops before publishing a record. The [test ROM](../../research/2027-01-02-setup.md#checking-both-grub-commands) reproduces that refusal. Restoring only the file signature in a separate control copy yields the normal report and the expected free pages.
+
+Substituting the real-mode commands for the direct pair left the menu label, command and archive unchanged. The real-mode workspace exposed the wrong entry at both levels. Replay with `scripts/plant.py grub-entry`.

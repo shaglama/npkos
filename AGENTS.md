@@ -116,6 +116,8 @@ For [protected setup](roadmap/patterns.md#using-the-protected-entries) measure b
 
 For [real-mode setup](roadmap/patterns.md#entering-in-real-mode) keep the entire workspace below the command and firmware data. Check every E820 result before using the continuation. Publish the count only after the last successful reply and the A20 check. Run the protected setup checks above and `scripts/plant.py e820-last`.
 
+For [GRUB under SeaBIOS](roadmap/patterns.md#checking-the-grub-bios-entry) check the protected entry width and real-mode workspace independently of the menu. Keep the original page intact. Only the separate ROM control changes the signature. Run the real-mode checks above and `scripts/plant.py grub-entry`.
+
 For [kernel placement](roadmap/patterns.md#placing-the-kernel) give `place` the complete normalized map with every active reservation, the same address ceiling, the source file span and all four loads in order. Keep `footprint` reserved through the end of its last page. Only use the transfers on success. Run `scripts/host-test.sh` and `scripts/plant.py placement-tail`. The full suite also checks each linked image.
 
 For a [kernel copy](roadmap/patterns.md#copying-a-kernel) use the whole file and keep the source stable until the last transfer. Preserve the setup prefix across both surveys. Only the loader test may claim the unpublished map for a copy. Run the placement and boot record checks above, `scripts/plant.py kernel-tail` and `scripts/boot-test.py 'kernel copy'` with and without `--kvm` for the boots.

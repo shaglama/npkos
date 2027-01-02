@@ -402,6 +402,14 @@ Use the [same file](#using-the-protected-entries) for all three entries. The [di
 - Enter with IF clear, DS, ES and SS at the setup base, a valid stack and CS at the setup segment plus 0x20 with IP zero. The [entry](../src/floor/x86_64/setup/real.asm) uses a separate page at offset 0x1000. Its stack grows down from 0x4000. Keep offsets relative to DS when building the far pointer.
 - Request 24 bytes with a fresh SMAP signature. Only accept complete 20-byte replies or 24-byte replies with attributes equal to one. Keep all 32 bits of each continuation. Count the current row before testing for zero. A carry at any point discards the map. See [the firmware tests](../research/2027-01-02-setup.md#real-mode-under-seabios) and replay with `scripts/plant.py e820-last`.
 
+## Checking the GRUB BIOS entry
+
+The [menu](../tests/boot/loaders/grub-bios.cfg) loads the checked `bzImage` and the same archive as the other setup tests. The [runner](../scripts/setup_grub.py) builds temporary El Torito media with [verified GRUB packages](../scripts/grub-bios.sh). Run the [setup commands](#using-the-protected-entries) and `scripts/plant.py grub-entry`.
+
+- Use `setup_bits` for the protected entry and `setup_source` for the original page. The real-mode route also used setup32. Look one page below the source for the setup instructions, the final BIOS reply and the completed count. GRUB itself can execute code at 1 MiB before the transfer.
+- Compare the full supplied page with the saved copy. Read the line and module addresses from that page. On success compare the copied rows, the command and module spans, the archive bytes and every free run. Only the fixed 128 MiB Q35 test assumes a single usable interval above 1 MiB.
+- Keep the `linux` rejection separate from the two [ROM replays](../research/2027-01-02-setup.md#checking-both-grub-commands). Reuse the physical addresses from GRUB. Change only the two bytes at 0x1fe in the control copy. A change in loader behaviour needs a new comparison of the file, supplied page and saved page.
+
 ## Placing the kernel
 
 The [placement model](../src/formats/placement.npk) takes the four `PT_LOAD` headers in [link order](../src/floor/x86_64/kernel.ld). Pass the physical span of the complete readable ELF file. Offsets in the headers are relative to that file. The caller supplies the headers and ensures they belong to it.

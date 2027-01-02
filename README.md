@@ -41,6 +41,8 @@ The [Nitpick EFI reader](src/formats/efi_boot.npk) runs on the kernel stack and 
 
 The [x86 setup image](src/floor/x86_64/setup/header.asm) has three entries. Under SeaBIOS, QEMU’s `-kernel` loader and a [test boot sector](tests/boot/setup/disk.asm) start in real mode. The [16-bit setup code](src/floor/x86_64/setup/real.asm) collects the BIOS memory map and switches to protected mode. A separate [test ROM](tests/boot/setup/loader.asm) enters directly in 32-bit protected mode or 64-bit long mode. All three load the kernel at 1 MiB and use the [same Nitpick decoder](src/formats/boot_params.npk) for the zero page. The 64-bit test puts that page at 4 GiB.
 
+For [GRUB under SeaBIOS](research/2027-01-02-setup.md#checking-both-grub-commands), use `linux16` and `initrd16`. With the tested GRUB builds, `linux` and `initrd` enter the 32-bit payload directly with a missing boot signature. The kernel rejects that record before startup.
+
 A [host test](tests/host/placement_test.npk) checks where each linked kernel could fit in RAM. PVH starts the kernel at 1 MiB. The [loader test](tests/kernel/loader_test.npk) can continue in a checked copy of itself at 9 MiB plus one page. Its code keeps the same virtual addresses. The [host](scripts/loader.py) checks the copied bytes, page permissions and free frames. A write through the second mapping of the code triggers a page fault with a symbolic backtrace.
 
 The kernel [reserves the memory in use at boot](src/formats/reservations.npk) and lists the whole frames that were free before the first allocation. In a 128 MiB guest a [test](tests/kernel/memory_test.npk) fills every free frame and checks that a module still contains every byte of the file QEMU loaded.
@@ -209,7 +211,9 @@ scripts/build.sh --efi -O2 src/npkos.npk
 scripts/make-image.py -O2 --boot
 ```
 
-To build `build/O2/bzImage` and try [all three entries](research/2027-01-02-setup.md) in QEMU, run
+The [GRUB BIOS tests](scripts/setup_grub.py) need `genisoimage` and the libraries for the image builder. On Ubuntu 24.04 install `genisoimage libdevmapper1.02.1 libefiboot1t64 libefivar1t64 liblzma5`. The [setup script](scripts/grub-bios.sh) verifies the two GRUB packages in `.tools/debs/` and unpacks them into a temporary directory. It leaves the host boot loader alone.
+
+To build `build/O2/bzImage` and try [all three entries](research/2027-01-02-setup.md) and both GRUB command pairs in QEMU, run
 
 ```sh
 scripts/build.sh --setup -O2 src/npkos.npk
