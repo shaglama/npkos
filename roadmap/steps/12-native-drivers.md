@@ -859,4 +859,4 @@ Try 9 MiB plus one page as in the [host check](../../scripts/check-placement.py)
 
 **Must catch** a read-only image page whose window alias becomes writable when the physical base moves. Keep the M12.25 test for a module on the last zero-filled page.
 
-**State** open
+**State** in work (m12.50/kernel-copy)
