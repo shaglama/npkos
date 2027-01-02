@@ -1,0 +1,109 @@
+mod:firmware_map_test;
+
+use "../../src/formats/memory_map.npk".{
+    Entry, Span, Kind, MemoryMap, Boundary, Region, memory_map, normalize
+};
+
+// scripts/check-firmware-map.py sends little-endian words. The header counts
+// rows, regions and runs, followed by five byte and run totals.
+func:word = uint64(fixed uint8[]:b, int64:i) never fails {
+    uint64:v = 0u64;
+    for (int64:j in 0i64...8i64) {
+        v = v | ((b[8i64 * i + j] => uint64) << ((j * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:code = uint64(Kind:k) never fails {
+    if (k == Kind.Ram) { pass 1u64; }
+    if (k == Kind.Reserved) { pass 2u64; }
+    if (k == Kind.Reclaim) { pass 3u64; }
+    if (k == Kind.Nvs) { pass 4u64; }
+    pass 0u64;
+};
+
+func:compare = int32(MemoryMap->:m, fixed uint8[]:b, int64:at) never fails {
+    if ((m.run_count =>! uint64) != raw word(b, 2)) { pass 10i32; }
+    if ((m.count =>! uint64) != raw word(b, 1)) { pass 12i32; }
+    int64:offset = at + 4i64 * m.count;
+    for (int64:i in 0i64...m.run_count) {
+        Span:r = m.runs[i];
+        if (r.start != raw word(b, offset) || r.length != raw word(b, offset + 1i64)) {
+            pass 11i32;
+        }
+        offset += 2i64;
+    }
+    for (int64:i in 0i64...m.count) {
+        Region:r = m.regions[i];
+        uint64:claimed = 0u64;
+        if (r.claimed) { claimed = 1u64; }
+        if (r.start != raw word(b, at) || r.length != raw word(b, at + 1i64)
+            || raw code(r.kind) != raw word(b, at + 2i64)
+            || claimed != raw word(b, at + 3i64)) { pass 13i32; }
+        at += 4i64;
+    }
+    if (m.totals.ram_bytes != raw word(b, 3) || m.totals.occupied_bytes != 0u64
+        || m.totals.limited_bytes != 0u64 || m.totals.alignment_bytes != raw word(b, 4)
+        || m.totals.free_bytes != raw word(b, 5) || m.totals.omitted_bytes != raw word(b, 6)
+        || (m.totals.omitted_runs =>! uint64) != raw word(b, 7)) { pass 14i32; }
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 1i32; }
+    fixed uint8[]:b = string_bytes(input.value);
+    if (b.len < 64i64) { exit 1i32; }
+    uint64:count = raw word(b, 0);
+    uint64:n = raw word(b, 1);
+    uint64:runs = raw word(b, 2);
+    if (count == 0u64 || count > 2048u64 || n > 4096u64 || runs > 512u64) { exit 1i32; }
+    uint64:words = 8u64 + 3u64 * count + 4u64 * n + 2u64 * runs;
+    if (words * 8u64 != (b.len =>! uint64)) { exit 1i32; }
+
+    List<Entry>:rows = raw list_init::<Entry>(count =>! int64);
+    int64:at = 8i64;
+    for (int64:i in 0i64...(count =>! int64)) {
+        uint64:first = raw word(b, at);
+        uint64:last = raw word(b, at + 1i64);
+        uint64:kind = raw word(b, at + 2i64);
+        // Keep a byte at UINT64_MAX without ever computing last + 1.
+        if (last < first || (first == 0u64 && last == ~0u64)
+            || kind < 1u64 || kind > 4u64) { exit 2i32; }
+        uint64:length = (last - first) + 1u64;
+        drop list_push(@rows, Entry{ start: first, length: length, kind: kind =>! uint32 });
+        at += 3i64;
+    }
+    List<Boundary>:work = raw list_init::<Boundary>(4096i64);
+    List<Region>:regions = raw list_init::<Region>(4096i64);
+    List<Span>:space = raw list_init::<Span>(512i64);
+    for (int64:i in 0i64...4096i64) {
+        drop list_push(@work, Boundary{ at: 0u64, kind: Kind.Gap, enter: false, claimed: false });
+        drop list_push(@regions, Region{ start: 0u64, length: 0u64, kind: Kind.Gap, claimed: false });
+    }
+    for (int64:i in 0i64...512i64) {
+        drop list_push(@space, Span{ start: 0u64, length: 0u64 });
+    }
+    exit raw replay(b, at, rows[0i64...rows.count], work[0i64...work.count],
+        regions[0i64...regions.count], space[0i64...space.count]);
+};
+
+func:replay = int32(fixed uint8[]:b, int64:at, fixed Entry[]:rows, Boundary[]:work,
+    Region[]:regions, Span[]:space) never fails {
+    Span[1]:none = [];
+    MemoryMap:m = raw memory_map(regions, space);
+    if (!(raw normalize(work, @m, rows, none[0i64...0i64], NIL))) { pass 3i32; }
+    pass raw compare(@m, b, at);
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 70
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, LimitViolated, MachineFault, OutOfBounds, ShiftRange,
+         StackExhausted, Unreachable, WildLeak) { exit 70i32; },
+        // until here
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

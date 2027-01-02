@@ -1,0 +1,7 @@
+name = "inclusive-end"
+file = "tests/host/firmware_map_test.npk"
+old = "uint64:length = (last - first) + 1u64;"
+new = "uint64:length = (last - first) + 1u64; if (kind == 2u64) { length -= 1u64; }"
+test = "host"
+case = "firmware_map_test"
+expect = "inclusive end: firmware map test exited 11, expected 0"

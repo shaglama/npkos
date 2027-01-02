@@ -1,0 +1,26 @@
+machine = "KVM guest, 16 vCPUs, Intel Xeon Gold 6146"
+environment = "virtual"
+date = "2027-01-02"
+kernel = "Linux 7.0.0-56-generic x86_64"
+source = "/sys/firmware/memmap"
+redactions = "none"
+sha256 = "48a9b1b992678dfae07a33df5b64479c616a5fc8d9a78af86cf20096d07c2dda"
+
+# Index, start, inclusive end, type
+rows = [
+    [0, "0x0", "0x2ffff", "System RAM"],
+    [1, "0x30000", "0x4ffff", "Reserved"],
+    [2, "0x50000", "0x9efff", "System RAM"],
+    [3, "0x9f000", "0x9ffff", "Reserved"],
+    [4, "0x100000", "0x79e58fff", "System RAM"],
+    [5, "0x79e59000", "0x79e65fff", "ACPI Tables"],
+    [6, "0x79e66000", "0x7b8ecfff", "System RAM"],
+    [7, "0x7b8ed000", "0x7bb6cfff", "Reserved"],
+    [8, "0x7bb6d000", "0x7bb7efff", "ACPI Tables"],
+    [9, "0x7bb7f000", "0x7bbfefff", "ACPI Non-volatile Storage"],
+    [10, "0x7bbff000", "0x7bffffff", "System RAM"],
+    [11, "0x7c000000", "0x7fffffff", "Reserved"],
+    [12, "0xe0000000", "0xefffffff", "Reserved"],
+    [13, "0xfeffc000", "0xfeffffff", "Reserved"],
+    [14, "0x100000000", "0x87fffffff", "System RAM"],
+]

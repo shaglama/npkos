@@ -47,6 +47,8 @@ for root in "${roots[@]}"; do
             python3 scripts/efi_initrd.py "$test_program"
         elif [[ $root == tests/host/efi_boot_test.npk ]]; then
             python3 scripts/efi_boot.py "$test_program"
+        elif [[ $root == tests/host/firmware_map_test.npk ]]; then
+            scripts/check-firmware-map.py "$test_program"
         elif [[ $root == tests/host/efi_map_test.npk ]]; then
             scripts/check-efi-map.py "$test_program"
         elif [[ $root == tests/host/elf_test.npk ]]; then

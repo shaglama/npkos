@@ -51,6 +51,8 @@ A [host test](tests/host/placement_test.npk) checks where each linked kernel cou
 
 The kernel [reserves the memory in use at boot](src/formats/reservations.npk) and lists the whole frames that were free before the first allocation. In a 128 MiB guest a [test](tests/kernel/memory_test.npk) fills every free frame and checks that a module still contains every byte of the file QEMU loaded.
 
+The [host tests](tests/data/memmap/README.md) also replay Linux firmware memory maps. They compare each region, ownership flag and free run with an independent calculation. The included map comes from a KVM guest.
+
 The [early allocator](src/nucleus/early.npk) supplies zeroed 4 KiB frames for page tables and aligned 2 MiB blocks for the frame table. A [test kernel](tests/kernel/early_test.npk) starts with dirty memory, checks every byte it receives and runs the allocator to exhaustion.
 
 The main kernel [changes page tables](src/nucleus/tables.npk) after checking the boot processor and every page of the image. This removes the low mapping and gives the allocator access to RAM above 1 GiB. Code is executable only at its linked address, and code and constants are read-only at both addresses. [Seven fault tests](tests/kernel/faults.asm) exercise these protections and a null pointer on the processor.

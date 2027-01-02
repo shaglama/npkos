@@ -17,6 +17,7 @@ scripts/layout.py --check
 scripts/abi.py --check
 scripts/test-plant.py
 scripts/test-loader.py
+scripts/test-firmware-map.py
 
 echo "[2/7] Pinned tools"
 for tool in nasm qemu-system-x86_64 genisoimage; do
