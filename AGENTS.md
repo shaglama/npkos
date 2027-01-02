@@ -106,6 +106,10 @@ Create and free areas on the boot CPU with the kernel root active. Retain the wh
 
 For [boot records](roadmap/patterns.md#a-boot-record) check the capacities before copying and call `fits` before publishing. Count copied rows independently of physical reservations. Keep the snapshot and all boot arrays in kernel state. Only `NIL` from `boot_rsdp()` selects the BIOS search. Run `scripts/host-test.sh`, `scripts/plant.py boot-count` and `scripts/boot-test.py 'PVH handoff' 'memory at' 'frame table' 'ACPI directory'` with and without `--kvm` for the boots.
 
+For [x86 zero pages](roadmap/patterns.md#reading-an-x86-zero-page) keep each input record in one physical span. On `Ready` give `reserve` the same `taken` array with the setup prefix intact. Discard all scratch output on failure. Run the boot record checks above and `scripts/plant.py setup-cycle`. For 6,000 generated cases run `scripts/check-boot-params.py --batches 60 build/host/boot_params_test.O{0,2}`.
+
+For [kernel placement](roadmap/patterns.md#placing-the-kernel) give `place` the complete normalized map with every active reservation, the same address ceiling, the source file span and all four loads in order. Keep `footprint` reserved through the end of its last page. Only use the transfers on success. Run `scripts/host-test.sh` and `scripts/plant.py placement-tail`. The full suite also checks each linked image.
+
 For [ACPI tables](roadmap/patterns.md#reading-an-acpi-table) keep the directory and child copies separate. Check the returned lengths before slicing. Use `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI directory' 'guarded areas'`. Repeat the boots with `--kvm`. To reproduce the Q35 fixtures run `research/pvh.py --acpi` after building the optimized kernel.
 
 For the [MADT](src/formats/madt.npk) use only the successful item prefix. Preserve both processor IDs at full width. Do not match disabled slots. Keep GSI bases separate from ISA source numbers. Run `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI MADT' 'ACPI directory' 'guarded areas'` with and without `--kvm` for the boots.
@@ -147,6 +151,8 @@ For [civil time](roadmap/patterns.md#reading-wall-time), sample the RTC on the b
 For [monotonic time](src/nucleus/timekeeper.npk) install the successful survey once on the boot CPU before counter 0 starts. Check `Health.Ready` before using a reading for elapsed time or deadlines. On failure only the log may reuse the last published time. Never reset the unsigned maximum. Run `scripts/host-test.sh`, `scripts/boot-test.py 'monotonic time' 'npkos starts' 'log during'` and `scripts/clock-second.py --kvm` on an otherwise idle host.
 
 Only the [APIC test](tests/kernel/apic_test.npk) and the [scheduler tick](src/nucleus/scheduler_tick.npk) start the [local controller](src/nucleus/apic.npk). Use the boot CPU with IF clear, the kernel root active and IRQ0 idle. Keep the xAPIC area owner for the whole boot. Only use x2APIC MSRs after checking the live mode. A spurious `0xff` must leave the ISR intact. Run `scripts/boot-test.py 'local APIC'` with and without `--kvm` and `scripts/host-test.sh`.
+
+For [countdown calibration](roadmap/patterns.md#calibrating-the-local-countdown) resample only a valid read wider than 50 µs, with a fresh count between fresh clock readings. Keep the timer running and masked. Check both endpoints before publishing a rate. Run `scripts/plant.py count-width`, `scripts/plant.py count-retry` and the local deadline boots below.
 
 For [local deadlines](src/nucleus/apic_timer.npk) install the clock and APIC before `timer_start`. The handler acknowledges vector `0xf1` before checking the live target. Keep IF clear through clearing the expired arm and calling its callback. Zero disarms both hardware modes. Keep the xAPIC memory fence before writing the deadline MSR. Run `scripts/boot-test.py 'local APIC timer'` with and without `--kvm`. On idle KVM run `scripts/timer-latency.py` and repeat with `--classic`.
 

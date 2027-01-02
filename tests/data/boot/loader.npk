@@ -1,0 +1,61 @@
+mod:loader;
+
+// Synthetic byte layouts. The payload and the last setup record are
+// deliberately outside the address range of the copied zero page.
+pub fixed uint64:MIB = 1048576u64;
+pub fixed uint64:PAGE = 80000hexu64;
+pub fixed uint64:CHAIN = 3u64 * MIB - 1u64;
+pub fixed uint64:HIGH = 100000000hexu64;
+
+pub func:put = NIL(uint8[]:b, int64:at, int64:n, uint64:v) never fails {
+    for (int64:i in 0i64...n) {
+        b[at + i] = v =>! uint8;
+        v = v >> 8u64;
+    }
+    pass NIL;
+};
+
+pub func:row = NIL(uint8[]:b, int64:p, uint64:start, uint64:length, uint64:kind) never fails {
+    drop put(b, p, 8i64, start);
+    drop put(b, p + 8i64, 8i64, length);
+    drop put(b, p + 16i64, 4i64, kind);
+    pass NIL;
+};
+
+pub func:page = NIL(uint8[]:b) never fails {
+    for (int64:i in 0i64...b.len) { b[i] = 0u8; }
+    drop put(b, 1FEhexi64, 2i64, 0AA55hexu64);
+    b[201hexi64] = 6Ahexu8;
+    drop put(b, 202hexi64, 4i64, 53726448hexu64);
+    drop put(b, 206hexi64, 2i64, 20Fhexu64);
+    drop put(b, 22Chexi64, 4i64, 37FFFFFFhexu64);
+    drop put(b, 238hexi64, 4i64, 2048u64);
+    b[1E8hexi64] = 1u8;
+    drop row(b, 2D0hexi64, 0u64, 16u64 * MIB, 1u64);
+    pass NIL;
+};
+
+pub func:node = NIL(uint8[]:b, int64:p, uint64:next, uint64:tag, uint64:n) never fails {
+    drop put(b, p, 8i64, next);
+    drop put(b, p + 8i64, 4i64, tag);
+    drop put(b, p + 12i64, 4i64, n);
+    pass NIL;
+};
+
+// The same low memory, initial module and command as the zero-page case.
+// All loader metadata lies in the blanket low reservation.
+pub func:pvh = NIL(uint8[]:b) never fails {
+    drop put(b, 0i64, 4i64, 336EC578hexu64);
+    b[4] = 1u8;
+    b[12] = 1u8;
+    drop put(b, 16i64, 8i64, PAGE + 96u64);
+    drop put(b, 24i64, 8i64, PAGE + 128u64);
+    drop put(b, 32i64, 8i64, 0F0000hexu64);
+    drop put(b, 40i64, 8i64, PAGE + 64u64);
+    b[48] = 1u8;
+    drop row(b, 64i64, 0u64, 16u64 * MIB, 1u64);
+    drop put(b, 96i64, 8i64, 5u64 * MIB);
+    drop put(b, 104i64, 8i64, 17u64);
+    drop put(b, 128i64, 3i64, 636261hexu64);
+    pass NIL;
+};

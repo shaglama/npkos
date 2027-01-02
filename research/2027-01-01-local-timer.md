@@ -75,3 +75,48 @@ the PIT when no other reference is available. One startup smoke test
 under load rejected all ten PIT batches as unstable. The same image
 passed 24 starts with `scripts/boot-test.py --repeat 3 'npkos starts'`.
 The stability tolerance and retry limit are unchanged.
+
+## Slow reads during calibration
+
+On 2027-01-01, on the same shared 16-vCPU Xeon Gold 6146 guest with
+QEMU 8.2.2 and LLVM 20.1.8, `scripts/test.sh` at the placement change
+in [#105](https://github.com/shaglama/npkos/pull/105) failed both
+unoptimized `qemu64` delivery tests at the initial mode check. The
+APIC binaries matched those from #104. Both failures occurred before
+the first deadline. A separate diagnostic build recorded the reason
+for each calibration refusal. In nine of sixteen unoptimized countdown
+boots with a temporary harness (`python3 build/m1225/compare.py`),
+the clock and controller were ready, but the clock readings around
+the final count were over 50 µs apart in all three attempts.
+The other seven boots passed setup. The original mode check alone
+cannot identify which step failed.
+
+[M3.41](../roadmap/steps/03-threads-and-time.md#m341-resample-a-delayed-apic-counter-read)
+uses the same [sampling loop](../src/formats/one_shot.npk) on the host
+and in the driver. For a delayed read it discards both timestamps and
+the count. It can take up to eight readings per endpoint while the
+masked timer runs. An invalid clock, a backwards timestamp or zero
+count still ends the attempt. The observation must span 10 to 50 ms
+between accepted midpoints, with a lower count at the end.
+
+```sh
+source build/ci-qemu/env
+source build/acpi/noble/env
+scripts/build.sh -O0 tests/kernel/apic_test.npk
+scripts/build.sh -O2 tests/kernel/apic_test.npk
+scripts/plant.py count-width
+scripts/plant.py count-retry
+scripts/boot-test.py --kvm 'local APIC timer'
+scripts/boot-test.py --kvm --cpu host,-x2apic 'local APIC timer'
+scripts/boot-test.py --cpu qemu64 -O0 --repeat 8 'local APIC timer countdown'
+/usr/lib/llvm-20/bin/llvm-objdump -d --disassemble-symbols=npk.one_shot.count_point build/O2/apic_test.elf
+```
+
+The [host test](../tests/host/one_shot_test.npk) rejected a planted
+50,001 ns cutoff at both optimization levels with status 11. Limiting
+the loop to one read restored the previous refusal and gave status 15
+at both levels. Both sets of six KVM boots and all eight countdown
+repeats passed. In the optimized loop the load at offset `0x390` or the read of MSR `0x839`
+stays between calls to the monotonic clock. A wide interval branches
+back to the first call with a decremented budget. These results concern
+setup. The idle KVM delivery check remains open in M3.40.

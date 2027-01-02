@@ -1,9 +1,111 @@
 mod:one_shot_test;
 
-use "../../src/formats/one_shot.npk".{count_for, due_value};
+use "../../src/formats/one_shot.npk".{
+    CountRead, CountPoint, count_point, count_interval, count_for, due_value
+};
+use "../../src/formats/clock.npk".{Instant};
+use "../../src/formats/monotonic.npk".{Moment, Health};
 use "../../src/formats/apic_registers.npk".{Response, respond};
 
+func:pair = CountRead(uint64:left, uint32:n, uint64:right) never fails {
+    pass CountRead{ left: Moment{ status: Health.Ready, time: Instant{ ns: left } },
+        count: n, right: Moment{ status: Health.Ready, time: Instant{ ns: right } } };
+};
+
+// The count between the first pair of clock samples must be discarded
+// with them. The next pair is exactly at the allowed width.
+func:delayed = CountRead(int64:i) never fails {
+    if (i == 0i64) { pass raw pair(100u64, 900u32, 50101u64); }
+    pass raw pair(60000u64, 700u32, 110000u64);
+};
+
+func:wide = CountRead(int64:i) never fails {
+    uint64:left = (i =>! uint64) * 100000u64;
+    pass raw pair(left, 100u32 - (i =>! uint32), left + 50001u64);
+};
+
+func:eighth = CountRead(int64:i) never fails {
+    if (i == 7i64) { pass raw pair(~0u64 - 3u64, 1u32, ~0u64); }
+    pass raw wide(i);
+};
+
+func:ninth = CountRead(int64:i) never fails {
+    if (i >= 8i64) { pass raw pair(900000u64, 1u32, 900002u64); }
+    pass raw wide(i);
+};
+
+// A retry after an invalid sample would see an apparently usable pair.
+func:stopped = CountRead(int64:i) never fails {
+    if (i == 0i64) { pass raw pair(10u64, 0u32, 20u64); }
+    pass raw pair(30u64, 1u32, 40u64);
+};
+
+func:backwards = CountRead(int64:i) never fails {
+    if (i == 0i64) { pass raw pair(20u64, 4u32, 10u64); }
+    pass raw pair(30u64, 1u32, 40u64);
+};
+
+func:reversed_retry = CountRead(int64:i) never fails {
+    if (i == 0i64) { pass raw wide(i); }
+    pass raw pair(50000u64, 9u32, 50004u64);
+};
+
+func:bad_left = CountRead(int64:i) never fails {
+    CountRead:r = raw wide(i);
+    if (i == 0i64) { r.left.status = Health.Offline; pass r; }
+    pass raw pair(60000u64, 7u32, 60001u64);
+};
+
+func:bad_right = CountRead(int64:i) never fails {
+    CountRead:r = raw pair(10u64, 7u32, 20u64);
+    if (i == 0i64) { r.right.status = Health.Stalled; pass r; }
+    pass raw pair(30u64, 1u32, 40u64);
+};
+
+func:bad_retry = CountRead(int64:i) never fails {
+    if (i == 0i64) { pass raw wide(i); }
+    CountRead:r = raw pair(60000u64, 7u32, 60001u64);
+    if (i == 1i64) { r.right.status = Health.Saturated; pass r; }
+    pass raw pair(70000u64, 5u32, 70001u64);
+};
+
+func:observations = bool() never fails {
+    CountPoint:a = CountPoint{ ns: 100u64, count: 60u32 };
+    CountPoint:b = CountPoint{ ns: 10000100u64, count: 50u32 };
+    if (!(raw count_interval(a, b))) { pass false; }
+    b.ns -= 1u64;
+    if (raw count_interval(a, b)) { pass false; }
+    b.ns = 50000100u64;
+    if (!(raw count_interval(a, b))) { pass false; }
+    b.ns += 1u64;
+    if (raw count_interval(a, b)) { pass false; }
+    b.ns = 50u64;
+    if (raw count_interval(a, b)) { pass false; }
+    b.ns = 20000000u64;
+    b.count = 0u32;
+    if (raw count_interval(a, b)) { pass false; }
+    b.count = a.count;
+    if (raw count_interval(a, b)) { pass false; }
+    b.count += 1u32;
+    pass !(raw count_interval(a, b));
+};
+
 func:main = int32(cstring[]:_~argv) {
+    CountPoint?:p = raw count_point(100u64, delayed);
+    if (p == NIL) { exit 15i32; }
+    if ((p ??! Unreachable).ns != 85000u64
+        || (p ??! Unreachable).count != 700u32) { exit 11i32; }
+    CountPoint?:last = raw count_point(0u64, eighth);
+    if (last == NIL || (last ??! Unreachable).ns != ~0u64 - 2u64
+        || (last ??! Unreachable).count != 1u32
+        || raw count_point(0u64, ninth) != NIL) { exit 12i32; }
+    if (raw count_point(0u64, stopped) != NIL || raw count_point(0u64, backwards) != NIL
+        || raw count_point(0u64, reversed_retry) != NIL || raw count_point(101u64, delayed) != NIL
+        || raw count_point(0u64, bad_left) != NIL || raw count_point(0u64, bad_right) != NIL
+        || raw count_point(0u64, bad_retry) != NIL) {
+        exit 13i32;
+    }
+    if (!(raw observations())) { exit 14i32; }
     // Whole, fractional and sub-tick waits at three counts per ten ns.
     if (raw count_for(10u64, 3u64, 10u64) != 3u32
         || raw count_for(11u64, 3u64, 10u64) != 4u32

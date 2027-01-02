@@ -1,0 +1,7 @@
+name = "count-width"
+file = "src/formats/one_shot.npk"
+old = "if (width <= 50000u64) {"
+new = "if (width <= 50001u64) {"
+test = "host"
+case = "one_shot_test"
+expect = "npkos: tests/host/one_shot_test.npk at -{level} failed with status 11"

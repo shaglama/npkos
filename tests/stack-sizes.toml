@@ -81,5 +81,5 @@ main = { O2 = 1208, reason = "The initial boot stack holds the processor survey 
 "early_test::main" = { O0 = 4168, O2 = 3736, reason = "An independent byte per frame checks the 13 MiB early allocation range." }
 "layout_test::main" = { O0 = 8376, O2 = 8248, reason = "Two full CPU blocks check the size, alignment and stride of per-CPU storage." }
 "log_test::main" = { O2 = 1752, reason = "Keep message copies and formatting buffers independent of the log under test." }
-"slabs_test::main" = { O2 = 1544, reason = "The reuse check keeps 128 live block addresses across calls to the allocator." }
+"slabs_test::main" = { O2 = 1528, reason = "The reuse check keeps 128 live block addresses across calls to the allocator." }
 "thread_stacks::main" = { O2 = 1032, reason = "The stack handover test inlines thread table setup beside the boot processor survey." }

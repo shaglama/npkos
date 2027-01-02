@@ -124,6 +124,8 @@ Whoever stops working brings this page up to date. It is for the one who comes n
 
 [M3.24](steps/03-threads-and-time.md#m324-one-interrupt-at-a-deadline) adds local one-shot timers in the APIC test. The [strict timing check](../research/2027-01-01-local-timer.md) found late deliveries under nested KVM. The legacy preemption and idle cases still use IRQ0.
 
+[M3.41](steps/03-threads-and-time.md#m341-resample-a-delayed-apic-counter-read) allows a fresh [countdown sample](patterns.md#calibrating-the-local-countdown) after a slow register read. The 50 µs calibration bound and the 100 µs delivery check are independent.
+
 Preserve the PIC path for serial input and reserve vector 0xfb for deferred switches. Keep the device stack clear of suspended continuations. Keep the [job lifetime checks](../research/findings.md#n28-moving-a-job-between-threads) and the test of all eight error sites before handling a new error. For clock arithmetic see [N27](../research/findings.md#n27-wide-division-needs-runtime-helpers).
 
 [M5.1](steps/05-first-programs.md#m51-linuxs-structures-and-constants) checks the first four Linux layouts against x86-64 headers. Use [the generator](patterns.md#a-linux-structure) for new constants. [M5.2](steps/05-first-programs.md#m52-errors-with-their-names) maps [Linux errors](patterns.md#an-error-becomes-a-number) and `NoMemory`. [M5.3](steps/05-first-programs.md#m53-copying-to-and-from-a-program) checks [program ranges](patterns.md#copying-program-bytes) and stops at the first inaccessible byte. Only the copy test creates these roots. [M5.18](steps/05-first-programs.md#m518-smap-and-the-access-flag) enables SMAP and checks [AC across a timer switch](patterns.md#the-access-flag). M5.4 still needs to mask AC on syscall entry. M5.6 will switch program roots with the thread.
@@ -132,7 +134,9 @@ Preserve the PIC path for serial input and reserve vector 0xfb for deferred swit
 
 [M5.10](steps/05-first-programs.md#m510-reading-a-program) reads [ELF images](patterns.md#reading-an-elf-image) on the host. [M5.22](steps/05-first-programs.md#m522-scripts-and-interpreter-lookup) follows [script and ELF interpreter requests](patterns.md#following-an-interpreter) with a test file provider. M5.12 still needs to map the images and start the program.
 
-[M12.22](steps/12-native-drivers.md#m1222-uefi-memory-descriptors) decodes [OVMF maps](../tests/data/efi/) and checks the free runs on the host. [M12.23](steps/12-native-drivers.md#m1223-one-boot-record-for-every-loader) separates the copied entry counts from the physical spans reserved for the source tables. PVH is the only kernel entry. [M12.24](steps/12-native-drivers.md#m1224-the-x86-zero-page) will read the x86 zero page into the same [boot record](patterns.md#a-boot-record).
+[M12.22](steps/12-native-drivers.md#m1222-uefi-memory-descriptors) decodes [OVMF maps](../tests/data/efi/) and checks the free runs on the host. [M12.23](steps/12-native-drivers.md#m1223-one-boot-record-for-every-loader) separates the copied entry counts from the physical spans reserved for the source tables. [M12.24](steps/12-native-drivers.md#m1224-the-x86-zero-page) reads a [zero page](patterns.md#reading-an-x86-zero-page) into the same boot record in host tests.
+
+[M12.25](steps/12-native-drivers.md#m1225-choose-a-physical-home-for-the-kernel) checks [physical placement](patterns.md#placing-the-kernel) against every linked image in host tests. PVH remains the only kernel entry at 1 MiB. Next, [M12.50](steps/12-native-drivers.md#m1250-boot-the-kernel-at-a-different-physical-address) must boot the same kernel at two bases and check both aliases and the frame inventory before EFI and setup use this path.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

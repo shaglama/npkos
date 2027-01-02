@@ -303,6 +303,12 @@ pass raw after_ns(m.time, delay);
 
 Keep the resulting instant. `deadline_tick(target)` checks the source again and gives an optional absolute tick. Handle a failed conversion or a target already due. `Offline`, `Stalled` and `Saturated` cannot establish elapsed time. Bound every wait independently of the source. The [boot test](../tests/kernel/clock_test.npk) also reads the clock from IRQ0.
 
+## Calibrating the local countdown
+
+During `timer_start`, keep IF clear and the timer masked. Leave the countdown running from the first counter read to the last. Only [the driver](../src/nucleus/apic_timer.npk) reads the register. It returns one `CountRead` with both clock samples and the count by value. The [host test](../tests/host/one_shot_test.npk) supplies the same data from a sequence.
+
+Call [count_point](../src/formats/one_shot.npk) with zero for the first endpoint. For the final endpoint pass the polling time that reached the 10 ms minimum. Only a valid read taking more than 50 µs permits another sample. The next pair must start at or after the previous pair ended. Failure after eight reads, a bad clock or a zero count ends this attempt. Check `count_interval` before subtracting the counts or publishing the measured rate.
+
 ## Reading wall time
 
 Call `wall_time()` through [kernel time](../src/kernel/time.npk) on the boot processor outside interrupts. A missing reading gives `NIL`. The [compiler example](../tests/accept/clock.npk) converts a successful reading with `from_unix`. Keep the nanosecond fraction with its second. Half a second before the epoch is second −1 plus 500,000,000 nanoseconds.
@@ -371,6 +377,33 @@ The [shared record](../src/formats/handoff.npk) separates counts in the kernel c
 Before copying, check `room` with the proposed counts and the actual array capacities. Slot zero holds the kernel command and slot `i + 1` holds module `i`'s name. A missing line has no source span. A supplied empty line occupies its terminator. Only the copied text length belongs in the slice.
 
 Validate the source format in its producer, then check `fits` before publishing. [PVH](../src/formats/pvh.npk) checks every module and name address even before the first write. The [boot CPU](../src/nucleus/boot.npk) takes the capture once, then publishes stage 2. Keep the arrays and reservation scratch in kernel state. For the common readers take a field pointer to the snapshot. Return a scalar count from the helper and slice permanent storage at the caller.
+
+## Reading an x86 zero page
+
+Pass [read_params](../src/formats/boot_params.npk) a 4,096-byte copy and its physical address. For other inputs, list disjoint physical spans in `Copies.ranges` and concatenate their bytes in the same order in `Copies.bytes`. Keep the page separate. A command or record must fit in one span. A high initramfs only needs a descriptor.
+
+The decoder accepts the [setup header](https://docs.kernel.org/arch/x86/boot.html) from version 2.02. It uses the [zero page layout](https://docs.kernel.org/arch/x86/zero-page.html) and the x86 user-space declarations in `asm/bootparam.h`, `asm/setup_data.h` and `linux/screen_info.h`. A command must include a zero within the advertised character limit plus one byte. A linear VESA or EFI mode needs 16, 24 or 32 bits per pixel, enough space for every row and disjoint colour masks.
+
+Use the outputs only on `Status.Ready`. A failed decode may have written scratch rows. Keep the first `setup_count` spans in `taken` unchanged and pass that same array to [reserve](../src/formats/reservations.npk). They cover direct records and indirect payloads, including unknown types. The decoder allows 24 nodes and 64 KiB in total. The [test fixtures](../tests/data/boot/loader.npk) use little-endian fields and deliberately unaligned records.
+
+## Placing the kernel
+
+The [placement model](../src/formats/placement.npk) takes the four `PT_LOAD` headers in [link order](../src/floor/x86_64/kernel.ld). Pass the physical span of the complete readable ELF file. Offsets in the headers are relative to that file. The caller supplies the headers and ensures they belong to it.
+
+First build a complete [memory map](../src/formats/memory_map.npk) with all active tables, stacks, loader records, modules and firmware claims. Use only a successful map. Pass the same [address ceiling](../src/formats/reservations.npk) to `place`. An interval above the first GiB is out of reach during bootstrap. The first MiB stays reserved.
+
+```nitpick
+Transfer[4]:steps = [];
+Placement?:found = raw place(@m, loads, source, cap, steps[0i64...4i64]);
+if (found == NIL) { pass false; }
+Placement:k = found ??! Unreachable;
+```
+
+On refusal all four slots keep their old contents. On success reserve `k.footprint` before allocating anything else. Each transfer copies `input.length` bytes from `input.start` to `output.start`. Zero the remaining bytes of the output. An empty input can still have a large output. The plan performs no writes to physical memory.
+
+Use `loaded_address(@k, address)` to convert a linked address to its physical address. Use `linked_address(@k, physical)` for the inverse. Both stop at the exact image end, before any final page padding. A translation says nothing about access permissions or the presence of a mapping. The boot load loses its high alias at the switch to the kernel root.
+
+The [host checks](../scripts/check-placement.py) use a byte map for generated cases. After a build try `scripts/check-placement.py build/host/placement_test.O2 --images build/O2/{npkos,tables_test}.elf` for a normal image and one with a 2 MiB segment alignment.
 
 ## Reading an ACPI table
 

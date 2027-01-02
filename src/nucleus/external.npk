@@ -5,7 +5,7 @@ mod:external;
 use "./door.npk".{interrupts_save, interrupts_restore, port_in32, port_out32, read_msr};
 use "./cpu.npk".{Processor, Feature, has};
 use "../formats/apic_registers.npk".{APIC_BASE, Mode, live_mode};
-use "./boot.npk".{boot_entries, boot_info, boot_modules};
+use "./boot.npk".{boot_entries, boot_info, boot_modules, boot_setup};
 use "./physical.npk".{memory_regions};
 use "./tables.npk".{PAGE};
 use "./pat.npk".{Cache};
@@ -111,6 +111,9 @@ func:bios = bool(uint64:first, uint64:stop) never fails {
     }
     if (h.framebuffer != NIL && raw touches(first, stop, (h.framebuffer ??! Unreachable).source)) {
         pass false;
+    }
+    for (Span:a in raw boot_setup()) {
+        if (raw touches(first, stop, a)) { pass false; }
     }
     for (Module:m in raw boot_modules()) {
         if (raw touches(first, stop, m.payload) || raw touches(first, stop, m.command.source)) {

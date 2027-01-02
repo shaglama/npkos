@@ -71,6 +71,11 @@ done
 
 echo "[6/7] Host tests at -O0 and -O2"
 scripts/host-test.sh
+for level in O0 O2; do
+    images=()
+    for root in "${roots[@]}"; do images+=("build/$level/$(basename "$root" .npk).elf"); done
+    scripts/check-placement.py "build/host/placement_test.$level" --images "${images[@]}"
+done
 
 echo "[7/7] Boots in QEMU"
 for cpu in max qemu64; do
