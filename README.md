@@ -29,6 +29,8 @@ At startup the kernel [copies the loader’s memory map, module descriptors and 
 
 The [UEFI memory map reader](src/formats/efi_map.npk) runs in host tests. They replay [two OVMF captures](tests/data/efi/) and check which frames remain free after reserving a live loader page. The [x86 zero page reader](src/formats/boot_params.npk) also runs on the host. Its [tests](tests/host/boot_params_test.npk) compare the same boot described by PVH and by the x86 setup protocol.
 
+A [host test](tests/host/placement_test.npk) checks where each linked kernel could fit in RAM. It accounts for the zero-filled part of the image and the last partial page. The running kernel still loads at 1 MiB through PVH.
+
 The kernel [reserves the memory in use at boot](src/formats/reservations.npk) and lists the whole frames that were free before the first allocation. In a 128 MiB guest a [test](tests/kernel/memory_test.npk) fills every free frame and checks that a module still contains every byte of the file QEMU loaded.
 
 The [early allocator](src/nucleus/early.npk) supplies zeroed 4 KiB frames for page tables and aligned 2 MiB blocks for the frame table. A [test kernel](tests/kernel/early_test.npk) starts with dirty memory, checks every byte it receives and runs the allocator to exhaustion.

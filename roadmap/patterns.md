@@ -380,6 +380,25 @@ The decoder accepts the [setup header](https://docs.kernel.org/arch/x86/boot.htm
 
 Use the outputs only on `Status.Ready`. A failed decode may have written scratch rows. Keep the first `setup_count` spans in `taken` unchanged and pass that same array to [reserve](../src/formats/reservations.npk). They cover direct records and indirect payloads, including unknown types. The decoder allows 24 nodes and 64 KiB in total. The [test fixtures](../tests/data/boot/loader.npk) use little-endian fields and deliberately unaligned records.
 
+## Placing the kernel
+
+The [placement model](../src/formats/placement.npk) takes the four `PT_LOAD` headers in [link order](../src/floor/x86_64/kernel.ld). Pass the physical span of the complete readable ELF file. Offsets in the headers are relative to that file. The caller supplies the headers and ensures they belong to it.
+
+First build a complete [memory map](../src/formats/memory_map.npk) with all active tables, stacks, loader records, modules and firmware claims. Use only a successful map. Pass the same [address ceiling](../src/formats/reservations.npk) to `place`. An interval above the first GiB is out of reach during bootstrap. The first MiB stays reserved.
+
+```nitpick
+Transfer[4]:steps = [];
+Placement?:found = raw place(@m, loads, source, cap, steps[0i64...4i64]);
+if (found == NIL) { pass false; }
+Placement:k = found ??! Unreachable;
+```
+
+On refusal all four slots keep their old contents. On success reserve `k.footprint` before allocating anything else. Each transfer copies `input.length` bytes from `input.start` to `output.start`. Zero the remaining bytes of the output. An empty input can still have a large output. The plan performs no writes to physical memory.
+
+Use `loaded_address(@k, address)` to convert a linked address to its physical address. Use `linked_address(@k, physical)` for the inverse. Both stop at the exact image end, before any final page padding. A translation says nothing about access permissions or the presence of a mapping. The boot load loses its high alias at the switch to the kernel root.
+
+The [host checks](../scripts/check-placement.py) use a byte map for generated cases. After a build try `scripts/check-placement.py build/host/placement_test.O2 --images build/O2/{npkos,tables_test}.elf` for a normal image and one with a 2 MiB segment alignment.
+
 ## Reading an ACPI table
 
 After `prepare_blocks` on the boot CPU with the kernel root active, pass `raw boot_rsdp()` and caller storage to [read_directory](../src/kernel/firmware.npk). Only `NIL` selects the BIOS search. A supplied but unusable address, including zero, fails. Zero as the returned length means there is no usable copy. Only pass the exact successful prefix to `find_table`, together with a four-byte signature and a separate destination. That call returns the byte count of the first matching table it can copy, or zero. On failure either destination may contain partial data.

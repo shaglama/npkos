@@ -1,0 +1,7 @@
+name = "placement-tail"
+file = "src/formats/placement.npk"
+old = "stop = s.physical + s.size;"
+new = "stop = s.physical + s.file_size;"
+test = "host"
+case = "placement_test"
+expect = "page boundaries: placement test exited 11"

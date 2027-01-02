@@ -1,0 +1,241 @@
+mod:placement_test;
+
+use "../../src/formats/elf.npk".{Segment, PT_LOAD};
+use "../../src/formats/handoff.npk".{Snapshot, Module, Origin};
+use "../../src/formats/reservations.npk".{Plan, reserve};
+use "../../src/formats/memory_map.npk".{
+    Entry, Span, Region, Boundary, Kind, MemoryMap, memory_map, normalize
+};
+use "../../src/formats/placement.npk".{
+    Placement, Transfer, place, loaded_address, linked_address
+};
+
+fixed uint64:FIRST = 1048576u64;
+fixed uint64:PAGE = 4096u64;
+fixed uint64:LINK = 0u64 -% 2146435072u64;
+fixed uint64:LIMIT = 1073741824u64;
+
+func:span = Span(uint64:p, uint64:n) never fails {
+    pass Span{ start: p, length: n };
+};
+
+func:image = NIL(Segment[]:loads) never fails {
+    for (int64:i in 0i64...4i64) {
+        uint64:d = (i =>! uint64) * PAGE;
+        loads[i] = Segment{ kind: PT_LOAD, flags: 5u32, offset: PAGE + d,
+            address: LINK + d, physical: FIRST + d, file_size: 32u64,
+            size: 32u64, alignment: PAGE };
+    }
+    loads[2].flags = 4u32;
+    loads[3].flags = 6u32;
+    loads[3].size = PAGE + 1u64;
+    pass NIL;
+};
+
+func:untouched = bool(fixed Transfer[]:steps) never fails {
+    for (int64:i in 0i64...4i64) {
+        Transfer:t = steps[i];
+        if (t.output.start != 91u64 || t.input.length != 92u64 || t.flags != 93u32
+            || t.output.length != 94u64 || t.input.start != 95u64) { pass false; }
+    }
+    pass true;
+};
+
+// Four pages fit before the module. The fifth contains one byte of BSS.
+// No other run fits, even though there are enough free pages in total.
+func:collision = bool(Boundary[]:work, MemoryMap->:m, fixed Segment[]:loads,
+    Transfer[]:steps) never fails {
+    Entry[1]:ram = [];
+    ram[0] = Entry{ start: 0u64, length: FIRST + 13u64 * PAGE + 32u64, kind: 1u32 };
+    Snapshot[1]:h = [];
+    h[0].origin = Origin.ZeroPage;
+    h[0].entry_count = 1i64;
+    h[0].module_count = 1i64;
+    h[0].record = raw span(FIRST + 8u64 * PAGE, PAGE);
+    Module[1]:mods = [];
+    mods[0].payload = raw span(FIRST + 4u64 * PAGE, 1u64);
+    Span:source = raw span(FIRST + 9u64 * PAGE, PAGE * 4u64 + 32u64);
+    Span[11]:taken = [];
+    if (raw reserve(work, m, ram[0i64...1i64], @h[0], mods[0i64...1i64], source,
+        LIMIT, taken[0i64...11i64]) != Plan.Ready || m.totals.free_bytes != 7u64 * PAGE) {
+        pass false;
+    }
+    pass raw place(m, loads, source, LIMIT, steps) == NIL && raw untouched(steps);
+};
+
+func:invalid = bool(Boundary[]:work, MemoryMap->:m, Segment[]:loads,
+    Transfer[]:steps) never fails {
+    Entry[1]:ram = [];
+    ram[0] = Entry{ start: 0u64, length: ~0u64, kind: 1u32 };
+    Span[1]:none = [];
+    if (!(raw normalize(work, m, ram[0i64...1i64], none[0i64...0i64], NIL))) { pass false; }
+    Span:source = raw span(2u64 * FIRST, 5u64 * PAGE);
+    if (raw place(m, loads[0i64...3i64], source, LIMIT, steps) != NIL
+        || raw place(m, loads, source, LIMIT, steps[0i64...3i64]) != NIL
+        || raw place(m, loads, raw span(~0u64, 2u64), ~0u64, steps) != NIL
+        || raw place(m, loads, raw span(LIMIT - 4u64 * PAGE, 5u64 * PAGE),
+            ~0u64, steps) != NIL
+        || raw place(m, loads, raw span(FIRST, 4u64 * PAGE + 31u64), LIMIT, steps) != NIL) {
+        pass false;
+    }
+    for (int64:i in 0i64...4i64) {
+        Segment:s = loads[i];
+        for (int64:j in 0i64...16i64) {
+            loads[i] = s;
+            if (j == 0i64) { loads[i].flags = 7u32; }
+            if (j == 1i64) { loads[i].flags = s.flags ^ 1u32; }
+            if (j == 2i64) { loads[i].address += 1u64; }
+            if (j == 3i64) { loads[i].physical += PAGE; }
+            if (j == 4i64) { loads[i].offset = ~0u64; }
+            if (j == 5i64) { loads[i].offset += 1u64; }
+            if (j == 6i64) { loads[i].alignment = 3u64 * PAGE; }
+            if (j == 7i64) { loads[i].alignment = 0u64; }
+            if (j == 8i64) { loads[i].size = ~0u64; }
+            if (j == 9i64) { loads[i].size = 0u64; }
+            if (j == 10i64) { loads[i].file_size = s.size + 1u64; }
+            if (j == 11i64) { loads[i].kind = 4u32; }
+            if (j == 12i64) { loads[i].offset = 0u64; }
+            if (j == 13i64) { loads[i].physical = ~0u64; }
+            if (j == 14i64) { loads[i].alignment = 2u64 * PAGE; }
+            if (j == 15i64) { loads[i].file_size = ~0u64; }
+            if (raw place(m, loads, source, LIMIT, steps) != NIL) { pass false; }
+        }
+        loads[i] = s;
+    }
+    pass raw untouched(steps);
+};
+
+// The 512 longer runs are all beyond bootstrap reach. The only usable
+// interval ends exactly at the identity limit and is absent from runs.
+func:omitted = bool(Boundary[]:work, MemoryMap->:m, fixed Segment[]:loads,
+    Transfer[]:steps) never fails {
+    List<Entry>:rows = raw list_init::<Entry>(513i64);
+    uint64:base = LIMIT - 5u64 * PAGE;
+    drop list_push(@rows, Entry{ start: base, length: 5u64 * PAGE, kind: 1u32 });
+    for (int64:i in 1i64...513i64) {
+        uint64:p = LIMIT + (i =>! uint64) * 8u64 * PAGE;
+        drop list_push(@rows, Entry{ start: p, length: 6u64 * PAGE, kind: 1u32 });
+    }
+    Span[1]:none = [];
+    uint64:cap = 2u64 * LIMIT;
+    if (!(raw normalize(work, m, rows[0i64...rows.count], none[0i64...0i64], cap))
+        || m.run_count != 512i64 || m.runs[0].start <= LIMIT
+        || m.totals.omitted_bytes != 5u64 * PAGE) { pass false; }
+    Span:source = raw span(FIRST, 5u64 * PAGE);
+    if (raw place(m, loads, source, LIMIT - 1u64, steps) != NIL
+        || !(raw untouched(steps))) { pass false; }
+    Placement?:k = raw place(m, loads, source, cap, steps);
+    pass k != NIL && (k ??! Unreachable).footprint.start == base;
+};
+
+func:number = uint64(fixed uint8[]:b, int64:p, int64:n) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...n) {
+        v = v | ((b[p + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+// Each packet starts with six words, four ELF64 program headers,
+// six firmware records and two live spans (page tables and stack).
+func:sample = bool(fixed uint8[]:b, Boundary[]:work, MemoryMap->:m, Segment[]:loads,
+    Transfer[]:steps) never fails {
+    Span:source = raw span(raw number(b, 0, 8), raw number(b, 8, 8));
+    uint64:cap = raw number(b, 16, 8);
+    uint64:want = raw number(b, 24, 8);
+    uint64:size = raw number(b, 32, 8);
+    uint64:pages = raw number(b, 40, 8);
+    int64:p = 48i64;
+    for (int64:i in 0i64...4i64) {
+        loads[i] = Segment{ kind: raw number(b, p, 4) =>! uint32,
+            flags: raw number(b, p + 4, 4) =>! uint32, offset: raw number(b, p + 8, 8),
+            address: raw number(b, p + 16, 8), physical: raw number(b, p + 24, 8),
+            file_size: raw number(b, p + 32, 8), size: raw number(b, p + 40, 8),
+            alignment: raw number(b, p + 48, 8) };
+        p += 56i64;
+    }
+    Entry[6]:rows = [];
+    for (int64:i in 0i64...6i64) {
+        rows[i] = Entry{ start: raw number(b, p, 8), length: raw number(b, p + 8, 8),
+            kind: raw number(b, p + 16, 4) =>! uint32 };
+        p += 20i64;
+    }
+    Span[2]:live = [];
+    for (int64:i in 0i64...2i64) {
+        live[i] = raw span(raw number(b, p, 8), raw number(b, p + 8, 8));
+        p += 16i64;
+    }
+    if (!(raw normalize(work, m, rows[0i64...6i64], live[0i64...2i64], cap))) { pass false; }
+    Placement?:found = raw place(m, loads, source, cap, steps);
+    if (want == 0u64) { pass found == NIL; }
+    if (found == NIL) { pass false; }
+    Placement:k = found ??! Unreachable;
+    if (k.footprint.start != want || k.footprint.length != pages || k.size != size
+        || raw loaded_address(@k, LINK - 1u64) != NIL
+        || raw loaded_address(@k, LINK + size) != NIL
+        || raw linked_address(@k, want - 1u64) != NIL
+        || raw linked_address(@k, want + size) != NIL
+        || raw linked_address(@k, ~0u64) != NIL) { pass false; }
+    for (int64:i in 0i64...4i64) {
+        Segment:s = loads[i];
+        Transfer:t = steps[i];
+        uint64:dest = want + (s.address - LINK);
+        if (t.flags != s.flags || t.input.start != source.start + s.offset
+            || t.input.length != s.file_size || t.output.start != dest
+            || t.output.length != s.size
+            || (raw loaded_address(@k, s.address) ?? 0u64) != dest
+            || (raw linked_address(@k, dest + s.size - 1u64) ?? 0u64)
+                != s.address + s.size - 1u64) { pass false; }
+    }
+    pass true;
+};
+
+func:run_cases = int32(Boundary[]:work, Region[]:regions, Span[]:runs) never fails {
+    MemoryMap:m = raw memory_map(regions, runs);
+    Segment[4]:headers = [];
+    Segment[]:loads = headers[0i64...4i64];
+    Transfer[4]:out = [];
+    Transfer[]:steps = out[0i64...4i64];
+    for (int64:i in 0i64...4i64) {
+        steps[i] = Transfer{ input: raw span(95u64, 92u64),
+            output: raw span(91u64, 94u64), flags: 93u32 };
+    }
+    drop image(loads);
+    if (!(raw collision(work, @m, loads, steps))) { pass 11i32; }
+    if (!(raw invalid(work, @m, loads, steps))) { pass 12i32; }
+    if (!(raw omitted(work, @m, loads, steps))) { pass 16i32; }
+    Result<string>:input = read_stdin();
+    if (input.is_error) { pass 13i32; }
+    fixed uint8[]:b = string_bytes(input.value);
+    if (b.len == 0i64 || b.len % 424i64 != 0i64) { pass 14i32; }
+    for (int64:i in 0i64...b.len / 424i64) {
+        if (!(raw sample(b[i * 424i64...(i + 1i64) * 424i64], work, @m, loads, steps))) {
+            pass 15i32;
+        }
+    }
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    List<Boundary>:work = raw list_init::<Boundary>(1026i64);
+    List<Region>:regions = raw list_init::<Region>(1026i64);
+    for (int64:i in 0i64...1026i64) {
+        drop list_push(@work, Boundary{ at: 0u64, kind: Kind.Gap, enter: false, claimed: false });
+        drop list_push(@regions, Region{ start: 0u64, length: 0u64, kind: Kind.Gap, claimed: false });
+    }
+    Span[512]:runs = [];
+    exit raw run_cases(work[0i64...work.count], regions[0i64...regions.count], runs[0i64...512i64]);
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 1
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, LimitViolated, MachineFault, OutOfBounds, ShiftRange,
+         StackExhausted, Unreachable, WildLeak, errors.EACCES, errors.EINVAL,
+         errors.EIO, errors.ENOEXEC) { exit 1i32; },
+        // until here
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};
