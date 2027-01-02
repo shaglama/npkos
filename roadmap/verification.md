@@ -12,7 +12,7 @@ To add a fault, copy [its definition](../tests/faults/m1.4-lost-trail.toml) to a
 
 | `test` | What runs |
 | :--- | :--- |
-| `boot` | One exact `case` from [the boot tests](../tests/boot/cases.toml) on the emulated `max` CPU at both levels. Match one diagnostic line or the entire failure up to the expected output. |
+| `boot` | One exact `case` from [the boot tests](../tests/boot/cases.toml) on the emulated `max` CPU at both levels. Match one diagnostic line or the entire failure up to the expected output. A [source marker](../tests/faults/m3.40-pending-turn.toml) such as `{at: src/nucleus/preempt_probe.npk#pending_turn}` follows the line after the edit. |
 | `host` | One program in [tests/host](../tests/host/) at both levels. Set `case` to its name without `.npk`. Match the entire failure message, as in [efi-stride](../tests/faults/m12.22-efi-stride.toml). Use `{level}` for the exact `O0` or `O2` in a [status diagnostic](../tests/faults/m12.23-boot-count.toml). |
 | `registers` | The optimized `machine` image and the [load counter](../scripts/check-registers.py) |
 | `layout` | [Generated layout comparison](../scripts/layout.py) |

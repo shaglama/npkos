@@ -383,8 +383,9 @@ func:transfer_tick = NIL(bool:pending) never fails {
     if (mask != (original & 0FAhexu8) || !(raw takeover()) || raw takeover()
         || raw interrupts_save()
         || s.timer_goal.load() != LOCAL_TIMER || raw port_in8(21hexi64) != (mask | 1u8)
-        || q.charged_until <= prior || q.turn_end != target || t.interrupts.load() != 0u64
-        || (pending && !(raw requested()))) { !!! Unreachable; }
+        || q.charged_until <= prior || q.turn_end != target
+        || t.interrupts.load() != 0u64) { !!! Unreachable; }
+    if (pending && !(raw requested())) { !!! Unreachable; }  // at: pending_turn
     if (raw requested()) {
         if (t.armed != 0u64) { !!! Unreachable; }
     } else if (t.armed != 1u64 || t.target != target) { !!! Unreachable; }

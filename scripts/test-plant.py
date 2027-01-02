@@ -14,7 +14,7 @@ class PlantedFaults(unittest.TestCase):
         required = {"moved-field", "busy-tss", "unused-load", "swapped-registers",
                     "lost-trail", "double-fault-stack", "lost-limit", "missing-eoi",
                     "early-exit", "unqualified-errors", "efi-stride", "boot-count",
-                    "setup-cycle", "placement-tail", "count-width", "count-retry"}
+                    "setup-cycle", "placement-tail", "pending-turn", "count-width", "count-retry"}
         self.assertFalse(required - names, required - names)
 
     def test_unique_site(self):
@@ -39,6 +39,17 @@ class PlantedFaults(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "clean test failed"):
                 replay(fault)
             check.assert_called_once()
+
+    def test_moved_diagnostic(self):
+        fault = next(item for item in faults() if item.name == "pending-turn")
+        path = "src/nucleus/preempt_probe.npk"
+        lines = (ROOT / path).read_text().splitlines()
+        line, = (n for n, text in enumerate(lines, 1) if text.endswith("at: pending_turn"))
+        assertion = lines[line - 1]
+        moved = replace(fault, file=path, old=assertion, new="\n" + assertion)
+        report = f"  at ../../{path}:{line + 1}"
+        with mock_patch("plant.check", side_effect=[None, None, report, report]):
+            replay(moved)
 
     def test_short_output(self):
         fault = next(item for item in faults() if item.name == "early-exit")

@@ -150,12 +150,7 @@ def call_sites(image):
     return calls
 
 
-def expected(case, image, kvm):
-    root = source(case["kernel"])
-    if "checks" in case:
-        # Match every byte, including order, duplicate names and the final marker.
-        return ("".join(f"ok {name}\r\n" for name in case["checks"]) + "fine\r\n").encode()
-
+def source_lines(root, text):
     def number(match):
         path = ROOT / match[1] if match[1] else root
         if not path.resolve().is_relative_to(ROOT) or not path.is_file():
@@ -166,6 +161,15 @@ def expected(case, image, kvm):
         if len(found) != 1:
             sys.exit(f"boot-test: {len(found)} lines of {path} end with '{mark}'")
         return str(found[0])
+
+    return re.sub(r"\{at: (?:([\w./-]+\.npk)#)?(\w+)\}", number, text)
+
+
+def expected(case, image, kvm):
+    root = source(case["kernel"])
+    if "checks" in case:
+        # Match every byte, including order, duplicate names and the final marker.
+        return ("".join(f"ok {name}\r\n" for name in case["checks"]) + "fine\r\n").encode()
 
     def symbol(match):
         address = symbols(image).get(match[1])
@@ -185,7 +189,7 @@ def expected(case, image, kvm):
             address = 0xffff800000000000 + (address - 0xffffffff80000000)
         return f"{address:016x}"
 
-    text = re.sub(r"\{at: (?:([\w./-]+\.npk)#)?(\w+)\}", number, case["serial"].removeprefix("\n"))
+    text = source_lines(root, case["serial"].removeprefix("\n"))
     text = re.sub(r"\{(linked|window): (\w+)\}", target, text)
     text = re.sub(r"\{call: ([\w.]+) to ([\w.]+)\}", call, text)
     text = re.sub(r"\{symbol: (\w+)\}", symbol, text)

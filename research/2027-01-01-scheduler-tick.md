@@ -214,3 +214,17 @@ After merging main through #103 on 2027-01-01 on the same machine, the reservati
 kernel state. The two preemption exceptions remain unnecessary. `scripts/test.sh` passed 1,028 boots
 and both KVM commands above passed 20 each. I repeated the three share commands on CPU 3 and saw
 32.771% to 34.326%. Beforehand `mpstat -P ALL 3 1` reported 7.72% idle overall and 14.39% on CPU 3.
+
+## Shared countdown calibration
+
+On 2027-01-01 on the same 16-vCPU Xeon Gold 6146 guest, I merged main through #106 and used
+the [M3.41 sampler](../src/formats/one_shot.npk) for the scheduler. With QEMU 8.2.2 and LLVM
+20.1.8, `scripts/test.sh` passed 1,028 emulated boots. Both KVM commands above passed 20 each.
+`scripts/plant.py pending-turn` cleared the request immediately after the final charge.
+The unchanged kernels passed and the edited kernels failed at the [pending request
+check](../src/nucleus/preempt_probe.npk) at both optimization levels. The runner finds the
+line marked `at: pending_turn` in the edited tree.
+
+`mpstat -P ALL 3 1` reported 19.93% idle overall after emulation. Before the three share
+commands above on CPU 0, it reported 47.29% idle overall and 82.33% on CPU 0. Worker shares
+ranged from 33.184% to 33.471%. I left the idle KVM latency check open.

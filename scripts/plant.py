@@ -2,7 +2,7 @@
 """Replay all planted faults, or one by name, in disposable source trees."""
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 from pathlib import Path
 import re
@@ -44,6 +44,18 @@ def boot_case(tree, name):
     return cases[0]
 
 
+def boot_diagnostic(tree, fault):
+    case = boot_case(tree, fault.case)
+    if "{at:" not in fault.expect:
+        return fault
+    harness = run_path(str(tree / "scripts/boot-test.py"))
+    root = harness["source"](case["kernel"])
+    expected = harness["source_lines"](root, fault.expect)
+    if "{at:" in expected:
+        raise ValueError(f"invalid line marker in {fault.expect!r}")
+    return replace(fault, expect=expected)
+
+
 def load(path):
     with path.open("rb") as file:
         row = tomllib.load(file)
@@ -56,7 +68,7 @@ def load(path):
     if not relative.parts or relative.parts[0] not in DIRECTORIES or ".." in relative.parts:
         raise ValueError("fault file must be under src, scripts or tests")
     if fault.test == "boot":
-        boot_case(ROOT, fault.case)
+        boot_diagnostic(ROOT, fault)
     elif fault.test == "host":
         if (not re.fullmatch(r"[a-z0-9_]+", fault.case)
                 or not (ROOT / "tests/host" / (fault.case + ".npk")).is_file()):
@@ -152,6 +164,9 @@ def replay(fault):
                 raise RuntimeError(f"clean test failed at {level or fault.test}\n{problem}")
         target = tree / fault.file
         target.write_text(patch(target.read_text(), fault.old, fault.new))
+        if fault.test == "boot" and "{at:" in fault.expect:
+            # The planted edit can move the assertion to a different line.
+            fault = boot_diagnostic(tree, fault)
         for level in levels:
             try:
                 verify(fault, check(tree, fault, level), level)

@@ -798,9 +798,9 @@ The [host test](../../tests/host/monotonic_test.npk) failed with an unconditiona
 
 **State** in work (m3.40/scheduler-tick)
 
-**As built** The [scheduler tick](../../src/nucleus/scheduler_tick.npk) charges the elapsed part of the current turn when the [PIC](../../src/nucleus/pic.npk) masks IRQ0 and stops recurring edges. The next committed worker gets a fresh 4 ms deadline. A switch to idle cancels the arm. The [probe](../../src/nucleus/preempt_probe.npk) checks the original deadline during a partial turn and holds a pin across expiry with another edge pending. Clearing the pending request after the last charge failed at both compiler levels.
+**As built** The [scheduler tick](../../src/nucleus/scheduler_tick.npk) charges the elapsed part of the current turn when the [PIC](../../src/nucleus/pic.npk) masks IRQ0 and stops recurring edges. The next committed worker gets a fresh 4 ms deadline. A switch to idle cancels the arm. The [probe](../../src/nucleus/preempt_probe.npk) checks the original deadline during a partial turn and holds a pin across expiry with another edge pending. Clearing the pending request after the last charge failed at both compiler levels. Replay with `scripts/plant.py pending-turn`.
 
-The [guest results](../../research/2027-01-01-scheduler-tick.md) cover the two local timer modes, the three workers and the remaining timing check. Under load both calibration stages could lose observations. Counter 2 now excludes imprecisely observed edges within the original 30 intervals. The APIC countdown resamples an endpoint with a wide bracket.
+The [guest results](../../research/2027-01-01-scheduler-tick.md) cover the two local timer modes, the three workers and the remaining timing check. Counter 2 excludes imprecisely observed edges within the original 30 intervals. The scheduler uses the [M3.41](#m341-resample-a-delayed-apic-counter-read) countdown sampler when TSC deadline mode is unavailable.
 
 ### M3.41 Resample a delayed APIC counter read
 
