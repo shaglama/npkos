@@ -1113,7 +1113,7 @@ The [fault](../../tests/faults/m12.60-inclusive-end.toml) turned the final byte 
 
 **Do** Decode a complete device descriptor and walk one complete configuration in a stable copy. Bound every descriptor by the returned total. Skip extensions and unknown descriptors by their declared lengths. Check interface numbers, default and alternate settings, endpoint counts and ownership before returning a view. Control endpoints use both directions.
 
-**Done when** both host builds check every prefix of small examples, a descriptor above byte 255, exhausted scratch space, unknown types, repeated endpoints, different alternates and malformed tails. No endpoint of an unselected setting is returned. M12.62 handles language IDs and strings. M12.39 retains speed and companion checks, integration of the readers, the hundred real captures and the hour of generated inputs before binding.
+**Done when** both host builds check every prefix of small examples, a descriptor above byte 255, exhausted scratch space, unknown types, repeated endpoints, different alternates and malformed tails. No endpoint of an unselected setting is returned. M12.62 handles language IDs and strings. M12.63 checks speeds and companions. M12.39 retains integration of the readers, the hundred real captures and the hour of generated inputs before binding.
 
 **Must catch** a descriptor of length zero in a configuration with a correct total, after a complete default setting.
 
@@ -1133,7 +1133,7 @@ The [host cases](../../scripts/check-usb.py) reach 65,535 bytes, 255 interfaces 
 
 **Do** Read the language IDs in descriptor zero separately from the ordinary strings. Require a complete bounded copy. Decode UTF-16LE to counted UTF-8 in caller storage. Preserve every scalar including zero. On a bad length, invalid encoding or insufficient space leave the output unchanged. Share the conversion with EFI and keep EFI's own size and terminator rules.
 
-**Done when** both host builds agree with a separate codec for every Unicode scalar, reject isolated surrogates and every proper prefix of small descriptors, and check the longest language list, the largest UTF-8 result and short buffers. Repeat the EFI option tests and OVMF boots at both levels. M12.39 still requires speed and companion checks, integration, the hundred captures and the hour of generated inputs.
+**Done when** both host builds agree with a separate codec for every Unicode scalar, reject isolated surrogates and every proper prefix of small descriptors, and check the longest language list, the largest UTF-8 result and short buffers. Repeat the EFI option tests and OVMF boots at both levels. M12.63 checks speeds and companions. M12.39 still requires integration, the hundred captures and the hour of generated inputs.
 
 **Must catch** silently dropping a final U+0000 from a USB string as if it terminated an EFI command.
 
@@ -1157,4 +1157,8 @@ The [host test](../../scripts/check-usb-strings.py) checks every scalar and all 
 
 **Must catch** treating the two-bit value 3 in a high-speed periodic packet size as four transactions in one microframe.
 
-**State** in work (m12.63/usb-pipes)
+**State** done (#125)
+
+**As built** The [reader](../../src/formats/usb.npk) checks the negotiated speed against endpoint zero and all endpoints of every alternate. Each SuperSpeed endpoint consumes its own companion, including any extension bytes. The [checked view](../patterns.md#checking-usb-pipes) keeps the speed and borrows the configuration. A lookup copies the endpoint limits, including bytes per service interval and the requested period in microseconds.
+
+The [host test](../../scripts/check-usb-pipes.py) covers every endpoint zero code at each speed and every packet word for a high-speed interrupt endpoint. The [replay](../../research/2027-01-02-usb.md#pipe-limits-at-the-negotiated-speed) checks the published devices at their reported connection speeds. The [planted fault](../../tests/faults/m12.63-usb-transactions.toml) allowed four transactions in one microframe. Both builds caught the unexpected success at exit 5. M12.39 still needs to connect the readers, resolve string references and feedback relationships, and check power before binding.

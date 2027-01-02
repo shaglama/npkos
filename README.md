@@ -133,7 +133,7 @@ The [ACPI reader](src/kernel/firmware.npk) follows the loader's root pointer or 
 
 The [platform tests](research/2027-01-01-platform.md) read the high precision event timer, PCI configuration ranges and serial console settings from firmware. They check the descriptions against Q35 guests and captured Lenovo and Sun records. Discovering a device leaves it untouched.
 
-The [USB reader](src/formats/usb.npk) checks copied device and configuration descriptors. [Host tests](scripts/check-usb.py) select one alternate setting at a time and check which endpoints it exposes. The [string tests](scripts/check-usb-strings.py) check language IDs and conversion from UTF-16LE to UTF-8. The kernel does not yet enumerate USB devices.
+The [USB reader](src/formats/usb.npk) checks copied device and configuration descriptors. [Host tests](scripts/check-usb.py) select one alternate setting at a time and check which endpoints it exposes. The [pipe tests](scripts/check-usb-pipes.py) check packet sizes, service intervals and SuperSpeed companions at the negotiated speed. The [string tests](scripts/check-usb-strings.py) check language IDs and conversion from UTF-16LE to UTF-8. The kernel does not yet enumerate USB devices.
 
 A [two-node guest](research/2027-01-01-locality.md) checks which memory is near each processor and how far apart the nodes are in each direction. A second guest without locality tables uses one domain. These tests leave the allocator and scheduler unchanged.
 

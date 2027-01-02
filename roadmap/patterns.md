@@ -362,6 +362,18 @@ Give the [reader](../src/formats/usb.npk) an unchanged private copy of the bytes
 
 The reader checks structure. Keep class data, packet sizes, intervals, power, companion descriptors and string indices untrusted until their own checks pass. Selecting a view sends no request to the device.
 
+## Checking USB pipes
+
+Use the [device and configuration](#reading-a-usb-configuration) from the same enumeration. The device's `bcdUSB` identifies a specification revision. Take the actual link speed from the port.
+
+1. Call `raw usb_pipes(d, c, speed)` with `Speed.Low`, `Full`, `High`, `Super` (5 Gbit/s), `Plus10` or `Plus20`. Both 10 Gbit/s links use `Plus10`. Even a malformed companion in an unselected alternate gives `NIL`.
+2. Keep the [configuration copy alive](../tests/refuse/return_usb_pipes.npk) and unchanged. The view `p` keeps the [speed](../tests/refuse/replace_usb_speed.npk) and the packet size in bytes for endpoint zero in `p.control`. Read a fresh copy and start again after a speed change.
+3. Use `raw usb_pipe(@p, number, alternate, index)` for a zero-based endpoint position within that setting. Check for `NIL` before using the [copied fields](../tests/accept/usb_views.npk).
+
+`packet` counts bytes per packet, `burst` counts packets per transaction and `transactions` counts transactions per service interval. The last two counts start at one. For periodic transfers use `period_us` for the requested interval and `bytes` for the payload budget. A companion can request less than the product of the three limits. A zero budget offers no payload. For bulk and control both periodic fields are zero. A bulk endpoint's `streams` is the decoded count, zero if unsupported.
+
+The [checks](../scripts/check-usb-pipes.py) cover the limits of individual pipes. Resolving feedback pairs and string references, checking available power and scheduling transfers remain separate work.
+
 ## Reading USB strings
 
 The [USB reader](../src/formats/usb.npk) takes an exact, stable copy of one complete reply. The device returns the same descriptor type for language IDs and for text. Keep the index from the request. A zero name index in a device, configuration or interface means that name is absent.
