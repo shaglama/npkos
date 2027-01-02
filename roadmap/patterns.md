@@ -303,6 +303,12 @@ pass raw after_ns(m.time, delay);
 
 Keep the resulting instant. `deadline_tick(target)` checks the source again and gives an optional absolute tick. Handle a failed conversion or a target already due. `Offline`, `Stalled` and `Saturated` cannot establish elapsed time. Bound every wait independently of the source. The [boot test](../tests/kernel/clock_test.npk) also reads the clock from IRQ0.
 
+## Calibrating the local countdown
+
+During `timer_start`, keep IF clear and the timer masked. Leave the countdown running from the first counter read to the last. Only [the driver](../src/nucleus/apic_timer.npk) reads the register. It returns one `CountRead` with both clock samples and the count by value. The [host test](../tests/host/one_shot_test.npk) supplies the same data from a sequence.
+
+Call [count_point](../src/formats/one_shot.npk) with zero for the first endpoint. For the final endpoint pass the polling time that reached the 10 ms minimum. Only a valid read taking more than 50 µs permits another sample. The next pair must start at or after the previous pair ended. Failure after eight reads, a bad clock or a zero count ends this attempt. Check `count_interval` before subtracting the counts or publishing the measured rate.
+
 ## Reading wall time
 
 Call `wall_time()` through [kernel time](../src/kernel/time.npk) on the boot processor outside interrupts. A missing reading gives `NIL`. The [compiler example](../tests/accept/clock.npk) converts a successful reading with `from_unix`. Keep the nanosecond fraction with its second. Half a second before the epoch is second −1 plus 500,000,000 nanoseconds.

@@ -288,6 +288,8 @@ Time starts at [installation](../src/nucleus/timekeeper.npk), after calibration 
 
 The [local timer](../src/nucleus/apic_timer.npk) in the APIC test kernel holds one absolute deadline. It uses TSC deadline mode or measures the divided countdown against the installed clock. The initial count rounds up and saturates at 32 bits. Every delivery on vector `0xf1` acknowledges the controller, checks the armed flag and compares the latest time to the current deadline. An early interrupt starts another count. A due interrupt clears the arm before the callback, which can immediately install another one. With a failed clock reading the handler stops the timer and records failure. The PIC and the local timer share a claim so only one can supply ticks.
 
+For [countdown calibration](patterns.md#calibrating-the-local-countdown), each endpoint uses a register read between clock samples at most 50 µs apart. A wider interval discards that count. The driver can read up to eight times at each endpoint while the same countdown runs. A calibration needs falling counts and 10 to 50 ms between accepted midpoints. This setup step precedes delivery of any deadline.
+
 The [journal](../src/nucleus/journal.npk) keeps its 256-byte record. Nonnegative stamps count early IRQ0 deliveries. Negative stamps hold the complement of elapsed microseconds, which fit in 55 bits even at the last nanosecond. Each record carries its own units. The log uses the last good time during a stall and stays on the early format if calibration fails. See [the measurements](../research/2027-01-01-monotonic.md).
 
 ## Civil time

@@ -1,0 +1,7 @@
+name = "count-retry"
+file = "src/formats/one_shot.npk"
+old = "for (int64:i in 0i64...8i64) {"
+new = "for (int64:i in 0i64...1i64) {"
+test = "host"
+case = "one_shot_test"
+expect = "npkos: tests/host/one_shot_test.npk at -{level} failed with status 15"

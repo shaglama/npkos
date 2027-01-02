@@ -784,7 +784,7 @@ The [host test](../../tests/host/monotonic_test.npk) failed with an unconditiona
 
 ### M3.40 Hand the scheduler tick to the local timer
 
-**After** M3.24
+**After** M3.41
 
 **Files** `src/nucleus/{pic,apic,apic_timer,switching}.npk`, `tests/kernel/preempt_test.npk`, `scripts/{turn-share,timer-latency}.py`
 
@@ -797,3 +797,23 @@ The [host test](../../tests/host/monotonic_test.npk) failed with an unconditiona
 **Must catch** clearing the pending reschedule request while switching timer sources. Hold a pin across the last old tick and check the next worker runs on release before the next timer interrupt.
 
 **State** open
+
+### M3.41 Resample a delayed APIC counter read
+
+**After** M3.24
+
+**Files** `src/formats/one_shot.npk`, `src/nucleus/apic_timer.npk`, `tests/host/one_shot_test.npk`
+
+**Read** [the timer measurements](../../research/2027-01-01-local-timer.md) and [monotonic readings](../patterns.md#reading-monotonic-time).
+
+**Do** During calibration one long pause between the two clock reads can spoil the final counter sample. Keep the masked countdown running and try a fresh pair of clock readings around a fresh count. Allow at most eight reads per endpoint. Reject a bad clock, time reversal or zero count immediately. Keep the 50 µs width bound, the 10–50 ms observation interval, the poll limit and three calibration attempts.
+
+**Done when** deterministic host cases cover the last allowed read, exhaustion, invalid readings and the width boundary. Run both local timer modes under emulation and KVM where available. Leave the idle KVM delivery requirement in M3.40 intact.
+
+**Must catch** accepting a counter read between clock readings 50,001 ns apart. A later, precise reading with a different count must win.
+
+**State** done (#106)
+
+**As built** The [driver](../../src/nucleus/apic_timer.npk) supplies one count and the surrounding clock readings to the [same loop](../../src/formats/one_shot.npk) as the [host test](../../tests/host/one_shot_test.npk). Each endpoint gets up to eight reads. A retry discards the entire observation at that endpoint. The next clock sample must be at least as recent as the previous pair's final timestamp. A bad reading or zero count ends the attempt. Only two accepted midpoints 10 to 50 ms apart with decreasing counts can set the rate.
+
+Accepting 50,001 ns returned the first count instead of the next precise sample. The test exited with status 11 at both levels. Allowing only one read restored the original refusal and gave status 15. Replay with `scripts/plant.py count-width` and `scripts/plant.py count-retry`. The [guest checks](../../research/2027-01-01-local-timer.md#slow-reads-during-calibration) cover repeated countdown starts under emulation and both APIC interfaces under KVM. The scheduler handoff still requires the idle KVM delivery test in M3.40.

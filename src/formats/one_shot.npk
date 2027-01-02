@@ -1,6 +1,36 @@
 mod:one_shot;
 
 use "./scale.npk".{Division, divide_wide};
+use "./monotonic.npk".{Moment, Health};
+
+pub struct:CountRead = { Moment:left; uint32:count; Moment:right; };
+pub struct:CountPoint = { uint64:ns; uint32:count; };
+pub fixed uint64:COUNT_MIN_NS = 10000000u64;
+
+// The counter keeps running through a pause during a register read.
+// Only a wide time bracket permits a retry. Never reuse its count or
+// combine clock readings from different attempts to form a midpoint.
+pub func:count_point = CountPoint?(uint64:earliest,
+    func CountRead(int64) never fails:sample) never fails {
+    for (int64:i in 0i64...8i64) {
+        CountRead:r = raw sample(i);
+        if (r.left.status != Health.Ready || r.right.status != Health.Ready
+            || r.count == 0u32 || r.left.time.ns < earliest
+            || r.right.time.ns < r.left.time.ns) { pass NIL; }
+        uint64:width = r.right.time.ns - r.left.time.ns;
+        if (width <= 50000u64) {
+            pass CountPoint{ ns: r.left.time.ns + width / 2u64, count: r.count };
+        }
+        earliest = r.right.time.ns;
+    }
+    pass NIL;
+};
+
+pub func:count_interval = bool(CountPoint:start, CountPoint:stop) never fails {
+    if (stop.count == 0u32 || stop.count >= start.count || stop.ns < start.ns) { pass false; }
+    uint64:elapsed = stop.ns - start.ns;
+    pass elapsed >= COUNT_MIN_NS && elapsed <= 50000000u64;
+};
 
 // Both interfaces reserve zero for disarm. One means the next count
 // or an absolute TSC value already reached. Future targets need conversion.
