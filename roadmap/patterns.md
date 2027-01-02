@@ -435,6 +435,14 @@ Call [read_platform](../src/kernel/firmware.npk) with the directory prefix, scra
 
 For [locality](../src/formats/locality.npk), pass the exact MADT item prefix to [read_locality](../src/kernel/firmware.npk) with the directory, scratch space, physical width and an `Affinity[]`. The view borrows both output arrays. Keep them unchanged until the last lookup. Empty entries select domain zero. With entries but no usable matrix, `side` is zero and `distance` gives `NIL`. A returned 255 means unreachable. Check `cpu_domain` only for processors from that MADT and `memory_domain` only for known RAM.
 
+## Building the EFI application
+
+Use `scripts/build.sh --efi -O2 src/npkos.npk` for a fresh kernel and both host checkers. The [packager](../scripts/make-image.py) snapshots the ELF, runs the kernel planner on those bytes and assembles the [entry](../src/floor/x86_64/efi/start.asm) twice as Win64 COFF. It compares the complete PE files after linking. Keep the firmware objects out of the kernel's ELF link.
+
+Pass [check_application](../src/formats/pe.npk) the original ELF bytes, their CRC32 and the code length from the input object. Keep the first instruction at RVA 4096. The reader reconstructs the two sets of section offsets using 512-byte file sectors and 4 KiB memory pages. Every absolute address needs a specific expected `DIR64` location and value. The zero entry after the current fixup is padding.
+
+Use `scripts/make-image.py -O2 --boot` after building. The [runner](../scripts/efi.py) boots the unmodified application first. For the return checks it appends a [test caller](../tests/boot/efi/return.asm) and compares the original bytes at each virtual address. Only this caller uses the QEMU report and exit ports. The [firmware convention](https://uefi.org/specs/UEFI/2.11/02_Overview.html) requires 32 bytes of home space and a 16-byte aligned stack before a call. Keep live locals clear of the outgoing arguments.
+
 ## Reading an EFI memory map
 
 Give [decode_efi_map](../src/formats/efi_map.npk) the exact bytes returned by `GetMemoryMap`, the reported descriptor size and version, and a writable `Entry[]`. Leave out any spare buffer capacity. A refusal returns `NIL` with the output unchanged. Keep both arrays alive and unchanged while using the view. Its `entries` slice covers only the translated rows. For row `i`, use `efi_attributes(@m, i)` for the full attribute word and `m.stride` to find the original record in `m.bytes`.

@@ -40,6 +40,7 @@ Add a line with each new detour, in the same pull request. The findings have the
 | W32 | Cast the source pointer of a fixed slice at the door | [copy_out_now](../src/nucleus/program_memory.npk) | Check direction and lifetime in the floor | [N36](../research/findings.md#n36-a-fixed-slice-at-the-door) when a register can take a read-only pointer |
 | W33 | Pass a constructor for each generic layout | [Record tests](../src/nucleus/copy_probe.npk) | One call per transfer in the test | a [generic layout](../research/findings.md#n37-reusing-a-generic-layout) can serve both directions |
 | W34 | Associate LLVM frame records after jump tables with `.text` | [Build](../scripts/build.sh) | One assembly substitution | [Unadjusted assembly](../research/findings.md#n39-frame-records-after-jump-tables) gives complete frame records without warnings |
+| W35 | Use a separate Win64 assembly entry and link it with `lld-link` | [EFI build](../scripts/make-image.py) | An extra link and a separate calling convention | [N40](../research/findings.md#n40-a-separate-entry-for-firmware) is resolved for PE32+ and the compiled entry passes the relocation, stack and return tests |
 
 ## Planned
 

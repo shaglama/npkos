@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 # Build one kernel image: scripts/build.sh -O0|-O2 ROOT.npk
 # The result is build/O0/NAME.elf or build/O2/NAME.elf.
+# With --efi also package src/npkos.npk as BOOTX64.EFI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/common.sh
 sizes_only=false
+efi=false
 if [[ ${1:-} == --stack-only ]]; then sizes_only=true; shift; fi
+if [[ ${1:-} == --efi && $sizes_only == false ]]; then efi=true; shift; fi
 if [[ $# == 0 ]]; then set -- -O2 src/npkos.npk; fi
-[[ $# == 2 && $1 =~ ^-O[02]$ && $2 == *.npk ]] || die "usage: scripts/build.sh [--stack-only] -O0|-O2 ROOT.npk"
+[[ $# == 2 && $1 =~ ^-O[02]$ && $2 == *.npk ]] ||
+    die "usage: scripts/build.sh [--stack-only|--efi] -O0|-O2 ROOT.npk"
+if "$efi"; then
+    [[ $2 == src/npkos.npk ]] || die "--efi requires src/npkos.npk"
+    rm -f "build/${1#-}/BOOTX64.EFI"
+fi
 [[ -n ${NPKOS_TOOLS_VERIFIED:-} ]] || scripts/toolchain.sh
 
 source scripts/assemble.sh
@@ -89,3 +97,9 @@ scripts/symbols.py make "$out.first.elf" "$out.symbols.o"
 scripts/symbols.py check "$out.first.elf" "$out.final.elf"
 mv "$out.final.elf" "$out.elf"
 echo "Built $out.elf"
+if "$efi"; then
+    export NPKOS_TOOLS_VERIFIED=1
+    scripts/host-test.sh "$1" tests/host/kernel_image_test.npk
+    scripts/host-test.sh "$1" tests/host/pe_test.npk
+    scripts/make-image.py "$1"
+fi

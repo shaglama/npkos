@@ -80,6 +80,9 @@ for level in O0 O2; do
 done
 
 echo "[7/7] Boots in QEMU"
+for level in O0 O2; do
+    LLVM_BIN="$LLVM_BIN" scripts/make-image.py "-$level" --boot
+done
 for cpu in max qemu64; do
     echo "CPU $cpu"
     scripts/boot-test.py --cpu "$cpu"

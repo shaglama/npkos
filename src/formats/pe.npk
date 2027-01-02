@@ -1,0 +1,114 @@
+mod:pe;
+
+// The PE32+ profile emitted by make-image.py. Require the exact section order
+// and relocation inventory so that an omitted block cannot pass vacuously.
+fixed int64:PE = 120i64;
+fixed int64:OPTION = PE + 24i64;
+fixed int64:TABLE = OPTION + 240i64;
+fixed int64:HEADERS = 1024i64;
+fixed int64:PAGE = 4096i64;
+fixed int64:SECTOR = 512i64;
+fixed string:SBAT = "sbat,1,SBAT Version,sbat,1,https://github.com/rhboot/shim/blob/main/SBAT.md\n";
+fixed string:COMPONENT = "npkos,1,npkos,npkos,0.0.1-dev,https://github.com/shaglama/npkos\n";
+
+// Each read belongs to the complete headers or a section checked below.
+func:little = uint64(fixed uint8[]:b, int64:at, int64:n) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...n) {
+        v = v | ((b[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:word = int64(fixed uint8[]:b, int64:at) never fails {
+    pass raw little(b, at, 4i64) =>! int64;
+};
+
+func:headers = bool(fixed uint8[]:b) never fails {
+    if (b.len < HEADERS || raw little(b, 0i64, 2i64) != 5A4Dhexu64
+        || raw word(b, 60i64) != PE || raw word(b, PE) != 4550hexi64
+        || raw little(b, PE + 4i64, 2i64) != 8664hexu64
+        || raw little(b, PE + 6i64, 2i64) != 5u64
+        || raw little(b, PE + 12i64, 8i64) != 0u64
+        || raw little(b, PE + 20i64, 2i64) != 240u64
+        || raw little(b, PE + 22i64, 2i64) != 22hexu64) { pass false; }
+
+    if (raw little(b, OPTION, 2i64) != 20Bhexu64
+        || raw word(b, OPTION + 12i64) != 0i64
+        || raw word(b, OPTION + 16i64) != PAGE || raw word(b, OPTION + 20i64) != PAGE
+        || raw little(b, OPTION + 24i64, 8i64) != 100000000hexu64
+        || raw word(b, OPTION + 32i64) != PAGE || raw word(b, OPTION + 36i64) != SECTOR
+        || raw word(b, OPTION + 60i64) != HEADERS
+        || raw little(b, OPTION + 68i64, 2i64) != 10u64
+        || raw little(b, OPTION + 70i64, 2i64) != 8160hexu64
+        || raw word(b, OPTION + 108i64) != 16i64) { pass false; }
+
+    // Only the base relocation directory can name bytes in this image.
+    for (int64:i in 0i64...16i64) {
+        if (i != 5i64 && raw little(b, OPTION + 112i64 + i * 8i64, 8i64) != 0u64) {
+            pass false;
+        }
+    }
+    pass true;
+};
+
+func:same = bool(fixed uint8[]:a, fixed uint8[]:b) never fails {
+    if (a.len != b.len) { pass false; }
+    for (int64:i in 0i64...a.len) {
+        if (a[i] != b[i]) { pass false; }
+    }
+    pass true;
+};
+
+func:rounded = int64(int64:n, int64:scale) never fails {
+    pass (n + scale - 1i64) / scale * scale;
+};
+
+pub func:check_application = bool(fixed uint8[]:b, fixed uint8[]:kernel, uint64:crc,
+    int64:code) never fails {
+    if (kernel.len < 64i64 || kernel.len > 8388608i64 || !(raw headers(b))) { pass false; }
+    string[5]:names = [".text", ".data", ".npkos", ".sbat", ".reloc"];
+    uint64[5]:flags = [60000020hexu64, 0C0000040hexu64, 40000040hexu64,
+        40000040hexu64, 42000040hexu64];
+    int64[5]:sizes = [code, 8i64, kernel.len + 8i64, SBAT.len + COMPONENT.len, 12i64];
+    if (code <= 0i64 || code > PAGE || raw word(b, OPTION + 4i64) != raw rounded(code, SECTOR)
+        || raw word(b, OPTION + 8i64) != b.len - HEADERS - raw rounded(code, SECTOR)) {
+        pass false;
+    }
+
+    // Derive both cursors from bounded sizes. No supplied offset participates
+    // in address arithmetic. A section starts on its own page, even after padding.
+    int64:file = HEADERS;
+    int64:rva = PAGE;
+    for (int64:i in 0i64...5i64) {
+        int64:at = TABLE + 40i64 * i;
+        int64:n = sizes[i];
+        int64:disk = raw rounded(n, SECTOR);
+        int64:stop = at + names[i].len;
+        if (disk > b.len - file || !(raw same(b[at...stop], string_bytes(names[i])))
+            || raw little(b, stop, at + 8i64 - stop) != 0u64
+            || raw word(b, at + 8i64) != n || raw word(b, at + 12i64) != rva
+            || raw word(b, at + 16i64) != disk || raw word(b, at + 20i64) != file
+            || raw little(b, at + 24i64, 8i64) != 0u64 || raw word(b, at + 32i64) != 0i64
+            || raw little(b, at + 36i64, 4i64) != flags[i]) { pass false; }
+
+        if (i == 1i64 && raw little(b, file, 8i64) != 100001000hexu64) { pass false; }
+        if (i == 2i64 && (raw word(b, file) != kernel.len
+            || raw little(b, file + 4i64, 4i64) != crc
+            || !(raw same(b[file + 8i64...file + n], kernel)))) { pass false; }
+        if (i == 3i64) {
+            int64:row = file + SBAT.len;
+            if (!(raw same(b[file...row], string_bytes(SBAT)))
+                || !(raw same(b[row...file + n], string_bytes(COMPONENT)))) { pass false; }
+        }
+        // One DIR64 at offset zero in the eight-byte .data section. The
+        // second entry is ABSOLUTE padding, never another patch location.
+        if (i == 4i64 && (raw word(b, OPTION + 152i64) != rva
+            || raw word(b, OPTION + 156i64) != n || raw word(b, file) != 2i64 * PAGE
+            || raw word(b, file + 4i64) != n || raw little(b, file + 8i64, 2i64) != 0A000hexu64
+            || raw little(b, file + 10i64, 2i64) != 0u64)) { pass false; }
+        file += disk;
+        rva += raw rounded(n, PAGE);
+    }
+    pass file == b.len && rva == raw word(b, OPTION + 56i64);
+};

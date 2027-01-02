@@ -1,0 +1,7 @@
+name = "efi-fixup"
+file = "src/floor/x86_64/efi/start.asm"
+old = "entry_pointer: dq efi_main"
+new = "entry_pointer: dq 100001000h"
+test = "host"
+case = "pe_test"
+expect = "linked application: PE test exited 5"

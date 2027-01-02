@@ -1,0 +1,51 @@
+mod:pe_test;
+
+use "../../src/formats/pe.npk".{check_application};
+
+// Each case supplies the original kernel separately from the candidate image.
+// Include the expected CRC from the host's independent implementation.
+func:word = uint64(fixed uint8[]:b, int64:at) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...4i64) {
+        v = v | ((b[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 2i32; }
+    fixed uint8[]:b = string_bytes(input.value);
+    if (b.len == 0i64) { exit 3i32; }
+    int64:i = 0i64;
+    while (i < b.len) decreases b.len - i {
+        if (b.len - i < 17i64) { exit 4i32; }
+        int64:n = raw word(b, i) =>! int64;
+        int64:m = raw word(b, i + 4i64) =>! int64;
+        uint64:crc = raw word(b, i + 8i64);
+        int64:code = raw word(b, i + 12i64) =>! int64;
+        bool:accept = b[i + 16i64] == 1u8;
+        i += 17i64;
+        if (n + m > b.len - i) { exit 4i32; }
+        int64:mid = i + n;
+        int64:stop = mid + m;
+        if ((raw check_application(b[i...mid], b[mid...stop], crc, code)) != accept) {
+            if (accept) { exit 5i32; }
+            exit 6i32;
+        }
+        i = stop;
+    }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 1
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak) { exit 1i32; },
+        // until here
+        (*) { exit 1i32; }
+    }
+    pass 1i32;
+};

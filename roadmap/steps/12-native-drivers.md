@@ -511,7 +511,13 @@ Counting only file bytes admitted a destination that would overwrite a module wi
 
 **Must catch** omitting a necessary DIR64 fixup. The image check or the live pointer comparison must fail.
 
-**State** in work (m12.26/efi-application)
+**State** done (#109)
+
+**As built** The [Win64 entry](../../src/floor/x86_64/efi/start.asm) runs on the firmware stack. It bounds its own loaded image, checks the relocated pointer, verifies the kernel length, ELF magic and CRC32, then prints `npkos EFI ready` and returns. The application is unsigned. The kernel still enters through PVH.
+
+The [packager](../../scripts/make-image.py) embeds up to 8 MiB of checked kernel ELF and links the two assemblers' objects separately with `lld-link`. The [Nitpick checker](../../src/formats/pe.npk) uses the original code length and payload to reconstruct the five sections and the only permitted relocation. The host tests include both size limits and 142 refused inputs.
+
+[Two OVMF versions](../../research/2027-01-02-efi.md) loaded the same files at different addresses. A [test caller](../../tests/boot/efi/return.asm) checks returned status, register preservation and both sides of the loaded size bound. Damaging the length, the last kernel byte or the `DIR64` entry returned `EFI_LOAD_ERROR` before leaving boot services. Removing the fixup at assembly time failed the host test with status 5 at both levels. Replay with `scripts/plant.py efi-fixup`.
 
 ### M12.27 Options, configuration tables and the initramfs
 

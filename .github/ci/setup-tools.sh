@@ -2,8 +2,8 @@
 # Install what a hosted Ubuntu 24.04 runner lacks, then build the pinned Nitpick tools.
 # NPKOS_CI_SKIP_APT=1 skips the installation, to try the rest on another machine.
 #
-# LLVM's packages are checked against .github/ci/pins.env. NASM and QEMU come from
-# Ubuntu's own archive at whatever version it has today; scripts/test.sh prints it.
+# LLVM's packages are checked against .github/ci/pins.env. NASM, QEMU,
+# mtools and OVMF come from Ubuntu's archive.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/common.sh
@@ -24,7 +24,8 @@ if [[ ${NPKOS_CI_SKIP_APT:-0} != 1 ]]; then
     [[ ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || die "outside of CI, set NPKOS_CI_SKIP_APT=1"
     sudo apt-get update -qq
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-        binutils nasm qemu-system-x86 "${packages[@]}" > /dev/null
+        binutils nasm qemu-system-x86 mtools ovmf "${packages[@]}" > /dev/null
+    dpkg-query -W nasm qemu-system-x86 mtools ovmf
 fi
 scripts/toolchain.sh
 scripts/acpi-bios.sh
