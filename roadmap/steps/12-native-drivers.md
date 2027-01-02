@@ -1217,4 +1217,8 @@ The [host test](../../scripts/check-hid.py) passes 693 default cases and 10,437 
 
 **Must catch** returning a negative signed report field as an unsigned bit pattern instead of sign-extending it from `bit_size`.
 
-**State** in work (m12.66/hid-reports)
+**State** done (#128)
+
+**As built** The [HID reader](../../src/formats/hid.npk) matches received packets by direction, leading Report ID (when numbered) and complete byte length (`hid_report_match`), extracts arbitrary 1- to 32-bit fields across byte boundaries in LSB-first little-endian order (`hid_read_value`) with two's-complement sign extension when `logical_min < 0` plus `in_range` and `null_state` flags, resolves active Array usages relative to `logical_min` (`hid_read_array_usage`), and zero-initializes and encodes reports without disturbing neighbouring bits (`hid_init_report`, `hid_write_value`).
+
+The [host test](../../scripts/check-hid-reports.py) passes 784 default cases and 10,092 cases with `--generated 5000` at both optimization levels, covering the guest QEMU USB tablet, boot keyboard Input and Output LED reports, multi-ID Consumer Control Null State and Feature reports, and all 512 combinations of bit offset 0..7, width 1..32 and signed/unsigned encoding flanked by canary fields. Omitting sign extension on negative `logical_min` caused negative wheel and axis values to decode as positive integers and failed both builds with exit 6; replay with `scripts/plant.py hid-sign`. M12.40 retains the 50 real device descriptions in M12.8 and the hour of generated inputs.
