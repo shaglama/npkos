@@ -372,6 +372,14 @@ Before copying, check `room` with the proposed counts and the actual array capac
 
 Validate the source format in its producer, then check `fits` before publishing. [PVH](../src/formats/pvh.npk) checks every module and name address even before the first write. The [boot CPU](../src/nucleus/boot.npk) takes the capture once, then publishes stage 2. Keep the arrays and reservation scratch in kernel state. For the common readers take a field pointer to the snapshot. Return a scalar count from the helper and slice permanent storage at the caller.
 
+## Reading an x86 zero page
+
+Pass [read_params](../src/formats/boot_params.npk) a 4,096-byte copy and its physical address. For other inputs, list disjoint physical spans in `Copies.ranges` and concatenate their bytes in the same order in `Copies.bytes`. Keep the page separate. A command or record must fit in one span. A high initramfs only needs a descriptor.
+
+The decoder accepts the [setup header](https://docs.kernel.org/arch/x86/boot.html) from version 2.02. It uses the [zero page layout](https://docs.kernel.org/arch/x86/zero-page.html) and the x86 user-space declarations in `asm/bootparam.h`, `asm/setup_data.h` and `linux/screen_info.h`. A command must include a zero within the advertised character limit plus one byte. A linear VESA or EFI mode needs 16, 24 or 32 bits per pixel, enough space for every row and disjoint colour masks.
+
+Use the outputs only on `Status.Ready`. A failed decode may have written scratch rows. Keep the first `setup_count` spans in `taken` unchanged and pass that same array to [reserve](../src/formats/reservations.npk). They cover direct records and indirect payloads, including unknown types. The decoder allows 24 nodes and 64 KiB in total. The [test fixtures](../tests/data/boot/loader.npk) use little-endian fields and deliberately unaligned records.
+
 ## Reading an ACPI table
 
 After `prepare_blocks` on the boot CPU with the kernel root active, pass `raw boot_rsdp()` and caller storage to [read_directory](../src/kernel/firmware.npk). Only `NIL` selects the BIOS search. A supplied but unusable address, including zero, fails. Zero as the returned length means there is no usable copy. Only pass the exact successful prefix to `find_table`, together with a four-byte signature and a separate destination. That call returns the byte count of the first matching table it can copy, or zero. On failure either destination may contain partial data.

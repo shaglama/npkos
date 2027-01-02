@@ -1,7 +1,7 @@
 mod:boot;
 
 use "./door.npk".{KernelState, kernel_state, start_info_address, address_of};
-use "../formats/memory_map.npk".{Entry};
+use "../formats/memory_map.npk".{Entry, Span};
 use "../formats/pvh.npk".{Source, capture};
 use "../formats/handoff.npk".{
     Snapshot, Status, Module, MAPPED, LINE_BYTES, MAX_ENTRIES, MAX_MODULES,
@@ -44,6 +44,15 @@ pub func:boot_entries = fixed Entry[]() never fails {
     if (s.boot_stage.load() != 2i64) { pass s.entries[0i64...0i64]; }
     int64:n = raw entry_limit(@s.handoff, MAX_ENTRIES);
     pass s.entries[0i64...n];
+};
+
+// The decoder owns this prefix until publication. The memory planner
+// uses the remaining slots for reservations and never changes the prefix.
+pub func:boot_setup = fixed Span[]() never fails {
+    KernelState->:s = raw kernel_state();
+    if (s.boot_stage.load() != 2i64) { pass s.taken[0i64...0i64]; }
+    Snapshot->:h = @s.handoff;
+    pass s.taken[0i64...h.setup_count];
 };
 
 pub func:boot_modules = fixed Module[]() never fails {

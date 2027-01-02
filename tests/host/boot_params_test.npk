@@ -1,0 +1,347 @@
+mod:boot_params_test;
+
+use "../data/boot/loader.npk".{MIB, PAGE, CHAIN, HIGH, put, row, page, node, pvh};
+use "../../src/formats/boot_params.npk".{Copies, read_params};
+use "../../src/formats/handoff.npk".{Snapshot, Module, Status, Origin, Framebuffer};
+use "../../src/formats/pvh.npk".{Source, capture};
+use "../../src/formats/reservations.npk".{Plan, reserve};
+use "../../src/formats/memory_map.npk".{Entry, Span, Region, Boundary, MemoryMap, memory_map};
+
+func:span = Span(uint64:p, uint64:n) never fails {
+    pass Span{ start: p, length: n };
+};
+
+func:probe = Status(fixed uint8[]:b, fixed uint8[]:data) never fails {
+    Span[1]:ranges = [];
+    ranges[0] = raw span(CHAIN, data.len =>! uint64);
+    int64:count = 1i64;
+    if (data.len == 0i64) { count = 0i64; }
+    Copies:s = Copies{ ranges: ranges[0i64...count], bytes: data };
+    Snapshot[1]:h = [];
+    Entry[130]:rows = [];
+    Module[1]:mods = [];
+    uint8[4096]:lines = [];
+    Span[73]:taken = [];
+    Status:v = raw read_params(b, PAGE, s, @h[0], rows[0i64...130i64], mods[0i64...1i64],
+        lines[0i64...4096i64], taken[0i64...73i64]);
+    if (v != Status.Ready && h[0].origin != Origin.Absent) { pass Status.BadModules; }
+    if (v == Status.Ready && b[1E8hexi64] == 128u8) {
+        if (h[0].entry_count != 130i64 || rows[127].start != 7u64 * MIB
+            || rows[128].start != 4u64 * MIB || rows[129].start != 5u64 * MIB) {
+            pass Status.BadModules;
+        }
+    }
+    pass v;
+};
+
+// A valid extension is followed by another node which loops back to it.
+// Treating the loop as the end of the list would accept an incomplete map.
+func:cycle = bool(uint8[]:b, uint8[]:data) never fails {
+    drop page(b);
+    drop put(b, 250hexi64, 8i64, CHAIN);
+    drop node(data, 0i64, CHAIN + 36u64, 1u64, 20u64);
+    drop row(data, 16i64, 4u64 * MIB, MIB, 1u64);
+    drop node(data, 36i64, CHAIN, 71u64, 0u64);
+    pass raw probe(b, data) == Status.BadMap;
+};
+
+func:boundaries = bool(uint8[]:b, uint8[]:data) never fails {
+    drop page(b);
+    for (int64:i in 0i64...4096i64) {
+        if (raw probe(b[0i64...i], data) != Status.BadRecord) { pass false; }
+    }
+    b[1E8hexi64] = 129u8;
+    if (raw probe(b, data) != Status.BadMap) { pass false; }
+    b[1E8hexi64] = 0u8;
+    if (raw probe(b, data) != Status.MissingMap) { pass false; }
+    b[1E8hexi64] = 128u8;
+    drop row(b, 0CBChexi64, 7u64 * MIB, MIB, 2u64);
+    drop put(b, 250hexi64, 8i64, CHAIN);
+    drop node(data, 0i64, 0u64, 1u64, 40u64);
+    drop row(data, 16i64, 4u64 * MIB, MIB, 2u64);
+    drop row(data, 36i64, 5u64 * MIB, MIB, 2u64);
+    for (int64:i in 0i64...56i64) {
+        if (raw probe(b, data[0i64...i]) != Status.BadMap) { pass false; }
+    }
+    if (raw probe(b, data[0i64...56i64]) != Status.Ready) { pass false; }
+    drop put(data, 12i64, 4i64, 39u64);
+    if (raw probe(b, data) != Status.BadMap) { pass false; }
+    drop put(data, 12i64, 4i64, 60u64);
+    if (raw probe(b, data) != Status.NoRoom) { pass false; }
+    drop node(data, 0i64, 0u64, 1u64, 20u64);
+    drop row(data, 16i64, ~0u64, 2u64, 1u64);
+    pass raw probe(b, data) == Status.BadMap;
+};
+
+func:plan = bool(MemoryMap->:m, Snapshot->:h, fixed Entry[]:rows, fixed Module[]:mods,
+    Span[]:taken) never fails {
+    Boundary[160]:work = [];
+    pass raw reserve(work[0i64...160i64], m, rows, h, mods, raw span(MIB, MIB),
+        16u64 * MIB, taken) == Plan.Ready;
+};
+
+// Three disjoint copies in reverse physical order. The first record
+// crosses a page. Both halves of an indirect record must stay occupied.
+func:extensions = bool(uint8[]:b, uint8[]:data, Region[]:regions, Span[]:runs) never fails {
+    drop page(b);
+    drop put(b, 250hexi64, 8i64, CHAIN);
+    drop row(data, 0i64, 9u64 * MIB, MIB, 2u64);
+    drop node(data, 20i64, 6u64 * MIB + 40u64, 80000000hexu64, 24u64);
+    drop put(data, 36i64, 4i64, 80000001hexu64);
+    drop put(data, 40i64, 4i64, 0u64);
+    drop put(data, 44i64, 8i64, 20u64);
+    drop put(data, 52i64, 8i64, 8u64 * MIB);
+    // A record that merely looks like E820 must consume space without
+    // adding its RAM claim to the map.
+    drop node(data, 60i64, 0u64, 77u64, 20u64);
+    drop row(data, 76i64, 16u64 * MIB, MIB, 1u64);
+    drop node(data, 96i64, 6u64 * MIB, 1u64, 20u64);
+    drop row(data, 112i64, 4u64 * MIB, MIB, 2u64);
+    Span[3]:ranges = [];
+    ranges[0] = raw span(8u64 * MIB, 20u64);
+    ranges[1] = raw span(6u64 * MIB, 76u64);
+    ranges[2] = raw span(CHAIN, 36u64);
+    Copies:s = Copies{ ranges: ranges[0i64...3i64], bytes: data[0i64...132i64] };
+    Snapshot[1]:h = [];
+    Entry[3]:rows = [];
+    Module[1]:mods = [];
+    uint8[2048]:lines = [];
+    Span[73]:taken = [];
+    if (raw read_params(b, PAGE, s, @h[0], rows[0i64...3i64], mods[0i64...0i64],
+        lines[0i64...2048i64], taken[0i64...73i64]) != Status.Ready
+        || h[0].entry_count != 3i64 || h[0].setup_count != 4i64 || h[0].rsdp != NIL
+        || h[0].framebuffer != NIL || h[0].command.source.length != 0u64
+        || rows[1].start != 4u64 * MIB || rows[2].start != 9u64 * MIB) { pass false; }
+    MemoryMap:m = raw memory_map(regions, runs);
+    Span[73]:missing = [];
+    if (raw plan(@m, @h[0], rows[0i64...3i64], mods[0i64...0i64], missing[0i64...73i64])) {
+        pass false;
+    }
+    pass raw plan(@m, @h[0], rows[0i64...3i64], mods[0i64...0i64], taken[0i64...73i64])
+        && m.totals.occupied_bytes == 2u64 * MIB + 132u64 && m.run_count == 6i64
+        && m.runs[0].length == MIB - 4096u64 && m.runs[1].start == 3u64 * MIB + 4096u64
+        && m.runs[2].start == 5u64 * MIB && m.runs[3].start == 6u64 * MIB + 4096u64
+        && m.runs[4].start == 8u64 * MIB + 4096u64 && m.runs[5].start == 10u64 * MIB;
+};
+
+func:versions = bool(uint8[]:b, uint8[]:data) never fails {
+    drop page(b);
+    b[206hexi64] = 8u8;
+    drop put(b, 250hexi64, 8i64, ~0u64);
+    if (raw probe(b, data) != Status.Ready) { pass false; }
+    b[206hexi64] = 9u8;
+    if (raw probe(b, data) != Status.BadMap) { pass false; }
+    b[201hexi64] = 55hexu8;
+    if (raw probe(b, data) != Status.BadRecord) { pass false; }
+    drop page(b);
+    b[202hexi64] = 0u8;
+    if (raw probe(b, data) != Status.BadRecord) { pass false; }
+    drop page(b);
+    drop put(b, 228hexi64, 4i64, CHAIN);
+    drop put(b, 238hexi64, 4i64, 3u64);
+    drop put(data, 0i64, 4i64, 64636261hexu64);
+    if (raw probe(b, data) != Status.BadCommand) { pass false; }
+    data[3] = 0u8;
+    if (raw probe(b, data[0i64...3i64]) != Status.BadCommand
+        || raw probe(b, data) != Status.Ready) { pass false; }
+    b[0C8hexi64] = 1u8;
+    pass raw probe(b, data) == Status.BadCommand;
+};
+
+func:equivalent = bool(uint8[]:b, Region[]:regions, Span[]:runs) never fails {
+    drop page(b);
+    drop put(b, 70hexi64, 8i64, 0F0000hexu64);
+    drop put(b, 218hexi64, 4i64, 5u64 * MIB);
+    drop put(b, 21Chexi64, 4i64, 17u64);
+    drop put(b, 228hexi64, 4i64, PAGE + 4096u64);
+    uint8[132]:source = [];
+    drop pvh(source[0i64...132i64]);
+    Span[1]:ranges = [];
+    ranges[0] = raw span(PAGE + 4096u64, 4u64);
+    Copies:s = Copies{ ranges: ranges[0i64...1i64], bytes: source[128i64...132i64] };
+    Snapshot[2]:h = [];
+    Entry[2]:rows = [];
+    Module[2]:mods = [];
+    uint8[8192]:lines = [];
+    Span[73]:taken = [];
+    if (raw read_params(b, PAGE, s, @h[0], rows[0i64...1i64], mods[0i64...1i64],
+        lines[0i64...4096i64], taken[0i64...73i64]) != Status.Ready
+        || raw capture(Source{ base: PAGE, bytes: source[0i64...132i64] }, PAGE, @h[1],
+            rows[1i64...2i64], mods[1i64...2i64], lines[4096i64...8192i64]) != Status.Ready
+        || h[0].origin != Origin.ZeroPage || h[0].pvh != NIL || h[1].origin != Origin.Pvh
+        || rows[0].length != rows[1].length || rows[0].kind != rows[1].kind
+        || rows[0].start != rows[1].start || mods[0].payload.start != mods[1].payload.start
+        || mods[0].payload.length != mods[1].payload.length) { pass false; }
+    for (int64:i in 0i64...3i64) {
+        if (lines[i] != lines[4096i64 + i]) { pass false; }
+    }
+    for (int64:i in 0i64...2i64) {
+        MemoryMap:m = raw memory_map(regions, runs);
+        if (h[i].entry_count != 1i64 || h[i].module_count != 1i64 || h[i].command.length != 3i64
+            || h[i].command.source.length != 4u64 || (h[i].rsdp ?? 0u64) != 0F0000hexu64
+            || !(raw plan(@m, @h[i], rows[i...i + 1i64], mods[i...i + 1i64], taken[0i64...73i64]))
+            || m.totals.occupied_bytes != 2u64 * MIB + 17u64 || m.run_count != 2i64
+            || m.runs[0].start != 2u64 * MIB || m.runs[0].length != 3u64 * MIB
+            || m.runs[1].start != 5u64 * MIB + 4096u64
+            || m.runs[1].length != 11u64 * MIB - 4096u64) { pass false; }
+    }
+    pass true;
+};
+
+func:wide = bool(uint8[]:b) never fails {
+    drop page(b);
+    b[236hexi64] = 3u8;
+    b[0C0hexi64] = 1u8;
+    b[0C4hexi64] = 2u8;
+    b[0C8hexi64] = 3u8;
+    b[21Chexi64] = 7u8;
+    b[15] = 70hexu8;
+    drop put(b, 12hexi64, 6i64, 2000200020hexu64);
+    drop put(b, 1Chexi64, 4i64, 4096u64);
+    b[24hexi64] = 128u8;
+    drop put(b, 26hexi64, 8i64, 1808000808081008hexu64);
+    b[36hexi64] = 2u8;
+    b[3Ahexi64] = 4u8;
+    uint8[2]:text = [];
+    text[0] = 65u8;
+    Span[1]:ranges = [];
+    ranges[0] = raw span(3u64 * HIGH, 2u64);
+    Copies:s = Copies{ ranges: ranges[0i64...1i64], bytes: text[0i64...2i64] };
+    Snapshot[1]:h = [];
+    Entry[1]:rows = [];
+    Module[1]:mods = [];
+    uint8[4096]:lines = [];
+    Span[73]:taken = [];
+    if (raw read_params(b, 5u64 * HIGH, s, @h[0], rows[0i64...1i64], mods[0i64...1i64],
+        lines[0i64...4096i64], taken[0i64...73i64]) != Status.Ready
+        || h[0].record.start != 5u64 * HIGH || mods[0].payload.start != HIGH
+        || mods[0].payload.length != 2u64 * HIGH + 7u64 || h[0].command.length != 1i64
+        || lines[0] != 65u8 || h[0].framebuffer == NIL) { pass false; }
+    Framebuffer:f = h[0].framebuffer ??! Unreachable;
+    if (f.source.start != 4u64 * HIGH || f.source.length != 4096u64 || f.pitch != 128u32
+        || f.red != 0FF0000hexu32 || f.reserved != 0FF000000hexu32) { pass false; }
+    b[0C8hexi64] = 0u8;
+    b[27hexi64] = 8u8;
+    if (raw probe(b, text[0i64...2i64]) != Status.BadRecord) { pass false; }
+    b[27hexi64] = 16u8;
+    b[15] = 23hexu8;
+    drop put(b, 1Chexi64, 4i64, 1u64);
+    if (raw probe(b, text[0i64...2i64]) != Status.Ready) { pass false; }
+    b[24hexi64] = 127u8;
+    if (raw probe(b, text[0i64...2i64]) != Status.BadRecord) { pass false; }
+    drop page(b);
+    b[236hexi64] = 2u8;
+    drop put(b, 0C0hexi64, 4i64, 0FFFFFFFFhexu64);
+    drop put(b, 218hexi64, 4i64, 0FFFFFFFFhexu64);
+    b[21Chexi64] = 2u8;
+    pass raw probe(b, text[0i64...2i64]) == Status.BadPayload;
+};
+
+func:chain_limits = bool(uint8[]:b, uint8[]:data) never fails {
+    drop page(b);
+    drop put(b, 250hexi64, 8i64, CHAIN);
+    for (int64:i in 0i64...25i64) {
+        int64:p = i * 16i64;
+        drop node(data, p, CHAIN + (p =>! uint64) + 16u64, 77u64, 0u64);
+    }
+    drop put(data, 384i64, 8i64, 0u64);
+    if (raw probe(b, data) != Status.BadMap) { pass false; }
+    drop put(data, 368i64, 8i64, 0u64);
+    if (raw probe(b, data) != Status.Ready) { pass false; }
+    drop node(data, 0i64, 0u64, 80000000hexu64, 24u64);
+    drop put(data, 16i64, 4i64, 80000001hexu64);
+    drop put(data, 20i64, 4i64, 0u64);
+    drop put(data, 24i64, 8i64, 20u64);
+    drop put(data, 32i64, 8i64, CHAIN + 40u64);
+    drop row(data, 40i64, MIB, MIB, 2u64);
+    for (int64:i in 16i64...60i64) {
+        if (raw probe(b, data[0i64...i]) != Status.BadMap) { pass false; }
+    }
+    if (raw probe(b, data[0i64...60i64]) != Status.Ready) { pass false; }
+    data[20] = 1u8;
+    if (raw probe(b, data) != Status.BadMap) { pass false; }
+    drop node(data, 0i64, 0u64, 77u64, 65520u64);
+    if (raw probe(b, data) != Status.Ready) { pass false; }
+    drop put(data, 12i64, 4i64, 65521u64);
+    pass raw probe(b, data) == Status.BadMap;
+};
+
+// scripts/check-boot-params.py describes each chain by its expected
+// row count (zero for rejection), setup claims, byte count and address.
+func:number = uint64(fixed uint8[]:b, int64:p, int64:n) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...n) {
+        v = v | ((b[p + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:generated = bool(fixed uint8[]:b) never fails {
+    int64:p = 0i64;
+    for (int64:trial in 0i64...100i64) {
+        if (b.len - p < 4116i64) { pass false; }
+        int64:count = (raw number(b, p, 4i64)) =>! int64;
+        int64:claims = (raw number(b, p + 4i64, 4i64)) =>! int64;
+        int64:n = (raw number(b, p + 8i64, 4i64)) =>! int64;
+        if (count > 200i64 || n + count * 20i64 > b.len - p - 4116i64) { pass false; }
+        Span[1]:ranges = [];
+        ranges[0] = raw span(raw number(b, p + 12i64, 8i64), n =>! uint64);
+        p += 4116i64;
+        Copies:s = Copies{ ranges: ranges[0i64...1i64], bytes: b[p...p + n] };
+        Snapshot[1]:h = [];
+        Entry[200]:rows = [];
+        Module[1]:mods = [];
+        uint8[2048]:lines = [];
+        Span[73]:taken = [];
+        Status:v = raw read_params(b[p - 4096i64...p], PAGE, s, @h[0], rows[0i64...200i64],
+            mods[0i64...0i64], lines[0i64...2048i64], taken[0i64...73i64]);
+        p += n;
+        if (count == 0i64) {
+            if (v == Status.Ready || h[0].origin != Origin.Absent) { pass false; }
+            continue;
+        }
+        if (v != Status.Ready || h[0].entry_count != count || h[0].setup_count != claims) {
+            pass false;
+        }
+        for (int64:i in 0i64...count) {
+            if (rows[i].start != raw number(b, p, 8i64)
+                || rows[i].length != raw number(b, p + 8i64, 8i64)
+                || rows[i].kind != (raw number(b, p + 16i64, 4i64) =>! uint32)) { pass false; }
+            p += 20i64;
+        }
+    }
+    pass p == b.len;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Region[160]:regions = [];
+    Span[512]:runs = [];
+    uint8[4096]:input = [];
+    uint8[]:b = input[0i64...4096i64];
+    List<uint8>:bytes = raw list_init::<uint8>(65537i64);
+    for (int64:i in 0i64...65537i64) { drop list_push(@bytes, 0u8); }
+    uint8[]:data = bytes[0i64...65537i64];
+    if (!(raw cycle(b, data))) { exit 11i32; }
+    if (!(raw boundaries(b, data))) { exit 2i32; }
+    if (!(raw extensions(b, data, regions[0i64...160i64], runs[0i64...512i64]))) { exit 3i32; }
+    if (!(raw versions(b, data))) { exit 4i32; }
+    if (!(raw equivalent(b, regions[0i64...160i64], runs[0i64...512i64]))) { exit 5i32; }
+    if (!(raw wide(b))) { exit 6i32; }
+    if (!(raw chain_limits(b, data))) { exit 7i32; }
+    Result<string>:samples = read_stdin();
+    if (samples.is_error) { exit 8i32; }
+    if (!(raw generated(string_bytes(samples.value)))) { exit 8i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 1
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, LimitViolated, MachineFault, OutOfBounds, ShiftRange,
+         StackExhausted, Unreachable, WildLeak) { exit 1i32; },
+        // until here
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

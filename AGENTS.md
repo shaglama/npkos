@@ -106,6 +106,8 @@ Create and free areas on the boot CPU with the kernel root active. Retain the wh
 
 For [boot records](roadmap/patterns.md#a-boot-record) check the capacities before copying and call `fits` before publishing. Count copied rows independently of physical reservations. Keep the snapshot and all boot arrays in kernel state. Only `NIL` from `boot_rsdp()` selects the BIOS search. Run `scripts/host-test.sh`, `scripts/plant.py boot-count` and `scripts/boot-test.py 'PVH handoff' 'memory at' 'frame table' 'ACPI directory'` with and without `--kvm` for the boots.
 
+For [x86 zero pages](roadmap/patterns.md#reading-an-x86-zero-page) keep each input record in one physical span. On `Ready` give `reserve` the same `taken` array with the setup prefix intact. Discard all scratch output on failure. Run the boot record checks above and `scripts/plant.py setup-cycle`. For 6,000 generated cases run `scripts/check-boot-params.py --batches 60 build/host/boot_params_test.O{0,2}`.
+
 For [ACPI tables](roadmap/patterns.md#reading-an-acpi-table) keep the directory and child copies separate. Check the returned lengths before slicing. Use `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI directory' 'guarded areas'`. Repeat the boots with `--kvm`. To reproduce the Q35 fixtures run `research/pvh.py --acpi` after building the optimized kernel.
 
 For the [MADT](src/formats/madt.npk) use only the successful item prefix. Preserve both processor IDs at full width. Do not match disabled slots. Keep GSI bases separate from ISA source numbers. Run `scripts/host-test.sh` and `scripts/boot-test.py 'ACPI MADT' 'ACPI directory' 'guarded areas'` with and without `--kvm` for the boots.
