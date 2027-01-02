@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Fast checks for the night run, including an edit the layout test must accept."""
+
+from dataclasses import replace
+import unittest
+from unittest.mock import patch as mock_patch
+
+from plant import ROOT, faults, patch, replay, verify
+
+
+class PlantedFaults(unittest.TestCase):
+    def test_inventory(self):
+        names = {fault.name for fault in faults()}
+        required = {"moved-field", "busy-tss", "unused-load", "swapped-registers",
+                    "lost-trail", "double-fault-stack", "lost-limit", "missing-eoi",
+                    "early-exit", "unqualified-errors"}
+        self.assertFalse(required - names, required - names)
+
+    def test_unique_site(self):
+        self.assertEqual(patch("one two", "two", "three"), "one three")
+        for before in ("", "gone", "one"):
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                patch("one one", before, "two")
+        with self.assertRaises(ValueError):
+            patch("aaa", "aa", "b")
+
+    def test_wrong_failure(self):
+        fault = next(item for item in faults() if item.name == "lost-trail")
+        verify(fault, fault.expect)
+        for problem in (None, "the machine reset itself", fault.expect + " extra",
+                        "it wrote\nother\ninstead of\n" + fault.expect):
+            with self.subTest(problem=problem), self.assertRaises(RuntimeError):
+                verify(fault, problem)
+
+    def test_broken_control(self):
+        fault = next(item for item in faults() if item.name == "busy-tss")
+        with mock_patch("plant.check", return_value=fault.expect) as check:
+            with self.assertRaisesRegex(RuntimeError, "clean test failed"):
+                replay(fault)
+            check.assert_called_once()
+
+    def test_short_output(self):
+        fault = next(item for item in faults() if item.name == "early-exit")
+        verify(fault, fault.expect + "\ninstead of\nok condition\nok number\nok text")
+        with self.assertRaises(RuntimeError):
+            verify(fault, fault.expect + "\nFAIL text\ninstead of\nok condition\nok number\nok text")
+
+    def test_harmless_edit(self):
+        layout = next(item for item in faults() if item.name == "moved-field")
+        file = "src/floor/x86_64/layout.toml"
+        original = (ROOT / file).read_bytes()
+        fault = replace(layout, file=file, old="# Offsets and widths", new="# Positions and widths")
+        with self.assertRaisesRegex(RuntimeError, "test passed"):
+            replay(fault)
+        self.assertEqual((ROOT / file).read_bytes(), original)
+
+
+if __name__ == "__main__":
+    unittest.main()

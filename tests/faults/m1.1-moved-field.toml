@@ -1,0 +1,6 @@
+name = "moved-field"
+file = "src/floor/x86_64/layout.inc"
+old = "CPU_STACK_LIMIT                equ     0x70"
+new = "CPU_STACK_LIMIT                equ     0x78"
+test = "layout"
+expect = "out of date: src/floor/x86_64/layout.inc"

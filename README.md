@@ -167,7 +167,9 @@ The physical map follows, with a start and a length in hexadecimal for each rang
 
 The [command line](src/kernel/words.npk) accepts `quiet` to hide ordinary messages and `loglevel=N` to print levels below N, from 0 for silence to 8 for all messages. The last valid console setting before `--` wins. Try `scripts/run.sh quiet loglevel=7` to see the calibration, startup messages and RAM totals without the individual ranges. A panic still prints its report.
 
-`scripts/test.sh` runs all checks. CI runs the same script on every pull request. The [compiler tests](scripts/compile-test.py) check which uses of the [kernel guards](src/nucleus/lock.npk) compile and which must fail at a particular source line.
+`scripts/test.sh` runs the same checks as CI on every pull request. The [compiler tests](scripts/compile-test.py) check which uses of the [kernel guards](src/nucleus/lock.npk) compile and which must fail at a particular source line.
+
+Each night on `main`, [a separate job](.github/workflows/nightly.yml) puts [known mistakes](tests/faults/) back into temporary copies and checks that the tests catch them. Run `scripts/plant.py lost-trail` to try one, or `scripts/plant.py` for the set.
 
 Each kernel and host build checks the [error list in `failsafe`](roadmap/patterns.md#a-kernel-for-a-test) against the compiler's report for that program. Run `scripts/failsafe.py FILE` to refresh the list after a change.
 

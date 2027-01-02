@@ -1,0 +1,12 @@
+name = "early-exit"
+file = "tests/kernel/check_test.npk"
+old = "    if (raw program.eq(\"text\")) {"
+new = """
+    if (raw program.eq("correct")) { exit 0i32; }
+    if (raw program.eq("text")) {"""
+test = "boot"
+case = "three named checks"
+expect = """
+it wrote
+ok condition
+ok number"""

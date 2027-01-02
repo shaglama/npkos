@@ -1,0 +1,9 @@
+name = "lost-trail"
+file = "src/floor/x86_64/floor.ll"
+old = """
+  %answer = call { i8, i32 } @"npk.trap.trap_handle"(ptr %frame, i64 %vector)
+  store [8 x i32] %saved, ptr addrspace(256) %sites"""
+new = "  %answer = call { i8, i32 } @\"npk.trap.trap_handle\"(ptr %frame, i64 %vector)"
+test = "boot"
+case = "interrupt entry and return"
+expect = "FAIL interrupted error trail"

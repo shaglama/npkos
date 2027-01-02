@@ -1,0 +1,6 @@
+name = "unqualified-errors"
+file = "scripts/failsafe.py"
+old = "names.add(name if module == \"bare\" else f\"{module}.{name}\")"
+new = "names.add(name)"
+test = "failsafe"
+expect = "NITPICK-RESOLVE-002"

@@ -1,0 +1,9 @@
+name = "lost-limit"
+file = "src/floor/x86_64/entry.asm"
+old = """
+.back:  mov     rsp, r12
+        mov     [gs:CPU_STACK_LIMIT], r13"""
+new = ".back:  mov     rsp, r12"
+test = "boot"
+case = "device interrupt stack, nesting and return"
+expect = "FAIL 20 KiB handler and nested entry"
