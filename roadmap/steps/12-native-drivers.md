@@ -15,7 +15,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 | Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 and M12.52–M12.56 leave UEFI, M12.29–M12.30 enter through setup, M12.57 checks GRUB under SeaBIOS, M12.58 checks EFI boot managers, M12.59 compares handoffs, M12.60 replays firmware maps | M12.1 and M12.2 |
 | Intel Ethernet | M12.31 for ownership, M12.32–M12.34 by family | M12.12 |
 | Storage | M12.35–M12.36 for NVMe, M12.37 for SCSI replies | M12.3–M12.5 and M12.9 |
-| USB | M12.38 for rings, M12.61 for configuration structure, M12.62 for strings, M12.39–M12.40 for parsers, M12.41–M12.42 by interface | M12.6–M12.10 |
+| USB | M12.38 for rings, M12.61 for configuration structure, M12.62 for strings, M12.63 for pipes, M12.39–M12.40 for parsers, M12.41–M12.42 by interface | M12.6–M12.10 |
 | Clocks and watchdogs | M12.43–M12.44 | M12.16 |
 | Hosted machines | M12.45–M12.46 for the two NICs, M12.47–M12.49 for Hyper-V | M12.20 and M12.21 |
 
@@ -713,7 +713,7 @@ The [SeaBIOS tests](../../research/2027-01-02-setup.md#real-mode-under-seabios) 
 
 ### M12.39 USB configurations from bytes
 
-**After** M1.8, M12.61, M12.62
+**After** M1.8, M12.61, M12.62, M12.63
 
 **Files** `src/formats/usb.npk`, `tests/host/usb_test.npk`, `tests/data/usb/`
 
@@ -1142,3 +1142,19 @@ The [host cases](../../scripts/check-usb.py) reach 65,535 bytes, 255 interfaces 
 **As built** The [USB reader](../../src/formats/usb.npk) returns each raw language ID by position. For a nonzero request index it returns the exact UTF-8 length or `NIL`. A 254-byte descriptor can require up to 378 bytes of output. The [converter](../../src/formats/utf16.npk) verifies the complete copy and output size on the first pass. [EFI](../../src/formats/efi_options.npk) bounds its own output slice and permits a final terminator. [USB](../patterns.md#reading-usb-strings) counts every scalar including U+0000.
 
 The [host test](../../scripts/check-usb-strings.py) checks every scalar and all isolated surrogates at both levels. The [comparison](../../research/2027-01-02-usb.md#counted-strings-and-efi-commands) repeats the same inputs with the previous EFI reader. Applying the [wrong zero rule](../../tests/faults/m12.62-usb-terminator.toml) shortened a two-byte result to one byte. Both builds detected the length mismatch at exit 6.
+
+### M12.63 USB packet sizes and service intervals
+
+**After** M12.61
+
+**Files** `src/formats/usb.npk`, `tests/host/usb_pipe_test.npk`, `scripts/check-usb-pipes.py`
+
+**Read** [USB 2.0](https://www.usb.org/document-library/usb-20-specification) §§5.5–5.9, 8.3.2.2 and 9.6, [USB 3.2 revision 1.1](https://www.usb.org/document-library/usb-32-revision-11-june-2022) §§4.4, 9.6 and 9.7 and [configuration selection](../patterns.md#reading-a-usb-configuration).
+
+**Do** Take the negotiated link speed explicitly. Check endpoint zero, then the packet size and interval of every endpoint across all settings. Interpret high-speed transactions and SuperSpeed bursts, streams and periodic byte counts. Bind each SuperSpeed and SuperSpeedPlus isochronous companion to its immediate predecessor. Return only the requested setting's pipe with checked units. Leave the raw reader available before speed checks.
+
+**Done when** both host builds cover low, full, high and Enhanced SuperSpeed, size and interval boundaries, the default and alternate settings, companions missing, separated, short, repeated or misplaced, and every encoded packet word for a high-bandwidth endpoint. Reject an invalid unselected setting before exposing any pipe. M12.39 retains integration, the hundred real captures and the hour of generated inputs before binding.
+
+**Must catch** treating the two-bit value 3 in a high-speed periodic packet size as four transactions in one microframe.
+
+**State** in work (m12.63/usb-pipes)
