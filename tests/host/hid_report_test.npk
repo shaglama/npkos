@@ -1,0 +1,203 @@
+mod:hid_report_test;
+
+use "../../src/formats/hid.npk".{
+    Direction, UsageRange, Report, Field, Layout, Value,
+    hid_parse, hid_report_match, hid_read_value, hid_read_array_usage,
+    hid_init_report, hid_write_value
+};
+
+func:little = uint64(fixed uint8[]:b, int64:at, int64:size) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...size) {
+        v = v | ((b[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:signed64 = int64(fixed uint8[]:b, int64:at) never fails {
+    pass (raw little(b, at, 8i64)) =>! int64;
+};
+
+func:dir_of = Direction(uint8:code) never fails {
+    if (code == 0u8) { pass Direction.Input; }
+    if (code == 1u8) { pass Direction.Output; }
+    pass Direction.Feature;
+};
+
+func:read_case = int32(fixed uint8[]:b, int64:at, int64->:next,
+        Report[]:reports, Field[]:fields, UsageRange[]:usages) never fails {
+    if (b.len - at < 10i64) { pass 2i32; }
+    if (b[at + 1i64] > 2u8 || b[at + 2i64] > 1u8) { pass 2i32; }
+    Direction:dir = raw dir_of(b[at + 1i64]);
+    uint8:match_ok = b[at + 2i64];
+    uint8:want_rid = b[at + 3i64];
+    int64:n_vq = b[at + 4i64] => int64;
+    int64:n_aq = b[at + 5i64] => int64;
+    int64:desc_len = raw little(b, at + 6i64, 2i64) =>! int64;
+    int64:pkt_len = raw little(b, at + 8i64, 2i64) =>! int64;
+    int64:vq_at = at + 10i64;
+    int64:aq_at = vq_at + n_vq * 16i64;
+    int64:desc_at = aq_at + n_aq * 10i64;
+    int64:pkt_at = desc_at + desc_len;
+    if (pkt_at > b.len || pkt_len > b.len - pkt_at) { pass 2i32; }
+    <-next = pkt_at + pkt_len;
+
+    Layout?:parsed = raw hid_parse(b[desc_at...pkt_at], reports, fields, usages);
+    if (parsed == NIL) { pass 3i32; }
+    Layout:layout = parsed ??! Unreachable;
+    fixed uint8[]:pkt = b[pkt_at...pkt_at + pkt_len];
+
+    Report?:matched = raw hid_report_match(@layout, dir, pkt);
+    if (match_ok == 0u8) {
+        if (matched != NIL) { pass 4i32; }
+    } else {
+        if (matched == NIL) { pass 4i32; }
+        Report:r = matched ??! Unreachable;
+        if (r.direction != dir || r.id != want_rid) { pass 4i32; }
+    }
+
+    for (int64:i in 0i64...n_vq) {
+        int64:p = vq_at + i * 16i64;
+        int64:fi = b[p] => int64;
+        uint8:ok = b[p + 1i64];
+        uint8:flags = b[p + 2i64];
+        uint32:ei = raw little(b, p + 4i64, 4i64) =>! uint32;
+        int64:want_val = raw signed64(b, p + 8i64);
+        Value?:got = raw hid_read_value(@layout, dir, pkt, fi, ei);
+        if (ok == 0u8) {
+            if (got != NIL) { pass 5i32; }
+        } else {
+            if (got == NIL) { pass 6i32; }
+            Value:v = got ??! Unreachable;
+            bool:want_in = (flags & 1u8) != 0u8;
+            bool:want_null = (flags & 2u8) != 0u8;
+            if (v.value != want_val || v.in_range != want_in
+                || v.null_state != want_null) { pass 6i32; }
+        }
+    }
+
+    for (int64:i in 0i64...n_aq) {
+        int64:p = aq_at + i * 10i64;
+        int64:fi = b[p] => int64;
+        uint8:ok = b[p + 1i64];
+        uint32:ei = raw little(b, p + 2i64, 4i64) =>! uint32;
+        uint32:want_u = raw little(b, p + 6i64, 4i64) =>! uint32;
+        uint32?:got = raw hid_read_array_usage(@layout, dir, pkt, fi, ei);
+        if (ok == 0u8) {
+            if (got != NIL) { pass 7i32; }
+        } else {
+            if (got == NIL || (got ?? 0u32) != want_u) { pass 7i32; }
+        }
+    }
+    pass 0i32;
+};
+
+func:write_case = int32(fixed uint8[]:b, int64:at, int64->:next,
+        Report[]:reports, Field[]:fields, UsageRange[]:usages,
+        uint8[]:out, uint8[]:snap) never fails {
+    if (b.len - at < 10i64) { pass 2i32; }
+    if (b[at + 1i64] > 2u8 || b[at + 5i64] > 1u8) { pass 2i32; }
+    Direction:dir = raw dir_of(b[at + 1i64]);
+    uint8:rid = b[at + 2i64];
+    int64:room = b[at + 3i64] => int64;
+    int64:n_w = b[at + 4i64] => int64;
+    uint8:expect_init = b[at + 5i64];
+    int64:desc_len = raw little(b, at + 6i64, 2i64) =>! int64;
+    int64:want_len = raw little(b, at + 8i64, 2i64) =>! int64;
+    int64:w_at = at + 10i64;
+    int64:desc_at = w_at + n_w * 16i64;
+    int64:want_at = desc_at + desc_len;
+    if (want_at > b.len || want_len > b.len - want_at || room > out.len - 2i64
+        || want_len > out.len - 2i64) { pass 2i32; }
+    <-next = want_at + want_len;
+
+    Layout?:parsed = raw hid_parse(b[desc_at...want_at], reports, fields, usages);
+    if (parsed == NIL) { pass 3i32; }
+    Layout:layout = parsed ??! Unreachable;
+
+    for (int64:i in 0i64...out.len) { out[i] = 165u8; }
+    int64?:init_n = raw hid_init_report(@layout, dir, rid, out[1i64...1i64 + room]);
+    if (expect_init == 0u8) {
+        if (init_n != NIL) { pass 8i32; }
+        for (int64:i in 0i64...out.len) {
+            if (out[i] != 165u8) { pass 8i32; }
+        }
+        pass 0i32;
+    }
+    if (init_n == NIL || (init_n ?? -1i64) != want_len) { pass 8i32; }
+    if (out[0] != 165u8) { pass 8i32; }
+    for (int64:i in 1i64 + want_len...out.len) {
+        if (out[i] != 165u8) { pass 8i32; }
+    }
+
+    for (int64:i in 0i64...n_w) {
+        int64:p = w_at + i * 16i64;
+        int64:fi = b[p] => int64;
+        uint8:ok = b[p + 1i64];
+        uint32:ei = raw little(b, p + 4i64, 4i64) =>! uint32;
+        int64:val = raw signed64(b, p + 8i64);
+        for (int64:j in 0i64...want_len) { snap[j] = out[1i64 + j]; }
+        bool:wrote = raw hid_write_value(@layout, dir, out[1i64...1i64 + want_len], fi, ei, val);
+        if (wrote != (ok != 0u8)) { pass 9i32; }
+        if (!wrote) {
+            for (int64:j in 0i64...want_len) {
+                if (out[1i64 + j] != snap[j]) { pass 10i32; }
+            }
+        } else {
+            Value?:back = raw hid_read_value(@layout, dir, out[1i64...1i64 + want_len], fi, ei);
+            if (back == NIL || (back ??! Unreachable).value != val) { pass 11i32; }
+        }
+    }
+
+    if (out[0] != 165u8) { pass 12i32; }
+    for (int64:i in 0i64...want_len) {
+        if (out[1i64 + i] != b[want_at + i]) { pass 12i32; }
+    }
+    for (int64:i in 1i64 + want_len...out.len) {
+        if (out[i] != 165u8) { pass 12i32; }
+    }
+    pass 0i32;
+};
+
+func:inspect = int32(fixed uint8[]:b, Report[]:reports, Field[]:fields,
+        UsageRange[]:usages, uint8[]:out, uint8[]:snap) never fails {
+    int64:i = 0i64;
+    while (i < b.len) decreases b.len - i {
+        int64:next = i;
+        int32:status = 2i32;
+        if (b[i] == 0u8) {
+            status = raw read_case(b, i, @next, reports, fields, usages);
+        } else if (b[i] == 1u8) {
+            status = raw write_case(b, i, @next, reports, fields, usages, out, snap);
+        }
+        if (status != 0i32 || next <= i) { pass status; }
+        i = next;
+    }
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 1i32; }
+    if (input.value.len == 0i64) { exit 1i32; }
+    Report[64]:reports = [];
+    Field[128]:fields = [];
+    UsageRange[256]:usages = [];
+    uint8[258]:out = [];
+    uint8[258]:snap = [];
+    exit raw inspect(string_bytes(input.value), reports[0i64...64i64],
+        fields[0i64...128i64], usages[0i64...256i64],
+        out[0i64...258i64], snap[0i64...258i64]);
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 70
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak) { exit 70i32; },
+        // until here
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

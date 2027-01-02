@@ -1,12 +1,13 @@
 mod:hid_layout;
 
 use "../../src/formats/hid.npk".{
-    Direction, UsageRange, Report, Field, Layout,
-    hid_parse, hid_report_bytes, hid_report_find, hid_field_usage
+    Direction, UsageRange, Report, Field, Layout, Value,
+    hid_parse, hid_report_bytes, hid_report_find, hid_field_usage,
+    hid_report_match, hid_read_value, hid_read_array_usage, hid_init_report, hid_write_value
 };
 
 func:inspect = int64?(fixed uint8[]:desc, Report[]:reports, Field[]:fields,
-        UsageRange[]:usages) never fails {
+        UsageRange[]:usages, fixed uint8[]:packet, uint8[]:out) never fails {
     Layout?:parsed = raw hid_parse(desc, reports[0i64...reports.len],
         fields[0i64...fields.len], usages[0i64...usages.len]);
     if (parsed == NIL) { pass NIL; }
@@ -14,5 +15,10 @@ func:inspect = int64?(fixed uint8[]:desc, Report[]:reports, Field[]:fields,
     Report?:found = raw hid_report_find(@layout, Direction.Input, 0u8);
     if (found == NIL) { pass NIL; }
     discard(raw hid_field_usage(@layout, 0i64, 0u32));
+    discard(raw hid_report_match(@layout, Direction.Input, packet));
+    discard(raw hid_read_value(@layout, Direction.Input, packet, 0i64, 0u32));
+    discard(raw hid_read_array_usage(@layout, Direction.Input, packet, 0i64, 0u32));
+    discard(raw hid_init_report(@layout, Direction.Output, 0u8, out[0i64...out.len]));
+    discard(raw hid_write_value(@layout, Direction.Output, out[0i64...out.len], 0i64, 0u32, 0i64));
     pass raw hid_report_bytes(@layout, found ??! Unreachable);
 };
