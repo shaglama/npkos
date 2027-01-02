@@ -414,6 +414,8 @@ The [pipe reader](patterns.md#checking-usb-pipes) takes the negotiated speed sep
 
 USB [string descriptors](patterns.md#reading-usb-strings) use the request index to distinguish language IDs from text. The [UTF-16LE converter](../src/formats/utf16.npk) first validates the input and measures the UTF-8 result. A second pass writes it into caller storage. USB counts every scalar. EFI commands permit a single optional zero at the end and discard it.
 
+The [binding check](patterns.md#binding-a-usb-configuration) combines the device, configuration and pipe readers with configuration attribute and power budget checks (2 mA at USB 2.0 speeds, 8 mA at Enhanced SuperSpeed), Interface Association Descriptor validation, endpoint reserved-bit checks and explicit and implicit isochronous feedback pairing across a function. It exposes deduplicated nonzero string index collection and language selection without heap allocation while keeping the checked view bound to the stable configuration copy.
+
 Three ways to get a driver, in the order in which npkos prefers them:
 
 1. **Native**, in the kernel: for virtio and for classes of devices with a public standard, then for the most common network cards.

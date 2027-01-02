@@ -713,7 +713,7 @@ The [SeaBIOS tests](../../research/2027-01-02-setup.md#real-mode-under-seabios) 
 
 ### M12.39 USB configurations from bytes
 
-**After** M1.8, M12.61, M12.62, M12.63
+**After** M1.8, M12.61, M12.62, M12.63, M12.64
 
 **Files** `src/formats/usb.npk`, `tests/host/usb_test.npk`, `tests/data/usb/`
 
@@ -1162,3 +1162,23 @@ The [host test](../../scripts/check-usb-strings.py) checks every scalar and all 
 **As built** The [reader](../../src/formats/usb.npk) checks the negotiated speed against endpoint zero and all endpoints of every alternate. Each SuperSpeed endpoint consumes its own companion, including any extension bytes. The [checked view](../patterns.md#checking-usb-pipes) keeps the speed and borrows the configuration. A lookup copies the endpoint limits, including bytes per service interval and the requested period in microseconds.
 
 The [host test](../../scripts/check-usb-pipes.py) covers every endpoint zero code at each speed and every packet word for a high-speed interrupt endpoint. The [replay](../../research/2027-01-02-usb.md#pipe-limits-at-the-negotiated-speed) checks the published devices at their reported connection speeds. The [planted fault](../../tests/faults/m12.63-usb-transactions.toml) allowed four transactions in one microframe. Both builds caught the unexpected success at exit 5. M12.39 still needs to connect the readers, resolve string references and feedback relationships, and check power before binding.
+
+### M12.64 USB power, associations, feedback and string references
+
+**After** M12.62, M12.63
+
+**Files** `src/formats/usb.npk`, `tests/host/usb_bind_test.npk`, `scripts/check-usb-bind.py`
+
+**Read** [USB 2.0](https://www.usb.org/document-library/usb-20-specification) §§5.12.4, 9.6.3, 9.6.6 and 9.6.7, [USB 3.2 revision 1.1](https://www.usb.org/document-library/usb-32-revision-11-june-2022) §§9.6.3, 9.6.4, 9.6.6 and 9.6.9, and [USB pipe checks](../patterns.md#checking-usb-pipes).
+
+**Do** Connect the device, configuration, pipe and string readers into a single binding check before exposing a configuration to drivers. Validate configuration attributes and scale `bMaxPower` by the negotiated link speed (2 mA at USB 2.0 speeds, 8 mA at Enhanced SuperSpeed) against the caller's power budget. Validate Interface Association Descriptors (type 11): minimum length, nonzero count and class, bounded disjoint interface ranges and contiguous placement immediately before their interfaces. Check reserved bits in endpoint `bmAttributes`, verify explicit and implicit isochronous feedback relationships and feedback packet minimums, and resolve feedback targets for data endpoints. Collect deduplicated nonzero string references across the device, configuration, associations and interface settings, and select a language ID from descriptor zero.
+
+**Done when** both host builds check configuration attributes, 2 mA and 8 mA power budgets across speeds, IAD bounds, overlaps and ordering, endpoint reserved bits, explicit and implicit feedback pairing (including multi-endpoint ascending numbers and cross-interface implicit feedback within a function), string index collection and language selection. Compiler tests refuse returning a binding view backed by local storage or modifying checked binding fields. M12.39 retains the hundred physical device captures and the hour of generated inputs before driver binding.
+
+**Must catch** scaling `bMaxPower` by 2 mA instead of 8 mA at Enhanced SuperSpeed so a configuration that exceeds the port budget is accepted.
+
+**State** done (#126)
+
+**As built** The [binding check](../../src/formats/usb.npk) runs `usb_pipes` first, validates configuration `bmAttributes` and scales `bMaxPower` by 2 mA at USB 2.0 speeds and 8 mA at Enhanced SuperSpeed against the caller's `budget_ma`. It validates Interface Association Descriptors (type 11) for length, nonzero count and class, bounds, disjointness and contiguous placement immediately before their interfaces, checks reserved bits in endpoint `bmAttributes`, verifies explicit and implicit isochronous feedback pairs and minimum feedback packet sizes, and exposes lookups through the [checked binding view](../patterns.md#binding-a-usb-configuration). It also deduplicates nonzero string indices across device, configuration, association and interface descriptors and chooses a language ID from descriptor zero.
+
+The [host test](../../scripts/check-usb-bind.py) passes 5,091 cases at both optimization levels (and 14,797 cases with `--generated 5000`), including all 256 `bmAttributes` and `bMaxPower` values, 255 and 256 IADs, multi-endpoint ascending feedback numbers and cross-interface UAC2-style implicit feedback. Both builds also match the three virtual USB devices on the development guest without crediting them toward M12.39. Scaling SuperSpeed `bMaxPower` by 2 mA instead of 8 mA let a 400 mA configuration pass a 150 mA budget and failed both builds with exit 5; replay with `scripts/plant.py usb-power`. M12.39 retains the hundred physical device captures and the hour of generated inputs before driver binding.

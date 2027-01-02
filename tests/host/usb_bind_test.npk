@@ -1,0 +1,233 @@
+mod:usb_bind_test;
+
+use "../../src/formats/usb.npk".{
+    Device, Configuration, Setting, Speed, Pipe, Association, FeedbackKind, Feedback, Binding,
+    usb_device, usb_configuration, usb_setting, usb_bind, usb_bound_setting, usb_bound_pipe,
+    usb_association, usb_association_at, usb_feedback, usb_string_indices, usb_choose_language
+};
+
+func:link_speed = Speed(uint8:code) never fails {
+    if (code == 0u8) { pass Speed.Low; }
+    if (code == 1u8) { pass Speed.Full; }
+    if (code == 2u8) { pass Speed.High; }
+    if (code == 3u8) { pass Speed.Super; }
+    if (code == 4u8) { pass Speed.Plus10; }
+    pass Speed.Plus20;
+};
+
+func:little = uint32(fixed uint8[]:b, int64:at, int64:size) never fails {
+    uint32:v = 0u32;
+    for (int64:i in 0i64...size) {
+        v = v | ((b[at + i] => uint32) << ((i * 8i64) =>! uint32));
+    }
+    pass v;
+};
+
+func:fb_code = uint8(FeedbackKind:kind) never fails {
+    if (kind == FeedbackKind.Explicit) { pass 1u8; }
+    if (kind == FeedbackKind.ImplicitLocal) { pass 2u8; }
+    pass 3u8;
+};
+
+func:check_iads = int32(Binding->:bound, fixed uint8[]:q, int64:count) never fails {
+    if (raw usb_association_at(bound, -1i64) != NIL
+        || raw usb_association_at(bound, bound.associations => int64) != NIL) {
+        pass 8i32;
+    }
+    for (int64:i in 0i64...(bound.associations => int64)) {
+        Association?:entry = raw usb_association_at(bound, i);
+        if (entry == NIL) { pass 8i32; }
+        Association:a = entry ??! Unreachable;
+        Association?:by_if = raw usb_association(bound, a.first);
+        if (by_if == NIL) { pass 8i32; }
+        Association:same = by_if ??! Unreachable;
+        if (same.first != a.first || same.count != a.count
+            || same.function_class != a.function_class || same.subclass != a.subclass
+            || same.protocol != a.protocol || same.name != a.name) { pass 8i32; }
+    }
+    for (int64:i in 0i64...count) {
+        int64:at = i * 8i64;
+        Association?:found = raw usb_association(bound, q[at]);
+        if (q[at + 1i64] == 0u8) {
+            if (found != NIL) { pass 9i32; }
+        } else {
+            if (found == NIL) { pass 9i32; }
+            Association:a = found ??! Unreachable;
+            if (a.first != q[at + 2i64] || a.count != q[at + 3i64]
+                || a.function_class != q[at + 4i64] || a.subclass != q[at + 5i64]
+                || a.protocol != q[at + 6i64] || a.name != q[at + 7i64]) { pass 9i32; }
+        }
+    }
+    pass 0i32;
+};
+
+func:check_feedback = int32(Binding->:bound, Configuration->:config,
+        fixed uint8[]:q, int64:count) never fails {
+    for (int64:i in 0i64...count) {
+        int64:at = i * 8i64;
+        uint8:iface = q[at];
+        uint8:alt = q[at + 1i64];
+        int64:ep_idx = q[at + 2i64] => int64;
+        Setting?:raw_s = raw usb_setting(config, iface, alt);
+        Setting?:bnd_s = raw usb_bound_setting(bound, iface, alt);
+        if ((raw_s == NIL) != (bnd_s == NIL)) { pass 10i32; }
+        if (raw_s != NIL) {
+            Setting:a = raw_s ??! Unreachable;
+            Setting:b = bnd_s ??! Unreachable;
+            if (a.bytes.len != b.bytes.len || a.number != b.number
+                || a.alternate != b.alternate || a.endpoints != b.endpoints) { pass 10i32; }
+        }
+        Pipe?:pipe = raw usb_bound_pipe(bound, iface, alt, ep_idx);
+        if (raw_s != NIL && ep_idx < ((raw_s ??! Unreachable).endpoints => int64)) {
+            if (pipe == NIL) { pass 10i32; }
+        }
+        Feedback?:found = raw usb_feedback(bound, iface, alt, ep_idx);
+        uint8:want = q[at + 3i64];
+        if (want == 0u8) {
+            if (found != NIL) { pass 11i32; }
+        } else {
+            if (found == NIL) { pass 11i32; }
+            Feedback:fb = found ??! Unreachable;
+            int64:want_idx = raw little(q, at + 6i64, 2) => int64;
+            if (raw fb_code(fb.kind) != want || fb.interface_number != q[at + 4i64]
+                || fb.address != q[at + 5i64] || fb.index != want_idx) { pass 11i32; }
+            if (fb.kind != FeedbackKind.ImplicitPeer) {
+                Pipe?:fp = raw usb_bound_pipe(bound, iface, alt, fb.index);
+                if (fp == NIL || (fp ??! Unreachable).address != fb.address) { pass 10i32; }
+            }
+        }
+    }
+    pass 0i32;
+};
+
+func:check_strings = int32(Device:d, Binding->:bound, fixed uint8[]:want,
+        uint8[]:out) never fails {
+    int64:n = want.len;
+    if (n > 0i64) {
+        for (int64:i in 0i64...out.len) { out[i] = 165u8; }
+        if (raw usb_string_indices(d, bound, out[1i64...n]) != NIL) { pass 12i32; }
+        for (int64:i in 0i64...out.len) {
+            if (out[i] != 165u8) { pass 13i32; }
+        }
+    }
+    for (int64:i in 0i64...out.len) { out[i] = 165u8; }
+    int64?:got = raw usb_string_indices(d, bound, out[1i64...1i64 + n]);
+    if (got == NIL || (got ?? -1i64) != n) { pass 12i32; }
+    if (out[0] != 165u8) { pass 13i32; }
+    for (int64:i in 0i64...n) {
+        if (out[1i64 + i] != want[i]) { pass 12i32; }
+    }
+    for (int64:i in 1i64 + n...out.len) {
+        if (out[i] != 165u8) { pass 13i32; }
+    }
+    pass 0i32;
+};
+
+func:bind_case = int32(fixed uint8[]:b, int64:at, int64->:next,
+        uint64[]:work, uint8[]:out) never fails {
+    if (b.len - at < 27i64) { pass 2i32; }
+    uint8:speed_code = b[at + 1i64];
+    uint32:budget = raw little(b, at + 2i64, 4);
+    uint8:expect_ok = b[at + 6i64];
+    int64:cfg_len = raw little(b, at + 7i64, 2) => int64;
+    if (speed_code > 5u8 || expect_ok > 1u8) { pass 2i32; }
+    Device?:dev = raw usb_device(b[at + 9i64...at + 27i64]);
+    if (dev == NIL) { pass 3i32; }
+    Device:d = dev ??! Unreachable;
+    Speed:speed = raw link_speed(speed_code);
+    if (expect_ok == 0u8) {
+        if (cfg_len > b.len - (at + 27i64)) { pass 2i32; }
+        int64:cfg_at = at + 27i64;
+        <-next = cfg_at + cfg_len;
+        Configuration?:config = raw usb_configuration(b[cfg_at...cfg_at + cfg_len], work);
+        if (config == NIL) { pass 3i32; }
+        if (raw usb_bind(d, config ??! Unreachable, speed, budget) != NIL) { pass 5i32; }
+        pass 0i32;
+    }
+    if (b.len - at < 38i64) { pass 2i32; }
+    uint16:want_control = raw little(b, at + 27i64, 2) =>! uint16;
+    uint32:want_power = raw little(b, at + 29i64, 4);
+    uint8:want_flags = b[at + 33i64];
+    uint8:want_iads = b[at + 34i64];
+    int64:n_iad_q = b[at + 35i64] => int64;
+    int64:n_fb_q = b[at + 36i64] => int64;
+    int64:n_str = b[at + 37i64] => int64;
+    int64:iad_at = at + 38i64;
+    int64:fb_at = iad_at + n_iad_q * 8i64;
+    int64:str_at = fb_at + n_fb_q * 8i64;
+    int64:cfg_at = str_at + n_str;
+    if (cfg_at > b.len || cfg_len > b.len - cfg_at) { pass 2i32; }
+    <-next = cfg_at + cfg_len;
+    Configuration?:config = raw usb_configuration(b[cfg_at...cfg_at + cfg_len], work);
+    if (config == NIL) { pass 3i32; }
+    Configuration:c = config ??! Unreachable;
+    Binding?:found = raw usb_bind(d, c, speed, budget);
+    if (found == NIL) { pass 6i32; }
+    Binding:bound = found ??! Unreachable;
+    bool:want_self = (want_flags & 1u8) != 0u8;
+    bool:want_wake = (want_flags & 2u8) != 0u8;
+    if (bound.speed != speed || bound.control != want_control
+        || bound.power_ma != want_power || bound.self_powered != want_self
+        || bound.remote_wakeup != want_wake || bound.associations != want_iads) {
+        pass 7i32;
+    }
+    int32:status = raw check_iads(@bound, b[iad_at...fb_at], n_iad_q);
+    if (status != 0i32) { pass status; }
+    status = raw check_feedback(@bound, @c, b[fb_at...str_at], n_fb_q);
+    if (status != 0i32) { pass status; }
+    pass raw check_strings(d, @bound, b[str_at...cfg_at], out);
+};
+
+func:lang_case = int32(fixed uint8[]:b, int64:at, int64->:next) never fails {
+    if (b.len - at < 8i64) { pass 2i32; }
+    uint16:preferred = raw little(b, at + 1i64, 2) =>! uint16;
+    uint8:expect_ok = b[at + 3i64];
+    uint16:want_lang = raw little(b, at + 4i64, 2) =>! uint16;
+    int64:n = raw little(b, at + 6i64, 2) => int64;
+    if (expect_ok > 1u8 || n > b.len - (at + 8i64)) { pass 2i32; }
+    <-next = at + 8i64 + n;
+    uint16?:got = raw usb_choose_language(b[at + 8i64...at + 8i64 + n], preferred);
+    if (expect_ok == 0u8) {
+        if (got != NIL) { pass 14i32; }
+        pass 0i32;
+    }
+    if (got == NIL || (got ?? 0u16) != want_lang) { pass 14i32; }
+    pass 0i32;
+};
+
+func:inspect = int32(fixed uint8[]:b, uint64[]:work, uint8[]:out) never fails {
+    int64:i = 0i64;
+    while (i < b.len) decreases b.len - i {
+        int64:next = i;
+        int32:status = 2i32;
+        if (b[i] == 0u8) {
+            status = raw bind_case(b, i, @next, work, out);
+        } else if (b[i] == 1u8) {
+            status = raw lang_case(b, i, @next);
+        }
+        if (status != 0i32 || next <= i) { pass status; }
+        i = next;
+    }
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 1i32; }
+    if (input.value.len == 0i64) { exit 1i32; }
+    uint64[1020]:work = [];
+    uint8[257]:out = [];
+    exit raw inspect(string_bytes(input.value), work[0i64...1020i64], out[0i64...257i64]);
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 70
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak) { exit 70i32; },
+        // until here
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

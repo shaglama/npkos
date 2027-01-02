@@ -218,6 +218,8 @@ For [USB descriptors](roadmap/patterns.md#reading-a-usb-configuration) use a sta
 
 For [USB pipes](roadmap/patterns.md#checking-usb-pipes) pass the negotiated link speed separately. Check all settings with `usb_pipes` before calling `usb_pipe`. Keep the configuration copy unchanged while the view lives. Use `bytes` for the periodic budget and `period_us` for the requested interval. Run the USB descriptor checks above and `scripts/plant.py usb-transactions`.
 
+For [USB binding](roadmap/patterns.md#binding-a-usb-configuration) pass the negotiated speed and available port current in milliamps to `usb_bind`. Keep the configuration copy unchanged while `Binding` or `usb_bound_setting` lives. Check `usb_string_indices` for `NIL` before reading `out` and pass descriptor zero to `usb_choose_language` before decoding strings. Run the USB descriptor checks above and `scripts/plant.py usb-power`.
+
 For [USB strings](roadmap/patterns.md#reading-usb-strings) keep descriptor zero for language IDs. Pass the requested index with each text reply. Use separate input and output slices. Keep the returned count through every consumer because the text can contain zero bytes. Run `scripts/host-test.sh`, `scripts/compile-test.py` and `scripts/plant.py usb-terminator`. Changes to [UTF-16 conversion](src/formats/utf16.npk) need the EFI command checks too.
 
 ## Tests

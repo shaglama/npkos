@@ -389,3 +389,455 @@ pub func:usb_string = int64?(uint8:index, fixed uint8[]:b, uint8[]:out) never fa
     if (index == 0u8 || !(raw string_header(b))) { pass NIL; }
     pass raw utf16le(b[2i64...b.len], out, Zeros.Counted);
 };
+
+// Choose a language ID from descriptor zero. Prefer the caller's choice
+// when nonzero and present, otherwise fall back to the device's first ID.
+pub func:usb_choose_language = uint16?(fixed uint8[]:b, uint16:preferred) never fails {
+    if (!(raw string_header(b)) || b.len < 4i64) { pass NIL; }
+    int64:count = (b.len - 2i64) / 2i64;
+    if (preferred != 0u16) {
+        for (int64:i in 0i64...count) {
+            if (raw word(b, 2i64 + i * 2i64) == preferred) { pass preferred; }
+        }
+    }
+    pass raw word(b, 2i64);
+};
+
+pub struct:Association = {
+    uint8:first;
+    uint8:count;
+    uint8:function_class;
+    uint8:subclass;
+    uint8:protocol;
+    uint8:name;
+};
+
+pub enum:FeedbackKind = { Explicit; ImplicitLocal; ImplicitPeer; };
+
+pub struct:Feedback = {
+    FeedbackKind:kind;
+    uint8:interface_number;
+    uint8:address;
+    int64:index;                 // endpoint index in the same setting; zero for ImplicitPeer
+};
+
+pub struct:Binding = {
+    sealed Speed:speed;
+    sealed uint16:control;
+    sealed uint32:power_ma;
+    sealed bool:self_powered;
+    sealed bool:remote_wakeup;
+    sealed uint8:associations;
+    hidden Pipes:pipes;
+};
+
+func:bit_has = bool(uint64[]:bits, uint8:index) never fails {
+    pass (bits[(index >> 6u8) => int64] & (1u64 << ((index & 63u8) => uint64))) != 0u64;
+};
+
+func:bit_set = NIL(uint64[]:bits, uint8:index) never fails {
+    int64:at = (index >> 6u8) => int64;
+    bits[at] = bits[at] | (1u64 << ((index & 63u8) => uint64));
+    pass NIL;
+};
+
+// USB 2.0 table 9-13 and USB 3.2 table 9-26. Reserved attribute bits must be zero.
+func:endpoint_attributes_ok = bool(Speed:speed, uint8:attr) never fails {
+    if ((attr & 192u8) != 0u8) { pass false; }
+    uint8:kind = attr & 3u8;
+    if (kind == 0u8 || kind == 2u8) { pass (attr & 60u8) == 0u8; }
+    if (kind == 3u8) {
+        if ((attr & 12u8) != 0u8) { pass false; }
+        if (!(raw enhanced(speed))) { pass (attr & 48u8) == 0u8; }
+        pass (attr & 48u8) <= 16u8;
+    }
+    pass true;
+};
+
+// USB 2.0 table 5-12: asynchronous OUT sinks and adaptive IN sources use feedback.
+func:wants_feedback = bool(uint8:address, uint8:attr) never fails {
+    if ((attr & 3u8) != 1u8 || (attr & 48u8) != 0u8) { pass false; }
+    uint8:sync = attr & 12u8;
+    if (address < 128u8) { pass sync == 4u8; }
+    pass sync == 8u8;
+};
+
+func:finish_setting = bool(uint32:want_out, uint32:want_in, uint32:nonzero_out,
+        uint32:nonzero_in, uint32:exp_in, uint32:exp_out, uint32:zero_exp_in,
+        uint32:zero_exp_out, uint32:imp_in, uint32:imp_out, uint8[]:imp_unpaired) never fails {
+    if ((exp_in & want_out) != exp_in || (exp_out & want_in) != exp_out) { pass false; }
+    if ((zero_exp_in & nonzero_out) != 0u32 || (zero_exp_out & nonzero_in) != 0u32) {
+        pass false;
+    }
+    for (int64:n in 1i64...16i64) {
+        uint32:bit = 1u32 << (n =>! uint32);
+        if ((imp_in & bit) != 0u32 && (want_out & bit) == 0u32) {
+            imp_unpaired[n + 16i64] = 1u8;
+        }
+        if ((imp_out & bit) != 0u32 && (want_in & bit) == 0u32) {
+            imp_unpaired[n] = 1u8;
+        }
+    }
+    pass true;
+};
+
+// Validate configuration attributes, speed-scaled power budget, IAD bounds
+// and placement, endpoint attribute reserved bits and isochronous feedback.
+pub func:usb_bind = Binding?(Device:d, Configuration:c, Speed:speed,
+        uint32:budget_ma) never fails {
+    // USB 2.0 §9.6.3 and USB 3.2 §9.6.3: bit 7 must be one, bits 4..0 zero.
+    if ((c.attributes & 128u8) != 128u8 || (c.attributes & 31u8) != 0u8) { pass NIL; }
+    bool:self_powered = (c.attributes & 64u8) != 0u8;
+    bool:remote_wakeup = (c.attributes & 32u8) != 0u8;
+    uint32:step = 2u32;
+    if (raw enhanced(speed)) { step = 8u32; }
+    uint32:power_ma = (c.power => uint32) * step;
+    if (power_ma > budget_ma) { pass NIL; }
+
+    Pipes?:checked = raw usb_pipes(d, c, speed);
+    if (checked == NIL) { pass NIL; }
+    Pipes:pipes = checked ??! Unreachable;
+    fixed uint8[]:b = pipes.config.bytes;
+    int64:ifaces = pipes.config.interfaces => int64;
+    uint16:min_fb = 4u16;
+    if (speed == Speed.Full) { min_fb = 3u16; }
+
+    uint64[4]:grouped = [];
+    uint64[4]:seen_if = [];
+    uint8[255]:groups = [];
+    uint8[32]:want_owner = [];
+    uint8[32]:imp_owner = [];
+    uint8[32]:imp_unpaired = [];
+
+    int64:active_first = -1i64;
+    int64:active_stop = -1i64;
+    int64:active_left = 0i64;
+    uint8:iad_count = 0u8;
+    uint8:ep_left = 0u8;
+    uint8:cur_if = 0u8;
+    bool:in_setting = false;
+
+    uint32:want_out = 0u32;
+    uint32:want_in = 0u32;
+    uint32:nonzero_out = 0u32;
+    uint32:nonzero_in = 0u32;
+    uint32:exp_in = 0u32;
+    uint32:exp_out = 0u32;
+    uint32:zero_exp_in = 0u32;
+    uint32:zero_exp_out = 0u32;
+    uint32:imp_in = 0u32;
+    uint32:imp_out = 0u32;
+
+    int64:at = b[0] => int64;
+    while (at < b.len) decreases b.len - at {
+        int64:n = raw stride(b, at);
+        if (n == 0i64) { pass NIL; }
+        uint8:k = b[at + 1i64];
+        if (k == 11u8) {
+            if (in_setting) {
+                if (!(raw finish_setting(want_out, want_in, nonzero_out, nonzero_in,
+                        exp_in, exp_out, zero_exp_in, zero_exp_out, imp_in, imp_out,
+                        imp_unpaired[0i64...32i64]))) { pass NIL; }
+                in_setting = false;
+            }
+            if (n < 8i64 || ep_left != 0u8 || active_left != 0i64) { pass NIL; }
+            uint8:first = b[at + 2i64];
+            uint8:count = b[at + 3i64];
+            uint8:fclass = b[at + 4i64];
+            int64:stop = (first => int64) + (count => int64);
+            if (count == 0u8 || fclass == 0u8 || stop > ifaces || iad_count == 255u8) { pass NIL; }
+            for (int64:i in (first => int64)...stop) {
+                uint8:num = i =>! uint8;
+                if (raw bit_has(grouped[0i64...4i64], num)
+                    || raw bit_has(seen_if[0i64...4i64], num)) { pass NIL; }
+            }
+            iad_count += 1u8;
+            for (int64:i in (first => int64)...stop) {
+                uint8:num = i =>! uint8;
+                drop bit_set(grouped[0i64...4i64], num);
+                groups[i] = iad_count;
+            }
+            active_first = first => int64;
+            active_stop = stop;
+            active_left = count => int64;
+        } else if (k == 4u8) {
+            if (in_setting) {
+                if (!(raw finish_setting(want_out, want_in, nonzero_out, nonzero_in,
+                        exp_in, exp_out, zero_exp_in, zero_exp_out, imp_in, imp_out,
+                        imp_unpaired[0i64...32i64]))) { pass NIL; }
+            }
+            uint8:num = b[at + 2i64];
+            int64:num_i = num => int64;
+            if (active_first >= 0i64) {
+                if (num_i >= active_first && num_i < active_stop) {
+                    if (!(raw bit_has(seen_if[0i64...4i64], num))) { active_left -= 1i64; }
+                } else {
+                    if (active_left != 0i64) { pass NIL; }
+                    active_first = -1i64;
+                    active_stop = -1i64;
+                    if (raw bit_has(grouped[0i64...4i64], num)) { pass NIL; }
+                }
+            } else if (raw bit_has(grouped[0i64...4i64], num)) {
+                pass NIL;
+            }
+            drop bit_set(seen_if[0i64...4i64], num);
+            cur_if = num;
+            ep_left = b[at + 4i64];
+            in_setting = true;
+            want_out = 0u32;
+            want_in = 0u32;
+            nonzero_out = 0u32;
+            nonzero_in = 0u32;
+            exp_in = 0u32;
+            exp_out = 0u32;
+            zero_exp_in = 0u32;
+            zero_exp_out = 0u32;
+            imp_in = 0u32;
+            imp_out = 0u32;
+        } else if (k == 5u8) {
+            uint8:addr = b[at + 2i64];
+            uint8:attr = b[at + 3i64];
+            if (!(raw endpoint_attributes_ok(speed, attr))) { pass NIL; }
+            uint16:pkt = raw word(b, at + 4i64) & 2047u16;
+            uint32:ep_num = (addr & 15u8) => uint32;
+            uint32:bit = 1u32 << ep_num;
+            int64:slot = ep_num => int64;
+            if (addr >= 128u8) { slot += 16i64; }
+            uint8:owner = cur_if + 1u8;
+            if (raw wants_feedback(addr, attr)) {
+                want_owner[slot] = owner;
+                if (addr < 128u8) {
+                    want_out = want_out | bit;
+                    if (pkt != 0u16) { nonzero_out = nonzero_out | bit; }
+                } else {
+                    want_in = want_in | bit;
+                    if (pkt != 0u16) { nonzero_in = nonzero_in | bit; }
+                }
+            } else if ((attr & 3u8) == 1u8) {
+                uint8:usage = attr & 48u8;
+                if (usage == 16u8) {
+                    if (pkt != 0u16 && pkt < min_fb) { pass NIL; }
+                    if (addr >= 128u8) {
+                        exp_in = exp_in | bit;
+                        if (pkt == 0u16) { zero_exp_in = zero_exp_in | bit; }
+                    } else {
+                        exp_out = exp_out | bit;
+                        if (pkt == 0u16) { zero_exp_out = zero_exp_out | bit; }
+                    }
+                } else if (usage == 32u8) {
+                    imp_owner[slot] = owner;
+                    if (addr >= 128u8) { imp_in = imp_in | bit; }
+                    else { imp_out = imp_out | bit; }
+                }
+            }
+            ep_left -= 1u8;
+        }
+        at += n;
+    }
+    if (active_left != 0i64) { pass NIL; }
+    if (in_setting) {
+        if (!(raw finish_setting(want_out, want_in, nonzero_out, nonzero_in,
+                exp_in, exp_out, zero_exp_in, zero_exp_out, imp_in, imp_out,
+                imp_unpaired[0i64...32i64]))) { pass NIL; }
+    }
+    // Every implicit feedback endpoint must match a compatible data endpoint
+    // in the same setting (if same interface) or in the same function group.
+    for (int64:slot in 1i64...32i64) {
+        if (slot == 16i64 || imp_owner[slot] == 0u8) { continue; }
+        int64:opp = slot + 16i64;
+        if (slot > 16i64) { opp = slot - 16i64; }
+        uint8:data_owner = want_owner[opp];
+        if (data_owner == 0u8) { pass NIL; }
+        if (data_owner == imp_owner[slot]) {
+            if (imp_unpaired[slot] != 0u8) { pass NIL; }
+        } else if (groups[(data_owner - 1u8) => int64] != groups[(imp_owner[slot] - 1u8) => int64]) {
+            pass NIL;
+        }
+    }
+    pass Binding{ speed: pipes.speed, control: pipes.control, power_ma: power_ma,
+        self_powered: self_powered, remote_wakeup: remote_wakeup,
+        associations: iad_count, pipes: pipes };
+};
+
+pub func:usb_bound_setting = Setting?(Binding->:bound, uint8:number,
+        uint8:alternate) never fails {
+    pass raw usb_setting(@bound.pipes.config, number, alternate);
+};
+
+pub func:usb_bound_pipe = Pipe?(Binding->:bound, uint8:number, uint8:alternate,
+        int64:index) never fails {
+    pass raw usb_pipe(@bound.pipes, number, alternate, index);
+};
+
+pub func:usb_association_at = Association?(Binding->:bound, int64:index) never fails {
+    if (index < 0i64 || index >= (bound.associations => int64)) { pass NIL; }
+    fixed uint8[]:b = bound.pipes.config.bytes;
+    int64:at = b[0] => int64;
+    while (at < b.len) decreases b.len - at {
+        int64:n = raw stride(b, at);
+        if (n == 0i64) { pass NIL; }
+        if (b[at + 1i64] == 11u8) {
+            if (index == 0i64) {
+                pass Association{ first: b[at + 2i64], count: b[at + 3i64],
+                    function_class: b[at + 4i64], subclass: b[at + 5i64],
+                    protocol: b[at + 6i64], name: b[at + 7i64] };
+            }
+            index -= 1i64;
+        }
+        at += n;
+    }
+    pass NIL;
+};
+
+pub func:usb_association = Association?(Binding->:bound, uint8:interface_number) never fails {
+    if (interface_number >= bound.pipes.config.interfaces) { pass NIL; }
+    fixed uint8[]:b = bound.pipes.config.bytes;
+    int64:target = interface_number => int64;
+    int64:at = b[0] => int64;
+    while (at < b.len) decreases b.len - at {
+        int64:n = raw stride(b, at);
+        if (n == 0i64) { pass NIL; }
+        if (b[at + 1i64] == 11u8) {
+            int64:first = b[at + 2i64] => int64;
+            int64:count = b[at + 3i64] => int64;
+            if (target >= first && target < first + count) {
+                pass Association{ first: b[at + 2i64], count: b[at + 3i64],
+                    function_class: b[at + 4i64], subclass: b[at + 5i64],
+                    protocol: b[at + 6i64], name: b[at + 7i64] };
+            }
+        }
+        at += n;
+    }
+    pass NIL;
+};
+
+func:same_function = bool(Binding->:bound, Association?:mine, uint8:peer) never fails {
+    if (mine == NIL) { pass raw usb_association(bound, peer) == NIL; }
+    Association:a = mine ??! Unreachable;
+    int64:p = peer => int64;
+    int64:first = a.first => int64;
+    pass p >= first && p < first + (a.count => int64);
+};
+
+// Resolve the explicit or implicit feedback endpoint serving an isochronous
+// data endpoint. Uses USB 2.0 §9.6.6 ascending endpoint number matching.
+pub func:usb_feedback = Feedback?(Binding->:bound, uint8:number, uint8:alternate,
+        int64:index) never fails {
+    Setting?:setting = raw usb_setting(@bound.pipes.config, number, alternate);
+    if (setting == NIL) { pass NIL; }
+    Setting:s = setting ??! Unreachable;
+    Endpoint?:item = raw usb_endpoint(@s, index);
+    if (item == NIL) { pass NIL; }
+    Endpoint:d = item ??! Unreachable;
+    if (!(raw wants_feedback(d.address, d.attributes))) { pass NIL; }
+
+    uint8:d_dir = d.address & 128u8;
+    uint8:d_num = d.address & 15u8;
+    uint8:f_dir = d_dir ^ 128u8;
+
+    uint32:local_wants = 0u32;
+    uint8:best_num = 0u8;
+    FeedbackKind:best_kind = FeedbackKind.Explicit;
+    uint8:best_if = 0u8;
+    uint8:best_addr = 0u8;
+    int64:best_idx = 0i64;
+
+    int64:ep_count = s.endpoints => int64;
+    for (int64:i in 0i64...ep_count) {
+        Endpoint?:cand = raw usb_endpoint(@s, i);
+        if (cand == NIL) { pass NIL; }
+        Endpoint:e = cand ??! Unreachable;
+        uint8:e_dir = e.address & 128u8;
+        uint8:e_num = e.address & 15u8;
+        if (e_dir == d_dir && raw wants_feedback(e.address, e.attributes)) {
+            local_wants = local_wants | (1u32 << (e_num => uint32));
+        } else if (e_dir == f_dir && (e.attributes & 3u8) == 1u8 && e_num <= d_num
+            && e_num > best_num) {
+            uint8:usage = e.attributes & 48u8;
+            if (usage == 16u8 || usage == 32u8) {
+                best_num = e_num;
+                best_kind = FeedbackKind.ImplicitLocal;
+                if (usage == 16u8) { best_kind = FeedbackKind.Explicit; }
+                best_if = number;
+                best_addr = e.address;
+                best_idx = i;
+            }
+        }
+    }
+
+    Association?:mine = raw usb_association(bound, number);
+    fixed uint8[]:b = bound.pipes.config.bytes;
+    uint8:cur_if = 0u8;
+    bool:peer_ok = false;
+    int64:at = b[0] => int64;
+    while (at < b.len) decreases b.len - at {
+        int64:n = raw stride(b, at);
+        if (n == 0i64) { pass NIL; }
+        uint8:k = b[at + 1i64];
+        if (k == 4u8) {
+            cur_if = b[at + 2i64];
+            peer_ok = cur_if != number && raw same_function(bound, mine, cur_if);
+        } else if (k == 5u8 && peer_ok) {
+            uint8:addr = b[at + 2i64];
+            uint8:attr = b[at + 3i64];
+            uint8:e_num = addr & 15u8;
+            if ((addr & 128u8) == f_dir && (attr & 3u8) == 1u8 && (attr & 48u8) == 32u8
+                && e_num <= d_num && e_num > best_num
+                && (local_wants & (1u32 << (e_num => uint32))) != 0u32) {
+                best_num = e_num;
+                best_kind = FeedbackKind.ImplicitPeer;
+                best_if = cur_if;
+                best_addr = addr;
+                best_idx = 0i64;
+            }
+        }
+        at += n;
+    }
+
+    if (best_num == 0u8) { pass NIL; }
+    pass Feedback{ kind: best_kind, interface_number: best_if,
+        address: best_addr, index: best_idx };
+};
+
+func:record_string = NIL(uint8:index, uint64[]:seen, uint8[]:buf, int64->:count) never fails {
+    if (index == 0u8 || raw bit_has(seen, index)) { pass NIL; }
+    drop bit_set(seen, index);
+    buf[<-count] = index;
+    <-count += 1i64;
+    pass NIL;
+};
+
+// Collect distinct nonzero string indices in device, configuration,
+// association and interface order. Leaves out untouched if too small.
+pub func:usb_string_indices = int64?(Device:d, Binding->:bound, uint8[]:out) never fails {
+    uint64[4]:seen = [];
+    uint8[255]:buf = [];
+    int64:count = 0i64;
+    drop record_string(d.manufacturer, seen[0i64...4i64], buf[0i64...255i64], @count);
+    drop record_string(d.product_name, seen[0i64...4i64], buf[0i64...255i64], @count);
+    drop record_string(d.serial, seen[0i64...4i64], buf[0i64...255i64], @count);
+    drop record_string(bound.pipes.config.name, seen[0i64...4i64], buf[0i64...255i64], @count);
+
+    fixed uint8[]:b = bound.pipes.config.bytes;
+    int64:at = b[0] => int64;
+    while (at < b.len) decreases b.len - at {
+        int64:n = raw stride(b, at);
+        if (n == 0i64) { pass NIL; }
+        if (b[at + 1i64] == 11u8) {
+            drop record_string(b[at + 7i64], seen[0i64...4i64], buf[0i64...255i64], @count);
+        }
+        at += n;
+    }
+    at = b[0] => int64;
+    while (at < b.len) decreases b.len - at {
+        int64:n = raw stride(b, at);
+        if (n == 0i64) { pass NIL; }
+        if (b[at + 1i64] == 4u8) {
+            drop record_string(b[at + 8i64], seen[0i64...4i64], buf[0i64...255i64], @count);
+        }
+        at += n;
+    }
+    if (count > out.len) { pass NIL; }
+    for (int64:i in 0i64...count) { out[i] = buf[i]; }
+    pass count;
+};

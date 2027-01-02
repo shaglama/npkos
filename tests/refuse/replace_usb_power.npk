@@ -1,0 +1,9 @@
+// NITPICK-TYPE-079
+// note ../../src/formats/usb.npk
+mod:replace_usb_power;
+
+use "../../src/formats/usb.npk".{Binding};
+
+func:change = NIL(Binding->:b) never fails {
+    b.power_ma = 0u32; // refused
+};
