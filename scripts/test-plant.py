@@ -13,7 +13,7 @@ class PlantedFaults(unittest.TestCase):
         names = {fault.name for fault in faults()}
         required = {"moved-field", "busy-tss", "unused-load", "swapped-registers",
                     "moved-alias", "lost-trail", "double-fault-stack", "lost-limit", "missing-eoi",
-                    "kernel-tail", "efi-fixup", "efi-borrow",
+                    "kernel-tail", "efi-fixup", "efi-borrow", "efi-pitch",
                     "early-exit", "unqualified-errors", "efi-stride", "boot-count",
                     "setup-cycle", "placement-tail", "count-width", "count-retry"}
         self.assertFalse(required - names, required - names)

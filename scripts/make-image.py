@@ -176,9 +176,10 @@ def build(folder, level, boot):
     if boot:
         from efi import verify, verify_options
         probe, _ = assemble(folder, kernel, probe=True)
-        verify(image, sections(image), probe, sections(probe))
+        tables = host / ("efi_tables_test." + level)
+        verify(image, sections(image), probe, sections(probe), tables)
         verify_options(host / ("efi_options_test." + level),
-                       lambda options: manager(folder, probe, options))
+                       lambda options: manager(folder, probe, options), tables)
     (folder / "BOOTX64.EFI").write_bytes(image)
     (folder / "BOOTX64.EFI").replace(output)
     print(f"Built {output.relative_to(ROOT)} with {len(kernel)} kernel bytes")

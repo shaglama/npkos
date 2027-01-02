@@ -5,6 +5,7 @@ default rel
 global probe
 extern efi_main, entry_pointer, image_fits, end_payload
 extern loaded_image, save_options, option_address, option_count, option_bytes
+extern tables, save_tables, graphics_output
 
 section .text
 probe:
@@ -134,6 +135,100 @@ probe:
         mov     dx, 0e9h
         rep outsb
 .success:
+        cmp     qword [rsp + 32], 0
+        jne     .exit
+        ; Compare the exact bytes with the live table and configuration
+        ; array before sending the saved copy to the host decoder.
+        mov     r12, [rsp + 56]
+        cmp     [tables + 8], r12
+        jne     .failed
+        mov     rsi, r12
+        lea     rdi, [tables + 92]
+        mov     ecx, [r12 + 12]
+        cmp     ecx, 120
+        jb      .failed
+        cmp     ecx, 4096
+        ja      .failed
+        repe cmpsb
+        jne     .failed
+        mov     rcx, [r12 + 104]
+        cmp     rcx, 256
+        ja      .failed
+        mov     rsi, [r12 + 112]
+        imul    rcx, rcx, 24
+        test    rcx, rcx
+        repe cmpsb
+        jne     .failed
+        lea     rax, [tables]
+        sub     rdi, rax
+        cmp     edi, [tables]
+        jne     .failed
+
+        ; Look up the live GOP again, independent of the saved pointers.
+        mov     rax, [r12 + 96]
+        lea     rcx, [graphics_output]
+        xor     edx, edx
+        lea     r8, [rsp + 32]
+        call    [rax + 320]
+        test    rax, rax
+        jz      .graphics
+        mov     rdx, 800000000000000eh
+        cmp     rax, rdx
+        jne     .failed
+        cmp     dword [tables + 4], 0
+        jne     .failed
+        jmp     .capture
+.graphics:
+        cmp     dword [tables + 4], 1
+        jne     .failed
+        mov     rax, [rsp + 32]
+        mov     rax, [rax + 24]
+        mov     rsi, rax
+        lea     rdi, [tables + 16]
+        mov     ecx, 40
+        repe cmpsb
+        jne     .failed
+        mov     rsi, [rax + 8]
+        mov     ecx, 36
+        repe cmpsb
+        jne     .failed
+.capture:
+        lea     rsi, [tables]
+        mov     ecx, [tables]
+        mov     dx, 0e9h
+        rep outsb
+
+        ; Repeat on a private system table after reporting the good copy.
+        ; Never edit firmware's table. A refusal must clear the old length.
+        sub     rsp, 160
+        lea     rdi, [rsp + 32]
+        mov     rsi, r12
+        mov     ecx, 120
+        rep movsb
+        mov     dword [rsp + 32 + 12], 120
+        mov     qword [rsp + 32 + 104], 257
+        lea     rax, [end_payload - 6168] ; 257 readable rows in the test kernel
+        mov     [rsp + 32 + 112], rax
+        lea     rcx, [rsp + 32]
+        call    save_tables
+        test    eax, eax
+        jnz     .failed
+        cmp     dword [tables], 0
+        jne     .failed
+        mov     qword [rsp + 32 + 104], 1
+        mov     qword [rsp + 32 + 112], -8
+        lea     rcx, [rsp + 32]
+        call    save_tables
+        test    eax, eax
+        jnz     .failed
+        mov     qword [rsp + 32 + 104], 0
+        mov     dword [rsp + 32 + 12], 119
+        lea     rcx, [rsp + 32]
+        call    save_tables
+        test    eax, eax
+        jnz     .failed
+        add     rsp, 160
+.exit:
         xor     eax, eax
         jmp     .stop
 .failed:

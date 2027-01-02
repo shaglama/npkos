@@ -918,3 +918,13 @@ Keep the kernel ELF and its two-linker check. Use a separate EFI entry
 until a compiled entry has passed the relocation and calling convention
 checks with a working stack limit and failure path. The [probe](efi.py)
 also checks the relocated pointer against the live address in OVMF.
+
+## N41 The high bit of an EFI GUID
+
+On 2027-01-02 I tried the last eight bytes of the ACPI 2.0 GUID as a little-endian word in the [table reader](../src/formats/efi_tables.npk). To reproduce the refusal, replace the expression below with `81883CC7800022BChexu64` in the comparison with `hi`. With the pinned compiler, `scripts/failsafe.py --check tests/host/efi_tables_test.npk` reports `NITPICK-LEX-004`.
+
+```nitpick
+fixed uint64:HI = (1u64 << 63u64) | 1883CC7800022BChexu64;
+```
+
+This form compiles. Both host builds chose the same pointer as the independent byte comparison. The [literal rule](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/meta/specs/LEXICAL_REFERENCE.md#L395) applies before the suffix selects the type. This is intentional. Keep the bit operation while D-148 and D-311 apply.

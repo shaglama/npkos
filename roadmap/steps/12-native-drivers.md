@@ -547,7 +547,7 @@ The [test manager](../../tests/boot/efi/parent.asm) starts a child with a multil
 
 **Read** [UEFI §7.4.6](https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html) and [the stale key experiment](../../research/2027-01-01-firmware.md)
 
-**Do** Preallocate the destination, page tables, stack and map storage. Allow space for descriptors added by allocations. Recheck a growing map within explicit byte and retry bounds. Call ExitBootServices immediately with the latest successful key. On EFI_INVALID_PARAMETER refresh the full map and key. After the first attempt use only permitted memory services and the exit retry. No console, file access or return into a partly shut down loader. Stop safely on other errors or exhaustion. Switch to owned state and publish only the accepted map. Preserve the loaded application's storage through [command conversion](../patterns.md#keeping-the-efi-command) on the kernel stack. Refuse a malformed command before publishing the boot record.
+**Do** Preallocate the destination, page tables, stack and map storage. Allow space for descriptors added by allocations. Recheck a growing map within explicit byte and retry bounds. Call ExitBootServices immediately with the latest successful key. On EFI_INVALID_PARAMETER refresh the full map and key. After the first attempt use only permitted memory services and the exit retry. No console, file access or return into a partly shut down loader. Stop safely on other errors or exhaustion. Switch to owned state and publish only the accepted map. Preserve the loaded application's storage through [command conversion](../patterns.md#keeping-the-efi-command) and [table decoding](../patterns.md#reading-efi-tables-and-graphics) on the kernel stack. Refuse malformed records before publishing. Include the original system table and any framebuffer in the reservations.
 
 **Done when** the actual kernel reaches the normal start marker and validates the saved command and reservations in OVMF with both a stable map and an injected allocation. Test repeated refusals, buffer growth and a different error with a fake service table. Check the post-exit path makes no boot service calls.
 
@@ -913,7 +913,13 @@ Run `scripts/boot-test.py 'kernel handoff'` with and without `--kvm`. A write th
 
 **Must catch** calculating the framebuffer extent from visible width when the actual scan line is longer.
 
-**State** open
+**State** done (#111)
+
+**As built** The [entry](../../src/floor/x86_64/efi/start.asm) looks up the first graphics output and copies the mode, its information prefix, the system table and up to 256 configuration entries. It uses storage in the loaded application. The [reader](../../src/formats/efi_tables.npk) checks the header CRC, prefers ACPI 2.0 and derives the byte pitch and masks from the active mode. Neither a missing protocol nor a blit-only mode supplies a linear buffer.
+
+The [OVMF test](../../tests/boot/efi/return.asm) compares the capture with the live tables and a fresh graphics lookup. The [host test](../../scripts/efi_tables.py) checks the resulting addresses and fields. It runs the same decoder that M12.28 will need on the kernel stack. See the [firmware runs](../../research/2027-01-02-efi.md#configuration-tables-and-current-mode).
+
+A seven-pixel row at four bytes per pixel needs 32 bytes when the scan line holds eight pixels. Using the visible width accepted an 84-byte buffer for three rows. The test expects refusal at both levels. Replay with `scripts/plant.py efi-pitch`.
 
 ### M12.53 An initramfs from EFI
 
