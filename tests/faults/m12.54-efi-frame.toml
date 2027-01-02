@@ -1,0 +1,7 @@
+name = "efi-frame"
+file = "src/floor/x86_64/efi/kernel.inc"
+old = "jb      .leaf"
+new = "jb      .leaf\n        xor     qword [rdi - 8], Page"
+test = "efi"
+case = "exit"
+expect = "EFI loader rejected a wrong kernel frame and released the claim"

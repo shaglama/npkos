@@ -4,6 +4,7 @@ bits 64
 default rel
 global probe
 extern efi_prepare, efi_workspace, efi_exit
+extern efi_stage, efi_unstage, efi_main, payload
 %include "exit_layout.inc"
 
 Status    equ 128
@@ -43,6 +44,77 @@ probe:
         mov     ecx, 48
         cld
         rep stosq
+%if EXIT_MODE != 2
+        lea     rax, [no_room]
+        mov     [rbx + Proxy + 40], rax
+        lea     rcx, [rbx + Proxy]
+        mov     rdx, rbx
+        call    efi_stage
+        mov     rdx, 8000000000000009h
+        cmp     rax, rdx
+        jne     failed
+        cmp     qword [rbx + ExitKernel], 0
+        jne     failed
+        lea     rax, [crossing]
+        mov     [rbx + Proxy + 40], rax
+        lea     rax, [release]
+        mov     [rbx + Proxy + 48], rax
+        lea     rcx, [rbx + Proxy]
+        mov     rdx, rbx
+        call    efi_stage
+        mov     rdx, 800000000000000fh
+        cmp     rax, rdx
+        jne     failed
+        lea     rax, [overlap]
+        mov     [rbx + Proxy + 40], rax
+        lea     rcx, [rbx + Proxy]
+        mov     rdx, rbx
+        call    efi_stage
+        mov     rdx, 8000000000000007h
+        cmp     rax, rdx
+        jne     failed
+        ; The proxy calls above never obtained real pages.
+        lea     rax, [failed]
+        mov     [rbx + Proxy + 40], rax
+        mov     [rbx + Proxy + 48], rax
+        mov     rcx, [rbx + Services]
+        mov     rdx, rbx
+        call    efi_stage
+        test    rax, rax
+        jnz     stage_error
+        mov     r14, [rbx + ExitKernel]
+        mov     r15, [rbx + ExitPages]
+        call    exact                  ; a live allocation must conflict
+        test    rax, rax
+        jz      failed
+        mov     rcx, [rbx + Services]
+        mov     rdx, rbx
+        call    efi_unstage
+        test    rax, rax
+        jnz     failed
+        cmp     qword [rbx + ExitKernel], 0
+        jne     failed
+        call    exact                  ; recover every page after release
+        test    rax, rax
+        jnz     failed
+        mov     rdi, r14
+        mov     rcx, r15
+        shl     rcx, 12
+        mov     al, 0a5h
+        cld
+        rep stosb
+        mov     rax, [rbx + Services]
+        mov     rcx, r14
+        mov     rdx, r15
+        call    [rax + 48]
+        test    rax, rax
+        jnz     failed
+        mov     rcx, [rbx + Services]
+        mov     rdx, rbx
+        call    efi_stage
+        test    rax, rax
+        jnz     stage_error
+%endif
 again:
         lea     rax, [read_map]
         mov     [rbx + Proxy + GetMemoryMap], rax
@@ -93,7 +165,18 @@ report:
 %else
         cmp     qword [rbx + Status], 0
         jne     failed
-        mov     ecx, 32                ; RSI points to the initramfs record
+        lea     rsi, [rbx + ExitKernel]
+        mov     ecx, 40
+        rep outsb
+        lea     rax, [efi_main]
+        mov     [rbx + Status], rax
+        lea     rax, [payload]
+        mov     [rbx + Base], rax
+        lea     rsi, [rbx + Status]
+        mov     ecx, 16
+        rep outsb
+        lea     rsi, [rbx + ExitInitrd]
+        mov     ecx, 32
         rep outsb
         mov     rsi, [rbx + ExitInitrd]
         mov     rcx, [rbx + ExitInitrd + 24]
@@ -117,6 +200,62 @@ stop:
         cli
         hlt
         jmp     stop
+
+%if EXIT_MODE != 2
+stage_error:
+        mov     rdx, 8000000000000011h
+        cmp     rax, rdx
+        jne     failed
+        cmp     qword [rbx + ExitKernel], 0
+        jne     failed
+        mov     eax, 5
+        jmp     stop
+no_room:
+        mov     rax, 8000000000000009h
+        ret
+crossing:
+        cmp     ecx, 1
+        jne     failed
+        cmp     edx, 2
+        jne     failed
+        cmp     qword [r9], 3fffffffh
+        jne     failed
+        mov     eax, 4000f000h         ; last image page and 14 table pages beyond 1 GiB
+        shl     r8, 12
+        sub     rax, r8
+        mov     [r9], rax
+        xor     eax, eax
+        ret
+overlap:
+        lea     rax, [payload - 8]     ; already occupied by .npkos
+        mov     [r9], rax
+        xor     eax, eax
+        ret
+release:
+        lea     rax, [payload - 8]
+        cmp     rcx, rax
+        jne     .crossed
+        mov     rax, 8000000000000007h
+        ret
+.crossed:
+        shl     rdx, 12
+        add     rdx, rcx
+        cmp     rdx, 4000f000h
+        jne     failed
+        mov     rax, 800000000000000fh ; prove release was called and checked
+        ret
+exact:
+        sub     rsp, 40
+        mov     rax, [rbx + Services]
+        mov     ecx, 2                 ; AllocateAddress
+        mov     edx, 2
+        mov     r8, r15
+        lea     r9, [rsp + 32]
+        mov     [r9], r14
+        call    [rax + 40]
+        add     rsp, 40
+        ret
+%endif
 
 ; Record actual calls independently of the counters in the loader.
 read_map:

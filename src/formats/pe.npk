@@ -75,7 +75,8 @@ pub func:check_application = bool(fixed uint8[]:b, fixed uint8[]:kernel, uint64:
         40000040hexu64, 42000040hexu64];
     int64[5]:sizes = [code, 20i64 + OPTION_BYTES + 2i64 + TABLE_BYTES, kernel.len + 8i64,
         SBAT.len + COMPONENT.len, 12i64];
-    if (code <= 0i64 || code > PAGE || raw word(b, OPTION + 4i64) != raw rounded(code, SECTOR)
+    if (code <= PAGE || code > 2i64 * PAGE
+        || raw word(b, OPTION + 4i64) != raw rounded(code, SECTOR)
         || raw word(b, OPTION + 8i64) != b.len - HEADERS - raw rounded(code, SECTOR)) {
         pass false;
     }
@@ -113,7 +114,7 @@ pub func:check_application = bool(fixed uint8[]:b, fixed uint8[]:kernel, uint64:
         // One DIR64 at offset zero in .data. The rest starts zeroed. The
         // second entry is ABSOLUTE padding, never another patch location.
         if (i == 4i64 && (raw word(b, OPTION + 152i64) != rva
-            || raw word(b, OPTION + 156i64) != n || raw word(b, file) != 2i64 * PAGE
+            || raw word(b, OPTION + 156i64) != n || raw word(b, file) != 3i64 * PAGE
             || raw word(b, file + 4i64) != n || raw little(b, file + 8i64, 2i64) != 0A000hexu64
             || raw little(b, file + 10i64, 2i64) != 0u64)) { pass false; }
         file += disk;

@@ -6,8 +6,10 @@ from struct import Struct
 import subprocess
 
 import efi_initrd
+import efi_kernel
 
 REPORT = Struct("<14Q")
+KERNEL = Struct("<7Q")
 ERROR = 1 << 63
 PAGE = 4096
 
@@ -43,7 +45,7 @@ def synthetic(data):
     return f"{len(cases)} synthetic service sequences"
 
 
-def live(host, level, mode, data):
+def live(host, level, mode, data, ram, snapshot, sections):
     if mode == 2:
         return synthetic(data)
     if len(data) < REPORT.size:
@@ -58,7 +60,10 @@ def live(host, level, mode, data):
     if (not 0 < size <= 128 * 1024 or not 40 <= stride <= size or size % stride
             or size // stride > 1024 or version != 1):
         raise SystemExit(f"bad final EFI map bounds: {row}")
-    rest = data[REPORT.size:]
+    if len(data) < REPORT.size + KERNEL.size:
+        raise SystemExit("missing EFI kernel allocation")
+    staged = KERNEL.unpack_from(data, REPORT.size)
+    rest = data[REPORT.size + KERNEL.size:]
     if len(rest) < efi_initrd.RECORD.size:
         raise SystemExit("missing EFI initramfs after exit")
     address, count, _, _ = efi_initrd.RECORD.unpack_from(rest)
@@ -67,11 +72,16 @@ def live(host, level, mode, data):
         raise SystemExit("wrong length for the accepted EFI map")
     model = run_path(str(Path(__file__).with_name("check-efi-map.py")))
     pages = set()
+    code = set()
     for offset in range(0, size, stride):
         kind, start, _, n, _ = model["ROW"].unpack_from(raw, offset)
-        if kind == 2 and start + n * PAGE <= 128 << 20:
-            pages.update(range(start, start + n * PAGE, PAGE))
-    claims = [(base, 49), (address, count)] + ([(page, 1)] if mode else [])
+        if kind in (1, 2) and start + n * PAGE <= len(ram):
+            for p in range(start, start + n * PAGE, PAGE):
+                if p in code or p in pages:
+                    raise SystemExit(f"overlapping EFI loader descriptors at {p:#x}")
+                (code if kind == 1 else pages).add(p)
+    kernel = efi_kernel.verify(host, level, snapshot, sections, ram, staged, code)
+    claims = [(base, 49), (address, count), kernel] + ([(page, 1)] if mode else [])
     for start, n in claims:
         for p in range(start, start + n * PAGE, PAGE):
             if not p or p % PAGE or p not in pages:
@@ -79,4 +89,5 @@ def live(host, level, mode, data):
             pages.remove(p)
     _, packet = model["case"]("accepted map", raw, stride, held=page or base)
     subprocess.run([host / ("efi_map_test." + level)], input=packet, timeout=10, check=True)
-    return f"{tries} exit(s), keys {first:#x} -> {key:#x}, {size // stride} rows of {stride} bytes"
+    return (f"{tries} exit(s), keys {first:#x} -> {key:#x}, {size // stride} rows of {stride} bytes, "
+            f"kernel {kernel[0]:#x}, stack top {staged[3]:#x}, root {staged[2]:#x}")

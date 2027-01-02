@@ -8,6 +8,11 @@ ExitFirst       equ 32
 ExitReads       equ 40
 ExitAttempts    equ 48
 ExitInitrd      equ 56
+ExitKernel      equ 88
+ExitPages       equ 96
+ExitRoot        equ 104
+ExitStack       equ 112
+ExitAppEnd      equ 120
 ExitMap         equ 4096
 ExitLimit       equ 131072
 ExitTop         equ ExitMap + ExitLimit + 65536

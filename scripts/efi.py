@@ -1,5 +1,6 @@
 """Run BOOTX64.EFI on disposable media. Only the test caller uses QEMU ports."""
 
+from mmap import ACCESS_READ, mmap
 import os
 from pathlib import Path
 from select import select
@@ -66,14 +67,22 @@ def boot(image, label, expected=None, fixed_up=True, options=b"", *, tables=None
             return
         command.extend(["-debugcon", "file:report", "-device",
                         "isa-debug-exit,iobase=0x501,iosize=4"])
+        if exit_check is not None:
+            command[command.index("-machine") + 1] += ",memory-backend=guestmem"
+            command.extend(["-object", "memory-backend-file,id=guestmem,size=128M,"
+                            "share=on,mem-path=ram.bin"])
         guest = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, timeout=60)
         data = (folder / "report").read_bytes()
         if exit_check is not None:
+            if guest.returncode == 11 and not data and MARKER in guest.stdout:
+                raise SystemExit("EFI loader rejected a wrong kernel frame and released the claim")
             if guest.returncode == 9 and data == b"stale" and MARKER in guest.stdout:
                 raise SystemExit("EFI exit resubmitted the stale key")
             if guest.returncode != 1 or MARKER not in guest.stdout:
                 raise SystemExit(f"{label}: QEMU exit {guest.returncode}, report {data[:128]!r}")
-            print(f"ok  OVMF  {label}, {exit_check(data)}")
+            with (folder / "ram.bin").open("rb") as file:
+                with mmap(file.fileno(), 0, access=ACCESS_READ) as ram:
+                    print(f"ok  OVMF  {label}, {exit_check(data, ram)}")
             return
         if initrd is not None and guest.returncode == 3 and data == bytes(32):
             raise SystemExit("EFI lookup missed the installed initramfs provider")
@@ -90,7 +99,7 @@ def boot(image, label, expected=None, fixed_up=True, options=b"", *, tables=None
         saved = data[REPORT.size:stop]
         if saved != options:
             raise SystemExit("EFI command changed when the caller reused its options")
-        if size != len(saved) or address != (entry + 4096 + 20 if saved else 0):
+        if size != len(saved) or address != (entry + 8192 + 20 if saved else 0):
             raise SystemExit(f"{label}: invalid command span {address:#x}, {size} bytes")
         detail = ""
         if expected == 0:

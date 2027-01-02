@@ -298,6 +298,9 @@ loaded_image:
         db 08eh, 03fh, 0, 0a0h, 0c9h, 069h, 072h, 03bh
 ready:  dw 'n','p','k','o','s',' ','E','F','I',' ','r','e','a','d','y',13,10,0
 
+times 4096 - ($ - $$) db 0cch
+%include "kernel.inc"
+
 section .data
 entry_pointer: dq efi_main
 option_address: dq 0

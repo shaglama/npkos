@@ -14,7 +14,7 @@ class PlantedFaults(unittest.TestCase):
         required = {"moved-field", "busy-tss", "unused-load", "swapped-registers",
                     "moved-alias", "lost-trail", "double-fault-stack", "lost-limit", "missing-eoi",
                     "kernel-tail", "efi-key", "efi-fixup", "efi-borrow", "efi-pitch",
-                    "efi-growth", "efi-path",
+                    "efi-growth", "efi-path", "efi-frame",
                     "early-exit", "unqualified-errors", "efi-stride", "boot-count",
                     "setup-cycle", "placement-tail", "count-width", "count-retry"}
         self.assertFalse(required - names, required - names)
@@ -67,7 +67,8 @@ class PlantedFaults(unittest.TestCase):
 
     def test_efi_boot_selection(self):
         for name, flag in (("efi-borrow", "--boot"), ("efi-growth", "--boot-initrd"),
-                           ("efi-path", "--boot-initrd"), ("efi-key", "--boot-exit")):
+                           ("efi-path", "--boot-initrd"), ("efi-key", "--boot-exit"),
+                           ("efi-frame", "--boot-exit")):
             fault = next(item for item in faults() if item.name == name)
             with self.subTest(name=name), mock_patch("plant.run", return_value=None) as run:
                 self.assertIsNone(check(ROOT, fault, "O2"))

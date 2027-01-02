@@ -963,7 +963,13 @@ Removing the size check published 8,193 bytes in two pages. Using the wrong boot
 
 **Must catch** a page table covering the last destination page with the wrong physical frame.
 
-**State** open
+**State** done (#114)
+
+**As built** The [loader](../../src/floor/x86_64/efi/kernel.inc) obtains one run for the four loads, including the kernel stack, and fourteen table pages. It checks the extent and live reservations before writing. It checks the copied bytes, zero fill and tables before releasing the map buffer for use by the exit routine. The [test caller](../../tests/boot/efi/exit.asm) exercises exhaustion, a claim across 1 GiB, an overlap with the source and a second allocation at a live address. That same allocation succeeds after release.
+
+The [host check](../../scripts/efi_kernel.py) gives the actual source and claim to the Nitpick placement test and reconstructs every destination byte and table word from the ELF. Both the stable and refreshed maps have to account for the application, workspace, archive, kernel and tables. The [probe](../../research/2027-01-02-efi.md#staging-the-kernel) stops before loading CR3. See [staging the EFI kernel](../patterns.md#staging-the-efi-kernel) for the stack addresses M12.55 needs.
+
+After an EFI build run `scripts/make-image.py -O2 --boot-exit` and repeat at `-O0`. Changing the last high leaf to a neighboring frame made the loader refuse the copy and give the pages back at both levels. Replay with `scripts/plant.py efi-frame`.
 
 ### M12.55 Entering the kernel after EFI exit
 
