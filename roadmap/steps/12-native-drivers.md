@@ -469,7 +469,7 @@ Moving reservation scratch space into kernel state reduced [boot stack use in th
 
 **Must catch** a cyclic extension with a valid first record. A prefix that leaves out a reserved page cannot be used.
 
-**State** open
+**State** in work (m12.24/zero-page)
 
 ### M12.25 A different physical home for the kernel
 
