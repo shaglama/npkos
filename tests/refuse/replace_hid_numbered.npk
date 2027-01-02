@@ -1,0 +1,9 @@
+// NITPICK-TYPE-079
+// note ../../src/formats/hid.npk
+mod:replace_hid_numbered;
+
+use "../../src/formats/hid.npk".{Layout};
+
+func:change = NIL(Layout->:layout) never fails {
+    layout.numbered = true; // refused
+};

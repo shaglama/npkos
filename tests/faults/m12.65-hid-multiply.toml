@@ -1,0 +1,7 @@
+name = "hid-multiply"
+file = "src/formats/hid.npk"
+old = "if (size == 0u32 || size > remaining || count > remaining / size) { pass NIL; }"
+new = "if (size == 0u32 || (size *% count) > remaining) { pass NIL; }"
+test = "host"
+case = "hid_test"
+expect = "overflow_multiply: HID test exited 5"

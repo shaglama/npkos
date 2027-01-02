@@ -1,0 +1,9 @@
+// NITPICK-BORROW-001
+mod:return_hid_usages;
+
+use "../../src/formats/hid.npk".{Report, Field, UsageRange, Layout, hid_parse};
+
+func:escape = Layout?(fixed uint8[]:d, Report[]:r, Field[]:f) never fails {
+    UsageRange[4]:u = [];
+    pass raw hid_parse(d, r[0i64...r.len], f[0i64...f.len], u[0i64...4i64]); // refused
+};
