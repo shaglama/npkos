@@ -575,7 +575,7 @@ The [firmware runs](../../research/2027-01-02-efi.md#leaving-boot-services) stop
 
 **Must catch** counting the 64-bit entry offset from the start of the file.
 
-**State** open
+**State** in work (m12.29/setup-header)
 
 ### M12.30 Real mode setup
 
