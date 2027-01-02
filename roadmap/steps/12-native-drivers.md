@@ -935,4 +935,4 @@ A seven-pixel row at four bytes per pixel needs 32 bytes when the scan line hold
 
 **Must catch** publishing a module longer than its allocation after a changed second reply.
 
-**State** open
+**State** in work (m12.53/efi-initrd)
