@@ -31,7 +31,7 @@ npkos in more than 300 cards. A card is one piece of work that one person or age
 | [M9 Devices, first the virtual ones](steps/09-devices.md) | 16 | Disk, screen, keyboard and folders in QEMU |
 | [M10 Disks and file systems](steps/10-storage.md) | 22 | ext4 that survives a power failure, swapping, RAID, FUSE |
 | [M11 The network](steps/11-network.md) | 26 | TCP/IP, netlink, a firewall, WireGuard, and a fuzzer for the whole interface |
-| [M12 Real hardware, with drivers in Nitpick](steps/12-native-drivers.md) | 21 | A USB stick starts a PC: NVMe, SATA, USB, common network cards. The clouds, VMware and VirtualBox, too |
+| [M12 Real hardware, with drivers in Nitpick](steps/12-native-drivers.md) | 49 | A USB stick starts a PC: NVMe, SATA, USB, common network cards. The clouds, VMware and VirtualBox, too |
 | [M13 Linux's drivers, unchanged](steps/13-linux-drivers.md) | 18 | Wi-Fi and Bluetooth through a process, virtual machines with KVM's interface |
 | [M14 Containers and systemd](steps/14-containers.md) | 17 | Debian with systemd, Docker, Chrome's sandbox |
 | [M15 Screen, sound, and a desktop](steps/15-screen-and-sound.md) | 21 | A Wayland desktop with sound, graphics cards, Wine |
@@ -64,7 +64,7 @@ graph LR
 
 The arrows show the main line. What counts is each card's **After**: many cards of a later milestone can start long before the ones in front of it are done.
 
-The first milestones are planned in more detail than the last ones, because less can change before they are reached. So **begin each milestone by reading all of its cards again**, and correct them in a pull request of their own: against what has been built, what the compiler can do by now, and what Linux has added. Divide the largest ones then, too. These surely need it: M12.12, M13.14, M13.16, M14.14, M15.1, M16.9, M18.2 and M20.7.
+The first milestones are planned in more detail than the last ones, because less can change before they are reached. So **begin each milestone by reading all of its cards again**, and correct them in a pull request of their own: against what has been built, what the compiler can do by now, and what Linux has added. Divide the largest ones then, too. The [M12 review](steps/12-native-drivers.md) split the boot paths and Intel families first. Still to divide are M13.14, M13.16, M14.14, M15.1, M16.9, M18.2 and M20.7.
 
 ## Versions
 
