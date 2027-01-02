@@ -142,7 +142,7 @@ Start [M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-l
 
 [M12.53](steps/12-native-drivers.md#m1253-an-initramfs-from-efi) loads an optional [EFI initramfs](patterns.md#loading-an-efi-initramfs) and releases its pages on return. The OVMF probe keeps them through [firmware exit](patterns.md#leaving-boot-services) in [M12.28](steps/12-native-drivers.md#m1228-leaving-boot-services). [M12.54](steps/12-native-drivers.md#m1254-reserving-the-efi-kernel-destination-and-page-tables) [stages the kernel and temporary tables](patterns.md#staging-the-efi-kernel) before the final map. The probe stops on the exit stack with the firmware root active. The ordinary application still returns to firmware.
 
-[M12.55](steps/12-native-drivers.md#m1255-entering-the-kernel-after-efi-exit) will connect the ordinary application, switch to the high kernel stack and bring the accepted map and reservations into the kernel. The [setup header](steps/12-native-drivers.md#m1229-the-setup-header-and-two-protected-entries) can proceed independently.
+[M12.55](steps/12-native-drivers.md#m1255-reading-the-accepted-efi-boot-record) will check the complete record in Nitpick. [M12.56](steps/12-native-drivers.md#m1256-entering-the-kernel-after-efi-exit) will connect the ordinary application, switch to the high kernel stack and bring the accepted map and reservations into the kernel. The [setup header](steps/12-native-drivers.md#m1229-the-setup-header-and-two-protected-entries) can proceed independently.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 
