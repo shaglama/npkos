@@ -1007,4 +1007,4 @@ See [the calling sequence](../patterns.md#an-accepted-efi-record). M12.56 moves 
 
 **Must catch** a refreshed descriptor array paired with the previous key on the kernel boot path. Save the kernel fault for nightly replay.
 
-**State** open
+**State** in work (m12.56/efi-entry)
