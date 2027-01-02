@@ -378,6 +378,16 @@ Before copying, check `room` with the proposed counts and the actual array capac
 
 Validate the source format in its producer, then check `fits` before publishing. [PVH](../src/formats/pvh.npk) checks every module and name address even before the first write. The [boot CPU](../src/nucleus/boot.npk) takes the capture once, then publishes stage 2. Keep the arrays and reservation scratch in kernel state. For the common readers take a field pointer to the snapshot. Return a scalar count from the helper and slice permanent storage at the caller.
 
+## Replaying a firmware memory map
+
+The [collector](../scripts/firmware_map.py) keeps the original sysfs strings. Use the [capture and replay instructions](../tests/data/memmap/README.md) for a new computer. Only `System RAM` supplies memory. Keep `ACPI Tables` as reclaimable and `ACPI Non-volatile Storage` as NVS. Other labels remain in the capture and resolve as reserved.
+
+The [Nitpick test](../tests/host/firmware_map_test.npk) receives the two addresses unchanged. Reject reversed endpoints and a single range from zero through the maximum address. Then `(last - first) + 1u64` fits, even if the exclusive end would be 2⁶⁴. Only pass a successful map to the comparison.
+
+The [Python model](../scripts/check-firmware-map.py) finds all inputs covering each interval using unbounded integers. Join touching regions only if the kind and claim agree. Round usable regions inward to pages before keeping the longest 512 runs. Compare the byte map even for a range that yields no free pages.
+
+Replay `scripts/plant.py inclusive-end` to drop the last byte of a reservation. It covers addresses 1 through 4,096 in three pages of RAM. The missing byte gives the second page to the allocator.
+
 ## Reading an x86 zero page
 
 Pass [read_params](../src/formats/boot_params.npk) a 4,096-byte copy and its physical address. For other inputs, list disjoint physical spans in `Copies.ranges` and concatenate their bytes in the same order in `Copies.bytes`. Keep the page separate. A command or record must fit in one span. A high initramfs only needs a descriptor.

@@ -112,6 +112,8 @@ Create and free areas on the boot CPU with the kernel root active. Retain the wh
 
 For [boot records](roadmap/patterns.md#a-boot-record) check the capacities before copying and call `fits` before publishing. Count copied rows independently of physical reservations. Keep the snapshot and all boot arrays in kernel state. Only `NIL` from `boot_rsdp()` selects the BIOS search. Run `scripts/host-test.sh`, `scripts/plant.py boot-count` and `scripts/boot-test.py 'PVH handoff' 'memory at' 'frame table' 'ACPI directory'` with and without `--kvm` for the boots.
 
+For [firmware map captures](roadmap/patterns.md#replaying-a-firmware-memory-map) preserve all raw rows and their inclusive ends. Record provenance and redactions. Only verified physical computers count toward M12.1. Run `scripts/test-firmware-map.py`, `scripts/host-test.sh` and `scripts/plant.py inclusive-end`.
+
 For [x86 zero pages](roadmap/patterns.md#reading-an-x86-zero-page) keep each input record in one physical span. On `Ready` give `reserve` the same `taken` array with the setup prefix intact. Discard all scratch output on failure. Run the boot record checks above and `scripts/plant.py setup-cycle`. For 6,000 generated cases run `scripts/check-boot-params.py --batches 60 build/host/boot_params_test.O{0,2}`.
 
 For [protected setup](roadmap/patterns.md#using-the-protected-entries) measure both entries from the protected payload. Keep the copied page and command inside the image and preserve the original physical spans. Keep the bootstrap root page aligned. Run the setup commands above at both levels, repeat the boots with `--kvm` and run `scripts/plant.py setup-offset` and the zero page checks above.

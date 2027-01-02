@@ -1097,4 +1097,8 @@ Moving the first grant by one free page preserved startup and the initial free r
 
 **Must catch** dropping the last byte of a reservation and making a page available.
 
-**State** in work (m12.60/firmware-maps)
+**State** done (#122)
+
+**As built** Use the [standalone collector](../../scripts/firmware_map.py) on a running Linux machine. The [replay](../patterns.md#replaying-a-firmware-memory-map) compares every region, claim, run and total before boot reservations. Both optimization levels accept the [KVM control](../../tests/data/memmap/README.md) in either order. No physical machine is credited by this card.
+
+The [fault](../../tests/faults/m12.60-inclusive-end.toml) turned the final byte of a reservation into free RAM. Both builds rejected the extra page with exit 11.
