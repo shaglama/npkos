@@ -5,6 +5,7 @@ default rel
 global efi_main, entry_pointer, image_fits, end_payload
 global loaded_image, save_options, option_address, option_count, option_bytes
 global tables, save_tables, graphics_output
+global efi_prepare, efi_finish
 
 ConOut          equ 64
 BootServices    equ 96
@@ -19,9 +20,30 @@ OutputString    equ 8
 
 section .text
 efi_main:
-        ; RCX holds the handle and RDX the system table. Only volatile
-        ; registers change. Leave 32 home bytes below arguments five and six.
+        ; The caller owns the module pages through preparation, including
+        ; error returns. This entry still returns to firmware on success.
         sub     rsp, 72
+        mov     [rsp + 32], rdx
+        lea     r8, [rsp + 40]
+        call    efi_prepare
+        mov     r8, rax
+        mov     rdx, [rsp + 32]
+        lea     rcx, [rsp + 40]
+        call    efi_finish
+        add     rsp, 72
+        ret
+
+efi_prepare:
+        ; RCX holds the handle, RDX the system table and R8 the empty
+        ; record. Leave 32 home bytes below arguments five and six.
+        sub     rsp, 88
+        mov     [rsp + 64], rcx
+        mov     [rsp + 72], r8
+        xor     eax, eax
+        mov     [r8], rax
+        mov     [r8 + 8], rax
+        mov     [r8 + 16], rax
+        mov     [r8 + 24], rax
         mov     [rsp + 56], rdx
         mov     rax, 5453595320494249h
         cmp     [rdx], rax
@@ -79,6 +101,13 @@ efi_main:
         call    save_options
         test    eax, eax
         jz      .reject
+        mov     rcx, [rsp + 64]
+        mov     rdx, [rsp + 56]
+        mov     rdx, [rdx + BootServices]
+        mov     r8, [rsp + 72]
+        call    load_initrd
+        test    eax, eax
+        jz      .reject
         mov     rcx, [rsp + 56]
         call    save_tables
         test    eax, eax
@@ -88,7 +117,7 @@ efi_main:
         lea     rdx, [ready]
         call    [rcx + OutputString]
 .return:
-        add     rsp, 72
+        add     rsp, 88
         ret
 .reject:
         mov     rax, 8000000000000001h  ; EFI_LOAD_ERROR, boot services still active
@@ -254,6 +283,8 @@ save_tables:
 .invalid:
         stc
         ret
+
+%include "initrd.inc"
 
 align 4
 graphics_output:

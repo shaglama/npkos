@@ -61,7 +61,10 @@ def load(path):
         if (not re.fullmatch(r"[a-z0-9_]+", fault.case)
                 or not (ROOT / "tests/host" / (fault.case + ".npk")).is_file()):
             raise ValueError(f"expected one host test named {fault.case!r}")
-    elif fault.test not in ("layout", "registers", "failsafe", "efi") or fault.case:
+    elif fault.test == "efi":
+        if fault.case not in ("", "initrd"):
+            raise ValueError("unknown EFI boot selection")
+    elif fault.test not in ("layout", "registers", "failsafe") or fault.case:
         raise ValueError("expected boot, host, layout, registers, failsafe or efi")
     patch((ROOT / relative).read_text(), fault.old, fault.new)
     return fault
@@ -104,7 +107,8 @@ def check(tree, fault, level):
         failure = run(tree, "scripts/build.sh", "--efi", "-" + level, "src/npkos.npk")
         if failure:
             raise RuntimeError(f"could not build the EFI application at -{level}\n{failure}")
-        return run(tree, "scripts/make-image.py", "-" + level, "--boot")
+        return run(tree, "scripts/make-image.py", "-" + level,
+                   "--boot-initrd" if fault.case == "initrd" else "--boot")
 
     # Use the boot harness's exact case, including its guest timeout and
     # serial comparison. A failed build never counts as a detected fault.

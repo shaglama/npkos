@@ -549,7 +549,9 @@ The [test manager](../../tests/boot/efi/parent.asm) starts a child with a multil
 
 **Do** Preallocate the destination, page tables, stack and map storage. Allow space for descriptors added by allocations. Recheck a growing map within explicit byte and retry bounds. Call ExitBootServices immediately with the latest successful key. On EFI_INVALID_PARAMETER refresh the full map and key. After the first attempt use only permitted memory services and the exit retry. No console, file access or return into a partly shut down loader. Stop safely on other errors or exhaustion. Switch to owned state and publish only the accepted map. Preserve the loaded application's storage through [command conversion](../patterns.md#keeping-the-efi-command) and [table decoding](../patterns.md#reading-efi-tables-and-graphics) on the kernel stack. Refuse malformed records before publishing. Include the original system table and any framebuffer in the reservations.
 
-**Done when** the actual kernel reaches the normal start marker and validates the saved command and reservations in OVMF with both a stable map and an injected allocation. Test repeated refusals, buffer growth and a different error with a fake service table. Check the post-exit path makes no boot service calls.
+Transfer the [initramfs record](../patterns.md#loading-an-efi-initramfs) off the firmware stack before the final map. Keep the pages through every exit attempt. On the kernel stack check the record, pass the full allocation including any padding to [reserve_loader](../../src/formats/reservations.npk) in the live prefix and publish only the exact module bytes. Use `efi_finish` only when returning to firmware before the first exit attempt.
+
+**Done when** the actual kernel reaches the normal start marker and validates the saved command and reservations in OVMF with both a stable map and an injected allocation. Verify the initramfs bytes and the reservation through the last page with a provider installed. Test repeated refusals, buffer growth and a different error with a fake service table. Check the post-exit path makes no boot service calls.
 
 **Must catch** a refreshed descriptor array paired with the previous key. Save the kernel fault for nightly replay.
 
@@ -935,4 +937,10 @@ A seven-pixel row at four bytes per pixel needs 32 bytes when the scan line hold
 
 **Must catch** publishing a module longer than its allocation after a changed second reply.
 
-**State** in work (m12.53/efi-initrd)
+**State** done (#112)
+
+**As built** The [EFI loader](../../src/floor/x86_64/efi/initrd.inc) looks up the vendor media path before loading. A matched provider must give the same nonzero size twice. The loader caps the request at 64 MiB, saves the page count before reading and releases the full allocation on return to firmware. The [Nitpick decoder](../../src/formats/efi_initrd.npk) gives M12.28 separate spans for the module and all its pages. It runs on the host until the kernel stack is available.
+
+The [OVMF manager](../../tests/boot/efi/parent.asm) overwrites its archive before the read returns. The [probe](../../tests/boot/efi/return.asm) reports the live bytes and reclaims the same pages after cleanup on success, two size changes and a read error. See the [firmware runs](../../research/2027-01-02-efi.md#an-initramfs-from-the-boot-manager).
+
+Removing the size check published 8,193 bytes in two pages. Using the wrong boot service missed the installed provider. Both faults failed at both levels. Replay with `scripts/plant.py efi-growth` and `scripts/plant.py efi-path`.

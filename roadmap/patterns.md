@@ -457,6 +457,14 @@ On success copy `system_table`, `rsdp` and `framebuffer` into the [boot record](
 
 Only an absent graphics protocol or a blit-only mode leaves `framebuffer` empty on success. The [mode](https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html) gives scan line length in pixels. Use the returned `pitch` in bytes and reserve the whole reported span. A linear buffer can contain padding after the last visible pixel of every row, including the final row.
 
+## Loading an EFI initramfs
+
+Give [efi_prepare](../src/floor/x86_64/efi/start.asm) the image handle, system table and a private 32-byte record. Only `EFI_NOT_FOUND` from [LocateDevicePath](https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html) means no provider. A match must consume the whole vendor node. Pass the remaining end node, false boot policy and a zero size to [LoadFile2](https://uefi.org/specs/UEFI/2.11/13_Protocols_Media_Access.html). Keep the requested byte count as the second call's capacity. Never offer the padding at the end of the last page.
+
+After successful preparation pass the four unsigned words to [efi_initrd](../src/formats/efi_initrd.npk) in order. They hold the base, number of pages, requested size and published length. A `NIL` result refuses the record. Four zero words mean no module and require no reservation. When `item` is present, keep `allocation` in the reservation prefix and use only `item.payload` for the archive. Allow one command slot for the unnamed module.
+
+On a return to firmware, pass the record, system table and preparation status to [efi_finish](../src/floor/x86_64/efi/initrd.inc). Even a failed preparation can own pages. Check the returned status. If leaving boot services, transfer the entire record off the old stack before the switch and keep the pages owned through the final map.
+
 ## Reading an EFI memory map
 
 Give [decode_efi_map](../src/formats/efi_map.npk) the exact bytes returned by `GetMemoryMap`, the reported descriptor size and version, and a writable `Entry[]`. Leave out any spare buffer capacity. A refusal returns `NIL` with the output unchanged. Keep both arrays alive and unchanged while using the view. Its `entries` slice covers only the translated rows. For row `i`, use `efi_attributes(@m, i)` for the full attribute word and `m.stride` to find the original record in `m.bytes`.

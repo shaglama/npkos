@@ -1,0 +1,7 @@
+name = "efi-path"
+file = "src/floor/x86_64/efi/initrd.inc"
+old = "LocateDevicePath equ 184"
+new = "LocateDevicePath equ 168"
+test = "efi"
+case = "initrd"
+expect = "EFI lookup missed the installed initramfs provider"

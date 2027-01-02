@@ -6,7 +6,7 @@ global manager
 
 section .text
 manager:
-        sub     rsp, 56
+        sub     rsp, 88
         mov     r12, rcx
         mov     r13, [rdx + 96]         ; BootServices
         xor     ecx, ecx
@@ -33,6 +33,23 @@ manager:
         mov     dword [rax + 48], options_end - options
         lea     rdx, [options]
         mov     [rax + 56], rdx
+%if PROVIDER
+        ; Install both interfaces on one new handle. This manager stays
+        ; live until the child stops QEMU, including its protocol slot.
+        lea     rcx, [rsp + 56]
+        mov     qword [rcx], 0
+        lea     rdx, [device_path]
+        lea     r8, [initrd_path]
+        lea     r9, [file2]
+        lea     rax, [provide]
+        mov     [rsp + 64], rax
+        lea     rax, [rsp + 64]
+        mov     [rsp + 32], rax
+        mov     qword [rsp + 40], 0
+        call    [r13 + 328]             ; InstallMultipleProtocolInterfaces
+        test    rax, rax
+        jnz     .failed
+%endif
         mov     rcx, r14
         xor     edx, edx
         xor     r8d, r8d
@@ -43,6 +60,72 @@ manager:
         out     dx, eax
         cli
         hlt
+
+%if PROVIDER
+provide:
+        cmp     dword [rdx], 0004ff7fh  ; end node
+        jne     manager.failed
+        test    r8b, r8b                ; BootPolicy must be false
+        jnz     manager.failed
+        mov     rax, [rsp + 40]
+        test    rax, rax
+        jnz     .transfer
+        cmp     qword [r9], 0
+        jne     manager.failed
+%if PROVIDER = 5
+        mov     qword [r9], 67108865
+%else
+        mov     qword [r9], archive_end - archive
+%endif
+        mov     rax, 8000000000000005h
+        ret
+.transfer:
+        cmp     qword [r9], archive_end - archive
+        jne     manager.failed
+        push    rsi
+        push    rdi
+        mov     rdi, rax
+        lea     rsi, [archive]
+        mov     ecx, archive_end - archive
+        cld
+        rep movsb
+        ; Reuse the provider's buffer before the child sees the reply.
+        lea     rdi, [archive]
+        mov     ecx, archive_end - archive
+        mov     al, 0a5h
+        rep stosb
+        lea     rdi, [archive]
+        mov     ecx, archive_end - archive
+        repe scasb
+        jne     manager.failed
+        pop     rdi
+        pop     rsi
+        xor     eax, eax
+%if PROVIDER = 2
+        mov     qword [r9], 8193        ; report growth without writing past capacity
+%elif PROVIDER = 3
+        dec     qword [r9]
+%elif PROVIDER = 4
+        mov     rax, 800000000000000eh  ; provider failure after a match
+%endif
+        ret
+
+align 4
+device_path:
+        dd 09576e91h
+        dw 6d3fh, 11d2h
+        db 08eh, 39h, 0, 0a0h, 0c9h, 69h, 72h, 3bh
+file2:
+        dd 4006c0c1h
+        dw 0fcb3h, 403eh
+        db 99h, 6dh, 4ah, 6ch, 87h, 24h, 0e0h, 6dh
+initrd_path:
+        db 4, 3, 20, 0
+        dd 5568e427h
+        dw 68fch, 4f3dh
+        db 0ach, 74h, 0cah, 55h, 52h, 31h, 0cch, 68h
+        db 7fh, 0ffh, 4, 0
+%endif
 
 align 4
 loaded_image:
@@ -55,6 +138,11 @@ section .data
 options:
         incbin "options.bin"
 options_end:
+%if PROVIDER
+archive:
+        incbin "initrd.bin"
+archive_end:
+%endif
 
 section .child rdata
 child:

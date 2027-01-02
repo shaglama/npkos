@@ -1,0 +1,28 @@
+mod:efi_initrd;
+
+use "./memory_map.npk".{Span};
+use "./handoff.npk".{Line, Module, MAPPED};
+
+// Only decode the record of a successful EFI preparation. The payload
+// occupies part or all of the last page. Reserve every page through exit.
+pub fixed uint64:INITRD_LIMIT = 67108864u64;
+pub struct:Initrd = {
+    Span:allocation;
+    Module?:item;
+};
+
+pub func:efi_initrd = Initrd?(uint64:address, uint64:pages, uint64:requested,
+    uint64:returned) never fails {
+    Span:none = Span{ start: 0u64, length: 0u64 };
+    if (address == 0u64 && pages == 0u64 && requested == 0u64 && returned == 0u64) {
+        pass Initrd{ allocation: none, item: NIL };
+    }
+    if (requested == 0u64 || requested > INITRD_LIMIT || returned != requested
+        || pages != (requested + 4095u64) / 4096u64
+        || address == 0u64 || address % 4096u64 != 0u64) { pass NIL; }
+    uint64:size = pages * 4096u64;
+    if (address > (MAPPED =>! uint64) - size) { pass NIL; }
+    Module:m = Module{ payload: Span{ start: address, length: returned },
+        command: Line{ source: none, length: 0i64 } };
+    pass Initrd{ allocation: Span{ start: address, length: size }, item: m };
+};

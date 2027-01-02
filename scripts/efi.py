@@ -11,6 +11,7 @@ from time import monotonic
 
 from efi_options import check, packet, LINE
 from efi_tables import live
+import efi_initrd
 
 OVMF = Path(os.environ.get("OVMF", "/usr/share/OVMF")).resolve()
 MARKER = b"npkos EFI ready\r\n"
@@ -37,7 +38,8 @@ def fallback(command, folder):
             guest.kill()
 
 
-def boot(image, label, expected=None, fixed_up=True, options=b"", *, tables=None, display=False):
+def boot(image, label, expected=None, fixed_up=True, options=b"", *, tables=None, display=False,
+         initrd=None):
     with TemporaryDirectory() as directory:
         folder = Path(directory)
         (folder / "BOOTX64.EFI").write_bytes(image)
@@ -66,6 +68,10 @@ def boot(image, label, expected=None, fixed_up=True, options=b"", *, tables=None
                         "isa-debug-exit,iobase=0x501,iosize=4"])
         guest = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, timeout=60)
         data = (folder / "report").read_bytes()
+        if initrd is not None and guest.returncode == 3 and data == bytes(32):
+            raise SystemExit("EFI lookup missed the installed initramfs provider")
+        if initrd is not None and guest.returncode == 1:
+            data = efi_initrd.live(initrd, data, expected == 0)
         stop = REPORT.size + len(options)
         if guest.returncode != 1 or len(data) < stop or (expected != 0 and len(data) != stop):
             raise SystemExit(f"{label}: QEMU exit {guest.returncode}, report {data[:64]!r}")
@@ -95,9 +101,32 @@ def verify_options(program, manager, tables):
         check(program, packet(saved, text.encode(), start=address), label)
     boot(manager(b"x\0y"), "odd option length", LOAD_ERROR)
     boot(manager(bytes(2 * (LINE + 2))), "overlong options", LOAD_ERROR)
+    text = "init=/init"
+    original = (text + "\0").encode("utf-16-le")
+    saved, address = boot(manager(original), "VGA with command", 0, options=original,
+                          tables=tables, display=True)
+    check(program, packet(saved, text.encode(), start=address), "VGA command")
+    # Call the unmodified entry as well as the ownership probe below.
+    boot(manager(b"", 1), "initramfs through efi_main", 0, tables=tables)
+    boot(manager(b"", 5), "oversized initramfs discovery", LOAD_ERROR)
 
 
-def verify(image, original, probe, sections, tables):
+def verify_initrd(host, level, manager):
+    tables = host / ("efi_tables_test." + level)
+    initrd = host / ("efi_initrd_test." + level)
+    for label, reply in (("grown reply", 2), ("short reply", 3), ("failed read", 4)):
+        boot(manager(b"", reply), "initramfs " + label, LOAD_ERROR, initrd=initrd)
+    for display in (False, True):
+        for text in ("", "quiet café=界 🗺"):
+            original = (text + "\0").encode("utf-16-le") if text else b""
+            label = "initramfs" + (" with command" if text else "")
+            saved, address = boot(manager(original, 1), label, 0, options=original,
+                                  tables=tables, display=display, initrd=initrd)
+            check(host / ("efi_options_test." + level), packet(saved, text.encode(), start=address),
+                  label)
+
+
+def verify_prefix(image, original, probe, sections):
     # Appending the test caller can use another file sector. All original
     # bytes still have to appear at the same relative virtual addresses.
     if sections.keys() != original.keys():
@@ -107,6 +136,10 @@ def verify(image, original, probe, sections, tables):
         if (address != rva or (size < length if name == b".text" else size != length)
                 or image[offset:offset + length] != probe[start:start + length]):
             raise SystemExit(f"test caller changed {name!r}")
+
+
+def verify(image, original, probe, sections, tables):
+    verify_prefix(image, original, probe, sections)
     boot(image, "fallback")
     boot(probe, "returned success", 0, tables=tables)
     boot(probe, "VGA display", 0, tables=tables, display=True)

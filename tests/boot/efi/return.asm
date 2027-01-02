@@ -6,6 +6,7 @@ global probe
 extern efi_main, entry_pointer, image_fits, end_payload
 extern loaded_image, save_options, option_address, option_count, option_bytes
 extern tables, save_tables, graphics_output
+extern efi_prepare, efi_finish
 
 section .text
 probe:
@@ -23,7 +24,62 @@ probe:
         mov     r13d, 6
         mov     r14d, 7
         mov     r15d, 8
+%if PROVIDER
+        ; Observe the live owner between the same two calls as efi_main.
+        ; The ordinary tests still call the application entry directly.
+        sub     rsp, 96
+        lea     r8, [rsp + 48]
+        call    efi_prepare
+        mov     [rsp + 32], rax
+        mov     [rsp + 80], rsi
+        lea     rsi, [rsp + 48]
+        mov     ecx, 32
+        mov     dx, 0e9h
+        cld
+        rep outsb
+        cmp     qword [rsp + 56], 2
+        jne     .failed
+        mov     rsi, [rsp + 48]
+        mov     [rsp + 40], rsi
+        mov     rcx, [rsp + 72]
+        cmp     rcx, 8192               ; never read beyond the two pages
+        ja      .release
+        rep outsb
+.release:
+        mov     rsi, [rsp + 80]
+        lea     rcx, [rsp + 48]
+        mov     rdx, [rsp + 152]
+        mov     r8, [rsp + 32]
+        call    efi_finish
+        cmp     rax, [rsp + 32]
+        jne     .failed
+        mov     rax, [rsp + 48]
+        or      rax, [rsp + 56]
+        or      rax, [rsp + 64]
+        or      rax, [rsp + 72]
+        jnz     .failed
+        ; Reclaim this exact range on both successful and rejected loads.
+        mov     rax, [rsp + 152]
+        mov     rax, [rax + 96]
+        mov     ecx, 2                  ; AllocateAddress
+        mov     edx, 2
+        mov     r8d, 2
+        lea     r9, [rsp + 40]
+        call    [rax + 40]
+        test    rax, rax
+        jnz     .failed
+        mov     rax, [rsp + 152]
+        mov     rax, [rax + 96]
+        mov     rcx, [rsp + 40]
+        mov     edx, 2
+        call    [rax + 48]
+        test    rax, rax
+        jnz     .failed
+        mov     rax, [rsp + 32]
+        add     rsp, 96
+%else
         call    efi_main
+%endif
         cmp     [rsp + 32], rsp
         jne     .failed
         cmp     rbx, 1
