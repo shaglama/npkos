@@ -9,7 +9,7 @@ npkos is an operating system for x86-64, written in [Nitpick](https://github.com
 ## Why
 
 - **To show what Nitpick can do.** Nitpick is a language for safety-critical systems. It checks every index, every addition and every stack frame, and a failed check goes to one handler that each program must have. A kernel is a hard place to keep those promises.
-- **To put its tools to the test.** npkos is compiled by `npkc`, assembled by [npkasm](https://github.com/shaglama/npkasm) and linked by [npkld](https://github.com/shaglama/npkld), all written in Nitpick. LLVM turns the compiler's output into machine code.
+- **To put its tools to the test.** The kernel is compiled by `npkc`, assembled by [npkasm](https://github.com/shaglama/npkasm) and linked by [npkld](https://github.com/shaglama/npkld), all written in Nitpick. LLVM turns the compiler's output into machine code.
 - **To be useful before it is complete.** A system that is compatible with Linux can run the programs that exist until there are ones written in Nitpick.
 
 Safety and correctness come first, then speed.
@@ -26,6 +26,8 @@ panic: OutOfBounds
 A division by zero, an overflow and an error that nobody handled end the same way. A stack that runs full does too, but without a line. Each of these is [a test](tests/boot/cases.toml) that boots a kernel, with and without optimization.
 
 At startup the kernel [copies the loader’s memory map, module descriptors and command lines](src/nucleus/boot.npk) into its own storage. The [boot record](src/formats/handoff.npk) keeps the number of copied entries separate from the physical space occupied by the loader’s tables. The kernel still requires a PVH memory map. A [boot test](tests/kernel/boot_test.npk) removes the low mapping before checking the saved data, including the address of a module beyond the first GiB.
+
+OVMF can start a separate [EFI application](src/floor/x86_64/efi/start.asm) carrying the kernel. It checks the relocated entry pointer and the embedded file, writes `npkos EFI ready` to the firmware console and returns to the boot manager. Starting the kernel from EFI is still ahead.
 
 The [UEFI memory map reader](src/formats/efi_map.npk) runs in host tests. They replay [two OVMF captures](tests/data/efi/) and check which frames remain free after reserving a live loader page. The [x86 zero page reader](src/formats/boot_params.npk) also runs on the host. Its [tests](tests/host/boot_params_test.npk) compare the same boot described by PVH and by the x86 setup protocol.
 
@@ -188,7 +190,14 @@ scripts/make-elf.py --system build/host/elf_test.O{0,2}
 scripts/make-scripts.py --system build/host/script_test.O{0,2}
 ```
 
-The [ACPI-off test](research/2027-01-01-acpi.md) needs SeaBIOS 1.17.0. Its [setup script](scripts/acpi-bios.sh) copies a matching system ROM or uses curl, `dpkg-deb` and tar to extract it from a verified Ubuntu package. It caches the ROM in `.tools/bin/`. Other boots use QEMU's default firmware.
+The [ACPI-off test](research/2027-01-01-acpi.md) needs SeaBIOS 1.17.0. Its [setup script](scripts/acpi-bios.sh) copies a matching system ROM or uses curl, `dpkg-deb` and tar to extract it from a verified Ubuntu package. It caches the ROM in `.tools/bin/`.
+
+The [EFI tests](scripts/efi.py) in the full suite need LLVM's `lld-link`, mtools and OVMF. On Ubuntu install `mtools` and `ovmf` alongside LLVM. Set `OVMF` to the directory containing `OVMF_CODE_4M.fd` and `OVMF_VARS_4M.fd` if it differs from `/usr/share/OVMF`. To build the unsigned `build/O2/BOOTX64.EFI` and try it on a temporary FAT volume, run
+
+```sh
+scripts/build.sh --efi -O2 src/npkos.npk
+scripts/make-image.py -O2 --boot
+```
 
 [Repository checks](scripts/sharing.py) cover rules for sharing an object across threads. They follow a shared trait to the types that implement it and check how each one protects its fields. A [test kernel](tests/kernel/ref_test.npk) uses [counted owners](src/nucleus/ref.npk) for 3,000 lookups across two locks. It also releases a chain of 100,000 objects without growing the stack. Cleanup waits for the last spin guard and the outermost interrupt to finish.
 

@@ -27,6 +27,8 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/plant.py [NAME]` | replay one [planted fault](tests/faults/) or the whole nightly set. Use `--check` to check definitions and edit sites without building |
 | `scripts/stack-sizes.py` | recheck the last full kernel build and compare its largest frames with `origin/main` or local `main` |
 | `scripts/build.sh -O2 src/npkos.npk` | one kernel, as `build/O2/npkos.elf` |
+| `scripts/build.sh --efi -O2 src/npkos.npk` | also build and check `build/O2/BOOTX64.EFI` |
+| `scripts/make-image.py -O2 --boot` | repackage the built kernel and check the fallback path and returns in OVMF |
 | `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |
 | `scripts/boot-test.py -O2 stack` | only the boots at `-O2` whose names contain "stack" |
 | `scripts/boot-test.py --cpu qemu64,-nx selectors` | check the setup of a processor without NX |
@@ -161,6 +163,8 @@ For [countdown calibration](roadmap/patterns.md#calibrating-the-local-countdown)
 For [local deadlines](src/nucleus/apic_timer.npk) install the clock and APIC before `timer_start`. The handler acknowledges vector `0xf1` before checking the live target. Keep IF clear through clearing the expired arm and calling its callback. Zero disarms both hardware modes. Keep the xAPIC memory fence before writing the deadline MSR. Run `scripts/boot-test.py 'local APIC timer'` with and without `--kvm`. On idle KVM run `scripts/timer-latency.py` and repeat with `--classic`.
 
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
+
+For the [EFI application](roadmap/patterns.md#building-the-efi-application) keep every absolute pointer in the checked relocation inventory. A new test caller can shift file offsets while virtual addresses stay the same. Preserve the x64 home space and the nonvolatile registers. Keep Nitpick off the firmware stack ([N40](research/findings.md#n40-a-separate-entry-for-firmware)). Run both EFI commands above at both levels and `scripts/plant.py efi-fixup`.
 
 For [EFI maps](roadmap/patterns.md#reading-an-efi-memory-map) keep the original bytes and the translated entries alive. Use the reported stride. Count the entries and live reservations together before calling `normalize`. Run `scripts/host-test.sh`, `scripts/compile-test.py` and `scripts/plant.py efi-stride`. The [captures](tests/data/efi/) include a map that changed before exit.
 
