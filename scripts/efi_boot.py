@@ -64,7 +64,7 @@ def live(program, ram, snapshot, sections, work, staged, raw, submitted, extra, 
     size, offset = sections[b".data"][2:]
     record = ram[work:work + 152]
     data = ram[app + offset:app + offset + INPUT]
-    options = (text + "\0").encode("utf-16le")
+    options = (text + "\0").encode("utf-16le") if text else b""
     if (size != DATA or offset != 3 * PAGE or sections[b".npkos"][3] != offset + 4 * PAGE
             or unpack_from("<3Q", record, 128) != (app, submitted, extra)
             or ram[work + PAGE:work + PAGE + len(raw)] != raw

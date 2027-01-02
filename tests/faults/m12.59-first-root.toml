@@ -1,0 +1,10 @@
+name = "first-root"
+file = "src/formats/early_frames.npk"
+old = "    drop record(held, count, best, purpose);"
+new = """    if (n == 0i64 && purpose == Purpose.PageTable && best.room >= 2u64 * PAGE) {
+        best.at += PAGE;
+    }
+    drop record(held, count, best, purpose);"""
+test = "efi"
+case = "compare"
+expect = "first kernel root missed the start of the largest free run"

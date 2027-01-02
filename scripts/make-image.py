@@ -176,7 +176,7 @@ def exercise(folder, program):
     print(f"Checked the linked application, eight payload bounds and {len(cases)} PE refusals")
 
 
-def build(folder, level, boots):
+def build(folder, level, boots, kvm=False):
     output = ROOT / "build" / level / "BOOTX64.EFI"
     output.unlink(missing_ok=True)
     elf = output.with_name("npkos.elf")
@@ -206,9 +206,16 @@ def build(folder, level, boots):
         verify_options(host / ("efi_options_test." + level),
                        lambda options, reply=0: manager(folder, trial, options, reply), tables)
         run_boot(manager(folder, image, OPTIONS, 1), "efi_main with initramfs", options=OPTIONS)
-    if boots in ("all", "managers"):
-        from efi_managers import verify_managers
-        verify_managers(folder, host, level, snapshot, image, sections(image))
+    if boots in ("all", "managers", "compare"):
+        import efi_managers
+        from efi_initrd import archive
+        compare = boots != "managers"
+        module = archive()
+        if compare:
+            import boot_routes
+            boot_routes.compare(folder, snapshot, efi_managers.COMMAND, module, kvm)
+        efi_managers.verify_managers(folder, host, level, snapshot, image, sections(image),
+                                     module, compare=compare, kvm=kvm)
     if boots in ("all", "initrd"):
         child, _ = assemble(folder, kernel, probe=True, provider=True)
         verify_prefix(image, sections(image), child, sections(child))
@@ -239,7 +246,7 @@ if __name__ == "__main__":
     for level in ("O0", "O2"):
         mode.add_argument("-" + level, dest="level", action="store_const", const=level)
     parser.add_argument("--setup", action="store_true", help="write a fixed-load bzImage")
-    parser.add_argument("--kvm", action="store_true", help="use KVM with --setup --boot")
+    parser.add_argument("--kvm", action="store_true", help="use KVM for setup or boot comparison")
     boots = parser.add_mutually_exclusive_group()
     boots.add_argument("--boot", dest="boots", action="store_const", const="all",
                        help="run the boot tests for the selected image")
@@ -251,9 +258,11 @@ if __name__ == "__main__":
                        help="boot the kernel with stable and refreshed EFI maps")
     boots.add_argument("--boot-managers", dest="boots", action="store_const", const="managers",
                        help="boot the kernel through GRUB EFI and systemd-boot")
+    boots.add_argument("--boot-compare", dest="boots", action="store_const", const="compare",
+                       help="compare PVH, setup and EFI records and first allocations")
     args = parser.parse_args()
-    if args.kvm and not (args.setup and args.boots):
-        parser.error("--kvm requires --setup --boot")
+    if args.kvm and not (args.setup and args.boots or args.boots == "compare"):
+        parser.error("--kvm requires --setup --boot or --boot-compare")
     if args.setup and (args.test or args.boots not in (None, "all")):
         parser.error("--setup requires a kernel level and accepts only --boot")
     if args.boots and args.test:
@@ -265,4 +274,4 @@ if __name__ == "__main__":
         elif args.test:
             exercise(Path(directory), args.test)
         else:
-            build(Path(directory), args.level, args.boots)
+            build(Path(directory), args.level, args.boots, args.kvm)
