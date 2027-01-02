@@ -593,7 +593,7 @@ The [Q35 tests](../../research/2027-01-02-setup.md) use separate 32-bit and 64-b
 
 **Must catch** assuming a successful final E820 reply with zero continuation contains no data. Reserve a page in that last reply.
 
-**State** open
+**State** in work (m12.30/real-setup)
 
 ### M12.31 Intel descriptor ownership
 
