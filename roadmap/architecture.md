@@ -410,6 +410,8 @@ The device can only reach memory that it was given, wherever the machine has an 
 
 The [USB descriptor reader](../src/formats/usb.npk) runs on a stable copy. It validates an entire configuration before a caller can select an interface and alternate setting. An endpoint address may recur in another setting of the same interface. Control endpoints claim both directions. The [host tests](../scripts/check-usb.py) exercise the reader independently of the controller. Driver binding still needs the checks in [M12.39](steps/12-native-drivers.md#m1239-usb-configurations-from-bytes).
 
+USB [string descriptors](patterns.md#reading-usb-strings) use the request index to distinguish language IDs from text. The [UTF-16LE converter](../src/formats/utf16.npk) first validates the input and measures the UTF-8 result. A second pass writes it into caller storage. USB counts every scalar. EFI commands permit a single optional zero at the end and discard it.
+
 Three ways to get a driver, in the order in which npkos prefers them:
 
 1. **Native**, in the kernel: for virtio and for classes of devices with a public standard, then for the most common network cards.

@@ -362,6 +362,16 @@ Give the [reader](../src/formats/usb.npk) an unchanged private copy of the bytes
 
 The reader checks structure. Keep class data, packet sizes, intervals, power, companion descriptors and string indices untrusted until their own checks pass. Selecting a view sends no request to the device.
 
+## Reading USB strings
+
+The [USB reader](../src/formats/usb.npk) takes an exact, stable copy of one complete reply. The device returns the same descriptor type for language IDs and for text. Keep the index from the request. A zero name index in a device, configuration or interface means that name is absent.
+
+- For a request at index zero, use `raw usb_language(b, i)` starting at position zero. Each value is a raw little-endian language ID, in device order. A malformed header or a position outside the list gives `NIL`. Treat a missing first ID as an unusable list. The reader leaves language choice to the caller.
+- For an ordinary Unicode string requested at a nonzero index, use `raw usb_string(index, b, out)`. A bad header, invalid UTF-16LE, zero index or short destination gives `NIL` without changing the destination. A count of zero is a successful empty string. Read only the returned number of bytes. The text may contain U+0000 anywhere and the reader appends nothing.
+- Keep the [input and output separate](../tests/accept/usb_views.npk) for both passes. When forwarding mutable parameters give [explicit slices](../tests/refuse/overlap_usb_string.npk). The longest even descriptor has 254 bytes including the two-byte header. `USB_STRING_BYTES` leaves 378 UTF-8 bytes for up to 126 code units.
+
+The [converter](../src/formats/utf16.npk) checks all lengths and pairs before writing. USB uses `Zeros.Counted`. [EFI commands](#keeping-the-efi-command) use `Zeros.Final` and cap the destination at `LINE_BYTES`.
+
 ## Following an interpreter
 
 Read the first `SCRIPT_WINDOW` bytes or through EOF. Give just the bytes read to `Program:p = relay program_head(prefix);`. See the [test provider](../tests/host/script_test.npk) for both replies.

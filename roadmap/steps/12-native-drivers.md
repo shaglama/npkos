@@ -1113,7 +1113,7 @@ The [fault](../../tests/faults/m12.60-inclusive-end.toml) turned the final byte 
 
 **Do** Decode a complete device descriptor and walk one complete configuration in a stable copy. Bound every descriptor by the returned total. Skip extensions and unknown descriptors by their declared lengths. Check interface numbers, default and alternate settings, endpoint counts and ownership before returning a view. Control endpoints use both directions.
 
-**Done when** both host builds check every prefix of small examples, a descriptor above byte 255, exhausted scratch space, unknown types, repeated endpoints, different alternates and malformed tails. No endpoint of an unselected setting is returned. M12.39 retains speed and companion checks, strings, the hundred real captures and the hour of generated inputs before binding.
+**Done when** both host builds check every prefix of small examples, a descriptor above byte 255, exhausted scratch space, unknown types, repeated endpoints, different alternates and malformed tails. No endpoint of an unselected setting is returned. M12.62 handles language IDs and strings. M12.39 retains speed and companion checks, integration of the readers, the hundred real captures and the hour of generated inputs before binding.
 
 **Must catch** a descriptor of length zero in a configuration with a correct total, after a complete default setting.
 
@@ -1137,4 +1137,8 @@ The [host cases](../../scripts/check-usb.py) reach 65,535 bytes, 255 interfaces 
 
 **Must catch** silently dropping a final U+0000 from a USB string as if it terminated an EFI command.
 
-**State** in work (m12.62/usb-strings)
+**State** done (#124)
+
+**As built** The [USB reader](../../src/formats/usb.npk) returns each raw language ID by position. For a nonzero request index it returns the exact UTF-8 length or `NIL`. A 254-byte descriptor can require up to 378 bytes of output. The [converter](../../src/formats/utf16.npk) verifies the complete copy and output size on the first pass. [EFI](../../src/formats/efi_options.npk) bounds its own output slice and permits a final terminator. [USB](../patterns.md#reading-usb-strings) counts every scalar including U+0000.
+
+The [host test](../../scripts/check-usb-strings.py) checks every scalar and all isolated surrogates at both levels. The [comparison](../../research/2027-01-02-usb.md#counted-strings-and-efi-commands) repeats the same inputs with the previous EFI reader. Applying the [wrong zero rule](../../tests/faults/m12.62-usb-terminator.toml) shortened a two-byte result to one byte. Both builds detected the length mismatch at exit 6.
