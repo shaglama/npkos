@@ -154,6 +154,8 @@ Start [M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-l
 
 [M12.60](steps/12-native-drivers.md#m1260-capturing-and-replaying-firmware-memory-maps) [captures and replays](../tests/data/memmap/README.md) the raw ranges from `/sys/firmware/memmap`. The KVM control passes at both levels. [M12.1](steps/12-native-drivers.md#m121-started-by-the-firmware) still needs memory maps from five physical computers. Keep the original inclusive ends, types, provenance and any redactions.
 
+[M12.61](steps/12-native-drivers.md#m1261-usb-configuration-structure-and-alternate-settings) checks complete USB configurations and [selects one setting](patterns.md#reading-a-usb-configuration) in host tests. [M12.39](steps/12-native-drivers.md#m1239-usb-configurations-from-bytes) still needs speed and companion checks, strings, 100 physical device captures and an hour of generated input before driver binding.
+
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 
 ## In work

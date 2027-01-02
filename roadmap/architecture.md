@@ -408,6 +408,8 @@ A driver in Nitpick is safe code. The nucleus gives it, for one device that it h
 
 The device can only reach memory that it was given, wherever the machine has an IOMMU. So even a wrong driver, or a hostile device, can't overwrite the kernel. All three are given back when the driver lets go of them, after the device has been stopped.
 
+The [USB descriptor reader](../src/formats/usb.npk) runs on a stable copy. It validates an entire configuration before a caller can select an interface and alternate setting. An endpoint address may recur in another setting of the same interface. Control endpoints claim both directions. The [host tests](../scripts/check-usb.py) exercise the reader independently of the controller. Driver binding still needs the checks in [M12.39](steps/12-native-drivers.md#m1239-usb-configurations-from-bytes).
+
 Three ways to get a driver, in the order in which npkos prefers them:
 
 1. **Native**, in the kernel: for virtio and for classes of devices with a public standard, then for the most common network cards.

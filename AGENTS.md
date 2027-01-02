@@ -214,6 +214,8 @@ For [ELF images](roadmap/patterns.md#reading-an-elf-image) keep the program head
 
 For [interpreters](roadmap/patterns.md#following-an-interpreter) keep the script prefix alive until both byte strings have been saved. Relay lookup errors at the caller ([N38](research/findings.md#n38-a-provider-that-receives-a-borrowed-name)). Continue with the returned depth for a script and require ELF for a loader. Run the ELF checks above and `scripts/make-scripts.py --system build/host/script_test.O{0,2}`. Run `tests/fuzz/programs.py` for an hour of generated inputs.
 
+For [USB descriptors](roadmap/patterns.md#reading-a-usb-configuration) use a stable copy of exactly the returned bytes. Keep four `uint64` words per interface in separate storage. Check every optional before use. Only look up endpoints within the selected setting. Run `scripts/host-test.sh`, `scripts/compile-test.py` and `scripts/plant.py usb-zero`.
+
 ## Tests
 
 - Save each reproducible fault in [tests/faults/](tests/faults/). Match one site, pick a specific diagnostic and run `scripts/plant.py NAME`. For a boot use the full case name from [cases.toml](tests/boot/cases.toml). The runner checks the clean kernel first. See [verification](roadmap/verification.md#the-rule-of-the-planted-fault).
@@ -253,6 +255,7 @@ For [interpreters](roadmap/patterns.md#following-an-interpreter) keep the script
 - The pinned compiler accepts `noinline` but omits it from LLVM IR ([N15](research/findings.md#n15-noinline-is-missing-from-the-llvm-output)). When the call itself matters, check the optimized assembly.
 - Initialize a local `Held`, `HeldPair`, `Lock`, `SleepHeld`, `SleepLock`, `Once` or `Ref` at its declaration. Never replace one, including through a parameter or an enclosing object. The compiler can accept assignment with a live borrow ([N21](research/findings.md#n21-assigning-a-new-guard-while-its-data-is-borrowed)). The repository check recognizes explicitly typed locals and parameters.
 - A `fixed` field does not prevent replacing the entire object through a pointer ([N24](research/findings.md#n24-replacing-a-reference-or-a-whole-shared-object)). Follow aliases and generic calls when reviewing shared types. The checker covers stores through explicitly typed pointers and direct accessor results.
+- When a mutable slice parameter backs a returned view, pass `data[0i64...data.len]` to the reader. Passing `data` directly can leave writes through the parameter unchecked while the view lives ([N43](research/findings.md#n43-forwarding-a-mutable-slice-to-a-reader)).
 - When a returned structure contains a borrowed pointer and a number from a local field, copy the number into a scalar first ([N22](research/findings.md#n22-a-copied-number-can-make-a-returned-borrow-fail)).
 - When exposing a slice backed by a raw address, tie it to the owner as in [page_bytes](src/nucleus/page.npk). Without the lifetime branch the compiler accepts a slice escaping its owner ([N23](research/findings.md#n23-tying-a-raw-slice-to-its-owner)).
 - A zero-filled array cannot create a value whose fields another module sealed. Use that module’s constructor for each element or start with an array of optionals like `Area?[200]:held = [];` ([N18](research/findings.md#n18-zeroed-arrays-respect-sealed-fields)).

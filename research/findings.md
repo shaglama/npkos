@@ -944,3 +944,33 @@ od -An -tx1 build/scan.nasm
 npkasm and NASM 3.01 emitted `66 f2 af`. NASM 2.16.01 emitted `f2 66 af`. Both have the operand-size override and repeat prefix. `ndisasm -b16` decoded both as `repne scasd`.
 
 The [image builder](../scripts/setup_image.py) requires identical bytes. The [E820 reader](../src/floor/x86_64/setup/real.asm) compares each continuation with a loop. The scan can replace it once all supported assemblers agree on the order.
+
+## N43 Forwarding a mutable slice to a reader
+
+On 2027-01-02 with `npkc` at `2ab8d2c4`, these two calls gave different diagnostics. The difference also occurs without USB descriptors, scratch storage or an optional return.
+
+```sh
+mkdir -p build
+cat > build/forward.npk <<'NPK'
+mod:forward;
+
+struct:View = { fixed uint8[]:bytes; };
+func:view = View(fixed uint8[]:b) never fails {
+    pass View{ bytes: b };
+};
+func:change = uint8(uint8[]:data) never fails {
+    if (data.len == 0i64) { pass 0u8; }
+    View:v = raw view(data);
+    data[0] = 3u8;
+    pass v.bytes[0];
+};
+NPK
+sed -e 's/mod:forward;/mod:slice;/' -e 's/view(data)/view(data[0i64...data.len])/' \
+    build/forward.npk > build/slice.npk
+.tools/npk/npkc build/forward.npk --extra-picky=no-wildx -o build/forward.ll
+.tools/npk/npkc build/slice.npk --extra-picky=no-wildx -o build/slice.ll
+```
+
+The compiler accepts `forward.npk`. For `slice.npk` it reports `NITPICK-BORROW-015` on the write to `data[0]`. Writing through `v.bytes` itself is forbidden in either form.
+
+The [USB example](../tests/accept/usb_views.npk) takes the full slice explicitly. That way the compiler [rejects a write](../tests/refuse/reslice_usb.npk) through the input parameter while the configuration view is live. Keep the backing copy unchanged through the last use of any derived setting. Only copied fields can outlive the storage.

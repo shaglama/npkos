@@ -1117,4 +1117,8 @@ The [fault](../../tests/faults/m12.60-inclusive-end.toml) turned the final byte 
 
 **Must catch** a descriptor of length zero in a configuration with a correct total, after a complete default setting.
 
-**State** in work (m12.61/usb-configuration)
+**State** done (#123)
+
+**As built** The [reader](../../src/formats/usb.npk) checks the entire configuration in one pass with four scratch words per interface. It records every alternate in a bitmap and keeps endpoint ownership across settings. [Selection](../patterns.md#reading-a-usb-configuration) borrows the original copy. Only the endpoints of the requested setting are visible through `usb_endpoint`.
+
+The [host cases](../../scripts/check-usb.py) reach 65,535 bytes, 255 interfaces and all 256 alternate values in separate examples. They include controls in both directions and check offsets from construction. The [fault](../../tests/faults/m12.61-usb-zero.toml) advanced two bytes on a zero length after a complete setting. Both builds then accepted the malformed copy and the test caught the unexpected success.
