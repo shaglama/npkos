@@ -1,6 +1,7 @@
 mod:tables;
 
 use "./deferred.npk".{walk_done};
+use "./handoff_tables.npk".{check_handoff};
 use "./cpu.npk".{Processor, Feature, has, REQUIRED_COUNT};
 use "./pat.npk".{configure, Cache, cache_bits};
 use "./early.npk".{early_take, early_run};
@@ -83,15 +84,19 @@ func:install = bool(Root:r, uint64:virtual, uint64:physical, uint64:shift,
     pass true;
 };
 
-// Only uniform, page-aligned extents reach this loop. Both virtual bases
-// are multiples of 1 GiB. Limit the image to the first GiB as at boot.
+// The linked image starts at KBASE + 1 MiB even when its backing moves.
+pub func:image_offset = uint64() never fails {
+    pass KBASE + 1048576u64 - (raw image_bounds()).start;
+};
+
+// A physical move can leave the two sides of a large leaf misaligned.
 func:cover = bool(Root:r, uint64:base, uint64:at, uint64:stop, uint64:flags) never fails {
     if (stop > r.ceiling || at > stop || (at | stop) % PAGE != 0u64) { pass false; }
-    if (base == KBASE && stop > (MAPPED =>! uint64)) { pass false; }
+    if (base != WINDOW && stop > (MAPPED =>! uint64)) { pass false; }
     while (at < stop) decreases stop - at {
         uint64:shift = 12u64;
-        if (r.huge && at % HUGE == 0u64 && stop - at >= HUGE) { shift = 30u64; }
-        else if (at % LARGE == 0u64 && stop - at >= LARGE) { shift = 21u64; }
+        if (r.huge && (base | at) % HUGE == 0u64 && stop - at >= HUGE) { shift = 30u64; }
+        else if ((base | at) % LARGE == 0u64 && stop - at >= LARGE) { shift = 21u64; }
         if (!(raw install(r, base + at, at, shift, flags, 0u64))) { pass false; }
         at += 1u64 << shift;
     }
@@ -148,9 +153,10 @@ func:populate = bool(Root:r) never fails {
         if (raw walk(r, WINDOW + p.start, false) == NIL
             || raw walk(r, WINDOW + p.start + p.length - 1u64, false) == NIL) { pass false; }
     }
-    pass raw cover(r, KBASE, s.text, s.constants, 0u64)
-        && raw cover(r, KBASE, s.constants, s.data, NX)
-        && raw cover(r, KBASE, s.data, stop, NX | WRITE);
+    uint64:base = raw image_offset();
+    pass raw cover(r, base, s.text, s.constants, 0u64)
+        && raw cover(r, base, s.constants, s.data, NX)
+        && raw cover(r, base, s.data, stop, NX | WRITE);
 };
 
 // A failed build retains its early grants. Never publish or reuse a partial
@@ -236,12 +242,16 @@ func:walk = Mapping?(Root:r, uint64:virtual, bool:active) never fails {
     pass NIL;
 };
 
-// boot.asm shares a PDPT and a directory across the two mappings.
+// PVH shares a PDPT and a directory across the two mappings.
 // With PGE set a global translation could survive MOV to CR3. Check
 // all paths, including the two extra aliases from the shared PDPT.
-func:bootstrap = bool() never fails {
+pub func:bootstrap_intact = bool() never fails {
     uint64:p = raw bootstrap_root();
     if (p == 0u64) { pass false; }
+    Span:image = raw image_bounds();
+    if (image.start != 1048576u64) {
+        pass raw check_handoff();
+    }
     for (uint64:i in 0u64...512u64) {
         uint64:top = 0u64;
         uint64:middle = 0u64;
@@ -274,9 +284,10 @@ func:prepared = bool(Root:r) never fails {
     Sections:s = raw image_sections();
     uint64:stop = image.start + image.length;
     uint64:p = image.start;
+    uint64:base = raw image_offset();
     while (p < stop) decreases stop - p {
         if (!(raw matches(r, WINDOW, p, p >= s.data, false))) { pass false; }
-        if (p >= s.text && !(raw matches(r, KBASE, p, p >= s.data, p < s.constants))) {
+        if (p >= s.text && !(raw matches(r, base, p, p >= s.data, p < s.constants))) {
             pass false;
         }
         p += PAGE;
@@ -290,12 +301,12 @@ func:switch_root = bool(Processor->:cpu, Root:r) never fails {
         pass false;
     }
     int64:control = raw read_cr4();
-    if ((control & 80hexi64) == 0i64 || !(raw bootstrap()) || !(raw prepared(r))) { pass false; }
+    if ((control & 80hexi64) == 0i64 || !(raw bootstrap_intact()) || !(raw prepared(r))) { pass false; }
     if (raw has(cpu, Feature.Smep)) { control = control | (1i64 << 20i64); }
     if (raw has(cpu, Feature.Umip)) { control = control | (1i64 << 11i64); }
     if (!(raw configure(cpu))) { pass false; }
     // Bootstrap has checked IF and the original root. Select the
-    // instructions after the last fallible step, while text is writable.
+    // instructions after the last fallible step. Moved text is already patched.
     if (raw has(cpu, Feature.Smap)) {
         drop prepare_smap();
         control = control | (1i64 << 21i64);

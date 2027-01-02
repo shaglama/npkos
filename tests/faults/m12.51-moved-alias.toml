@@ -1,0 +1,7 @@
+name = "moved-alias"
+file = "src/nucleus/tables.npk"
+old = "raw window(r, image.start, s.data)"
+new = "raw window(r, image.start, s.data - PAGE)"
+test = "boot"
+case = "kernel handoff at 9 MiB plus one page"
+expect = "kernel copy: writable alias of protected image"

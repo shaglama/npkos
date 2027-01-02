@@ -881,4 +881,10 @@ Try 9 MiB plus one page as in the [host check](../../scripts/check-placement.py)
 
 **Must catch** a read-only image page whose window alias becomes writable when the physical base moves. Keep the M12.25 test for a module on the last zero-filled page.
 
-**State** in work (m12.51/relocated-boot)
+**State** done (#108)
+
+**As built** The [PVH test](../../tests/kernel/loader_test.npk) can run at the fixed load address or continue at 9 MiB plus one page. The [64-bit handoff](../patterns.md#running-the-copy) requires the same test image. It checks the copied instructions and constants, verifies the zero fill, transfers the live boot state and resumes at the same linked address. A different instruction left the original root active and memory allocation closed. The Xen note still names only the original 32-bit entry.
+
+[Temporary tables](../../src/nucleus/handoff_tables.npk) map the high image with 4 KiB leaves and leave both images out of the low mapping. A global bit on the last identity leaf blocks activation. The [kernel root](../../src/nucleus/tables.npk) can use a large page only when both addresses are aligned. The [host walker](../../scripts/loader.py) checks both trees and 3 MiB of untouched zero fill. It reconstructs the frame inventory from the ELF, Q35 RAM and the module descriptor. The original loader range stays reserved.
+
+Run `scripts/boot-test.py 'kernel handoff'` with and without `--kvm`. A write through the window faults at the shifted physical address. The trace still names the linked caller. Making the last read-only page writable in the window failed the independent walk at both levels. Replay with `scripts/plant.py moved-alias`.

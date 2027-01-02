@@ -2,7 +2,7 @@ mod:table_probe;
 
 // Shared by the inactive and live page table tests.
 use "./door.npk".{KernelState, kernel_state, Root, load64, store64, read_cr3, image_sections, Sections};
-use "./tables.npk".{WINDOW, KBASE, Mapping, lookup};
+use "./tables.npk".{WINDOW, image_offset, Mapping, lookup};
 use "./buddy.npk".{record, Record, frames_take, frames_give, Zone, ALLOCATED, TAIL, PAGE_TABLE};
 use "./pat.npk".{Cache};
 use "./edits.npk".{
@@ -66,7 +66,7 @@ func:policy = bool(Tree->:t, uint64:p) never fails {
     Rights:a = raw access();
     Sections:s = raw image_sections();
     uint64[7]:bad = [1u64, (1u64 << 47u64) - PAGE, 1u64 << 47u64, 1u64 << 48u64,
-        WINDOW + p, KBASE + s.text, ~4095u64];
+        WINDOW + p, raw image_offset() + s.text, ~4095u64];
     for (uint64:v in bad) {
         if ((raw table_enter(t, v, p, a)).ok || raw table_look(t, v) != 0u64) { pass false; }
     }

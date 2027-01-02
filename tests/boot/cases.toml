@@ -793,6 +793,46 @@ status = 0
 checks = ["refuse before copying", "single loader claim"]
 
 [[case]]
+name = "kernel handoff at the PVH address"
+kernel = "loader_test"
+command = "fixed"
+status = 0
+checks = ["active kernel image", "frame inventory"]
+
+[[case]]
+name = "kernel handoff at 9 MiB plus one page"
+kernel = "loader_test"
+command = "moved"
+status = 0
+checks = ["active kernel image", "frame inventory"]
+
+[[case]]
+name = "kernel handoff refuses changed instructions"
+kernel = "loader_test"
+command = "changed"
+status = 0
+checks = ["different image refused"]
+
+[[case]]
+name = "kernel handoff write to relocated code through the window"
+kernel = "loader_test"
+command = "alias"
+status = 1
+serial = """
+panic: MachineFault
+exception 14: page fault
+error 0x0000000000000003 (protection violation, write, kernel)
+cr2 0x{window: text_start} rip 0x{symbol: write_alias} rflags 0x{fault_flags}
+cs 0x0000000000000010 ss 0x0000000000000018
+rax 0x{window: text_start} rbx 0xfffffffffffffffe rcx 0xfffffffffffffffd rdx 0xfffffffffffffffc
+rsi 0xfffffffffffffffb rdi 0xfffffffffffffffa rbp 0x{fault_rsp} rsp 0x{fault_rsp}
+r8 0xfffffffffffffff8 r9 0xfffffffffffffff7 r10 0xfffffffffffffff6 r11 0xfffffffffffffff5
+r12 0xfffffffffffffff4 r13 0xfffffffffffffff3 r14 0xfffffffffffffff2 r15 0xfffffffffffffff1
+  in write_alias+0x0
+  in {call: moved_trace to alias_frame}
+"""
+
+[[case]]
 name = "memory at 128M without module"
 kernel = "memory_test"
 memory = "128M"

@@ -54,13 +54,17 @@ declare void @floor_install_stacks(ptr, ptr, ptr) noreturn
 declare extern_weak dso_local i64 @test_sys6(i64, i64, i64, i64, i64, i64, i64)
 
 @start_info = internal global i64 0
-declare i64 @boot_root()
+declare i64 @boot_root(i64)
 @boot_cpuid = external dso_local global [8 x i32]
 @stack_ranges = external dso_local constant i8
 @stack_ranges_end = external dso_local constant i8
 @kernel_symbols = external dso_local constant i8
 @kernel_symbols_end = external dso_local constant i8
 @image_start = external dso_local constant i8
+; Only images with a 64-bit handoff export these words to assembly.
+; Ordinary PVH kernels can fold both zeros into the fixed boot path.
+@image_delta = dso_local global i64 0
+@moved_root = dso_local global i64 0
 @image_end = external dso_local constant i8
 @text_start = external dso_local constant i8
 @constants_start = external dso_local constant i8
@@ -558,7 +562,8 @@ write_msr:
   call void asm sideeffect "wrmsr", "{cx},{ax},{dx},~{memory}"(i32 %msr, i32 %bottom, i32 %top)
   ret i64 0
 bootstrap_root:
-  %initial = call i64 @boot_root()
+  %handoff_root = load i64, ptr @moved_root
+  %initial = call i64 @boot_root(i64 %handoff_root)
   ret i64 %initial
 prepare_smap:
   call void @floor_prepare_smap()
@@ -648,8 +653,9 @@ report_flush:
 flush_done:
   ret i64 0
 image_bounds:
-  ; KBASE is -2 GiB. symbols.py checks both symbols against physical PT_LOAD bounds.
-  %first = add i64 ptrtoint (ptr @image_start to i64), 2147483648
+  ; The physical move preserves every offset within the linked image.
+  %delta = load i64, ptr @image_delta
+  %first = add i64 %delta, 1048576
   %first_out = inttoptr i64 %a to ptr
   store i64 %first, ptr %first_out
   %span = sub i64 ptrtoint (ptr @image_end to i64), ptrtoint (ptr @image_start to i64)
@@ -657,9 +663,11 @@ image_bounds:
 image_sections:
   %text_out = inttoptr i64 %a to ptr
   %constants_out = inttoptr i64 %b to ptr
-  %text_phys = add i64 ptrtoint (ptr @text_start to i64), 2147483648
-  %constants_phys = add i64 ptrtoint (ptr @constants_start to i64), 2147483648
-  %data_phys = add i64 ptrtoint (ptr @data_start to i64), 2147483648
+  %slide = load i64, ptr @image_delta
+  %offset = add i64 %slide, 2147483648
+  %text_phys = add i64 ptrtoint (ptr @text_start to i64), %offset
+  %constants_phys = add i64 ptrtoint (ptr @constants_start to i64), %offset
+  %data_phys = add i64 ptrtoint (ptr @data_start to i64), %offset
   store i64 %text_phys, ptr %text_out
   store i64 %constants_phys, ptr %constants_out
   ret i64 %data_phys

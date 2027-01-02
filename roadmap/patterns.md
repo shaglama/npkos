@@ -413,6 +413,14 @@ Use [reserve_loader](../src/formats/reservations.npk) when extra loader storage 
 
 The [loader probe](../src/nucleus/loader_probe.npk) uses a single PVH module below 1 GiB, with the original boot stack and identity mapping active. Only its test kernel has this path. [The runner](../scripts/loader.py) fills the destination and its neighbours with nonzero bytes before starting QEMU. It reads the module back at the address in the original PVH descriptor. Run `scripts/plant.py kernel-tail` to leave one byte of the last load uncleared.
 
+## Running the copy
+
+Only [loader_test](../tests/kernel/loader_test.npk) may ask `stage_kernel` to run the copy. The [build](../scripts/build.sh) exports `image_delta` and `moved_root` to its assembly. In every other image the compiler can treat both as zero. Pass `false` to stop after copying. With `true`, it checks the fixed PVH root, places the image at 9 MiB plus one page and fills [nine temporary tables](../src/nucleus/handoff_tables.npk). Their storage belongs to the writable load. The linked end must fit below or at KBASE + 6 MiB. The low identity mapping starts **after** the complete footprint. Only early grants need it.
+
+[The assembly](../tests/kernel/loader_test.asm) compares the copied text and constants with the running image, checks the data word and the zero fill, then installs any SMAP patches in the copy. The executable pages are read-only as soon as they are mapped by the new root. Keep IF clear on the boot CPU. No call, push or stack write can intervene between copying the live stack and loading CR3. The stack, processor tables and captured handoff keep their virtual addresses. Both physical images stay reserved.
+
+Use `image_bounds` and `image_sections` for physical addresses. Add `image_offset()` to a physical image address to get its linked address. The RAM window always adds `WINDOW`. Use the linked addresses directly for callers and panic bounds. Run `scripts/boot-test.py 'kernel handoff' 'kernel copy' 'live root' 'frame table'` and repeat with `--kvm`. The [host](../scripts/loader.py) checks the tables and [frame records](../scripts/frames.py) after exit.
+
 ## Reading an ACPI table
 
 After `prepare_blocks` on the boot CPU with the kernel root active, pass `raw boot_rsdp()` and caller storage to [read_directory](../src/kernel/firmware.npk). Only `NIL` selects the BIOS search. A supplied but unusable address, including zero, fails. Zero as the returned length means there is no usable copy. Only pass the exact successful prefix to `find_table`, together with a four-byte signature and a separate destination. That call returns the byte count of the first matching table it can copy, or zero. On failure either destination may contain partial data.
@@ -523,7 +531,7 @@ Neither access waits. On a missing page, leave the lock before resolving a read 
 
 ## The access flag
 
-The [boot table switch](../src/nucleus/tables.npk) selects the [SMAP instructions](../src/floor/x86_64/copy.asm) once, with IF clear before the final root takes effect. Keep each replacement aligned and exactly eight bytes long. The initial instructions must work on a processor without SMAP. Check both the actual bytes and the control bit in [the test kernel](../tests/kernel/copy_test.asm).
+The [boot table switch](../src/nucleus/tables.npk) selects the [SMAP instructions](../src/floor/x86_64/copy.asm) with IF clear before the final root takes effect. The relocated test image uses the same patch table before the temporary root takes effect. Final activation skips stores to sites that already match. Keep each replacement aligned and exactly eight bytes long. The initial instructions must work on a processor without SMAP. Check both the actual bytes and the control bit in [the test kernel](../tests/kernel/copy_test.asm).
 
 - Keep AC set only for the access. Put both the normal exit and the short-copy return through the same clear.
 - Clear live AC on every trap before calling any handler. Leave the interrupted flags on the thread stack for IRET. The [timer test](../tests/kernel/copy_turn.inc) checks the handler, the peer and the first instruction on return. Its buffers are in the kernel because the current scheduler requires the kernel root.
