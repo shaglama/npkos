@@ -64,8 +64,8 @@ def load(path):
     elif fault.test == "efi":
         if fault.case not in ("", "initrd", "exit", "entry"):
             raise ValueError("unknown EFI boot selection")
-    elif fault.test not in ("layout", "registers", "failsafe") or fault.case:
-        raise ValueError("expected boot, host, layout, registers, failsafe or efi")
+    elif fault.test not in ("layout", "registers", "failsafe", "setup") or fault.case:
+        raise ValueError("expected boot, host, layout, registers, failsafe, efi or setup")
     patch((ROOT / relative).read_text(), fault.old, fault.new)
     return fault
 
@@ -103,10 +103,13 @@ def check(tree, fault, level):
         return run(tree, "scripts/test-failsafe.py")
     if fault.test == "host":
         return run(tree, "scripts/host-test.sh", "-" + level, f"tests/host/{fault.case}.npk")
-    if fault.test == "efi":
-        failure = run(tree, "scripts/build.sh", "--efi", "-" + level, "src/npkos.npk")
+    if fault.test in ("efi", "setup"):
+        failure = run(tree, "scripts/build.sh", "--" + fault.test, "-" + level, "src/npkos.npk")
         if failure:
-            raise RuntimeError(f"could not build the EFI application at -{level}\n{failure}")
+            what = "EFI application" if fault.test == "efi" else "setup image"
+            raise RuntimeError(f"could not build the {what} at -{level}\n{failure}")
+        if fault.test == "setup":
+            return run(tree, "scripts/make-image.py", "-" + level, "--setup", "--boot")
         return run(tree, "scripts/make-image.py", "-" + level,
                    "--boot-" + fault.case if fault.case else "--boot")
 
@@ -138,7 +141,7 @@ def verify(fault, problem, level=""):
         matched = fault.expect == actual or fault.expect in actual.splitlines()
     elif fault.test == "host":
         matched = fault.expect.replace("{level}", level) == problem
-    elif fault.test == "efi":
+    elif fault.test in ("efi", "setup"):
         matched = fault.expect in problem.splitlines()
     else:
         matched = fault.expect in problem
@@ -148,7 +151,7 @@ def verify(fault, problem, level=""):
 
 def replay(fault):
     levels = {"boot": ("O0", "O2"), "host": ("O0", "O2"), "efi": ("O0", "O2"),
-              "registers": ("O2",)}.get(fault.test, ("",))
+              "setup": ("O0", "O2"), "registers": ("O2",)}.get(fault.test, ("",))
     (ROOT / "build").mkdir(exist_ok=True)
     with TemporaryDirectory(dir=ROOT / "build") as tmp:
         tree = Path(tmp)

@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
 # Build one kernel image: scripts/build.sh -O0|-O2 ROOT.npk
 # The result is build/O0/NAME.elf or build/O2/NAME.elf.
-# With --efi also package src/npkos.npk as BOOTX64.EFI.
+# With --efi or --setup also package the kernel as BOOTX64.EFI or bzImage.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/common.sh
 sizes_only=false
-efi=false
+package=
 if [[ ${1:-} == --stack-only ]]; then sizes_only=true; shift; fi
-if [[ ${1:-} == --efi && $sizes_only == false ]]; then efi=true; shift; fi
+if [[ ${1:-} =~ ^--(efi|setup)$ && $sizes_only == false ]]; then package=$1; shift; fi
 if [[ $# == 0 ]]; then set -- -O2 src/npkos.npk; fi
 [[ $# == 2 && $1 =~ ^-O[02]$ && $2 == *.npk ]] ||
-    die "usage: scripts/build.sh [--stack-only|--efi] -O0|-O2 ROOT.npk"
-if "$efi"; then
-    [[ $2 == src/npkos.npk ]] || die "--efi requires src/npkos.npk"
-    rm -f "build/${1#-}/BOOTX64.EFI"
+    die "usage: scripts/build.sh [--stack-only|--efi|--setup] -O0|-O2 ROOT.npk"
+if [[ -n $package ]]; then
+    [[ $2 == src/npkos.npk ]] || die "$package requires src/npkos.npk"
+    image=BOOTX64.EFI
+    if [[ $package == --setup ]]; then image=bzImage; fi
+    rm -f "build/${1#-}/$image"
 fi
 [[ -n ${NPKOS_TOOLS_VERIFIED:-} ]] || scripts/toolchain.sh
 
@@ -36,7 +38,8 @@ attributes=(-force-attribute=noredzone -force-attribute=npk.tokens.return_token:
     -force-attribute=npk.stacks.enter_stacks:noinline
     -force-attribute=npk.tables.bootstrap_intact:noinline)
 case "$2" in
-    */loader_test.npk|*/npkos.npk) entries+=,image_delta,moved_root ;;
+    */loader_test.npk) entries+=,image_delta,moved_root ;;
+    */npkos.npk) entries+=,image_delta,moved_root,setup_source ;;
     */lock_test.npk) entries+=,npk.lock_probe.inside,npk.lock_probe.tick,npk_dalloc ;;
     */ref_test.npk) entries+=,npk.ref_probe.inspect ;;
     */reserve_test.npk) entries+=,npk.reserve_probe.inspect ;;
@@ -99,9 +102,13 @@ scripts/symbols.py make "$out.first.elf" "$out.symbols.o"
 scripts/symbols.py check "$out.first.elf" "$out.final.elf"
 mv "$out.final.elf" "$out.elf"
 echo "Built $out.elf"
-if "$efi"; then
+if [[ -n $package ]]; then
     export NPKOS_TOOLS_VERIFIED=1
     scripts/host-test.sh "$1" tests/host/kernel_image_test.npk
+    if [[ $package == --setup ]]; then
+        scripts/make-image.py "$1" --setup
+        exit 0
+    fi
     scripts/host-test.sh "$1" tests/host/placement_test.npk
     scripts/host-test.sh "$1" tests/host/pe_test.npk
     scripts/host-test.sh "$1" tests/host/efi_options_test.npk

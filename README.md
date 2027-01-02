@@ -4,7 +4,7 @@
 
 npkos is an operating system for x86-64, written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick). It is meant to run Linux programs as they are, with the same system calls and the same binary formats.
 
-> **It has just begun.** Today npkos boots in QEMU through PVH or UEFI, writes to the serial port, and stops. It runs no programs yet.
+> **It has just begun.** Today npkos boots in QEMU through PVH, UEFI or x86 protected-mode loaders, writes to the serial port, and stops. It runs no programs yet.
 
 ## Why
 
@@ -25,7 +25,7 @@ panic: OutOfBounds
 
 A division by zero, an overflow and an error that nobody handled end the same way. A stack that runs full does too, but without a line. Each of these is [a test](tests/boot/cases.toml) that boots a kernel, with and without optimization.
 
-At startup the kernel [copies the loader’s memory map, module descriptors and command lines](src/nucleus/boot.npk) into its own storage. The [boot record](src/formats/handoff.npk) keeps the number of copied entries separate from the physical space occupied by the loader’s tables. PVH and EFI populate the same record before the first allocation. A [boot test](tests/kernel/boot_test.npk) removes the low mapping before checking the saved data, including the address of a module beyond the first GiB.
+At startup the kernel [copies the loader’s memory map, module descriptors and command lines](src/nucleus/boot.npk) into its own storage. The [boot record](src/formats/handoff.npk) keeps the number of copied entries separate from the physical space occupied by the loader’s tables. PVH, EFI and x86 setup populate the same record before the first allocation. A [boot test](tests/kernel/boot_test.npk) removes the low mapping before checking the saved data, including the address of a module beyond the first GiB.
 
 OVMF starts the kernel from [`EFI/BOOT/BOOTX64.EFI`](src/floor/x86_64/efi/start.asm). The application checks its relocation and embedded ELF, saves the firmware inputs and prints `npkos EFI ready`. It then [copies the kernel](src/floor/x86_64/efi/kernel.inc), [leaves boot services](src/floor/x86_64/efi/exit.inc) and [switches to kernel page tables](src/floor/x86_64/efi/enter.inc). The kernel starts on its own stack and prints `npkos: Nitpick on the bare machine` on the serial port. The unsigned image has been tested in [QEMU with OVMF](research/2027-01-02-efi.md#kernel-entry). It needs four-level paging and room below 1 GiB for the application, workspace, kernel, temporary tables and any initramfs.
 
@@ -37,7 +37,9 @@ If the boot manager offers an initramfs through the [Linux EFI media path](https
 
 An [OVMF test caller](tests/boot/efi/exit.asm) boots with a stable map and with an allocation between reading the map and submitting its key. The [host checks](scripts/efi_kernel.py) inspect the copy before entry and the kernel’s reservations after startup. They also check every temporary table entry and compare the archive in guest RAM with the original.
 
-The [Nitpick EFI reader](src/formats/efi_boot.npk) runs on the kernel stack and on the host against the same guest records. It combines the accepted map, saved command, firmware tables and optional archive into the common boot record. The [test](scripts/efi_boot.py) checks every free range after reserving the live pages. The [map tests](scripts/check-efi-map.py) also replay [two saved OVMF captures](tests/data/efi/). The [x86 zero page reader](src/formats/boot_params.npk) runs only on the host. Its [tests](tests/host/boot_params_test.npk) compare the same boot described by PVH and by the x86 setup protocol.
+The [Nitpick EFI reader](src/formats/efi_boot.npk) runs on the kernel stack and on the host against the same guest records. It combines the accepted map, saved command, firmware tables and optional archive into the common boot record. The [test](scripts/efi_boot.py) checks every free range after reserving the live pages. The [map tests](scripts/check-efi-map.py) also replay [two saved OVMF captures](tests/data/efi/).
+
+The [x86 setup image](src/floor/x86_64/setup/header.asm) loads at 1 MiB. In QEMU a [test ROM](tests/boot/setup/loader.asm) starts it in 32-bit protected mode or 64-bit long mode. The 64-bit test puts the zero page at 4 GiB. Both entries save the inputs and call the [same Nitpick decoder](src/formats/boot_params.npk) used in the [host tests](tests/host/boot_params_test.npk). Real-mode setup is still to come.
 
 A [host test](tests/host/placement_test.npk) checks where each linked kernel could fit in RAM. PVH starts the kernel at 1 MiB. The [loader test](tests/kernel/loader_test.npk) can continue in a checked copy of itself at 9 MiB plus one page. Its code keeps the same virtual addresses. The [host](scripts/loader.py) checks the copied bytes, page permissions and free frames. A write through the second mapping of the code triggers a page fault with a symbolic backtrace.
 
@@ -205,6 +207,13 @@ The [EFI tests](scripts/efi.py) in the full suite need LLVM's `lld-link`, mtools
 ```sh
 scripts/build.sh --efi -O2 src/npkos.npk
 scripts/make-image.py -O2 --boot
+```
+
+To build `build/O2/bzImage` and try both [protected entries](research/2027-01-02-setup.md) in QEMU, run
+
+```sh
+scripts/build.sh --setup -O2 src/npkos.npk
+scripts/make-image.py -O2 --setup --boot
 ```
 
 [Repository checks](scripts/sharing.py) cover rules for sharing an object across threads. They follow a shared trait to the types that implement it and check how each one protects its fields. A [test kernel](tests/kernel/ref_test.npk) uses [counted owners](src/nucleus/ref.npk) for 3,000 lookups across two locks. It also releases a chain of 100,000 objects without growing the stack. Cleanup waits for the last spin guard and the outermost interrupt to finish.

@@ -164,6 +164,7 @@ high_gdt_register:
 ; Derive the slide from the live CR3 and linked end, independently of
 ; the retained allocation record. ESI carries the workspace address.
         extern  image_delta, moved_root, image_end
+%include "setup/entry.inc"
         global  efi_start
 efi_start:
         mov     rsp, boot_stack_top - STACK_HEADER

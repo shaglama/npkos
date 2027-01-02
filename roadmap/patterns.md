@@ -386,6 +386,14 @@ The decoder accepts the [setup header](https://docs.kernel.org/arch/x86/boot.htm
 
 Use the outputs only on `Status.Ready`. A failed decode may have written scratch rows. Keep the first `setup_count` spans in `taken` unchanged and pass that same array to [reserve](../src/formats/reservations.npk). They cover direct records and indirect payloads, including unknown types. The decoder allows 24 nodes and 64 KiB in total. The [test fixtures](../tests/data/boot/loader.npk) use little-endian fields and deliberately unaligned records.
 
+## Using the protected entries
+
+Build with `scripts/build.sh --setup -O2 src/npkos.npk`. The [header](../src/floor/x86_64/setup/header.asm) ends at `0x202 + file[0x201]`. Load `syssize * 16` bytes from `(setup_sects + 1) * 512` at 1 MiB. Keep the whole `init_size` clear of every other live object. Supply flat code and data selectors 0x10 and 0x18 with IF clear. The [test ROM](../tests/boot/setup/loader.asm) shows both initial states.
+
+Use ESI for the 32-bit entry at the start of the payload. For the 64-bit entry at payload + 0x200 use RSI. Identity map the payload through the last byte of `init_size`, the zero page and the command. The [entry](../src/floor/x86_64/setup/entry.inc) copies even a high page into the low image. Only the page may be high. Use the original address for reservations. The saved command includes its terminator. The [reader](../src/nucleus/setup_start.npk) appends up to 64 KiB of direct records to that copy before decoding.
+
+Run `scripts/make-image.py -O2 --setup --boot` with and without `--kvm`. Repeat the build and boots at `-O0`. Replay the file-relative offset with `scripts/plant.py setup-offset`.
+
 ## Placing the kernel
 
 The [placement model](../src/formats/placement.npk) takes the four `PT_LOAD` headers in [link order](../src/floor/x86_64/kernel.ld). Pass the physical span of the complete readable ELF file. Offsets in the headers are relative to that file. The caller supplies the headers and ensures they belong to it.

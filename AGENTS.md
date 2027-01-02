@@ -27,6 +27,8 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/plant.py [NAME]` | replay one [planted fault](tests/faults/) or the whole nightly set. Use `--check` to check definitions and edit sites without building |
 | `scripts/stack-sizes.py` | recheck the last full kernel build and compare its largest frames with `origin/main` or local `main` |
 | `scripts/build.sh -O2 src/npkos.npk` | one kernel, as `build/O2/npkos.elf` |
+| `scripts/build.sh --setup -O2 src/npkos.npk` | also build and check `build/O2/bzImage` |
+| `scripts/make-image.py -O2 --setup --boot` | repackage the built kernel and run the protected entries in Q35 |
 | `scripts/build.sh --efi -O2 src/npkos.npk` | also build and check `build/O2/BOOTX64.EFI` |
 | `scripts/make-image.py -O2 --boot` | repackage the built kernel and check the fallback path and returns in OVMF |
 | `scripts/run.sh WORDS` | build and boot, with the serial port on the terminal |
@@ -109,6 +111,8 @@ Create and free areas on the boot CPU with the kernel root active. Retain the wh
 For [boot records](roadmap/patterns.md#a-boot-record) check the capacities before copying and call `fits` before publishing. Count copied rows independently of physical reservations. Keep the snapshot and all boot arrays in kernel state. Only `NIL` from `boot_rsdp()` selects the BIOS search. Run `scripts/host-test.sh`, `scripts/plant.py boot-count` and `scripts/boot-test.py 'PVH handoff' 'memory at' 'frame table' 'ACPI directory'` with and without `--kvm` for the boots.
 
 For [x86 zero pages](roadmap/patterns.md#reading-an-x86-zero-page) keep each input record in one physical span. On `Ready` give `reserve` the same `taken` array with the setup prefix intact. Discard all scratch output on failure. Run the boot record checks above and `scripts/plant.py setup-cycle`. For 6,000 generated cases run `scripts/check-boot-params.py --batches 60 build/host/boot_params_test.O{0,2}`.
+
+For [protected setup](roadmap/patterns.md#using-the-protected-entries) measure both entries from the protected payload. Keep the copied page and command inside the image and preserve the original physical spans. Keep the bootstrap root page aligned. Run the setup commands above at both levels, repeat the boots with `--kvm` and run `scripts/plant.py setup-offset` and the zero page checks above.
 
 For [kernel placement](roadmap/patterns.md#placing-the-kernel) give `place` the complete normalized map with every active reservation, the same address ceiling, the source file span and all four loads in order. Keep `footprint` reserved through the end of its last page. Only use the transfers on success. Run `scripts/host-test.sh` and `scripts/plant.py placement-tail`. The full suite also checks each linked image.
 
