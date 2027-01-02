@@ -36,6 +36,7 @@ The work is divided into cards in [roadmap/](roadmap/README.md). [STATUS.md](roa
 | `scripts/guard-cost.py` | time the built `-O2` lock test on KVM, with one million guarded increments per sample at each level |
 | `scripts/turn-share.py` | measure three busy workers in the built `-O2` preemption test on KVM for two seconds |
 | `scripts/host-test.sh` | build and run the host tests at both levels |
+| `scripts/host-test.sh -O2 tests/host/efi_map_test.npk` | build and run one host test at one level |
 | `scripts/compile-test.py` | check the pinned compiler's acceptances and refusals |
 | `scripts/toolchain.sh` | build or verify the pinned compiler, assembler and linker in `.tools/` |
 
@@ -148,6 +149,8 @@ Only the [APIC test](tests/kernel/apic_test.npk) starts the [local controller](s
 For [local deadlines](src/nucleus/apic_timer.npk) install the clock and APIC before `timer_start`. The handler acknowledges vector `0xf1` before checking the live target. Keep IF clear through clearing the expired arm and calling its callback. Zero disarms both hardware modes. Keep the xAPIC memory fence before writing the deadline MSR. Run `scripts/boot-test.py 'local APIC timer'` with and without `--kvm`. On idle KVM run `scripts/timer-latency.py` and repeat with `--classic`.
 
 Keep [page attributes](src/nucleus/pat.npk) inside the nucleus. For new mappings use `cache_bits` with the actual leaf size. A missing value means the policy is unavailable. RAM aliases must match the window. The boot CPU programs IA32_PAT once during activation.
+
+For [EFI maps](roadmap/patterns.md#reading-an-efi-memory-map) keep the original bytes and the translated entries alive. Use the reported stride. Count the entries and live reservations together before calling `normalize`. Run `scripts/host-test.sh`, `scripts/compile-test.py` and `scripts/plant.py efi-stride`. The [captures](tests/data/efi/) include a map that changed before exit.
 
 For [Linux structures](roadmap/patterns.md#a-linux-structure) keep the C names in TOML. Use `scripts/abi.py add linux/fcntl.h 'O_*'` to import numeric macros. Their Nitpick names start with `LINUX_` ([N34](research/findings.md#n34-linux-constants-in-the-prelude)). Use the generated encoder for a structure and keep its gaps out of the output. Run `scripts/abi.py --check`, `scripts/host-test.sh` and `scripts/compile-test.py`.
 

@@ -429,7 +429,9 @@ Keep memory that cannot support the window's write-back policy out of the free r
 
 **Must catch** stepping by 40 through 48-byte descriptors. Put a runtime exclusion in the second record and prove that its frame never reaches a free run.
 
-**State** in work (m12.22/efi-map)
+**State** done (#102)
+
+**As built** [decode_efi_map](../../src/formats/efi_map.npk) checks the entire copy before writing any entry. Its view borrows the original bytes and the translated prefix. Loader, boot services and conventional memory need write-back support and neither the runtime nor the nonvolatile bit to become RAM candidates. The [host test](../../tests/host/efi_map_test.npk) passes them to M2.1 with a reservation for the probe's live loader page. The [independent check](../../scripts/check-efi-map.py) uses [two saved OVMF maps](../../tests/data/efi/) and synthetic cases. With a fixed 40-byte step, the second row's runtime page appeared in a free run at both levels. Replay with `scripts/plant.py efi-stride`. PVH remains the only kernel entry. M12.28 will supply the final EFI map after exit.
 
 ### M12.23 One boot record for every loader
 

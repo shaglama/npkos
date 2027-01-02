@@ -57,8 +57,12 @@ def load(path):
         raise ValueError("fault file must be under src, scripts or tests")
     if fault.test == "boot":
         boot_case(ROOT, fault.case)
+    elif fault.test == "host":
+        if (not re.fullmatch(r"[a-z0-9_]+", fault.case)
+                or not (ROOT / "tests/host" / (fault.case + ".npk")).is_file()):
+            raise ValueError(f"expected one host test named {fault.case!r}")
     elif fault.test not in ("layout", "registers", "failsafe") or fault.case:
-        raise ValueError("expected a boot case, layout, registers or failsafe")
+        raise ValueError("expected boot, host, layout, registers or failsafe")
     patch((ROOT / relative).read_text(), fault.old, fault.new)
     return fault
 
@@ -94,6 +98,8 @@ def check(tree, fault, level):
         return run(tree, "scripts/layout.py", "--check")
     if fault.test == "failsafe":
         return run(tree, "scripts/test-failsafe.py")
+    if fault.test == "host":
+        return run(tree, "scripts/host-test.sh", "-" + level, f"tests/host/{fault.case}.npk")
 
     # Use the boot harness's exact case, including its guest timeout and
     # serial comparison. A failed build never counts as a detected fault.
@@ -121,6 +127,8 @@ def verify(fault, problem):
         # single diagnostic line or the entire report up to that point.
         actual = problem.partition("\ninstead of\n")[0]
         matched = fault.expect == actual or fault.expect in actual.splitlines()
+    elif fault.test == "host":
+        matched = fault.expect == problem
     else:
         matched = fault.expect in problem
     if not matched:
@@ -128,7 +136,8 @@ def verify(fault, problem):
 
 
 def replay(fault):
-    levels = {"boot": ("O0", "O2"), "registers": ("O2",)}.get(fault.test, ("",))
+    levels = {"boot": ("O0", "O2"), "host": ("O0", "O2"), "registers": ("O2",)}.get(
+        fault.test, ("",))
     (ROOT / "build").mkdir(exist_ok=True)
     with TemporaryDirectory(dir=ROOT / "build") as tmp:
         tree = Path(tmp)

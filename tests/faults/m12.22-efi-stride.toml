@@ -1,0 +1,7 @@
+name = "efi-stride"
+file = "src/formats/efi_map.npk"
+old = "int64:at = i * stride;"
+new = "int64:at = i * 40i64;"
+test = "host"
+case = "efi_map_test"
+expect = "runtime exclusion at stride 48: EFI test exited 11"

@@ -13,7 +13,7 @@ class PlantedFaults(unittest.TestCase):
         names = {fault.name for fault in faults()}
         required = {"moved-field", "busy-tss", "unused-load", "swapped-registers",
                     "lost-trail", "double-fault-stack", "lost-limit", "missing-eoi",
-                    "early-exit", "unqualified-errors"}
+                    "early-exit", "unqualified-errors", "efi-stride"}
         self.assertFalse(required - names, required - names)
 
     def test_unique_site(self):
@@ -44,6 +44,12 @@ class PlantedFaults(unittest.TestCase):
         verify(fault, fault.expect + "\ninstead of\nok condition\nok number\nok text")
         with self.assertRaises(RuntimeError):
             verify(fault, fault.expect + "\nFAIL text\ninstead of\nok condition\nok number\nok text")
+
+    def test_host_diagnostic(self):
+        fault = next(item for item in faults() if item.name == "efi-stride")
+        verify(fault, fault.expect)
+        with self.assertRaises(RuntimeError):
+            verify(fault, "build failed\n" + fault.expect)
 
     def test_harmless_edit(self):
         layout = next(item for item in faults() if item.name == "moved-field")

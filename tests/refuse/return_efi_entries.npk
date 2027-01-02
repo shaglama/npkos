@@ -1,0 +1,10 @@
+// NITPICK-BORROW-001
+mod:return_efi_entries;
+
+use "../../src/formats/efi_map.npk".{EfiMap, decode_efi_map};
+use "../../src/formats/memory_map.npk".{Entry};
+
+func:escape = EfiMap?(fixed uint8[]:data) never fails {
+    Entry[1]:local = [];
+    pass raw decode_efi_map(data, 48u64, 1u32, local[0i64...1i64]); // refused
+};
