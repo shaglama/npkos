@@ -1,0 +1,85 @@
+mod:usb_string_test;
+
+use "../../src/formats/usb.npk".{usb_language, usb_string, USB_STRING_BYTES};
+
+func:word = int64(fixed uint8[]:b, int64:at) never fails {
+    pass (b[at] => int64) + 256i64 * (b[at + 1i64] => int64);
+};
+
+func:languages = int32(fixed uint8[]:b, fixed uint8[]:expected) never fails {
+    if (expected.len % 2i64 != 0i64) { pass 2i32; }
+    int64:n = expected.len / 2i64;
+    if (raw usb_language(b, -1i64) != NIL || raw usb_language(b, n) != NIL
+        || raw usb_language(b, 7FFFFFFFFFFFFFFFhexi64) != NIL) { pass 3i32; }
+    for (int64:i in 0i64...n) {
+        uint16?:id = raw usb_language(b, i);
+        if (id == NIL || ((id ?? 0u16) => int64) != raw word(expected, i * 2i64)) {
+            pass 4i32;
+        }
+    }
+    pass 0i32;
+};
+
+func:decode = int32(uint8:index, fixed uint8[]:b, int64:room,
+        fixed uint8[]:expected, bool:reject, uint8[]:out) never fails {
+    for (int64:i in 0i64...out.len) { out[i] = 165u8; }
+    int64?:n = raw usb_string(index, b, out[1i64...1i64 + room]);
+    if ((n == NIL) != reject) { pass 5i32; }
+    if (!reject && (n ?? -1i64) != expected.len) { pass 6i32; }
+    for (int64:i in 0i64...expected.len) {
+        if (out[i + 1i64] != expected[i]) { pass 7i32; }
+    }
+    // On a refusal expected is empty. Check every byte including the guards.
+    if (out[0] != 165u8) { pass 8i32; }
+    for (int64:i in 1i64 + expected.len...out.len) {
+        if (out[i] != 165u8) { pass 9i32; }
+    }
+    pass 0i32;
+};
+
+func:inspect = int32(fixed uint8[]:b, uint8[]:out) never fails {
+    int64:i = 0i64;
+    while (i < b.len) decreases b.len - i {
+        if (b.len - i < 8i64) { pass 2i32; }
+        uint8:kind = b[i];
+        uint8:index = b[i + 1i64];
+        int64:size = raw word(b, i + 2i64);
+        int64:room = raw word(b, i + 4i64);
+        int64:want = raw word(b, i + 6i64);
+        bool:reject = want == 65535i64;
+        if (reject) { want = 0i64; }
+        i += 8i64;
+        if (size + want > b.len - i || room > out.len - 2i64 || want > room) { pass 2i32; }
+        int64:stop = i + size;
+        int64:after = stop + want;
+        int32:status = 0i32;
+        if (kind == 0u8) {
+            status = raw languages(b[i...stop], b[stop...after]);
+        } else if (kind == 1u8) {
+            status = raw decode(index, b[i...stop], room, b[stop...after], reject, out);
+        } else { pass 2i32; }
+        if (status != 0i32) { pass status; }
+        i = after;
+    }
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 1i32; }
+    if (input.value.len == 0i64 || USB_STRING_BYTES != 378i64) { exit 1i32; }
+    uint8[381]:out = [];
+    exit raw inspect(string_bytes(input.value), out[0i64...out.len]);
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 70
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak) { exit 70i32; },
+        // until here
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

@@ -1,5 +1,7 @@
 mod:usb;
 
+use "./utf16.npk".{Zeros, utf16le};
+
 // USB 2.0 sections 9.5 and 9.6. Work on a stable copy. Packet sizes,
 // intervals and power are raw fields until the bus speed is known.
 pub struct:Device = {
@@ -156,4 +158,29 @@ pub func:usb_endpoint = Endpoint?(Setting->:s, int64:index) never fails {
         at += n;
     }
     pass NIL;
+};
+
+// USB 2.0 §9.6.7 and USB 3.2 §9.6.9. The largest even bLength is
+// 254. After the header, at most 126 code units can each need three
+// UTF-8 bytes. A surrogate pair takes two units and emits four bytes.
+pub fixed int64:USB_STRING_BYTES = 378i64;
+
+func:string_header = bool(fixed uint8[]:b) never fails {
+    pass b.len >= 2i64 && (b[0] => int64) == b.len && b[1] == 3u8 && b.len % 2i64 == 0i64;
+};
+
+// Descriptor index zero carries raw 16-bit language IDs in device order.
+// The position is zero based. A missing position or bad reply gives NIL.
+pub func:usb_language = uint16?(fixed uint8[]:b, int64:position) never fails {
+    if (!(raw string_header(b)) || position < 0i64 || position >= (b.len - 2i64) / 2i64) {
+        pass NIL;
+    }
+    pass raw word(b, 2i64 + position * 2i64);
+};
+
+// The requested index comes from the transfer. The reply has no index
+// field. Keep the stable copy separate from the counted UTF-8 output.
+pub func:usb_string = int64?(uint8:index, fixed uint8[]:b, uint8[]:out) never fails {
+    if (index == 0u8 || !(raw string_header(b))) { pass NIL; }
+    pass raw utf16le(b[2i64...b.len], out, Zeros.Counted);
 };

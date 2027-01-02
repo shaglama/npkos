@@ -216,6 +216,8 @@ For [interpreters](roadmap/patterns.md#following-an-interpreter) keep the script
 
 For [USB descriptors](roadmap/patterns.md#reading-a-usb-configuration) use a stable copy of exactly the returned bytes. Keep four `uint64` words per interface in separate storage. Check every optional before use. Only look up endpoints within the selected setting. Run `scripts/host-test.sh`, `scripts/compile-test.py` and `scripts/plant.py usb-zero`.
 
+For [USB strings](roadmap/patterns.md#reading-usb-strings) keep descriptor zero for language IDs. Pass the requested index with each text reply. Use separate input and output slices. Keep the returned count through every consumer because the text can contain zero bytes. Run `scripts/host-test.sh`, `scripts/compile-test.py` and `scripts/plant.py usb-terminator`. Changes to [UTF-16 conversion](src/formats/utf16.npk) need the EFI command checks too.
+
 ## Tests
 
 - Save each reproducible fault in [tests/faults/](tests/faults/). Match one site, pick a specific diagnostic and run `scripts/plant.py NAME`. For a boot use the full case name from [cases.toml](tests/boot/cases.toml). The runner checks the clean kernel first. See [verification](roadmap/verification.md#the-rule-of-the-planted-fault).

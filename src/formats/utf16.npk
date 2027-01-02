@@ -1,0 +1,56 @@
+mod:utf16;
+
+// Counted strings include U+0000. A command permits just one optional
+// trailing zero and excludes it from the result.
+pub enum:Zeros = { Counted; Final; };
+
+func:code_unit = int64(fixed uint8[]:b, int64:i) never fails {
+    pass (b[i] => int64) + (b[i + 1i64] => int64) * 256i64;
+};
+
+func:convert = int64(fixed uint8[]:b, uint8[]:out, Zeros:zeros,
+        bool:write_bytes) never fails {
+    int64:i = 0i64;
+    int64:n = 0i64;
+    while (i < b.len) decreases b.len - i {
+        int64:c = raw code_unit(b, i);
+        i += 2i64;
+        if (c == 0i64 && zeros == Zeros.Final) {
+            if (i != b.len) { pass -1i64; }
+            pass n;
+        }
+        if (c >= 0D800hexi64 && c <= 0DFFFhexi64) {
+            if (c >= 0DC00hexi64 || i == b.len) { pass -1i64; }
+            int64:low = raw code_unit(b, i);
+            if (low < 0DC00hexi64 || low > 0DFFFhexi64) { pass -1i64; }
+            c = 10000hexi64 + (c - 0D800hexi64) * 1024i64 + (low - 0DC00hexi64);
+            i += 2i64;
+        }
+        int64:width = 1i64;
+        int64:prefix = 0i64;
+        if (c >= 10000hexi64) { width = 4i64; prefix = 240i64; }
+        else if (c >= 800hexi64) { width = 3i64; prefix = 224i64; }
+        else if (c >= 80hexi64) { width = 2i64; prefix = 192i64; }
+        if (width > out.len - n) { pass -1i64; }
+        if (write_bytes) {
+            for (int64:j in 1i64...width) {
+                out[n + width - j] = (128i64 + c % 64i64) =>! uint8;
+                c = c / 64i64;
+            }
+            out[n] = (prefix + c) =>! uint8;
+        }
+        n += width;
+    }
+    pass n;
+};
+
+// Read a stable copy and use separate output storage. The first pass
+// checks every code unit and the available room before the first write.
+// Return a UTF-8 byte count. Neither policy appends a terminator.
+pub func:utf16le = int64?(fixed uint8[]:b, uint8[]:out, Zeros:zeros) never fails {
+    if (b.len % 2i64 != 0i64) { pass NIL; }
+    int64:n = raw convert(b, out, zeros, false);
+    if (n < 0i64) { pass NIL; }
+    if (raw convert(b, out, zeros, true) != n) { pass NIL; }
+    pass n;
+};
