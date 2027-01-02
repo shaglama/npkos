@@ -1,0 +1,81 @@
+mod:efi_map;
+
+use "./memory_map.npk".{Entry, MAX_INPUTS};
+
+// UEFI 2.11 section 7.2.3, x64 EFI_MEMORY_DESCRIPTOR version 1.
+// Keep the complete records for placement hints and runtime services.
+pub struct:EfiMap = {
+    fixed uint8[]:bytes;
+    fixed Entry[]:entries;
+    sealed int64:stride;
+    sealed uint32:version;
+};
+
+fixed uint64:PAGE = 4096u64;
+fixed uint64:WRITE_BACK = 8u64;
+fixed uint64:NON_VOLATILE = 8000hexu64;
+fixed uint64:RUNTIME = 1u64 << 63u64;
+pub fixed uint64:EFI_MEMORY_SP = 40000hexu64;
+pub fixed uint64:EFI_MEMORY_HOT_PLUGGABLE = 100000hexu64;
+
+// Only read fields within a complete descriptor. Neither the first byte
+// of the copy nor an extension after the prefix needs native alignment.
+func:little = uint64(fixed uint8[]:b, int64:at, int64:n) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...n) {
+        v = v | ((b[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:valid = bool(fixed uint8[]:b, int64:at) never fails {
+    uint64:physical = raw little(b, at + 8i64, 8i64);
+    uint64:virtual_start = raw little(b, at + 16i64, 8i64);
+    uint64:pages = raw little(b, at + 24i64, 8i64);
+    if (pages == 0u64 || pages > ~0u64 / PAGE
+        || physical % PAGE != 0u64 || virtual_start % PAGE != 0u64) { pass false; }
+    // A last page at 0xfffffffffffff000 is valid. Its exclusive end
+    // would wrap, so prove both extents with the last byte instead.
+    uint64:last = pages * PAGE - 1u64;
+    pass last <= ~0u64 - physical && last <= ~0u64 - virtual_start;
+};
+
+// Translate to the resolver's type numbers. Only after ExitBootServices
+// and reservation of every live allocation can the RAM supply frames.
+func:kind = uint32(uint32:tag, uint64:attributes) never fails {
+    if (tag == 9u32) { pass 3u32; }           // ACPI reclaim
+    if (tag == 10u32) { pass 4u32; }          // ACPI NVS
+    if ((attributes & (RUNTIME | NON_VOLATILE | WRITE_BACK)) != WRITE_BACK) {
+        pass 2u32;
+    }
+    // Loader code/data, boot services code/data and conventional memory.
+    if ((tag >= 1u32 && tag <= 4u32) || tag == 7u32) { pass 1u32; }
+    pass 2u32;
+};
+
+pub func:decode_efi_map = EfiMap?(fixed uint8[]:bytes, uint64:size, uint32:version,
+    Entry[]:storage) never fails {
+    if (version != 1u32 || size < 40u64 || size > (bytes.len =>! uint64)) { pass NIL; }
+    int64:stride = size =>! int64;
+    int64:count = bytes.len / stride;
+    if (bytes.len % stride != 0i64 || count > storage.len || count > MAX_INPUTS) { pass NIL; }
+
+    // Validate the entire immutable copy before changing any output slot.
+    for (int64:i in 0i64...count) {
+        if (!(raw valid(bytes, i * stride))) { pass NIL; }
+    }
+    for (int64:i in 0i64...count) {
+        int64:at = i * stride;
+        uint32:tag = raw little(bytes, at, 4i64) =>! uint32;
+        uint64:attributes = raw little(bytes, at + 32i64, 8i64);
+        storage[i] = Entry{ start: raw little(bytes, at + 8i64, 8i64),
+            length: raw little(bytes, at + 24i64, 8i64) * PAGE,
+            kind: raw kind(tag, attributes) };
+    }
+    pass EfiMap{ bytes: bytes, entries: storage[0i64...count], stride: stride, version: version };
+};
+
+pub func:efi_attributes = uint64?(EfiMap->:m, int64:i) never fails {
+    if (i < 0i64 || m.stride < 40i64 || i >= m.bytes.len / m.stride) { pass NIL; }
+    pass raw little(m.bytes, i * m.stride + 32i64, 8i64);
+};

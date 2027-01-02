@@ -132,7 +132,7 @@ Start [M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-l
 
 [M5.10](steps/05-first-programs.md#m510-reading-a-program) reads [ELF images](patterns.md#reading-an-elf-image) on the host. [M5.22](steps/05-first-programs.md#m522-scripts-and-interpreter-lookup) follows [script and ELF interpreter requests](patterns.md#following-an-interpreter) with a test file provider. M5.12 still needs to map the images and start the program.
 
-The [M12 review](steps/12-native-drivers.md) includes a [standalone OVMF probe](../research/2027-01-01-firmware.md). It records maps for [M12.22](steps/12-native-drivers.md#m1222-uefi-memory-descriptors) and exercises a stale key. The kernel still boots through PVH. [M12.23](steps/12-native-drivers.md#m1223-one-boot-record-for-every-loader) can separate the copied counts from the PVH record sizes independently.
+[M12.22](steps/12-native-drivers.md#m1222-uefi-memory-descriptors) decodes [OVMF maps](../tests/data/efi/) and checks the free runs on the host. The kernel still boots through PVH. Next, [M12.23](steps/12-native-drivers.md#m1223-one-boot-record-for-every-loader) separates the copied entry counts from the physical spans reserved for the source tables.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

@@ -378,6 +378,12 @@ Call [read_platform](../src/kernel/firmware.npk) with the directory prefix, scra
 
 For [locality](../src/formats/locality.npk), pass the exact MADT item prefix to [read_locality](../src/kernel/firmware.npk) with the directory, scratch space, physical width and an `Affinity[]`. The view borrows both output arrays. Keep them unchanged until the last lookup. Empty entries select domain zero. With entries but no usable matrix, `side` is zero and `distance` gives `NIL`. A returned 255 means unreachable. Check `cpu_domain` only for processors from that MADT and `memory_domain` only for known RAM.
 
+## Reading an EFI memory map
+
+Give [decode_efi_map](../src/formats/efi_map.npk) the exact bytes returned by `GetMemoryMap`, the reported descriptor size and version, and a writable `Entry[]`. Leave out any spare buffer capacity. A refusal returns `NIL` with the output unchanged. Keep both arrays alive and unchanged while using the view. Its `entries` slice covers only the translated rows. For row `i`, use `efi_attributes(@m, i)` for the full attribute word and `m.stride` to find the original record in `m.bytes`.
+
+Use only the map whose key succeeded at `ExitBootServices`. Pass its entries and every live reservation to [normalize](../src/formats/memory_map.npk). They share a limit of 2,048 inputs. Count entries from the slice and reserve the physical storage by its actual size. Only the resulting free runs can supply frames. A withheld page grants no device access. The [host test](../tests/host/efi_map_test.npk) demonstrates the reservation for a live loader page.
+
 ## A Linux structure
 
 Describe each structure above the generated constants in its [ABI file](../abi). Use `member:type`, an optional array count as in `c_cc:u8[19]`, and a third part for a Nitpick spelling such as `stack:u64:stack_address`. Mark reserved fields with `:gap`. The generator also names any padding needed for alignment. Handler and restorer addresses are plain numbers.

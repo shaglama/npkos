@@ -7,6 +7,13 @@ source scripts/common.sh
 
 shopt -s globstar nullglob
 roots=(tests/host/**/*.npk)
+levels=(O0 O2)
+if (( $# )); then
+    [[ $# == 2 && $1 =~ ^-O[02]$ && $2 =~ ^tests/host/[a-z0-9_]+\.npk$ && -f $2 ]] ||
+        die "usage: scripts/host-test.sh [-O0|-O2 tests/host/NAME.npk]"
+    roots=("$2")
+    levels=("${1#-}")
+fi
 [[ ${#roots[@]} != 0 ]] || die "no host tests"
 for root in "${roots[@]}"; do
     name=${root#tests/host/}
@@ -14,7 +21,7 @@ for root in "${roots[@]}"; do
     mkdir -p "$(dirname "$out")"
     scripts/failsafe.py --build "$out.ll" "$root"
     expected=$(sed -n 's|^// \(heap: .*\)$|\1|p' "$root")
-    for level in O0 O2; do
+    for level in "${levels[@]}"; do
         test_program="$out.$level"
         "$LLVM_BIN/opt" "-$level" "$out.ll" -o "$test_program.bc"
         "$LLVM_BIN/llc" "-$level" -filetype=obj -relocation-model=static \
@@ -24,6 +31,8 @@ for root in "${roots[@]}"; do
             scripts/clock-oracle.py "$test_program"
         elif [[ $root == tests/host/calendar.npk ]]; then
             scripts/calendar-oracle.py "$test_program"
+        elif [[ $root == tests/host/efi_map_test.npk ]]; then
+            scripts/check-efi-map.py "$test_program"
         elif [[ $root == tests/host/elf_test.npk ]]; then
             scripts/make-elf.py "$test_program"
         elif [[ $root == tests/host/script_test.npk ]]; then
