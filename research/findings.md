@@ -897,3 +897,24 @@ After rebuilding both images with `scripts/build.sh` at both levels,
 The optimized text probe had no separate frame. Ignoring test entry
 points missed the array, so the check includes every compiled function
 and gives each image its own entry point limits.
+
+## N40 A separate entry for firmware
+
+On the [OVMF test machine](2027-01-01-firmware.md) on 2027-01-01 I ran
+`.tools/npk/npkc tests/kernel/boot_test.npk -o build/boot.ll` with
+`2ab8d2c4`. Its target triple is `x86_64-unknown-linux-gnu` and functions
+have `split-stack`. The [kernel build](../scripts/build.sh) expects the
+processor block to be live. The [x64 firmware entry](https://uefi.org/specs/UEFI/2.11/02_Overview.html)
+has its own calling convention and supplies no such block.
+
+`.tools/bin/npkld --help` at `899f075a` lists only `elf64-x86-64`.
+`npkasm` at `8f6366eb` can already produce the Win64 object for a small
+entry and its absolute relocation. For all three boots, [the host checker](efi.py)
+assembles the same entry using both the pinned assembler and NASM 3.01,
+links each object with LLVM 20.1.8's `lld-link` and requires identical
+EFI images before starting QEMU. All three pairs matched.
+
+Keep the kernel ELF and its two-linker check. Use a separate EFI entry
+until a compiled entry has passed the relocation and calling convention
+checks with a working stack limit and failure path. The [probe](efi.py)
+also checks the relocated pointer against the live address in OVMF.

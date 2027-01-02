@@ -8,21 +8,32 @@ npkos starts on ordinary computers and uses what most of them have. The drivers 
 
 Use QEMU where it models the device. Record the exact model and test unsupported features with a simulated peer and then on [real devices](#m1218-on-real-devices). A driver must tolerate removal during any operation. All ones can be a legal register value. Check the device's rules and the bus state before declaring it gone. Stop submissions, drain handlers and finish each request once. Keep every DMA owner until the nucleus can prove that the device has stopped or can no longer reach the memory.
 
+**Where to start.** The [firmware experiment](../../research/2027-01-01-firmware.md) boots a probe. The kernel still starts through PVH. Read **After** for the order. M12.22 and M12.23 can start independently. Keep the results of the smaller cards with their tests. The original cards still own the final comparisons and hardware runs.
+
+| Work | First checks | Integration |
+| :--- | :--- | :--- |
+| Boot | M12.22–M12.25 decode and reserve, M12.26–M12.28 leave UEFI, M12.29–M12.30 enter through setup | M12.1 and M12.2 |
+| Intel Ethernet | M12.31 for ownership, M12.32–M12.34 by family | M12.12 |
+| Storage | M12.35–M12.36 for NVMe, M12.37 for SCSI replies | M12.3–M12.5 and M12.9 |
+| USB | M12.38 for rings, M12.39–M12.40 for parsers, M12.41–M12.42 by interface | M12.6–M12.10 |
+| Clocks and watchdogs | M12.43–M12.44 | M12.16 |
+| Hosted machines | M12.45–M12.46 for the two NICs, M12.47–M12.49 for Hyper-V | M12.20 and M12.21 |
+
 ### M12.1 Started by the firmware
 
-**After** M1.12, M2.7, M4.1
+**After** M1.12, M2.7, M4.1, M12.28, M12.30
 
-**Files** `src/floor/x86_64/efi_start.asm`, `src/formats/{pe,boot_params}.npk`, `src/nucleus/boot.npk`, `scripts/{build.sh,make-image.py}`
+**Files** `src/floor/x86_64/{efi,setup}/`, `src/formats/{handoff,pe,boot_params}.npk`, `src/nucleus/boot.npk`, `scripts/{build.sh,make-image.py}`, `tests/boot/loaders/`
 
 **Read** the UEFI specification, chapters 2, 4, 7 and 12; Linux's [boot protocol](https://docs.kernel.org/arch/x86/boot.html), which is a public interface
 
-**Do** Boot loaders know how to start a Linux: `bzImage` with its header, and, for UEFI, a PE file with an entry point. If npkos looks like that, then GRUB, systemd-boot, the firmware itself and QEMU's `-kernel` can start it, with an initramfs and a command line.
+**Do** Test the same kernel payload, command line and initramfs through every loader. Pin test firmware and loader versions. Build temporary media without root. Record the entry actually taken so a fallback to another route fails the test.
 
-- A PE file with the sections `.text`, `.data`, `.reloc` and `.sbat`, whose code gets the memory map, the screen's framebuffer, the ACPI address and the files (`LoadFile2` with Linux's GUID for the initramfs), leaves the boot services, and goes on in long mode. The firmware loads it anywhere, so this code runs from any address, and moves the kernel to where the memory map has room for it. This part is assembly plus Nitpick with the calling convention of UEFI, if `npkc` can do it; else a small loader of its own.
-- The header at `0x1f1` for machines without UEFI. The file has two parts, one for 16-bit code and the kernel itself, and three entries. GRUB on an old BIOS jumps to the first byte of the second part in 32-bit mode; a loader in 64-bit mode jumps to `0x200` bytes behind that. The third is at `0x200` in the first part, in 16-bit mode, for loaders that let the kernel ask the BIOS itself. It gets the memory map and goes on in 32 bits, or says on the screen that this way isn't supported.
-- PVH stays for QEMU: `-kernel` takes it if the file is an ELF with the right note.
+- Boot a relocatable PE32+ application with `.text`, `.data`, `.reloc` and `.sbat` via OVMF, systemd-boot and GRUB EFI. Use the normal PE entry. The [EFI handover protocol](https://docs.kernel.org/arch/x86/boot.html) is deprecated. Exercise LoadFile2 with the Linux initrd GUID and a direct boot with no provider. Check GOP and ACPI when available.
+- Boot the setup image with GRUB and SeaBIOS. Test all three entries directly, distinguishing setup + 0x200 in real mode from payload + 0x200 in long mode. Record whether GRUB chose setup or the protected entry.
+- Preserve QEMU `-kernel` with the PVH ELF note and check the setup image separately.
 
-All ways end in the same start data, a value that `src/formats/` makes and tests.
+Compare the common record, module contents, reservations and first allocations. Compare memory ownership against the input for each route. Different firmware allocations and device holes can legitimately move ranges. For physical maps keep the raw start, inclusive end and type, provenance and any redaction. Convert the end once with checked arithmetic. Virtual maps cannot substitute for the five computers.
 
 **Done when** QEMU starts npkos in each of these ways: by OVMF alone, systemd-boot, GRUB with UEFI and with SeaBIOS, and `-kernel`; a small loader of the test jumps to each of the three entries; the start data are the same but for what the ways can't know; real maps of memory from five computers (`/sys/firmware/memmap`) pass the test of [M2.1](02-memory.md).
 
@@ -38,9 +49,9 @@ All ways end in the same start data, a value that `src/formats/` makes and tests
 
 **Read** the UEFI specification, "Graphics Output Protocol"
 
-**Do** Real computers have no serial port. What they have is a picture that the firmware leaves in memory: its address, width, height, the length of a line, and the order of the colours. [M12.1](#m121-started-by-the-firmware) finds them, whichever way npkos was started.
+**Do** Many PCs have no usable serial console. Use the optional framebuffer saved by [M12.1](#m121-started-by-the-firmware). With no linear buffer keep the other log destinations usable.
 
-- Check the numbers: a line isn't shorter than its pixels, and the whole picture lies outside of ordinary memory. Map it write-combining.
+- Check pitch, last pixel and every page of the enclosing mapping against the complete RAM and alias inventory. Use the nucleus mapping interface of M2.28 with write-combining where supported. Reject a conflicting mapping. Never treat an arbitrary firmware address as a device claim.
 - The text console of [M9.10](09-devices.md) draws there. It keeps a copy in ordinary memory, because reading from the screen is very slow. On screens with more than 2,560 pixels in a line, letters are twice as large.
 - The panic report goes there, without a lock.
 - The log is shown from the moment when the final address space is in use. So a machine that stops early shows why.
@@ -55,7 +66,7 @@ The size can't be changed. That takes a driver for the graphics card ([M15.18](1
 
 ### M12.3 NVMe
 
-**After** M9.4, M9.6
+**After** M9.4, M9.6, M12.36
 
 **Files** `src/drivers/nvme/*.npk`, `src/formats/nvme.npk`, `tests/host/nvme.npk`
 
@@ -63,7 +74,7 @@ The size can't be changed. That takes a driver for the graphics card ([M15.18](1
 
 **Do** Reset the controller (`CC.EN` 0, wait for `CSTS.RDY` 0 within the time that `CAP.TO` names), the admin queue, enable, identify the controller and its namespaces, as many queues as processors, each with its vector. Entries of 64 bytes to submit and 16 to complete, with a phase bit; doorbells at `0x1000`. Pages in two pointers and lists (PRP). Read, write, flush, discard (dataset management), write zeros, FUA; limits from `MDTS`.
 
-Errors: a command without an answer after 30 seconds is aborted, then the controller is reset, and its requests are started again or fail. Shutdown before power goes (`CC.SHN`). Temperature and health for `nvme-cli` through the admin `ioctl`s, which only a user with rights may use, and only for commands on a list.
+Respect negotiated vector and queue limits. Fall back to fewer queues when needed. Advertise optional commands only after checking support. On a 30 second timeout attempt abort, then reset with the M12.36 ownership rules. Fail a request whose effects are uncertain if retry could violate write or flush ordering. Shut down before power goes (`CC.SHN`). Allow privileged `nvme-cli` users to request temperature and health through an explicit list of admin commands.
 
 **Done when** `fio` verifies for 10 minutes in QEMU; reading in random order with 32 on their way costs less than twice Linux's time; `nvme list` and `smart-log` work.
 
@@ -89,7 +100,7 @@ Errors: a command without an answer after 30 seconds is aborted, then the contro
 
 ### M12.5 SCSI
 
-**After** M9.7, M12.4
+**After** M9.7, M12.4, M12.37
 
 **Files** `src/drivers/scsi/{core,disk,cd,generic}.npk`, `src/drivers/virtio/scsi.npk`, `src/formats/scsi.npk`, `tests/host/scsi.npk`
 
@@ -107,7 +118,7 @@ First through `virtio-scsi`, then `ahci` for CD drives.
 
 ### M12.6 The USB controller
 
-**After** M9.4
+**After** M9.3, M9.4, M12.38
 
 **Files** `src/drivers/usb/xhci/*.npk`, `tests/host/xhci_ring.npk`
 
@@ -125,7 +136,7 @@ The older controllers (EHCI and before) are [for later](../later.md#devices): ma
 
 ### M12.7 USB devices and hubs
 
-**After** M9.14, M12.6
+**After** M9.14, M12.6, M12.39
 
 **Files** `src/drivers/usb/{core,hub,files}.npk`, `src/formats/usb.npk`, `tests/host/usb.npk`, `tests/data/usb/`
 
@@ -143,7 +154,7 @@ The older controllers (EHCI and before) are [for later](../later.md#devices): ma
 
 ### M12.8 Keyboards, mice and game controllers
 
-**After** M9.11, M12.7
+**After** M9.11, M12.7, M12.40
 
 **Files** `src/drivers/usb/hid.npk`, `src/drivers/input/hid.npk`, `src/formats/hid.npk`, `tests/host/hid.npk`, `tests/data/hid/`
 
@@ -177,7 +188,7 @@ The parser is separate from USB, because Bluetooth, I²C and `uhid` use it as we
 
 ### M12.10 Network and serial ports over USB
 
-**After** M11.18, M12.7
+**After** M11.18, M12.7, M12.41, M12.42
 
 **Files** `src/drivers/usb/{cdc_net,cdc_serial,serial_chips}.npk`
 
@@ -193,7 +204,7 @@ The parser is separate from USB, because Bluetooth, I²C and `uhid` use it as we
 
 ### M12.11 PS/2
 
-**After** M4.2, M9.11
+**After** M3.34, M4.2, M9.11
 
 **Files** `src/drivers/input/i8042.npk`, `src/drivers/input/{ps2_keyboard,ps2_mouse}.npk`
 
@@ -209,17 +220,17 @@ The key combination for the functions of [M3.34](03-threads-and-time.md#m334-pan
 
 ### M12.12 Network cards from Intel
 
-**After** M9.4, M11.20
+**After** M9.4, M11.20, M12.33, M12.34
 
 **Files** `src/drivers/net/intel/{e1000e,igb,igc}.npk`
 
 **Read** Intel's data sheets for the 82574, 82576, I210 and I225/I226
 
-**Do** The three families that desktops, laptops and small servers have. They resemble each other: registers, rings of descriptors, the management of the physical layer, address from the EEPROM. Reset, link and its speed, receive and send with checksums and segments, several queues, statistics, `ethtool`, groups. Wake on LAN and sleeping links with [M18.6](18-real-machines.md).
+**Do** Integrate the three families from M12.32–M12.34 through a common interface. Test reset, EEPROM address, link negotiation, checksum and segmentation offloads, multiple queues where supported, statistics, multicast groups and `ethtool`. Compare advertised and actual features before and after link loss. Wake on LAN and sleeping links come with [M18.6](18-real-machines.md).
 
-Put what they share into one module, as pure functions over the layout of descriptors.
+Use M12.31 for the shared ring invariants. Keep register layouts and descriptor codecs specific to each device. The [model check](../../research/2027-01-01-firmware.md#which-devices-to-expect) lists the QEMU coverage.
 
-**Done when** all three work in QEMU (`e1000e`, `igb`; `igc` on real hardware) with `iperf3` for an hour in both directions; the link goes down and up again.
+**Done when** each family runs `iperf3` for an hour in both directions and recovers after link loss. Use QEMU for `e1000e` and `igb` and physical hardware for `igc`. Record the actual controller, driver, peer and negotiated speed.
 
 **Must catch** a ring that is full and overwrites a descriptor in use.
 
@@ -235,7 +246,7 @@ Put what they share into one module, as pure functions over the layout of descri
 
 **Do** Many devices are computers of their own and get their program from the driver at each start. Distributions ship these files, and their names are fixed: `rtl_nic/rtl8125b-2.fw`. A driver asks `device_file(name)` and gets the contents or an error.
 
-- Look into the folder from `firmware_class.path=`, then `updates/6.18.0-npkos`, `updates`, `6.18.0-npkos` below `/lib/firmware`, and `/lib/firmware` itself. A file can be packed: `.zst`, `.xz`.
+- Look in the optional `firmware_class.path=` directory first. Under `/lib/firmware`, search `updates/<release>`, `updates`, `<release>` and finally the directory itself. Use the release reported by `uname`, currently planned as `6.18.0-npkos`. Support `.zst` and `.xz` and apply the size limit to the decoded bytes too.
 - A driver can start before the root is there. Then the archive in memory is asked first, and whoever doesn't find a file there is asked again after the root was mounted.
 - A name never has `..` in it, and a file has at most 128 MiB. Its contents are input from outside for the kernel, but the device trusts them. So only user 0 may be able to write these folders: say so in the log if that isn't true.
 - If a file is missing, the log names it once, with the package that has it, if that is known.
@@ -284,7 +295,7 @@ QEMU has none of them: develop on real hardware by VFIO.
 
 ### M12.16 The small things of a PC
 
-**After** M4.8, M9.14
+**After** M4.8, M9.14, M12.43, M12.44
 
 **Files** `src/drivers/{rtc,watchdog,sensors}.npk`
 
@@ -302,7 +313,7 @@ In a virtual machine, `/dev/ptp0` shows the host's clock, from KVM (its call tha
 
 ### M12.17 An image that starts
 
-**After** M8.9, M11.18, M12.2, M12.8, M12.9, M12.11
+**After** M8.9, M11.18, M11.25, M12.2, M12.8, M12.9, M12.11, M12.32
 
 **Files** `scripts/make-image.py`, `images/live.toml`, `docs/`
 
@@ -334,7 +345,7 @@ Real devices are slower, faster, and wrong in other ways than QEMU's. Each findi
 
 **Done when** at least three disks, two USB controllers and two network cards are on the list.
 
-**Must catch** nothing new: the tests are those of the other cards.
+**Must catch** testing the emulated controller by mistake. Match the claimed device and hardware revision against the requested one before counting a pass.
 
 **State** open
 
@@ -360,7 +371,7 @@ QEMU emulates all three.
 
 ### M12.20 The network cards of two clouds
 
-**After** M12.3, M12.5, M12.12, M12.17
+**After** M12.3, M12.5, M12.12, M12.17, M12.45, M12.46
 
 **Files** `src/drivers/net/{ena,gve}.npk`, `src/formats/{ena,gve}.npk`, `tests/host/{ena,gve}.npk`
 
@@ -380,7 +391,7 @@ Trying it costs money. The maintainer decides when.
 
 ### M12.21 Hyper-V
 
-**After** M11.20, M12.2, M12.5, M12.10, M12.17
+**After** M11.20, M12.2, M12.5, M12.10, M12.17, M12.49
 
 **Files** `src/drivers/hyperv/{bus,net,disk,input,services}.npk`, `src/formats/hyperv.npk`, `src/nucleus/hypercall.npk`, `tests/host/hyperv.npk`
 
@@ -390,12 +401,426 @@ Trying it costs money. The maintainer decides when.
 
 The page for calls to the hypervisor, its interrupt controller with pages for messages and events, the clock page; then the channels with their two rings. On top: disks, which speak the SCSI of [M12.5](#m125-scsi); the network, whose messages are RNDIS as in [M12.10](#m1210-network-and-serial-ports-over-usb); keyboard; and the services for shutting down, time and signs of life. The picture comes from the firmware.
 
-The second generation has no 8254 to count the processor's cycles against ([M3.22](03-threads-and-time.md#m322-measuring-the-cycle-counter)). If bit 8 of `edx` in leaf `0x40000003` is set, MSR `0x40000022` has the rate. Otherwise compare with MSR `0x40000020`, which counts 100 ns.
+Generation 2 has [no PIT](https://docs.kernel.org/virt/hyperv/clocks.html). M12.47 checks both [feature support](https://learn.microsoft.com/en-us/virtualization/hyper-v-on-windows/tlfs/feature-discovery) and [partition privileges](https://learn.microsoft.com/en-us/virtualization/hyper-v-on-windows/tlfs/datatypes/hv_partition_privilege_mask). Check leaf `0x40000003` EDX bit 8 and AccessFrequencyRegs before reading the rate at MSR `0x40000022`. The fallback at `0x40000020` counts 100 ns and requires AccessPartitionReferenceCounter.
 
 Azure's faster way past this network, straight to a card, isn't used in 1.0. The slow way works without it.
 
 **Done when** npkos starts in a virtual machine of the second generation on a Windows computer and in Azure; `fio` verifies for an hour, `iperf3` runs for an hour, and Windows can shut it down.
 
 **Must catch** a message whose length goes beyond its ring.
+
+**State** open
+
+### M12.22 UEFI memory descriptors
+
+**After** M2.1, M2.17
+
+**Files** `src/formats/efi_map.npk`, `tests/host/efi_map_test.npk`, `tests/data/efi/`
+
+**Read** [UEFI 2.11 §7.2](https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html), the [OVMF captures](../../research/2027-01-01-firmware.md) and [the existing resolver](../../src/formats/memory_map.npk)
+
+**Do** Decode the map bytes, descriptor size and version into caller storage without allocation. Use the reported stride for every row. For version 1 require room for the 40-byte prefix, a nonempty integral row count and a page-aligned start. Check the page count before converting to bytes and the last byte before adding. Reject truncation, unrepresentable lengths and insufficient output. Publish only the successful prefix.
+
+Translate the types explicitly. The EFI type numbers differ from E820. For the map after a successful exit, conventional RAM and eligible loader and boot-services RAM can supply pages only after M2.17 excludes live ranges. Preserve ACPI reclaimable and NVS separately. Keep runtime ranges, MMIO, unusable, unaccepted, persistent and unknown memory unavailable. A runtime attribute overrides a RAM type. Keep the raw descriptor bytes and attributes for M18.1. Feed the translated claims to M2.1 for conflict resolution and rounding.
+
+Keep memory that cannot support the window's write-back policy out of the free runs. Retain the special-purpose and hot-plug hints for placement. Never authorize a device mapping merely because a range was withheld from allocation.
+
+**Done when** both host builds reproduce equivalent maps from 40-, 48- and 64-byte strides with poisoned padding, including a descriptor ending at 2⁶⁴. Replay the maps from `research/efi.py` with an independent expected result. Commit small fixtures so PR CI needs no firmware installation. Cover every type, version refusal, bad counts, overlaps, high addresses and one slot too few.
+
+**Must catch** stepping by 40 through 48-byte descriptors. Put a runtime exclusion in the second record and prove that its frame never reaches a free run.
+
+**State** open
+
+### M12.23 One boot record for every loader
+
+**After** M1.12, M2.16, M2.17, M4.1
+
+**Files** `src/formats/{handoff,pvh,reservations}.npk`, `src/nucleus/{boot,door}.npk`, `tests/host/{pvh_test,reservations_test}.npk`, `tests/kernel/boot_test.npk`
+
+**Read** [PVH capture](../../src/formats/pvh.npk) and [publication before main](../../src/nucleus/boot.npk)
+
+**Do** Separate counts of copied ranges and modules from physical spans occupied by the source. Keep command bytes, module payloads and names, RSDP and optional framebuffer, EFI map and system table information. Record the origin and presence of each optional value. Keep source-specific flags out of common decisions. PVH remains the first producer. Validate all capacities before publishing once. Keep the current arrays out of function frames and the heap.
+
+**Done when** PVH boots at both levels keep their exact output and frame inventories, including a high module. Synthetic records with different source strides give identical counts and reservations for equal data. Failed capture exposes no partial result. An absent framebuffer or RSDP is unambiguous.
+
+**Must catch** deriving the entry count from the reserved map length divided by the PVH stride. Two 48-byte EFI descriptors must never expose four entries.
+
+**State** open
+
+### M12.24 The x86 zero page
+
+**After** M12.23
+
+**Files** `src/formats/boot_params.npk`, `tests/host/boot_params_test.npk`, `tests/data/boot/`
+
+**Read** the [boot protocol](https://docs.kernel.org/arch/x86/boot.html) and [zero page layout](https://docs.kernel.org/arch/x86/zero-page.html)
+
+**Do** Read a copied zero page and bounded physical spans supplied by the caller. Use the protocol version and advertised fields. Decode E820, command line, initramfs, ACPI pointer and supported screen information. Check both halves of wide addresses and sizes. Walk extended E820 records in the setup data chain with byte and step limits, checked ranges and cycle rejection. Reserve every record used. An incomplete memory map is fatal. Unknown optional records never authorize RAM.
+
+**Done when** host tests cover the full inline table, extensions, missing optional fields, unterminated text, an initramfs above 4 GiB, overlapping ranges and shortened records at every boundary. Compare common fields and reservations with the same boot described by PVH.
+
+**Must catch** a cyclic extension with a valid first record. A prefix that leaves out a reserved page cannot be used.
+
+**State** open
+
+### M12.25 A different physical home for the kernel
+
+**After** M2.3, M2.4, M12.23
+
+**Files** `src/formats/placement.npk`, `src/floor/x86_64/{kernel.ld,boot.asm}`, `src/nucleus/{tables,boot}.npk`, `tests/host/placement_test.npk`, `scripts/tables.py`
+
+**Read** [the address space](../architecture.md#address-space) and [the linker script](../../src/floor/x86_64/kernel.ld)
+
+**Do** Keep the linked virtual addresses stable. Choose a page-aligned physical destination for the complete load segments including zero fill, respecting the bootstrap mapping and physical limit. Exclude holes, the source, active tables, stacks, handoff, modules and firmware claims. Check every segment and permission before copying anything. Report no fit without partial relocation. Prove the address arithmetic first with a host model.
+
+Carry the actual base through the temporary and final roots, aliases, frame reservations, symbol lookup and panic bounds. Remove assumptions that subtracting KBASE gives a live physical address outside the fixed PVH path. Leave PVH's ELF note and entry working. Keep page permissions on the image and its aliases consistent.
+
+**Done when** QEMU boots the same test kernel at two physical bases including one away from 1 MiB. Independently check the new mappings, zero fill, code protection, backtrace and free-frame inventory. Host tests cover fragmented memory and no fit.
+
+**Must catch** a destination whose file bytes fit but whose last zero-filled page overlaps a module.
+
+**State** open
+
+### M12.26 A relocatable EFI application
+
+**After** M1.3, M12.25
+
+**Files** `src/floor/x86_64/efi/start.asm`, `src/formats/pe.npk`, `scripts/{build.sh,make-image.py}`, `tests/host/pe_test.npk`
+
+**Read** [UEFI §2.3.4](https://uefi.org/specs/UEFI/2.11/02_Overview.html), [PE/COFF](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format) and [N40](../../research/findings.md#n40-a-separate-entry-for-firmware)
+
+**Do** Build x64 PE32+ with EFI application subsystem, bounded payload, separate RX and RW sections, relocations and SBAT metadata. Check file and virtual extents, permissions and every relocation target independently. Assemble the firmware entry separately from the floor's ELF objects. Honour the x64 register convention, home space, alignment and nonvolatile registers on return. Enter Nitpick only with its stack, processor state and failure paths ready.
+
+**Done when** OVMF reaches a marker through the fallback filename on a disposable FAT image with the preferred base unavailable. Check a real relocated pointer. Compare the two assemblers and keep the ordinary kernel image checks. A rejected payload returns a useful EFI error before leaving boot services.
+
+**Must catch** omitting a necessary DIR64 fixup. The image check or the live pointer comparison must fail.
+
+**State** open
+
+### M12.27 Options, configuration tables and the initramfs
+
+**After** M12.26
+
+**Files** `src/floor/x86_64/efi/`, `src/formats/efi_options.npk`, `tests/host/efi_options_test.npk`, `tests/boot/efi/`
+
+**Read** [UEFI system tables](https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html), [graphics output](https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html) and [the EFI stub interface](https://docs.kernel.org/arch/x86/boot.html)
+
+**Do** Save bounded load options with checked UTF-16 conversion, ACPI 2.0 or legacy RSDP, system table address and GOP mode. Validate pitch, colour masks and framebuffer extent. A blit-only mode supplies no linear buffer. Find the Linux initrd media device path and use LoadFile2 with size discovery, a bounded allocation and checked returned length. Distinguish absent from failed. Copy data needed after exit and track each allocation for M12.23. Finish all protocol calls before the final map.
+
+**Done when** host fixtures reject broken lengths, strings, tables and resized replies. OVMF runs with and without a display, command and initramfs. The requested module bytes and command match the caller's originals.
+
+**Must catch** retaining a pointer to load options in boot-services memory that the next stage overwrites.
+
+**State** open
+
+### M12.28 Leaving boot services
+
+**After** M12.22, M12.27
+
+**Files** `src/floor/x86_64/efi/`, `src/nucleus/boot.npk`, `tests/boot/efi/`, `scripts/boot-test.py`
+
+**Read** [UEFI §7.4.6](https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html) and [the stale key experiment](../../research/2027-01-01-firmware.md)
+
+**Do** Preallocate the destination, page tables, stack and map storage. Allow space for descriptors added by allocations. Recheck a growing map within explicit byte and retry bounds. Call ExitBootServices immediately with the latest successful key. On EFI_INVALID_PARAMETER refresh the full map and key. After the first attempt use only permitted memory services and the exit retry. No console, file access or return into a partly shut down loader. Stop safely on other errors or exhaustion. Switch to owned state and publish only the accepted map.
+
+**Done when** the actual kernel reaches the normal start marker and validates reservations in OVMF with both a stable map and an injected allocation. Test repeated refusals, buffer growth and a different error with a fake service table. Check the post-exit path makes no boot service calls.
+
+**Must catch** a refreshed descriptor array paired with the previous key. Save the kernel fault for nightly replay.
+
+**State** open
+
+### M12.29 The setup header and two protected entries
+
+**After** M12.24, M12.25
+
+**Files** `src/floor/x86_64/setup/`, `scripts/make-image.py`, `tests/boot/setup/`
+
+**Read** [the x86 boot protocol](https://docs.kernel.org/arch/x86/boot.html), especially the 32-bit and 64-bit entry conditions
+
+**Do** Emit a bzImage-compatible header beginning at file offset 0x1f1. Check setup length, payload size, alignment, command limit, init_size and flags against the image. Advertise only supported modes. Test loaders pass a zero page in ESI to the start of the protected payload with paging off or RSI to payload + 0x200 with long mode and identity mappings active. Check segment setup, masked interrupts and the safe transition to owned tables. Pass M12.23 the copied data before releasing loader storage.
+
+**Done when** independent loaders reach the kernel through both offsets with known text and module bytes. Verify the mapped extents, including the last byte of init_size. Check a high zero page on the 64-bit path, or copy it into reach before replacing the loader mappings.
+
+**Must catch** counting the 64-bit entry offset from the start of the file.
+
+**State** open
+
+### M12.30 Real mode setup
+
+**After** M12.29
+
+**Files** `src/floor/x86_64/setup/real.asm`, `tests/boot/setup/`, `scripts/make-image.py`
+
+**Do** Enter at setup segment + 0x20, offset zero. Keep the stack and copied data clear of the boot sector, BIOS workspace, command and payload. Collect E820 with its continuation and returned lengths checked, enable A20, mask interrupts, load a GDT and continue through the protected entry. Report unsupported firmware on screen before stopping. Keep the setup header jump and the payload's 64-bit entry distinct.
+
+**Done when** a small real-mode loader under SeaBIOS reaches the same boot report as M12.29. A failed memory query, repeated continuation or exhausted space never publishes a partial map.
+
+**Must catch** assuming a successful final E820 reply with zero continuation contains no data. Reserve a page in that last reply.
+
+**State** open
+
+### M12.31 Intel descriptor ownership
+
+**After** M9.3, M9.4, M11.2
+
+**Files** `src/formats/intel_ring.npk`, `tests/host/intel_ring_test.npk`
+
+**Do** Model receive and transmit slots independently of registers. Keep ownership, generation and packet extents in private memory. Reserve the entire descriptor chain before publishing, including offload context. Use a bounded completion walk. Reject excess receive lengths and stale completions. Make the shared part independent of the descriptor layout chosen by each family.
+
+**Done when** A simulated device wraps rings of several sizes a million times at both levels, with partial chains, delayed status, cancellation, reset and repeated completions. Every page has exactly one owner at the end.
+
+**Must catch** a full ring that looks empty when the indices coincide. A rejected submission must leave each outstanding descriptor unchanged.
+
+**State** open
+
+### M12.32 The 82574L in QEMU
+
+**After** M11.20, M12.31
+
+**Files** `src/drivers/net/intel/e1000e.npk`, `tests/boot/e1000e/`
+
+**Do** Use the 82574 data sheet. Claim registers around the MSI-X table, reset with a deadline, read the address and establish one RX and TX path. Replenish before running dry. Separate link events from completion work. Stop DMA before releasing memory. Add checksums and segmentation only after plain frames work.
+
+**Done when** QEMU's e1000e obtains an address and transfers checked packets in both directions. Compare wire bytes with offloads on and off. Force cable loss during traffic and recover with no leaked requests.
+
+**Must catch** enabling bus mastering while a descriptor can still point at unowned storage.
+
+**State** open
+
+### M12.33 The 82576 and I210
+
+**After** M12.32
+
+**Files** `src/drivers/net/intel/igb.npk`, `tests/boot/igb/`
+
+**Do** Use the two data sheets for distinct queue counts, reset sequences and PHYs. Negotiate queue pairs against available vectors and CPUs. Keep link service working with one vector. Exercise RSS, statistics and interrupts during queue shutdown.
+
+**Done when** QEMU's igb runs on one and several queues with checked bidirectional traffic. Exercise I210 differences in a host model and on an I210. Record the board and revision.
+
+**Must catch** one fewer MSI-X vector than requested. No queue may wait on an uninstalled vector.
+
+**State** open
+
+### M12.34 The I225 and I226
+
+**After** M11.20, M12.31
+
+**Files** `src/drivers/net/intel/igc.npk`, `tests/host/igc_test.npk`, `tests/machines/`
+
+**Do** Keep device identifiers, NVM access, reset, link negotiation and descriptor differences explicit. Use the I225 and I226 data sheets. Model status transitions, unplug during reset and timeout on the host. Record unavailable features by revision.
+
+**Done when** Real hardware negotiates the supported speeds with a suitable peer and runs checked RX and TX after repeated link changes. Keep a separate result for each tested revision. Record which revisions still need a machine.
+
+**Must catch** reusing queue state from the previous link after reset.
+
+**State** open
+
+### M12.35 NVMe controller and admin commands
+
+**After** M9.3, M9.4
+
+**Files** `src/drivers/nvme/admin.npk`, `src/formats/nvme.npk`, `tests/host/nvme.npk`
+
+**Do** Read the controller limits before enabling queues. Validate queue depth, doorbell stride and register extents. Perform the reset and ready waits of M12.3. Own both admin queues and identify buffers until disabled. Decode supported namespace formats, rejecting unsupported metadata and invalid shifts.
+
+**Done when** QEMU identifies several namespaces with 512 and 4096 byte sectors. Host tests cover empty slots, phase wrap, missing ready and a namespace larger than the representable byte count.
+
+**Must catch** a completion carrying an outstanding command ID from a different queue.
+
+**State** open
+
+### M12.36 NVMe I/O queues
+
+**After** M9.6, M12.35
+
+**Files** `src/drivers/nvme/{queue,prp}.npk`, `tests/host/prp_test.npk`
+
+**Do** Build transfers with a first-page offset, a second page or chained PRP lists. Bound the count by controller and queue limits. Retain every list and data page through completion. Publish before ringing a doorbell. Tie cancellation and abort replies to the original request and serialize reset against submissions.
+
+**Done when** Host tests reconstruct the original bytes across page and list boundaries. QEMU reads, writes and flushes both sector sizes. Inject late completions across reset and count requests and free pages.
+
+**Must catch** using the last pointer as data when the next PRP list is required.
+
+**State** open
+
+### M12.37 Commands shared by SCSI transports
+
+**After** M9.6
+
+**Files** `src/formats/scsi.npk`, `src/drivers/scsi/core.npk`, `tests/host/scsi.npk`
+
+**Do** Encode the command sizes in M12.5 and decode inquiry, capacity, sense and residual counts from bounded replies. Keep transport failure separate from device status. Limit retries to defined conditions with a deadline and no duplicate completion.
+
+**Done when** A simulated target handles media change, unit attention, absent targets, the 32-bit capacity sentinel, short replies, partial transfers and permanent errors. Test both sense formats.
+
+**Must catch** a residual count larger than the submitted buffer.
+
+**State** open
+
+### M12.38 Command and transfer rings for xHCI
+
+**After** M9.3, M9.4
+
+**Files** `src/formats/xhci.npk`, `src/drivers/usb/xhci/ring.npk`, `tests/host/xhci_ring.npk`
+
+**Do** Separate producer and event cycle state. Check link targets, segment boundaries and the complete transfer before publishing its first entry. Validate event addresses against owned slots and endpoint state. Stop the endpoint and settle events before recycling any cancelled entry. Bring up the QEMU controller and event and command rings with bounded reset and ownership waits.
+
+**Done when** A host controller model wraps every segment, completes short and split transfers, cancels at each position and injects stale and duplicate events. A QEMU command ring completes a no-op after reset.
+
+**Must catch** a late transfer event whose address has been recycled for a new request.
+
+**State** open
+
+### M12.39 USB configurations from bytes
+
+**After** M1.8
+
+**Files** `src/formats/usb.npk`, `tests/host/usb_test.npk`, `tests/data/usb/`
+
+**Do** Parse device, configuration, interface, endpoint, companion and string descriptors from bounded copies. Check each length against the enclosing total. Select alternate settings without combining endpoints from different settings. Bound nesting, interfaces and string conversion. Return explicit failure before binding any driver.
+
+**Done when** Run the parser on the hundred device captures required by M12.7, every truncation of small examples and an hour of generated inputs. Include repeated endpoint addresses and unknown descriptor kinds.
+
+**Must catch** a zero length inside a configuration that otherwise ends at the right byte.
+
+**State** open
+
+### M12.40 HID report layouts
+
+**After** M1.8
+
+**Files** `src/formats/hid.npk`, `tests/host/hid_test.npk`, `tests/data/hid/`
+
+**Do** Decode short and long items with explicit bounds on stack depth, usage ranges, report IDs, field counts and total bits. Track offsets per report ID and direction. Account for constant padding. Return checked fields for the transport-independent input layer.
+
+**Done when** Decode the 50 descriptions in M12.8. Compare locations and values with recorded reports. Exercise truncation at each byte, invalid pops and an hour of generated inputs.
+
+**Must catch** multiplying a large report count by the field width before checking the bound.
+
+**State** open
+
+### M12.41 USB network interfaces
+
+**After** M11.18, M12.7
+
+**Files** `src/drivers/usb/cdc_net.npk`, `src/formats/usb_net.npk`, `tests/host/usb_net_test.npk`
+
+**Do** Pair CDC control and data interfaces. Decode ECM, NCM and RNDIS separately. Bound every NCM pointer table, chain and datagram against the received byte count. Track link status and endpoint shutdown independently of data completion.
+
+**Done when** Transfer checked packets over QEMU usb-net and exercise all three formats against a simulated peer. Use a real NCM peer for aggregation and disconnection.
+
+**Must catch** a datagram that fits the allocation but exceeds the block received.
+
+**State** open
+
+### M12.42 USB serial ports
+
+**After** M7.14, M12.7
+
+**Files** `src/drivers/usb/{cdc_serial,serial_chips}.npk`, `tests/boot/usb_serial/`
+
+**Do** Bind ACM and the four chip families of M12.10 through separate tables of requests. Keep port settings, modem status, flow control and break handling in the terminal layer. Wake blocked readers and writers on removal.
+
+**Done when** A QEMU usb-serial loopback transfers every byte. Test line coding and control transitions for each family with recorded replies. Exercise the real programming cable in M12.10.
+
+**Must catch** reusing a disconnected port number while an earlier control request can still complete.
+
+**State** open
+
+### M12.43 RTC alarms and watchdogs
+
+**After** M3.23, M4.8, M9.14
+
+**Files** `src/drivers/{rtc,watchdog}.npk`, `tests/linux/rtc_watchdog.c`
+
+**Do** Share CMOS access with the existing civil clock reader. Route alarms to the file interface. Implement the software, i6300esb and TCO watchdogs with explicit ownership, keepalive, timeout, nowayout and magic close semantics. Keep reset trials inside disposable guests or designated test machines.
+
+**Done when** Test hwclock, alarms across midnight, wdctl, owner death, disabling when permitted and a guest reset after missed keepalives. Record the reset cause independently of the stopped guest.
+
+**Must catch** a write containing V followed by a normal keepalive and close. A stale permission to disarm must not survive.
+
+**State** open
+
+### M12.44 A host clock for guests
+
+**After** M3.38, M4.8, M9.14
+
+**Files** `src/nucleus/guest_clock.npk`, `src/drivers/ptp.npk`, `tests/boot/ptp/`
+
+**Do** Use an advertised KVM clock pairing operation or supported virtual clock to capture a cross timestamp. Keep shared storage owned through the last host access. Reject unavailable service and incoherent samples. Expose the device to chrony without changing the monotonic clock.
+
+**Done when** Compare chrony against the host as required in M12.16 and log the clock source, sampling error and worst offset. Test a host with neither service.
+
+**Must catch** publishing the last successful pair after the host refused the next request.
+
+**State** open
+
+### M12.45 ENA queues and reset
+
+**After** M9.3, M9.4, M11.20
+
+**Files** `src/drivers/net/ena.npk`, `src/formats/ena.npk`, `tests/host/ena.npk`
+
+**Do** Use the ENA description linked in M12.20. Negotiate queue limits, DMA width, notifications and optional device-memory headers. Keep the watchdog separate from packet idleness. Quiesce every queue before reinitializing after a lost heartbeat.
+
+**Done when** A simulated device exercises each documented error, queue wrap, link changes, missing heartbeat, reset during transmit and both header placements. Real instances remain on M12.20.
+
+**Must catch** a silent control queue while packet completions still arrive.
+
+**State** open
+
+### M12.46 gVNIC queue formats
+
+**After** M9.3, M9.4, M11.20
+
+**Files** `src/drivers/net/gve.npk`, `src/formats/gve.npk`, `tests/host/gve.npk`
+
+**Do** Use the gVNIC description linked in M12.20. Decode GQI descriptors as big-endian and DQO descriptors as little-endian. Track registered page lists separately from direct addressing. Validate offsets, notification indices and completion lengths. Refuse unsupported combinations before enabling DMA.
+
+**Done when** A simulated device covers the documented error statuses, registration rollback, a page boundary split, link changes and reset. Retain M12.20's tests on real instances.
+
+**Must catch** using an offset from a previous page registration after a reset.
+
+**State** open
+
+### M12.47 Time without a PIT on Hyper-V
+
+**After** M3.39, M4.8, M12.28
+
+**Files** `src/formats/hyperv.npk`, `src/nucleus/{clock,hypercall}.npk`, `tests/host/hyperv_clock.npk`
+
+**Do** Check the hypervisor interface, highest leaf and partition privileges before any synthetic register access. Use the frequency register only with both support and access. Otherwise use a permitted reference counter with bounded calibration. Preserve a no-clock result if neither is available. Keep KVM and native selection unchanged.
+
+**Done when** Fake CPUID and MSR providers cover each permission independently including zero rate, a stuck counter and an absent PIT. Check monotonic readings and timer delivery on a generation 2 guest.
+
+**Must catch** frequency support set with access denied. The register must never be read.
+
+**State** open
+
+### M12.48 VMBus channels
+
+**After** M4.4, M9.3, M12.47
+
+**Files** `src/drivers/hyperv/bus.npk`, `src/formats/hyperv_ring.npk`, `src/nucleus/hypercall.npk`, `tests/host/hyperv_ring.npk`
+
+**Do** Set up the hypercall page and synthetic interrupt controller, negotiate a bus version and track offered channels. Validate lengths and wrapped ring indices before reading. Hold the pages described to the host through channel teardown and release acknowledgement.
+
+**Done when** A simulated host offers, rescinds and repeats channels with transfers outstanding. A generation 2 guest enumerates offers and opens and closes a channel with no leaked pages.
+
+**Must catch** a packet that wraps and advertises more bytes than the ring holds.
+
+**State** open
+
+### M12.49 Storage and network over VMBus
+
+**After** M11.20, M12.5, M12.41, M12.48
+
+**Files** `src/drivers/hyperv/{disk,net}.npk`, `tests/boot/hyperv/`
+
+**Do** Bind the synthetic storage and network offers independently. Use the SCSI core and share the RNDIS parser where the wire format agrees. Keep host receive sections separate from transmit pages. Check offsets, transfer IDs and negotiated versions before returning ownership.
+
+**Done when** Test synthetic SCSI and network peers separately under rescind, reset and reordered completion. Boot from the synthetic disk and obtain a lease on a generation 2 machine before the M12.21 endurance runs.
+
+**Must catch** one receive section returned twice to the host while still in use.
 
 **State** open
