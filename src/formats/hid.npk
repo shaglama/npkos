@@ -483,3 +483,167 @@ pub func:hid_field_usage = uint32?(Layout->:layout, int64:field_index,
     }
     pass NIL;
 };
+
+pub struct:Value = {
+    int64:value;                 // sign-extended when logical_min < 0, else unsigned
+    bool:in_range;               // logical_min <= value && value <= logical_max
+    bool:null_state;             // !in_range && Null State flag (bit 6) set
+};
+
+// Match a raw report packet by direction, leading Report ID (when numbered)
+// and complete report byte length. Extra trailing transport bytes are allowed.
+pub func:hid_report_match = Report?(Layout->:layout, Direction:dir,
+        fixed uint8[]:packet) never fails {
+    uint8:id = 0u8;
+    if (layout.numbered) {
+        if (packet.len < 1i64 || packet[0] == 0u8) { pass NIL; }
+        id = packet[0];
+    }
+    Report?:found = raw hid_report_find(layout, dir, id);
+    if (found == NIL) { pass NIL; }
+    Report:r = found ??! Unreachable;
+    if (packet.len < raw hid_report_bytes(layout, r)) { pass NIL; }
+    pass r;
+};
+
+// HID 1.11 §8.1: bits pack LSB-first in little-endian byte order.
+func:read_bits = uint32(fixed uint8[]:packet, int64:base, int64:start_bit,
+        uint32:bit_size) never fails {
+    uint32:out = 0u32;
+    uint32:done = 0u32;
+    int64:pos = start_bit;
+    while (done < bit_size) decreases (bit_size - done) => int64 {
+        int64:byte_i = base + pos / 8i64;
+        uint32:bit_i = (pos % 8i64) =>! uint32;
+        uint32:avail = 8u32 - bit_i;
+        uint32:take = bit_size - done;
+        if (take > avail) { take = avail; }
+        uint32:mask = (1u32 << take) - 1u32;
+        uint32:chunk = ((packet[byte_i] => uint32) >> bit_i) & mask;
+        out = out | (chunk << done);
+        done += take;
+        pos += take => int64;
+    }
+    pass out;
+};
+
+func:write_bits = NIL(uint8[]:packet, int64:base, int64:start_bit,
+        uint32:bit_size, uint32:raw_u) never fails {
+    uint32:done = 0u32;
+    int64:pos = start_bit;
+    while (done < bit_size) decreases (bit_size - done) => int64 {
+        int64:byte_i = base + pos / 8i64;
+        uint32:bit_i = (pos % 8i64) =>! uint32;
+        uint32:avail = 8u32 - bit_i;
+        uint32:take = bit_size - done;
+        if (take > avail) { take = avail; }
+        uint32:mask = (1u32 << take) - 1u32;
+        uint32:chunk = (raw_u >> done) & mask;
+        uint32:cur = packet[byte_i] => uint32;
+        cur = (cur & ~(mask << bit_i)) | (chunk << bit_i);
+        packet[byte_i] = cur =>! uint8;
+        done += take;
+        pos += take => int64;
+    }
+    pass NIL;
+};
+
+// HID 1.11 §5.8: sign-extend a two's-complement bit field of width 1..32.
+func:extend_signed = int64(uint32:raw_u, uint32:bit_size) never fails {
+    int64:v = raw_u => int64;
+    if (bit_size == 32u32) {
+        if (v >= 2147483648i64) { v -= 4294967296i64; }
+        pass v;
+    }
+    uint32:sign = 1u32 << (bit_size - 1u32);
+    if ((raw_u & sign) != 0u32) {
+        v -= (1i64 << (bit_size => int64));
+    }
+    pass v;
+};
+
+func:fits_width = bool(int64:val, uint32:bit_size, bool:is_signed) never fails {
+    if (is_signed) {
+        if (bit_size == 32u32) { pass val >= -2147483648i64 && val <= 2147483647i64; }
+        int64:half = 1i64 << ((bit_size - 1u32) => int64);
+        pass val >= -half && val < half;
+    }
+    if (bit_size == 32u32) { pass val >= 0i64 && val <= 4294967295i64; }
+    int64:top = 1i64 << (bit_size => int64);
+    pass val >= 0i64 && val < top;
+};
+
+pub func:hid_read_value = Value?(Layout->:layout, Direction:dir,
+        fixed uint8[]:packet, int64:field_index, uint32:elem_index) never fails {
+    if (field_index < 0i64 || field_index >= layout.fields.len) { pass NIL; }
+    Field:f = layout.fields[field_index];
+    if (f.direction != dir || elem_index >= f.count) { pass NIL; }
+    Report?:matched = raw hid_report_match(layout, dir, packet);
+    if (matched == NIL) { pass NIL; }
+    if ((matched ??! Unreachable).id != f.report_id) { pass NIL; }
+
+    int64:base = 0i64;
+    if (layout.numbered) { base = 1i64; }
+    int64:start_bit = (f.bit_offset => int64) + (elem_index => int64) * (f.bit_size => int64);
+    uint32:raw_u = raw read_bits(packet, base, start_bit, f.bit_size);
+    int64:val = raw_u => int64;
+    if (f.logical_min < 0i32) { val = raw extend_signed(raw_u, f.bit_size); }
+    bool:in_range = val >= (f.logical_min => int64) && val <= (f.logical_max => int64);
+    bool:null_state = !in_range && (f.flags & 64u32) != 0u32;
+    pass Value{ value: val, in_range: in_range, null_state: null_state };
+};
+
+// Resolve an active Array field element to its 32-bit HID usage.
+// Returns NIL for Variable fields, out-of-range values and Null State.
+pub func:hid_read_array_usage = uint32?(Layout->:layout, Direction:dir,
+        fixed uint8[]:packet, int64:field_index, uint32:elem_index) never fails {
+    if (field_index < 0i64 || field_index >= layout.fields.len) { pass NIL; }
+    Field:f = layout.fields[field_index];
+    if ((f.flags & 2u32) != 0u32) { pass NIL; }
+    Value?:read_v = raw hid_read_value(layout, dir, packet, field_index, elem_index);
+    if (read_v == NIL) { pass NIL; }
+    Value:v = read_v ??! Unreachable;
+    if (!(v.in_range)) { pass NIL; }
+    uint32:idx = (v.value - (f.logical_min => int64)) =>! uint32;
+    pass raw hid_field_usage(layout, field_index, idx);
+};
+
+// Zero-initialize a report buffer and write the leading Report ID when numbered.
+// Returns the exact report byte length, or NIL without touching out on error.
+pub func:hid_init_report = int64?(Layout->:layout, Direction:dir,
+        uint8:report_id, uint8[]:out) never fails {
+    Report?:found = raw hid_report_find(layout, dir, report_id);
+    if (found == NIL) { pass NIL; }
+    int64:n = raw hid_report_bytes(layout, found ??! Unreachable);
+    if (n > out.len) { pass NIL; }
+    for (int64:i in 0i64...n) { out[i] = 0u8; }
+    if (layout.numbered) { out[0] = report_id; }
+    pass n;
+};
+
+// Encode one field element into a report buffer without touching other bits.
+// Refuses values that exceed bit_size or leave [logical_min, logical_max]
+// unless the Null State flag (bit 6) is set.
+pub func:hid_write_value = bool(Layout->:layout, Direction:dir, uint8[]:packet,
+        int64:field_index, uint32:elem_index, int64:val) never fails {
+    if (field_index < 0i64 || field_index >= layout.fields.len) { pass false; }
+    Field:f = layout.fields[field_index];
+    if (f.direction != dir || elem_index >= f.count) { pass false; }
+    Report?:found = raw hid_report_find(layout, dir, f.report_id);
+    if (found == NIL) { pass false; }
+    int64:need = raw hid_report_bytes(layout, found ??! Unreachable);
+    if (packet.len < need) { pass false; }
+    if (layout.numbered && packet[0] != f.report_id) { pass false; }
+
+    bool:is_signed = f.logical_min < 0i32;
+    if (!(raw fits_width(val, f.bit_size, is_signed))) { pass false; }
+    bool:in_range = val >= (f.logical_min => int64) && val <= (f.logical_max => int64);
+    if (!in_range && (f.flags & 64u32) == 0u32) { pass false; }
+
+    uint32:raw_u = (val =>! uint64) =>! uint32;
+    int64:base = 0i64;
+    if (layout.numbered) { base = 1i64; }
+    int64:start_bit = (f.bit_offset => int64) + (elem_index => int64) * (f.bit_size => int64);
+    drop write_bits(packet, base, start_bit, f.bit_size, raw_u);
+    pass true;
+};

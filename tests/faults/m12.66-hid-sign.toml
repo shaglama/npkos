@@ -1,0 +1,7 @@
+name = "hid-sign"
+file = "src/formats/hid.npk"
+old = "if (f.logical_min < 0i32) { val = raw extend_signed(raw_u, f.bit_size); }"
+new = "if (false) { val = raw extend_signed(raw_u, f.bit_size); }"
+test = "host"
+case = "hid_report_test"
+expect = "signed_fields: HID report test exited 6"

@@ -63,6 +63,8 @@ for root in "${roots[@]}"; do
             scripts/check-usb-strings.py "$test_program"
         elif [[ $root == tests/host/hid_test.npk ]]; then
             scripts/check-hid.py "$test_program"
+        elif [[ $root == tests/host/hid_report_test.npk ]]; then
+            scripts/check-hid-reports.py "$test_program"
         elif [[ $root == tests/host/script_test.npk ]]; then
             scripts/make-scripts.py "$test_program"
         elif [[ -n $expected ]]; then

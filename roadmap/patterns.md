@@ -404,7 +404,18 @@ Give [hid_parse](../src/formats/hid.npk) a stable copy of the complete HID repor
 3. Use `raw hid_report_find(@layout, dir, id)` and `raw hid_report_bytes(@layout, r)` for the total report byte length including the leading Report ID byte when `layout.numbered` is true. Constant padding advances `bit_offset` and `r.bits` without emitting a `Field`.
 4. Use `raw hid_field_usage(@layout, field_index, usage_index)` to resolve usages. For Variable fields (`flags & 2 != 0`), indices up to `count - 1` past the last declared usage repeat that final usage. For Array fields, indices past the declared usage sequence return `NIL`.
 
-The [host checks](../scripts/check-hid.py) validate descriptor syntax, bounds, offsets and usage lookups. Decoding raw report bytes into field values remains separate work in [M12.40](steps/12-native-drivers.md#m1240-hid-report-layouts).
+The [host checks](../scripts/check-hid.py) validate descriptor syntax, bounds, offsets and usage lookups. Use the [report helpers](#reading-and-writing-hid-reports) to decode received packets and encode Output or Feature reports.
+
+## Reading and writing HID reports
+
+Pass the expected `Direction` alongside the parsed [Layout](#reading-a-hid-report-descriptor) so Input, Output and Feature fields can never be confused across reports sharing an ID.
+
+1. Call `raw hid_report_match(@layout, dir, packet)` on a received report. When `layout.numbered` is true, byte zero must hold a valid Report ID; extra trailing transport bytes are allowed, while truncated packets return `NIL`.
+2. Call `raw hid_read_value(@layout, dir, packet, field_index, elem_index)` for any 1- to 32-bit field. Values are sign-extended when `logical_min < 0` and returned as `int64` alongside `in_range` and `null_state`.
+3. For Array fields, call `raw hid_read_array_usage(@layout, dir, packet, field_index, elem_index)` to map in-range values relative to `logical_min` to their 32-bit HID usage (returning `NIL` for Variable fields, out-of-range values and Null State).
+4. To build an Output or Feature report, call `raw hid_init_report(@layout, dir, report_id, out[0i64...out.len])` to zero the exact report length and write any leading Report ID without modifying `out` when short, then call `raw hid_write_value(@layout, dir, out[0i64...n], field_index, elem_index, value)` for each element.
+
+The [report tests](../scripts/check-hid-reports.py) check all 32 bit widths at every alignment 0..7, recorded keyboard, tablet and composite reports, and round-trip encoding.
 
 ## Following an interpreter
 

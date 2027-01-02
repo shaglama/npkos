@@ -727,7 +727,7 @@ The [SeaBIOS tests](../../research/2027-01-02-setup.md#real-mode-under-seabios) 
 
 ### M12.40 HID report layouts
 
-**After** M1.8, M12.65
+**After** M1.8, M12.65, M12.66
 
 **Files** `src/formats/hid.npk`, `tests/host/hid_test.npk`, `tests/data/hid/`
 
@@ -1202,3 +1202,23 @@ The [host test](../../scripts/check-usb-bind.py) passes 5,091 cases at both opti
 **As built** The [HID parser](../../src/formats/hid.npk) decodes HID 1.11 short and long items into caller-owned `Report`, `Field` and `UsageRange` buffers without heap allocation. It bounds Global `Push`/`Pop` depth at 16, collection nesting at 16, usage range width at 4,096, Data element width at 32 bits and each `(direction, report_id)` report at 65,536 bits. It checks both operands against the remaining bit budget before multiplying, forbids mixing unnumbered reports with Report IDs, advances bit offsets for Constant padding without emitting Data fields, resets zero Physical bounds to Logical, and ties the returned [Layout view](../patterns.md#reading-a-hid-report-descriptor) to all three caller slices.
 
 The [host test](../../scripts/check-hid.py) passes 693 default cases and 10,437 cases with `--generated 5000` at both optimization levels, including every truncation of the guest QEMU USB tablet, boot keyboard and sensor descriptors, delimiter sets, 32-bit extended usages and 2³¹-bit fields. A [separate sweep](../../research/2027-01-02-hid.md) checked 118,944 adversarial byte strings at both levels with zero traps and identical accept/reject counts. Multiplying `size *% count` before checking the remaining bit bound accepted a wrapping report count and failed both builds with exit 5; replay with `scripts/plant.py hid-multiply`. M12.40 still needs report value extraction against recorded reports, the 50 physical descriptions in M12.8 and an hour of generated inputs.
+
+### M12.66 HID report value extraction and encoding
+
+**After** M12.65
+
+**Files** `src/formats/hid.npk`, `tests/host/hid_report_test.npk`, `scripts/check-hid-reports.py`
+
+**Read** [Device Class Definition for HID 1.11](https://www.usb.org/document-library/device-class-definition-hid-111) §§5.8, 6.2.2.5 and 8.1, and [reading a HID report descriptor](../patterns.md#reading-a-hid-report-descriptor).
+
+**Do** Match received report packets against a parsed `Layout` by direction, Report ID prefix (when numbered) and complete byte length. Extract arbitrary 1- to 32-bit fields across byte boundaries in LSB-first little-endian order, sign-extending two's-complement fields when `logical_min < 0` and reporting `in_range` and `null_state`. Resolve active Array element usages relative to `logical_min` while ignoring out-of-range and null values. Initialize and encode Output and Feature reports without disturbing neighbouring bits or silently truncating values.
+
+**Done when** both host builds check recorded keyboard, mouse, QEMU USB tablet, multi-ID composite and unaligned 1- to 32-bit reports across every bit offset 0..7, signed and unsigned extremes, Null State handling, short and mismatched packets, and round-trip encode/decode sweeps. M12.40 retains the 50 real device descriptions in M12.8 and the hour of generated inputs.
+
+**Must catch** returning a negative signed report field as an unsigned bit pattern instead of sign-extending it from `bit_size`.
+
+**State** done (#128)
+
+**As built** The [HID reader](../../src/formats/hid.npk) matches received packets by direction, leading Report ID (when numbered) and complete byte length (`hid_report_match`), extracts arbitrary 1- to 32-bit fields across byte boundaries in LSB-first little-endian order (`hid_read_value`) with two's-complement sign extension when `logical_min < 0` plus `in_range` and `null_state` flags, resolves active Array usages relative to `logical_min` (`hid_read_array_usage`), and zero-initializes and encodes reports without disturbing neighbouring bits (`hid_init_report`, `hid_write_value`).
+
+The [host test](../../scripts/check-hid-reports.py) passes 784 default cases and 10,092 cases with `--generated 5000` at both optimization levels, covering the guest QEMU USB tablet, boot keyboard Input and Output LED reports, multi-ID Consumer Control Null State and Feature reports, and all 512 combinations of bit offset 0..7, width 1..32 and signed/unsigned encoding flanked by canary fields. Omitting sign extension on negative `logical_min` caused negative wheel and axis values to decode as positive integers and failed both builds with exit 6; replay with `scripts/plant.py hid-sign`. M12.40 retains the 50 real device descriptions in M12.8 and the hour of generated inputs.
