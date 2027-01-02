@@ -1,0 +1,131 @@
+mod:efi_boot_test;
+
+use "../../src/formats/efi_boot.npk".{Record, efi_record, efi_capture};
+use "../../src/formats/handoff.npk".{Snapshot, Module, Origin, Descriptors, Status};
+use "../../src/formats/reservations.npk".{Plan, reserve};
+use "../../src/formats/memory_map.npk".{
+    Span, Entry, Region, Boundary, Kind, MemoryMap, memory_map
+};
+
+func:word = uint64(fixed uint8[]:b, int64:i) never fails {
+    uint64:v = 0u64;
+    for (int64:j in 0i64...8i64) {
+        v = v | ((b[8i64 * i + j] => uint64) << ((j * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:same = bool(Span:s, uint64:p, uint64:n) never fails {
+    pass s.start == p && s.length == n;
+};
+
+func:check = int32(fixed uint8[]:b, Boundary[]:work, Region[]:regions, Span[]:space) never fails {
+    if (b.len < 136i64) { pass 2i32; }
+    uint64:base = raw word(b, 0);
+    Span:image = Span{ start: raw word(b, 1), length: raw word(b, 2) };
+    int64:d = 136i64 + (raw word(b, 5) =>! int64);
+    int64:m = d + (raw word(b, 6) =>! int64);
+    int64:t = m + (raw word(b, 7) =>! int64);
+    int64:r = t + (raw word(b, 10) =>! int64);
+    if (r + 16i64 * (raw word(b, 11) =>! int64) != b.len) { pass 2i32; }
+    uint64:short = raw word(b, 8);
+    bool:accept = raw word(b, 9) == 1u64;
+    fixed uint8[]:header = b[136i64...d];
+    Record?:read = raw efi_record(header, base, image, raw word(b, 3), raw word(b, 4));
+    if (read == NIL) {
+        if (accept) { pass 3i32; }
+        pass 0i32;
+    }
+    Record:record = read ??! Unreachable;
+    Snapshot[1]:h = [];
+    Entry[1024]:rows = [];
+    Module[1]:mods = [];
+    uint8[4096]:lines = [];
+    Span[73]:taken = [];
+    int64:n = 1024i64;
+    int64:k = 1i64;
+    int64:l = 4096i64;
+    int64:p = 73i64;
+    if (short == 1u64) { n = 7i64; }
+    if (short == 2u64) { k = 0i64; }
+    if (short == 3u64) { l -= 1i64; }
+    if (short == 4u64) { p = 15i64; }
+    Status:s = raw efi_capture(@record, b[d...m], b[m...t], @h[0], rows[0i64...n],
+        mods[0i64...k], lines[0i64...l], taken[0i64...p]);
+    if ((s == Status.Ready) != accept) { pass 4i32; }
+    if (!(accept)) {
+        if (h[0].origin != Origin.Absent || (short != 0u64 && s != Status.NoRoom)) { pass 5i32; }
+        pass 0i32;
+    }
+    Snapshot->:out = @h[0];
+    if (out.origin != Origin.Efi || out.pvh != NIL || out.efi == NIL || out.system_table == NIL
+        || !(raw same(out.record, base, 152u64)) || !(raw same(out.map, base + 4096u64, raw word(header, 0)))
+        || !(raw same(out.system_table ??! Unreachable, raw word(b, 12), raw word(b, 13)))
+        || (out.rsdp ?? 0u64) != raw word(b, 14)) { pass 6i32; }
+    Descriptors:info = out.efi ??! Unreachable;
+    if (info.stride != raw word(header, 1) || info.version != 1u32
+        || !(raw same(info.source, out.map.start, out.map.length))
+        || out.entry_count != (t - m) / (info.stride =>! int64)
+        || (out.framebuffer == NIL) != (raw word(b, 16) == 0u64)) { pass 7i32; }
+    if (out.framebuffer != NIL && !(raw same((out.framebuffer ??! Unreachable).source,
+        raw word(b, 15), raw word(b, 16)))) { pass 7i32; }
+    if (out.command.length != r - t || out.command.source.start != raw word(b[d...m], 1)
+        || out.command.source.length != (raw word(b[d...m], 2) & 0FFFFFFFFhexu64)) { pass 8i32; }
+    for (int64:i in 0i64...r-t) {
+        if (lines[i] != b[t + i]) { pass 8i32; }
+    }
+    uint64:app = raw word(header, 16);
+    if (!(raw same(taken[0], app, raw word(header, 15) - app))
+        || !(raw same(taken[1], base, 49u64 * 4096u64))
+        || !(raw same(taken[2], image.start, raw word(header, 12) * 4096u64))) { pass 9i32; }
+    int64:index = 3i64;
+    if (raw word(header, 7) != 0u64) {
+        if (out.module_count != 1i64 || !(raw same(out.modules, base + 56u64, 32u64))
+            || !(raw same(mods[0].payload, raw word(header, 7), raw word(header, 10)))
+            || mods[0].command.length != 0i64) { pass 10i32; }
+        if (!(raw same(taken[index], raw word(header, 7), raw word(header, 8) * 4096u64))) {
+            pass 11i32;
+        }
+        index += 1i64;
+    } else if (out.module_count != 0i64 || !(raw same(out.modules, 0u64, 0u64))) { pass 10i32; }
+    if (raw word(header, 18) != 0u64) {
+        if (!(raw same(taken[index], raw word(header, 18), 4096u64))) { pass 12i32; }
+        index += 1i64;
+    }
+    if (out.setup_count != index) { pass 12i32; }
+    MemoryMap:map = raw memory_map(regions, space);
+    if (raw reserve(work, @map, rows[0i64...out.entry_count], out, mods[0i64...out.module_count],
+        image, 1u64 << 44u64, taken[0i64...73i64]) != Plan.Ready) { pass 13i32; }
+    if (map.run_count != (b.len - r) / 16i64) { pass 14i32; }
+    for (int64:i in 0i64...map.run_count) {
+        if (!(raw same(map.runs[i], raw word(b[r...b.len], 2i64 * i),
+            raw word(b[r...b.len], 2i64 * i + 1i64)))) { pass 15i32; }
+    }
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 1i32; }
+    List<Boundary>:work = raw list_init::<Boundary>(2194i64);
+    List<Region>:regions = raw list_init::<Region>(2194i64);
+    for (int64:i in 0i64...2194i64) {
+        drop list_push(@work, Boundary{ at: 0u64, kind: Kind.Gap, enter: false, claimed: false });
+        drop list_push(@regions, Region{ start: 0u64, length: 0u64, kind: Kind.Gap, claimed: false });
+    }
+    Span[512]:space = [];
+    exit raw check(string_bytes(input.value), work[0i64...work.count], regions[0i64...regions.count],
+        space[0i64...512i64]);
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 1
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, LimitViolated, MachineFault, OutOfBounds, ShiftRange,
+         StackExhausted, Unreachable, WildLeak) { exit 1i32; },
+        // until here
+        (*) { exit 1i32; }
+    }
+    pass 1i32;
+};

@@ -489,6 +489,17 @@ On rejection the loader tries to release the original allocation. Check the stat
 
 The [probe](../tests/boot/efi/exit.asm) stops on the workspace stack. For a future switch, `ExitStack` is a physical address. Use `0xffffffff80100000 + (ExitStack - ExitKernel)` for the kernel's stack top in the new root. Keep the continuation in EFI code until the high branch is active. The old PVH entry expects 32-bit state.
 
+## An accepted EFI record
+
+Check the exit status before reading the [workspace](../src/floor/x86_64/efi/exit_layout.inc). Only the successful continuation has a complete record. Keep the workspace, application and all claimed pages stable. The [Nitpick reader](../src/formats/efi_boot.npk) takes ordinary slices, with the following steps.
+
+1. Establish access to the workspace below 1 GiB, outside the kernel image. Pass the first `RECORD_BYTES` bytes, its physical base, the actual image span, the active temporary root and the **physical** boot stack top to `efi_record`. The image length ends at the last load's memory extent, before rounding. Get these bounds independently of the record. Stop on `NIL`.
+2. Use the returned `application.start + DATA_OFFSET` for the start of `.data`. Lend exactly `INPUT_BYTES` from there, including the eight bytes before the embedded ELF. The second slice is `map.length` bytes at `map.start`. Keep the header, both inputs and the writable scratch arrays separate. The reader can check offsets and lengths, but the caller must establish that the bytes belong to those physical spans.
+3. Give `efi_capture` the checked record, both slices, a snapshot pointer and the entries, modules, lines and reservation arrays in kernel state. Only `Ready` publishes a snapshot. Discard the scratch arrays on failure. A module uses the second command slot even though it has no name.
+4. Keep the first `setup_count` spans of `taken` through every survey. For EFI these are the whole application, exit workspace, combined kernel and table allocation, optional module allocation and optional extra loader page. [reserve](../src/formats/reservations.npk) passes that count to `reserve_loader` and adds the firmware spans. Consumers read only `payload.length` bytes of a module. Using that length for its reservation can lose part of the last page even when every free frame looks correct.
+
+The [host test](../tests/host/efi_boot_test.npk) performs these steps with the accepted bytes from OVMF. Its simulated addresses describe guest memory only. The probe still uses the firmware root.
+
 ## A Linux structure
 
 Describe each structure above the generated constants in its [ABI file](../abi). Use `member:type`, an optional array count as in `c_cc:u8[19]`, and a third part for a Nitpick spelling such as `stack:u64:stack_address`. Mark reserved fields with `:gap`. The generator also names any padding needed for alignment. Handler and restorer addresses are plain numbers.

@@ -1,0 +1,191 @@
+mod:efi_boot;
+
+use "./memory_map.npk".{Span, Entry};
+use "./handoff.npk".{
+    Snapshot, Module, Origin, Descriptors, Status, MAPPED, MAX_ENTRIES, LINE_BYTES, Line, room, fits
+};
+use "./efi_map.npk".{EfiMap, decode_efi_map};
+use "./efi_options.npk".{OPTION_BYTES, efi_command};
+use "./efi_tables.npk".{TABLE_BYTES, Tables, efi_tables};
+use "./efi_initrd.npk".{Initrd, efi_initrd};
+
+// exit_layout.inc and the checked PE profile. Addresses are physical.
+pub fixed int64:RECORD_BYTES = 152i64;
+pub fixed int64:WORK_BYTES = 49i64 * 4096i64;
+pub fixed int64:DATA_OFFSET = 3i64 * 4096i64;
+fixed int64:TABLES = 20i64 + OPTION_BYTES + 2i64;
+// Four pages at .data, then the two words before the ELF in .npkos.
+fixed int64:ENVELOPE = 4i64 * 4096i64;
+pub fixed int64:INPUT_BYTES = ENVELOPE + 8i64;
+fixed uint64:PAGE = 4096u64;
+
+pub struct:Record = {
+    sealed Span:application;
+    sealed Span:workspace;
+    sealed Span:kernel;
+    sealed Span:map;
+    sealed uint64:stride;
+    sealed Initrd:archive;
+    sealed Span:extra;
+};
+
+func:little = uint64(fixed uint8[]:b, int64:at, int64:n) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...n) {
+        v = v | ((b[at + i] => uint64) << ((i * 8i64) =>! uint64));
+    }
+    pass v;
+};
+
+func:low = bool(Span:s) never fails {
+    pass s.start != 0u64 && s.start % PAGE == 0u64 && s.length != 0u64
+        && s.length % PAGE == 0u64 && s.start < (MAPPED =>! uint64)
+        && s.length <= (MAPPED =>! uint64) - s.start;
+};
+
+func:overlap = bool(Span:a, Span:b) never fails {
+    if (a.start <= b.start) { pass b.start - a.start < a.length; }
+    pass a.start - b.start < b.length;
+};
+
+// The caller supplies the live image extent, CR3 and physical boot stack
+// top independently. Before borrowing any other bytes, prove disjointness
+// from the kernel image, which has no identity mapping.
+pub func:efi_record = Record?(fixed uint8[]:b, uint64:base, Span:image, uint64:root,
+    uint64:top) never fails {
+    if (b.len != RECORD_BYTES) { pass NIL; }
+    uint64:size = raw little(b, 0, 8);
+    uint64:stride = raw little(b, 8, 8);
+    uint64:key = raw little(b, 24, 8);
+    uint64:reads = raw little(b, 40, 8);
+    uint64:tries = raw little(b, 48, 8);
+    if (raw little(b, 16, 8) != 1u64 || stride < 40u64 || stride > size
+        || size > 131072u64 || size % stride != 0u64 || size / stride > (MAX_ENTRIES =>! uint64)
+        || tries == 0u64 || tries > 4u64 || reads < tries || reads > 8u64
+        || key != raw little(b, 136, 8)
+        || (tries == 1u64 && key != raw little(b, 32, 8))) { pass NIL; }
+
+    Initrd?:module = raw efi_initrd(raw little(b, 56, 8), raw little(b, 64, 8),
+        raw little(b, 72, 8), raw little(b, 80, 8));
+    if (module == NIL) { pass NIL; }
+    Initrd:archive = module ??! Unreachable;
+    if (image.start < 1048576u64 || image.start >= (MAPPED =>! uint64)
+        || image.length > 5242880u64 || image.length < 65536u64
+        || root != image.start + ((image.length + PAGE - 1u64) & ~4095u64)
+        || top % PAGE != 0u64 || top < image.start + 65536u64 || top > image.start + image.length
+        || raw little(b, 88, 8) != image.start || raw little(b, 104, 8) != root
+        || raw little(b, 112, 8) != top) { pass NIL; }
+    Span:kernel = Span{ start: image.start, length: root - image.start + 14u64 * PAGE };
+    if (raw little(b, 96, 8) != kernel.length / PAGE) { pass NIL; }
+    uint64:stop = raw little(b, 120, 8);
+    uint64:app = raw little(b, 128, 8);
+    if (stop <= app || stop - app < ((DATA_OFFSET + INPUT_BYTES) =>! uint64)) { pass NIL; }
+    Span:application = Span{ start: app, length: stop - app };
+    Span:workspace = Span{ start: base, length: WORK_BYTES =>! uint64 };
+    Span:extra = Span{ start: raw little(b, 144, 8), length: 0u64 };
+    if (extra.start != 0u64) { extra.length = PAGE; }
+    Span[5]:live = [application, workspace, kernel, archive.allocation, extra];
+    for (int64:i in 0i64...5i64) {
+        if (i >= 3i64 && live[i].length == 0u64) { continue; }
+        if (!(raw low(live[i]))) { pass NIL; }
+        for (int64:j in 0i64...i) {
+            if (raw overlap(live[i], live[j])) { pass NIL; }
+        }
+    }
+    pass Record{ application: application, workspace: workspace, kernel: kernel,
+        map: Span{ start: base + PAGE, length: size }, stride: stride, archive: archive, extra: extra };
+};
+
+// The resolver treats loader and conventional memory alike. Check original
+// tags first. Count only the intersection with the claim. No pair of rows
+// touching it may overlap, even if a gap would cancel the extra bytes.
+func:owned = bool(EfiMap->:m, Span:s, uint64:tag) never fails {
+    uint64:count = 0u64;
+    for (int64:i in 0i64...m.entries.len) {
+        Entry:r = m.entries[i];
+        Span:a = Span{ start: r.start, length: r.length };
+        if (!(raw overlap(s, a))) { continue; }
+        if (r.kind != 1u32 || raw little(m.bytes, i * m.stride, 4) != tag) { pass false; }
+        for (int64:j in 0i64...i) {
+            Entry:t = m.entries[j];
+            Span:other = Span{ start: t.start, length: t.length };
+            if (raw overlap(s, other) && raw overlap(a, other)) { pass false; }
+        }
+        uint64:start = s.start;
+        if (a.start > start) { start = a.start; }
+        uint64:part = s.start + s.length - start;
+        uint64:available = a.length - (start - a.start);
+        if (available < part) { part = available; }
+        count += part;
+    }
+    pass count == s.length;
+};
+
+// Supply INPUT_BYTES from .data and only the accepted map bytes.
+// As with the setup reader, discard all scratch arrays on any refusal.
+pub func:efi_capture = Status(Record->:r, fixed uint8[]:data, fixed uint8[]:bytes,
+    Snapshot->:info, Entry[]:rows, Module[]:mods, uint8[]:lines, Span[]:taken) never fails {
+    if (data.len != INPUT_BYTES || r.stride < 40u64 || r.map.length != (bytes.len =>! uint64)
+        || raw little(data, 0, 8) != r.application.start + PAGE) { pass Status.BadRecord; }
+    // Include the last partial payload page and the .sbat and .reloc pages.
+    uint64:file = raw little(data, ENVELOPE, 4);
+    uint64:tail = (file + 8u64 + PAGE - 1u64) & ~4095u64;
+    if (file < 64u64 || file > 8388608u64
+        || r.application.length != ((DATA_OFFSET + ENVELOPE) =>! uint64) + tail + 2u64 * PAGE) {
+        pass Status.BadRecord;
+    }
+    int64:n = (r.map.length / r.stride) =>! int64;
+    int64:k = 0i64;
+    if (r.archive.item != NIL) { k = 1i64; }
+    int64:prefix = 3i64 + k;
+    if (r.extra.length != 0u64) { prefix += 1i64; }
+    if (!(raw room(n, k, rows.len, mods.len, lines.len))
+        || taken.len < prefix + 9i64 + 2i64 * k) { pass Status.NoRoom; }
+    EfiMap?:decoded = raw decode_efi_map(bytes, r.stride, 1u32, rows);
+    if (decoded == NIL) { pass Status.BadMap; }
+    EfiMap:m = decoded ??! Unreachable;
+    taken[0] = r.application;
+    taken[1] = r.workspace;
+    taken[2] = r.kernel;
+    if (k == 1i64) { taken[3] = r.archive.allocation; }
+    if (r.extra.length != 0u64) { taken[prefix - 1i64] = r.extra; }
+    for (int64:i in 0i64...prefix) {
+        uint64:tag = 2u64;
+        if (i == 0i64) { tag = 1u64; }
+        if (!(raw owned(@m, taken[i], tag))) { pass Status.BadMap; }
+    }
+
+    int64:len = raw little(data, 16, 4) =>! int64;
+    uint64:p = raw little(data, 8, 8);
+    if (len > OPTION_BYTES || (len != 0i64 && p != r.application.start + (DATA_OFFSET =>! uint64) + 20u64)) {
+        pass Status.BadCommand;
+    }
+    Span:source = Span{ start: p, length: len =>! uint64 };
+    Line?:command = raw efi_command(source, data[20i64...20i64+len], lines[0i64...LINE_BYTES]);
+    if (command == NIL) { pass Status.BadCommand; }
+    int64:size = raw little(data, TABLES, 4) =>! int64;
+    if (size > TABLE_BYTES) { pass Status.BadRecord; }
+    Tables?:found = raw efi_tables(data[TABLES...TABLES+size]);
+    if (found == NIL) { pass Status.BadRecord; }
+    Tables:t = found ??! Unreachable;
+
+    Snapshot[1]:saved = [];
+    saved[0].origin = Origin.Efi;
+    saved[0].entry_count = n;
+    saved[0].module_count = k;
+    saved[0].setup_count = prefix;
+    saved[0].record = Span{ start: r.workspace.start, length: RECORD_BYTES =>! uint64 };
+    saved[0].map = r.map;
+    saved[0].efi = Descriptors{ source: r.map, stride: r.stride, version: 1u32 };
+    saved[0].command = command ??! Unreachable;
+    saved[0].rsdp = t.rsdp;
+    saved[0].framebuffer = t.framebuffer;
+    saved[0].system_table = t.system_table;
+    if (k == 1i64) {
+        saved[0].modules = Span{ start: r.workspace.start + 56u64, length: 32u64 };
+        mods[0] = r.archive.item ??! Unreachable;
+    }
+    if (!(raw fits(@saved[0], rows, mods, lines.len))) { pass Status.BadRecord; }
+    <-info = saved[0];
+    pass Status.Ready;
+};

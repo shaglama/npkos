@@ -5,6 +5,7 @@ from runpy import run_path
 from struct import Struct
 import subprocess
 
+import efi_boot
 import efi_initrd
 import efi_kernel
 
@@ -67,6 +68,9 @@ def live(host, level, mode, data, ram, snapshot, sections):
     if len(rest) < efi_initrd.RECORD.size:
         raise SystemExit("missing EFI initramfs after exit")
     address, count, _, _ = efi_initrd.RECORD.unpack_from(rest)
+    prefix = data[56:REPORT.size] + rest[:efi_initrd.RECORD.size] + data[REPORT.size:REPORT.size + 40]
+    if ram[base:base + 128] != prefix:
+        raise SystemExit("retained EFI records differ from the exit report")
     raw = efi_initrd.live(host / ("efi_initrd_test." + level), rest, True)
     if len(raw) != size:
         raise SystemExit("wrong length for the accepted EFI map")
@@ -87,6 +91,8 @@ def live(host, level, mode, data, ram, snapshot, sections):
             if not p or p % PAGE or p not in pages:
                 raise SystemExit(f"missing or overlapping EFI loader page {p:#x}")
             pages.remove(p)
+    efi_boot.live(host / ("efi_boot_test." + level), ram, snapshot, sections, base,
+                  staged, raw, submitted, page, mode == 0)
     _, packet = model["case"]("accepted map", raw, stride, held=page or base)
     subprocess.run([host / ("efi_map_test." + level)], input=packet, timeout=10, check=True)
     return (f"{tries} exit(s), keys {first:#x} -> {key:#x}, {size // stride} rows of {stride} bytes, "

@@ -1,0 +1,7 @@
+name = "efi-tail"
+file = "src/formats/efi_boot.npk"
+old = "taken[3] = r.archive.allocation;"
+new = "taken[3] = (r.archive.item ??! Unreachable).payload;"
+test = "host"
+case = "efi_boot_test"
+expect = "EFI reservation lost the initramfs page tail"

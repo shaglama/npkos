@@ -178,6 +178,8 @@ For [EFI exit](roadmap/patterns.md#leaving-boot-services) use a fresh workspace.
 
 For [EFI kernel placement](roadmap/patterns.md#staging-the-efi-kernel) call `efi_stage` after successful preparation and before the first map read. It uses the unused map buffer as scratch. Retain the entire claim through exit. Only use `efi_unstage` on a live claim before the first attempt. `ExitStack` is a physical top inside the image with no low alias. Run the EFI checks above and `scripts/plant.py efi-frame`.
 
+For [EFI boot records](roadmap/patterns.md#an-accepted-efi-record) require a successful exit first. Give `efi_record` the independently known image, root and physical stack top. After validation lend `efi_capture` exactly `INPUT_BYTES` starting at `.data` and only the accepted map bytes. On `Ready` pass the same `taken` array to `reserve` with its prefix intact. Run the EFI and boot record checks above and `scripts/plant.py efi-tail`.
+
 For [Linux structures](roadmap/patterns.md#a-linux-structure) keep the C names in TOML. Use `scripts/abi.py add linux/fcntl.h 'O_*'` to import numeric macros. Their Nitpick names start with `LINUX_` ([N34](research/findings.md#n34-linux-constants-in-the-prelude)). Use the generated encoder for a structure and keep its gaps out of the output. Run `scripts/abi.py --check`, `scripts/host-test.sh` and `scripts/compile-test.py`.
 
 For [Linux errors](roadmap/patterns.md#an-error-becomes-a-number) use `scripts/abi.py add errno.h 'E*'` and regenerate both declarations and mapping with `scripts/abi.py`. Handle `Restart` before `errno_of`. Only the system call boundary negates its answer. Check `scripts/abi.py --check` and `scripts/boot-test.py 'Linux errno'`.

@@ -103,6 +103,7 @@ efi_exit:
 .submit:
         inc     qword [rbx + ExitAttempts]
         mov     rdx, [rsp + 64]         ; latest map key
+        mov     [rbx + ExitSubmitted], rdx
         mov     rcx, r12
         call    [r13 + ExitBootServices]
         test    rax, rax
