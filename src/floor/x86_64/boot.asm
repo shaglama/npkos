@@ -424,6 +424,9 @@ idt:            resb    256 * 16
 boot_cpuid:     resd    8
         global  boot_efer
 boot_efer:      resd    1
+%ifdef EFI_ENTRY
+setup_bits:     resb    1               ; observed entry, never used to accept a record
+%endif
 
         section .note.GNU-split-stack progbits noalloc noexec nowrite
         section .note.GNU-no-split-stack progbits noalloc noexec nowrite

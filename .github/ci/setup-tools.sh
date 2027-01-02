@@ -3,7 +3,7 @@
 # NPKOS_CI_SKIP_APT=1 skips the installation, to try the rest on another machine.
 #
 # LLVM's packages are checked against .github/ci/pins.env. NASM, QEMU,
-# mtools and OVMF come from Ubuntu's archive.
+# mtools, OVMF, genisoimage and the GRUB builder's libraries come from Ubuntu.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/common.sh
@@ -23,9 +23,12 @@ done <<< "$LLVM_DEBS"
 if [[ ${NPKOS_CI_SKIP_APT:-0} != 1 ]]; then
     [[ ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || die "outside of CI, set NPKOS_CI_SKIP_APT=1"
     sudo apt-get update -qq
+    tools=(binutils nasm qemu-system-x86 mtools ovmf genisoimage
+           libdevmapper1.02.1 libefiboot1t64 libefivar1t64 liblzma5)
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-        binutils nasm qemu-system-x86 mtools ovmf "${packages[@]}" > /dev/null
-    dpkg-query -W nasm qemu-system-x86 mtools ovmf
+        "${tools[@]}" "${packages[@]}" > /dev/null
+    dpkg-query -W "${tools[@]}"
 fi
 scripts/toolchain.sh
 scripts/acpi-bios.sh
+scripts/grub-bios.sh

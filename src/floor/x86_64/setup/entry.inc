@@ -49,6 +49,7 @@ setup64:
         mov     r8, rsi
         save_page
         mov     [rel setup_source], r8
+        mov     byte [rel setup_bits], 64
         ; The page may be above 4 GiB. Its copy is now in the image.
         ; Drop PCID before leaving long mode via our flat 32-bit CS.
         mov     rax, cr4
@@ -86,6 +87,7 @@ setup32:
         mov     ebx, esi
         save_page
         mov     [phys(setup_source)], ebx
+        mov     byte [phys(setup_bits)], 32
         jmp     setup_command
 .stop:  hlt
         jmp     .stop

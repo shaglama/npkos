@@ -1,0 +1,6 @@
+name = "grub-entry"
+file = "scripts/setup_grub.py"
+old = '("linux16", "initrd16") if real else ("linux", "initrd")'
+new = '("linux16", "initrd16")'
+test = "setup"
+expect = "GRUB linux used the wrong setup entry"
