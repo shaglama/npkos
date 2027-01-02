@@ -31,6 +31,8 @@ OVMF starts the kernel from [`EFI/BOOT/BOOTX64.EFI`](src/floor/x86_64/efi/start.
 
 An [EFI test loader](tests/boot/efi/parent.asm) passes the command `quiet café=界 🗺`. The test overwrites the original buffer and sends the saved bytes to the [Nitpick decoder](src/formats/efi_options.npk) on the host. Its UTF-8 output must match the original command byte for byte.
 
+[GRUB EFI and systemd-boot](research/2027-01-02-efi.md#efi-boot-managers) both start the ordinary EFI application under OVMF. GRUB uses `chainloader`. With systemd-boot the [Linux entry](tests/boot/loaders/linux.conf) delivers an initramfs through `LoadFile2`. The [EFI entry](tests/boot/loaders/efi.conf) passes the same command line with no archive. The kernel does not open a file named by an `initrd=` option.
+
 The application also copies the system table, configuration entries and current graphics mode. In OVMF the [test caller](tests/boot/efi/return.asm) compares those copies with the live firmware data. The [table reader](src/formats/efi_tables.npk) chooses the ACPI root pointer and checks the framebuffer, including any padding at the end of each row. A machine without graphics can still use the firmware's serial console.
 
 If the boot manager offers an initramfs through the [Linux EFI media path](https://docs.kernel.org/arch/x86/boot.html#pe-coff-entry-point), the [EFI loader](src/floor/x86_64/efi/initrd.inc) accepts up to 64 MiB and requires the two size replies to agree. It reserves the full pages through kernel startup and releases them on an early return to firmware. The [OVMF test manager](tests/boot/efi/parent.asm) supplies an archive and overwrites its source before returning. The test checks the loaded bytes and reclaims the same pages after cleanup.
@@ -211,7 +213,9 @@ scripts/build.sh --efi -O2 src/npkos.npk
 scripts/make-image.py -O2 --boot
 ```
 
-The [GRUB BIOS tests](scripts/setup_grub.py) need `genisoimage` and the libraries for the image builder. On Ubuntu 24.04 install `genisoimage libdevmapper1.02.1 libefiboot1t64 libefivar1t64 liblzma5`. The [setup script](scripts/grub-bios.sh) verifies the two GRUB packages in `.tools/debs/` and unpacks them into a temporary directory. It leaves the host boot loader alone.
+The [boot manager tests](scripts/efi_managers.py) need the GRUB image builder's libraries. On Ubuntu 24.04 install `libdevmapper1.02.1 libefiboot1t64 libefivar1t64 liblzma5`. The [GRUB BIOS tests](scripts/setup_grub.py) also need `genisoimage`. The [setup script](scripts/loader-tools.sh) verifies the packages in `.tools/debs/` and unpacks them into a temporary directory. It leaves the host boot loader alone.
+
+Run `scripts/make-image.py -O2 --boot-managers` for just GRUB EFI and systemd-boot. These cases also run under `--boot` and use their own pinned OVMF build. The other EFI cases use the `OVMF` directory above.
 
 To build `build/O2/bzImage` and try [all three entries](research/2027-01-02-setup.md) and both GRUB command pairs in QEMU, run
 

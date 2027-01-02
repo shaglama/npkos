@@ -404,7 +404,7 @@ Use the [same file](#using-the-protected-entries) for all three entries. The [di
 
 ## Checking the GRUB BIOS entry
 
-The [menu](../tests/boot/loaders/grub-bios.cfg) loads the checked `bzImage` and the same archive as the other setup tests. The [runner](../scripts/setup_grub.py) builds temporary El Torito media with [verified GRUB packages](../scripts/grub-bios.sh). Run the [setup commands](#using-the-protected-entries) and `scripts/plant.py grub-entry`.
+The [menu](../tests/boot/loaders/grub-bios.cfg) loads the checked `bzImage` and the same archive as the other setup tests. The [runner](../scripts/setup_grub.py) builds temporary El Torito media with [verified GRUB packages](../scripts/loader-tools.sh). Run the [setup commands](#using-the-protected-entries) and `scripts/plant.py grub-entry`.
 
 - Use `setup_bits` for the protected entry and `setup_source` for the original page. The real-mode route also used setup32. Look one page below the source for the setup instructions, the final BIOS reply and the completed count. GRUB itself can execute code at 1 MiB before the transfer.
 - Compare the full supplied page with the saved copy. Read the line and module addresses from that page. On success compare the copied rows, the command and module spans, the archive bytes and every free run. Only the fixed 128 MiB Q35 test assumes a single usable interval above 1 MiB.
@@ -533,6 +533,14 @@ The file checked by `kernel_plan` supplies the entry offset and the bounds of th
 [efi_start](../src/floor/x86_64/boot.asm) selects the linked stack, derives `image_delta` from CR3 and the rounded linked end, and reloads CS before `high_start`. Keep the stack header out of the usable stack. [boot_efi](../src/nucleus/efi_start.npk) adds the header back when checking the physical top. Only this kernel links the EFI capture. Keep the table pages immediately after the image so the [live verifier](../src/nucleus/efi_root.npk) can compare every slot without following any guest entry.
 
 Use `scripts/make-image.py -O2 --boot-entry` for the two instrumented boots. The [test caller](../tests/boot/efi/exit.asm) replaces every service in its proxy with a trap on success. The full `--boot` run also uses the unmodified application from the fallback path and from a boot manager with a provider. Repeat at `-O0`. Replay the previous-key fault with `scripts/plant.py efi-stale`.
+
+## Testing EFI boot managers
+
+After the [EFI build](#building-the-efi-application), run `scripts/make-image.py -O2 --boot-managers`. Repeat at `-O0`. The [runner](../scripts/efi_managers.py) uses [pinned tools](../scripts/loader-tools.sh) and a private OVMF variable store per boot. The other EFI probes still use the configured firmware.
+
+- Put the manager at `/EFI/BOOT/BOOTX64.EFI` and the application at `/npkos.efi`. Read back the fallback file. [GRUB](../tests/boot/loaders/grub-efi.cfg) announces the chainload on the serial port. Give systemd-boot exactly one entry. Check the saved PE sections and the EFI origin in the running kernel.
+- Put the archive on every volume. The [Linux entry](../tests/boot/loaders/linux.conf) gives systemd-boot an `initrd` directive. The [EFI entry](../tests/boot/loaders/efi.conf) supplies the equivalent option as text. Only the first should yield module bytes. Run `scripts/plant.py efi-option` to test a missing provider with the expected command still present.
+- Locate the running image from its slide and saved CR3 before reading the published workspace address. Use the checked ELF to derive the physical stack top. Compare the [accepted record](#an-accepted-efi-record) with the live claims, every copied descriptor and the complete runs printed by this boot. Firmware allocations may move between guests.
 
 ## A Linux structure
 

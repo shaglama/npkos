@@ -1027,7 +1027,7 @@ Publishing the previous key alongside the refreshed descriptors stopped both ker
 
 **After** M12.30
 
-**Files** `scripts/setup*.py`, `scripts/grub-bios.sh`, `src/floor/x86_64/{boot.asm,setup/}`, `tests/boot/{loaders,setup}/`, `.github/ci/`
+**Files** `scripts/setup*.py`, `scripts/loader-tools.sh`, `src/floor/x86_64/{boot.asm,setup/}`, `tests/boot/{loaders,setup}/`, `.github/ci/`
 
 **Read** [the GRUB command pairs](https://www.gnu.org/software/grub/manual/grub/grub.pdf#page=27), [the x86 boot protocol](https://docs.kernel.org/arch/x86/boot.html) and [the GRUB probe](../../research/2027-01-02-setup.md#grub-on-the-bios-path)
 
@@ -1047,7 +1047,7 @@ Substituting the real-mode commands for the direct pair left the menu label, com
 
 **After** M12.56, M12.57
 
-**Files** `scripts/efi*.py`, `scripts/make-image.py`, `tests/boot/loaders/`, `.github/ci/`
+**Files** `scripts/efi*.py`, `scripts/make-image.py`, `scripts/loader-tools.sh`, `tests/boot/loaders/`, `.github/ci/`
 
 **Read** [GRUB chainloader](https://www.gnu.org/software/grub/manual/grub/grub.pdf#page=85), [boot loader entries](https://uapi-group.org/specifications/specs/boot_loader_specification/), [systemd-boot configuration](https://www.freedesktop.org/software/systemd/man/255/loader.conf.html), [EFI loaded images](https://uefi.org/specs/UEFI/2.11/09_Protocols_EFI_Loaded_Image.html) and [the EFI entry tests](../patterns.md#entering-from-efi)
 
@@ -1057,4 +1057,8 @@ Substituting the real-mode commands for the direct pair left the menu label, com
 
 **Must catch** a correct-looking initrd option without the expected LoadFile2 payload, even when the kernel reaches its normal startup message.
 
-**State** in work (m12.58/efi-managers)
+**State** done (#120)
+
+**As built** [GRUB EFI and systemd-boot](../../research/2027-01-02-efi.md#efi-boot-managers) start the same application with and without VGA. The [runner](../patterns.md#testing-efi-boot-managers) checks the accepted map and live reservations against guest memory and compares every free range. All three configurations pass the same command. Only the systemd-boot Linux entry supplies the archive.
+
+Replacing the `initrd` directive with a literal option preserved the command and allowed normal startup. The missing two-page allocation failed the check at both levels. Replay with `scripts/plant.py efi-option`.
