@@ -55,6 +55,8 @@ for root in "${roots[@]}"; do
             scripts/make-elf.py "$test_program"
         elif [[ $root == tests/host/usb_test.npk ]]; then
             scripts/check-usb.py "$test_program"
+        elif [[ $root == tests/host/usb_string_test.npk ]]; then
+            scripts/check-usb-strings.py "$test_program"
         elif [[ $root == tests/host/script_test.npk ]]; then
             scripts/make-scripts.py "$test_program"
         elif [[ -n $expected ]]; then

@@ -1,0 +1,7 @@
+name = "usb-terminator"
+file = "src/formats/usb.npk"
+old = "utf16le(b[2i64...b.len], out, Zeros.Counted)"
+new = "utf16le(b[2i64...b.len], out, Zeros.Final)"
+test = "host"
+case = "usb_string_test"
+expect = "final zero: USB string test exited 6"

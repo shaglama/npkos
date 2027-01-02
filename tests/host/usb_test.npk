@@ -78,8 +78,9 @@ func:main = int32(cstring[]:_~argv) {
 func:failsafe = int32(Error:e) {
     pick (e) {
         // failsafe.py exit 70
-        (DecreasesViolated, HeapBadRequest, HeapOom, IntOverflow, MachineFault,
-         OutOfBounds, ShiftRange, StackExhausted, Unreachable, WildLeak) { exit 70i32; },
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak) { exit 70i32; },
         // until here
         (*) { exit 70i32; }
     }

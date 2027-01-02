@@ -1,50 +1,12 @@
 mod:efi_options;
 
+use "./utf16.npk".{Zeros, utf16le};
 use "./memory_map.npk".{Span};
 use "./handoff.npk".{Line, LINE_BYTES};
 
 // The producer has already copied the entire byte string. A final UTF-16
 // zero is optional. Any earlier zero would hide part of the command.
 pub fixed int64:OPTION_BYTES = 2i64 * (LINE_BYTES + 1i64);
-
-func:code_unit = int64(fixed uint8[]:b, int64:i) never fails {
-    pass (b[i] => int64) + (b[i + 1i64] => int64) * 256i64;
-};
-
-func:convert = int64(fixed uint8[]:b, uint8[]:out, bool:write_bytes) never fails {
-    int64:i = 0i64;
-    int64:n = 0i64;
-    while (i < b.len) decreases b.len - i {
-        int64:c = raw code_unit(b, i);
-        i += 2i64;
-        if (c == 0i64) {
-            if (i != b.len) { pass -1i64; }
-            pass n;
-        }
-        if (c >= 0D800hexi64 && c <= 0DFFFhexi64) {
-            if (c >= 0DC00hexi64 || i == b.len) { pass -1i64; }
-            int64:low = raw code_unit(b, i);
-            if (low < 0DC00hexi64 || low > 0DFFFhexi64) { pass -1i64; }
-            c = 10000hexi64 + (c - 0D800hexi64) * 1024i64 + (low - 0DC00hexi64);
-            i += 2i64;
-        }
-        int64:width = 1i64;
-        int64:prefix = 0i64;
-        if (c >= 10000hexi64) { width = 4i64; prefix = 240i64; }
-        else if (c >= 800hexi64) { width = 3i64; prefix = 224i64; }
-        else if (c >= 80hexi64) { width = 2i64; prefix = 192i64; }
-        if (width > LINE_BYTES - n || width > out.len - n) { pass -1i64; }
-        if (write_bytes) {
-            for (int64:j in 1i64...width) {
-                out[n + width - j] = (128i64 + c % 64i64) =>! uint8;
-                c = c / 64i64;
-            }
-            out[n] = (prefix + c) =>! uint8;
-        }
-        n += width;
-    }
-    pass n;
-};
 
 // The physical span names the owned UTF-16 copy, including any terminator.
 // Line.length counts the UTF-8 bytes written into the common command slot.
@@ -57,8 +19,9 @@ pub func:efi_command = Line?(Span:source, fixed uint8[]:bytes, uint8[]:out) neve
         pass Line{ source: source, length: 0i64 };
     }
     if (source.start == 0u64 || source.length - 1u64 > ~0u64 - source.start) { pass NIL; }
-    int64:n = raw convert(bytes, out, false);
-    if (n < 0i64) { pass NIL; }
-    if (raw convert(bytes, out, true) != n) { pass NIL; }
-    pass Line{ source: source, length: n };
+    int64:room = out.len;
+    if (room > LINE_BYTES) { room = LINE_BYTES; }
+    int64?:n = raw utf16le(bytes, out[0i64...room], Zeros.Final);
+    if (n == NIL) { pass NIL; }
+    pass Line{ source: source, length: n ??! Unreachable };
 };

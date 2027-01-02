@@ -1,0 +1,8 @@
+// NITPICK-BORROW-015
+mod:overlap_usb_string;
+
+use "../../src/formats/usb.npk".{usb_string};
+
+func:decode = int64?(uint8[]:b) never fails {
+    pass raw usb_string(1u8, b[0i64...b.len], b[0i64...b.len]); // refused
+};
