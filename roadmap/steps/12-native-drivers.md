@@ -12,7 +12,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 
 | Work | First checks | Integration |
 | :--- | :--- | :--- |
-| Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 and M12.52–M12.56 leave UEFI, M12.29–M12.30 enter through setup, M12.57 checks GRUB under SeaBIOS, M12.58 checks EFI boot managers | M12.1 and M12.2 |
+| Boot | M12.22–M12.25 decode, reserve and place, M12.50 copies, M12.51 boots, M12.26–M12.28 and M12.52–M12.56 leave UEFI, M12.29–M12.30 enter through setup, M12.57 checks GRUB under SeaBIOS, M12.58 checks EFI boot managers, M12.59 compares handoffs | M12.1 and M12.2 |
 | Intel Ethernet | M12.31 for ownership, M12.32–M12.34 by family | M12.12 |
 | Storage | M12.35–M12.36 for NVMe, M12.37 for SCSI replies | M12.3–M12.5 and M12.9 |
 | USB | M12.38 for rings, M12.39–M12.40 for parsers, M12.41–M12.42 by interface | M12.6–M12.10 |
@@ -21,7 +21,7 @@ Use QEMU where it models the device. Record the exact model and test unsupported
 
 ### M12.1 Started by the firmware
 
-**After** M1.12, M2.7, M4.1, M12.56, M12.30, M12.57, M12.58
+**After** M1.12, M2.7, M4.1, M12.56, M12.30, M12.57, M12.58, M12.59
 
 **Files** `src/floor/x86_64/{efi,setup}/`, `src/formats/{handoff,pe,boot_params}.npk`, `src/nucleus/boot.npk`, `scripts/{build.sh,make-image.py}`, `tests/boot/loaders/`
 
@@ -1062,3 +1062,19 @@ Substituting the real-mode commands for the direct pair left the menu label, com
 **As built** [GRUB EFI and systemd-boot](../../research/2027-01-02-efi.md#efi-boot-managers) start the same application with and without VGA. The [runner](../patterns.md#testing-efi-boot-managers) checks the accepted map and live reservations against guest memory and compares every free range. All three configurations pass the same command. Only the systemd-boot Linux entry supplies the archive.
 
 Replacing the `initrd` directive with a literal option preserved the command and allowed normal startup. The missing two-page allocation failed the check at both levels. Replay with `scripts/plant.py efi-option`.
+
+### M12.59 Comparing loader handoffs
+
+**After** M12.58, M2.2, M2.17, M2.4
+
+**Files** `scripts/compare-boots.py`, `scripts/setup*.py`, `scripts/efi*.py`, `scripts/test.sh`, `tests/boot/loaders/`
+
+**Read** [PVH](../patterns.md#a-boot-record), [x86 setup](https://docs.kernel.org/arch/x86/boot.html), [EFI managers](../patterns.md#testing-efi-boot-managers), [reservations](../../src/formats/reservations.npk) and [early allocations](../../src/formats/early_frames.npk)
+
+**Do** Compare the ordinary kernel through PVH, the three setup entries, BIOS GRUB, direct OVMF, GRUB EFI and systemd-boot. Supply one command and archive wherever the route allows. Check any loader additions explicitly. Check each source record, published copy, reservations and free ranges before predicting the first allocations. Keep the existing refusal and firmware retry tests.
+
+**Done when** both levels agree on the common data. Each root and its first 256 permanent children follow the allocation policy for that guest's own available pages. Check the frame table backing as well. Leave the five physical maps in M12.1.
+
+**Must catch** placing the first page table one free page late, even if the kernel reaches its normal report with unchanged free ranges.
+
+**State** in work (m12.59/boot-comparison)
