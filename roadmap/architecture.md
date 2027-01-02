@@ -416,6 +416,8 @@ USB [string descriptors](patterns.md#reading-usb-strings) use the request index 
 
 The [binding check](patterns.md#binding-a-usb-configuration) combines the device, configuration and pipe readers with configuration attribute and power budget checks (2 mA at USB 2.0 speeds, 8 mA at Enhanced SuperSpeed), Interface Association Descriptor validation, endpoint reserved-bit checks and explicit and implicit isochronous feedback pairing across a function. It exposes deduplicated nonzero string index collection and language selection without heap allocation while keeping the checked view bound to the stable configuration copy.
 
+The [HID report descriptor reader](../src/formats/hid.npk) is transport-independent and runs without heap allocation. It decodes short and long items into caller-owned `Report`, `Field` and `UsageRange` slices with explicit bounds on Global `Push`/`Pop` depth, collection nesting, usage range spans, Data field widths and total bits per `(direction, report_id)`. Constant items advance bit offsets without emitting Data fields. The returned `Layout` borrows the exact populated prefixes of all three slices.
+
 Three ways to get a driver, in the order in which npkos prefers them:
 
 1. **Native**, in the kernel: for virtio and for classes of devices with a public standard, then for the most common network cards.

@@ -1,0 +1,18 @@
+mod:hid_layout;
+
+use "../../src/formats/hid.npk".{
+    Direction, UsageRange, Report, Field, Layout,
+    hid_parse, hid_report_bytes, hid_report_find, hid_field_usage
+};
+
+func:inspect = int64?(fixed uint8[]:desc, Report[]:reports, Field[]:fields,
+        UsageRange[]:usages) never fails {
+    Layout?:parsed = raw hid_parse(desc, reports[0i64...reports.len],
+        fields[0i64...fields.len], usages[0i64...usages.len]);
+    if (parsed == NIL) { pass NIL; }
+    Layout:layout = parsed ??! Unreachable;
+    Report?:found = raw hid_report_find(@layout, Direction.Input, 0u8);
+    if (found == NIL) { pass NIL; }
+    discard(raw hid_field_usage(@layout, 0i64, 0u32));
+    pass raw hid_report_bytes(@layout, found ??! Unreachable);
+};

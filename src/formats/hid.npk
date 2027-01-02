@@ -1,0 +1,485 @@
+mod:hid;
+
+// Device Class Definition for HID 1.11 §§5.8 and 6.2.2.
+// Parse report descriptors into caller-owned slices with explicit bounds
+// and no heap allocation.
+pub fixed int64:HID_MAX_STACK = 16i64;
+pub fixed int64:HID_MAX_COLLECTIONS = 16i64;
+pub fixed uint32:HID_MAX_REPORT_BITS = 65536u32;
+pub fixed uint32:HID_MAX_FIELD_BITS = 32u32;
+pub fixed uint32:HID_MAX_USAGE_SPAN = 4096u32;
+
+pub enum:Direction = { Input; Output; Feature; };
+
+pub struct:UsageRange = {
+    uint32:first;
+    uint32:last;
+};
+
+pub struct:Report = {
+    Direction:direction;
+    uint8:id;                    // zero when unnumbered, 1..255 when numbered
+    uint32:bits;                 // payload bits, excluding any 8-bit report ID prefix
+};
+
+pub struct:Field = {
+    Direction:direction;
+    uint8:report_id;
+    uint32:bit_offset;           // bit offset in payload (after optional report ID byte)
+    uint32:bit_size;             // 1..32 bits per element
+    uint32:count;                // element count (>= 1)
+    uint32:flags;                // Main item flags (Constant=1, Variable=2, Relative=4, ...)
+    int32:logical_min;
+    int32:logical_max;
+    int32:physical_min;
+    int32:physical_max;
+    int8:unit_exponent;          // -8..+7
+    uint32:unit_code;
+    uint32:application;          // enclosing Application collection usage, or zero
+    int64:usage_start;           // start index in Layout.usages
+    int64:usage_count;           // number of UsageRange entries for this field
+};
+
+pub struct:Layout = {
+    fixed Report[]:reports;
+    fixed Field[]:fields;
+    fixed UsageRange[]:usages;
+    sealed bool:numbered;
+};
+
+struct:Global = {
+    uint32:usage_page;
+    int32:logical_min;
+    int32:logical_max;
+    int32:physical_min;
+    int32:physical_max;
+    uint32:unit_code;
+    uint32:report_size;
+    uint32:report_count;
+    uint8:report_id;
+    int8:unit_exponent;
+};
+
+struct:Local = {
+    int64:start;
+    uint32:umin;
+    uint32:umax;
+    uint32:dmin;
+    uint32:dmax;
+    uint32:smin;
+    uint32:smax;
+    bool:has_umin;
+    bool:has_umax;
+    bool:has_dmin;
+    bool:has_dmax;
+    bool:has_smin;
+    bool:has_smax;
+    bool:delim_open;
+    bool:delim_any;
+    bool:delim_taken;
+};
+
+func:unsigned_data = uint32(fixed uint8[]:b, int64:at, int64:size) never fails {
+    uint32:v = 0u32;
+    for (int64:i in 0i64...size) {
+        v = v | ((b[at + i] => uint32) << ((i * 8i64) =>! uint32));
+    }
+    pass v;
+};
+
+// HID 1.11 §5.8: signed items use two's complement at their item data width.
+func:signed_data = int32(uint32:u, int64:size) never fails {
+    if (size == 0i64) { pass 0i32; }
+    int64:v = u => int64;
+    if (size == 1i64) {
+        if (v >= 128i64) { v -= 256i64; }
+    } else if (size == 2i64) {
+        if (v >= 32768i64) { v -= 65536i64; }
+    } else if (v >= 2147483648i64) {
+        v -= 4294967296i64;
+    }
+    pass v =>! int32;
+};
+
+// HID 1.11 §6.2.2.7: Unit Exponent is a 4-bit signed nibble (-8..+7).
+func:exponent = int8(uint32:u) never fails {
+    int64:n = (u & 15u32) => int64;
+    if (n >= 8i64) { n -= 16i64; }
+    pass n =>! int8;
+};
+
+// Check both operands against the remaining report bit budget before
+// multiplying so neither wrapping nor checked overflow can occur.
+func:field_bits = uint32?(uint32:size, uint32:count, uint32:remaining) never fails {
+    if (count == 0u32) { pass 0u32; }
+    if (size == 0u32 || size > remaining || count > remaining / size) { pass NIL; }
+    pass size *% count;
+};
+
+func:resolve_usage = uint32(uint32:page, uint32:raw_val, int64:size) never fails {
+    if (size == 4i64) { pass raw_val; }
+    pass (page << 16u32) | (raw_val & 65535u32);
+};
+
+func:push_usage = bool(Local->:loc, UsageRange[]:usages, int64->:n_usages,
+        uint32:first, uint32:last) never fails {
+    if ((first >> 16u32) != (last >> 16u32) || first > last) { pass false; }
+    if (last - first >= HID_MAX_USAGE_SPAN) { pass false; }
+    if (loc.delim_open) {
+        loc.delim_any = true;
+        if (loc.delim_taken) { pass true; }
+        loc.delim_taken = true;
+    }
+    if (<-n_usages >= usages.len) { pass false; }
+    usages[<-n_usages] = UsageRange{ first: first, last: last };
+    <-n_usages += 1i64;
+    pass true;
+};
+
+func:local_clean = bool(Local->:loc) never fails {
+    pass !(loc.delim_open || loc.has_umin || loc.has_umax
+        || loc.has_dmin || loc.has_dmax || loc.has_smin || loc.has_smax);
+};
+
+func:local_reset = NIL(Local->:loc, int64:start) never fails {
+    loc.start = start;
+    loc.has_umin = false;
+    loc.has_umax = false;
+    loc.has_dmin = false;
+    loc.has_dmax = false;
+    loc.has_smin = false;
+    loc.has_smax = false;
+    loc.delim_open = false;
+    loc.delim_any = false;
+    loc.delim_taken = false;
+    pass NIL;
+};
+
+func:apply_local = bool(Local->:loc, uint8:tag, uint32:u, int64:size, uint32:page,
+        UsageRange[]:usages, int64->:n_usages) never fails {
+    if (tag == 0u8) {
+        uint32:val = raw resolve_usage(page, u, size);
+        pass raw push_usage(loc, usages, n_usages, val, val);
+    }
+    if (tag == 1u8) {
+        if (loc.has_umin) { pass false; }
+        loc.umin = raw resolve_usage(page, u, size);
+        loc.has_umin = true;
+        if (loc.has_umax) {
+            loc.has_umin = false;
+            loc.has_umax = false;
+            pass raw push_usage(loc, usages, n_usages, loc.umin, loc.umax);
+        }
+        pass true;
+    }
+    if (tag == 2u8) {
+        if (loc.has_umax) { pass false; }
+        loc.umax = raw resolve_usage(page, u, size);
+        loc.has_umax = true;
+        if (loc.has_umin) {
+            loc.has_umin = false;
+            loc.has_umax = false;
+            pass raw push_usage(loc, usages, n_usages, loc.umin, loc.umax);
+        }
+        pass true;
+    }
+    if (tag == 10u8) {
+        if (u == 1u32) {
+            if (loc.delim_open || loc.has_umin || loc.has_umax) { pass false; }
+            loc.delim_open = true;
+            loc.delim_any = false;
+            loc.delim_taken = false;
+            pass true;
+        }
+        if (u == 0u32) {
+            if (!(loc.delim_open) || !(loc.delim_any) || loc.has_umin || loc.has_umax) {
+                pass false;
+            }
+            loc.delim_open = false;
+            loc.delim_any = false;
+            loc.delim_taken = false;
+            pass true;
+        }
+        pass false;
+    }
+    if (loc.delim_open) { pass false; }
+    if (tag == 3u8 || tag == 7u8) { pass true; }
+    if (tag == 4u8) {
+        if (loc.has_dmin) { pass false; }
+        loc.dmin = u;
+        loc.has_dmin = true;
+        if (loc.has_dmax) {
+            loc.has_dmin = false;
+            loc.has_dmax = false;
+            pass loc.dmin <= loc.dmax;
+        }
+        pass true;
+    }
+    if (tag == 5u8) {
+        if (loc.has_dmax) { pass false; }
+        loc.dmax = u;
+        loc.has_dmax = true;
+        if (loc.has_dmin) {
+            loc.has_dmin = false;
+            loc.has_dmax = false;
+            pass loc.dmin <= loc.dmax;
+        }
+        pass true;
+    }
+    if (tag == 8u8) {
+        if (loc.has_smin) { pass false; }
+        loc.smin = u;
+        loc.has_smin = true;
+        if (loc.has_smax) {
+            loc.has_smin = false;
+            loc.has_smax = false;
+            pass loc.smin <= loc.smax;
+        }
+        pass true;
+    }
+    if (tag == 9u8) {
+        if (loc.has_smax) { pass false; }
+        loc.smax = u;
+        loc.has_smax = true;
+        if (loc.has_smin) {
+            loc.has_smin = false;
+            loc.has_smax = false;
+            pass loc.smin <= loc.smax;
+        }
+        pass true;
+    }
+    pass false;
+};
+
+func:find_or_add_report = int64?(Report[]:reports, int64->:n_reports,
+        Direction:dir, uint8:id) never fails {
+    for (int64:i in 0i64...(<-n_reports)) {
+        if (reports[i].direction == dir && reports[i].id == id) { pass i; }
+    }
+    if (<-n_reports >= reports.len) { pass NIL; }
+    int64:idx = <-n_reports;
+    reports[idx] = Report{ direction: dir, id: id, bits: 0u32 };
+    <-n_reports += 1i64;
+    pass idx;
+};
+
+func:apply_data_main = bool(Global->:g, Local->:loc, Direction:dir, uint32:flags,
+        uint32:app, bool->:numbered, bool->:unnumbered,
+        Report[]:reports, int64->:n_reports, Field[]:fields, int64->:n_fields,
+        int64->:n_usages) never fails {
+    if (g.report_id == 0u8) {
+        if (<-numbered) { pass false; }
+        <-unnumbered = true;
+    }
+    if (g.report_count == 0u32) {
+        <-n_usages = loc.start;
+        pass true;
+    }
+    int64?:found = raw find_or_add_report(reports, n_reports, dir, g.report_id);
+    if (found == NIL) { pass false; }
+    int64:r_idx = found ??! Unreachable;
+    uint32:remaining = HID_MAX_REPORT_BITS - reports[r_idx].bits;
+    uint32?:bits = raw field_bits(g.report_size, g.report_count, remaining);
+    if (bits == NIL) { pass false; }
+    uint32:offset = reports[r_idx].bits;
+    bool:is_const = (flags & 1u32) != 0u32;
+    if (!is_const) {
+        if (g.report_size > HID_MAX_FIELD_BITS || g.logical_min > g.logical_max) {
+            pass false;
+        }
+        int32:pmin = g.physical_min;
+        int32:pmax = g.physical_max;
+        if (pmin == 0i32 && pmax == 0i32) {
+            pmin = g.logical_min;
+            pmax = g.logical_max;
+        } else if (pmin > pmax) {
+            pass false;
+        }
+        if (<-n_fields >= fields.len) { pass false; }
+        fields[<-n_fields] = Field{
+            direction: dir, report_id: g.report_id, bit_offset: offset,
+            bit_size: g.report_size, count: g.report_count, flags: flags,
+            logical_min: g.logical_min, logical_max: g.logical_max,
+            physical_min: pmin, physical_max: pmax,
+            unit_exponent: g.unit_exponent, unit_code: g.unit_code,
+            application: app, usage_start: loc.start,
+            usage_count: (<-n_usages) - loc.start
+        };
+        <-n_fields += 1i64;
+    } else {
+        <-n_usages = loc.start;
+    }
+    reports[r_idx].bits += bits ??! Unreachable;
+    pass true;
+};
+
+func:apply_global = bool(Global->:g, Global[]:saved, int64->:depth,
+        bool->:numbered, bool->:unnumbered, uint8:tag, uint32:u, int64:size) never fails {
+    if (tag == 0u8) {
+        if (u > 65535u32) { pass false; }
+        g.usage_page = u;
+        pass true;
+    }
+    if (tag == 1u8) { g.logical_min = raw signed_data(u, size); pass true; }
+    if (tag == 2u8) { g.logical_max = raw signed_data(u, size); pass true; }
+    if (tag == 3u8) { g.physical_min = raw signed_data(u, size); pass true; }
+    if (tag == 4u8) { g.physical_max = raw signed_data(u, size); pass true; }
+    if (tag == 5u8) { g.unit_exponent = raw exponent(u); pass true; }
+    if (tag == 6u8) { g.unit_code = u; pass true; }
+    if (tag == 7u8) { g.report_size = u; pass true; }
+    if (tag == 8u8) {
+        if (u == 0u32 || u > 255u32 || (<-unnumbered)) { pass false; }
+        g.report_id = u =>! uint8;
+        <-numbered = true;
+        pass true;
+    }
+    if (tag == 9u8) { g.report_count = u; pass true; }
+    if (tag == 10u8) {
+        if (size != 0i64 || (<-depth) >= HID_MAX_STACK) { pass false; }
+        saved[<-depth] = <-g;
+        <-depth += 1i64;
+        pass true;
+    }
+    if (tag == 11u8) {
+        if (size != 0i64 || (<-depth) <= 0i64) { pass false; }
+        <-depth -= 1i64;
+        <-g = saved[<-depth];
+        pass true;
+    }
+    pass false;
+};
+
+// Parse a complete HID report descriptor into caller-owned buffers.
+// Keep all three slices live while the returned Layout exists.
+pub func:hid_parse = Layout?(fixed uint8[]:desc, Report[]:reports, Field[]:fields,
+        UsageRange[]:usages) never fails {
+    if (desc.len == 0i64) { pass NIL; }
+
+    Global:g = Global{
+        usage_page: 0u32, logical_min: 0i32, logical_max: 0i32,
+        physical_min: 0i32, physical_max: 0i32, unit_code: 0u32,
+        report_size: 0u32, report_count: 0u32, report_id: 0u8, unit_exponent: 0i8
+    };
+    Global[16]:saved = [];
+    int64:stack_depth = 0i64;
+    uint32[16]:apps = [];
+    int64:col_depth = 0i64;
+    uint32:cur_app = 0u32;
+
+    Local:loc = Local{
+        start: 0i64, umin: 0u32, umax: 0u32, dmin: 0u32, dmax: 0u32,
+        smin: 0u32, smax: 0u32, has_umin: false, has_umax: false,
+        has_dmin: false, has_dmax: false, has_smin: false, has_smax: false,
+        delim_open: false, delim_any: false, delim_taken: false
+    };
+
+    bool:numbered = false;
+    bool:unnumbered = false;
+    bool:has_main = false;
+    int64:n_reports = 0i64;
+    int64:n_fields = 0i64;
+    int64:n_usages = 0i64;
+
+    int64:at = 0i64;
+    while (at < desc.len) decreases desc.len - at {
+        uint8:prefix = desc[at];
+        if (prefix == 254u8) {
+            // HID 1.11 §6.2.2.3: Long item (0xFE, bDataSize, bLongItemTag, data...).
+            if (desc.len - at < 3i64) { pass NIL; }
+            int64:extra = desc[at + 1i64] => int64;
+            if (3i64 + extra > desc.len - at) { pass NIL; }
+            at += 3i64 + extra;
+            continue;
+        }
+        uint8:size_code = prefix & 3u8;
+        int64:size = size_code => int64;
+        if (size_code == 3u8) { size = 4i64; }
+        uint8:kind = (prefix >> 2u8) & 3u8;
+        uint8:tag = prefix >> 4u8;
+        if (kind == 3u8 || 1i64 + size > desc.len - at) { pass NIL; }
+        uint32:u = raw unsigned_data(desc, at + 1i64, size);
+        at += 1i64 + size;
+
+        if (kind == 1u8) {
+            if (!(raw apply_global(@g, saved[0i64...16i64], @stack_depth,
+                    @numbered, @unnumbered, tag, u, size))) { pass NIL; }
+        } else if (kind == 2u8) {
+            if (!(raw apply_local(@loc, tag, u, size, g.usage_page,
+                    usages, @n_usages))) { pass NIL; }
+        } else {
+            if (!(raw local_clean(@loc))) { pass NIL; }
+            has_main = true;
+            if (tag == 8u8 || tag == 9u8 || tag == 11u8) {
+                Direction:dir = Direction.Input;
+                if (tag == 9u8) { dir = Direction.Output; }
+                else if (tag == 11u8) { dir = Direction.Feature; }
+                if (!(raw apply_data_main(@g, @loc, dir, u, cur_app, @numbered, @unnumbered,
+                        reports, @n_reports, fields, @n_fields, @n_usages))) { pass NIL; }
+            } else if (tag == 10u8) {
+                if (u > 255u32 || (u >= 7u32 && u <= 127u32)
+                    || col_depth >= HID_MAX_COLLECTIONS) { pass NIL; }
+                apps[col_depth] = cur_app;
+                col_depth += 1i64;
+                if (u == 1u32 && n_usages > loc.start) {
+                    cur_app = usages[loc.start].first;
+                }
+                n_usages = loc.start;
+            } else if (tag == 12u8) {
+                if (size != 0i64 || col_depth <= 0i64) { pass NIL; }
+                col_depth -= 1i64;
+                cur_app = apps[col_depth];
+                n_usages = loc.start;
+            } else {
+                pass NIL;
+            }
+            drop local_reset(@loc, n_usages);
+        }
+    }
+
+    if (!has_main || stack_depth != 0i64 || col_depth != 0i64
+        || n_usages != loc.start || !(raw local_clean(@loc))) { pass NIL; }
+    pass Layout{
+        reports: reports[0i64...n_reports],
+        fields: fields[0i64...n_fields],
+        usages: usages[0i64...n_usages],
+        numbered: numbered
+    };
+};
+
+// Total report size in bytes, including the leading Report ID byte when numbered.
+pub func:hid_report_bytes = int64(Layout->:layout, Report:r) never fails {
+    int64:payload = ((r.bits => int64) + 7i64) / 8i64;
+    if (layout.numbered) { pass payload + 1i64; }
+    pass payload;
+};
+
+pub func:hid_report_find = Report?(Layout->:layout, Direction:dir, uint8:id) never fails {
+    for (int64:i in 0i64...layout.reports.len) {
+        Report:r = layout.reports[i];
+        if (r.direction == dir && r.id == id) { pass r; }
+    }
+    pass NIL;
+};
+
+// Resolve the zero-based usage for a field element (Variable repeats the last
+// usage up to field.count; Array indexes the declared usage sequence directly).
+pub func:hid_field_usage = uint32?(Layout->:layout, int64:field_index,
+        uint32:usage_index) never fails {
+    if (field_index < 0i64 || field_index >= layout.fields.len) { pass NIL; }
+    Field:f = layout.fields[field_index];
+    if (f.usage_count <= 0i64 || f.usage_start < 0i64
+        || f.usage_start > layout.usages.len - f.usage_count) { pass NIL; }
+    bool:variable = (f.flags & 2u32) != 0u32;
+    if (variable && usage_index >= f.count) { pass NIL; }
+    uint32:left = usage_index;
+    for (int64:i in 0i64...f.usage_count) {
+        UsageRange:r = layout.usages[f.usage_start + i];
+        uint32:span = (r.last - r.first) + 1u32;
+        if (left < span) { pass r.first + left; }
+        left -= span;
+    }
+    if (variable) {
+        pass layout.usages[f.usage_start + f.usage_count - 1i64].last;
+    }
+    pass NIL;
+};

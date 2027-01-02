@@ -727,7 +727,7 @@ The [SeaBIOS tests](../../research/2027-01-02-setup.md#real-mode-under-seabios) 
 
 ### M12.40 HID report layouts
 
-**After** M1.8
+**After** M1.8, M12.65
 
 **Files** `src/formats/hid.npk`, `tests/host/hid_test.npk`, `tests/data/hid/`
 
@@ -1182,3 +1182,23 @@ The [host test](../../scripts/check-usb-pipes.py) covers every endpoint zero cod
 **As built** The [binding check](../../src/formats/usb.npk) runs `usb_pipes` first, validates configuration `bmAttributes` and scales `bMaxPower` by 2 mA at USB 2.0 speeds and 8 mA at Enhanced SuperSpeed against the caller's `budget_ma`. It validates Interface Association Descriptors (type 11) for length, nonzero count and class, bounds, disjointness and contiguous placement immediately before their interfaces, checks reserved bits in endpoint `bmAttributes`, verifies explicit and implicit isochronous feedback pairs and minimum feedback packet sizes, and exposes lookups through the [checked binding view](../patterns.md#binding-a-usb-configuration). It also deduplicates nonzero string indices across device, configuration, association and interface descriptors and chooses a language ID from descriptor zero.
 
 The [host test](../../scripts/check-usb-bind.py) passes 5,091 cases at both optimization levels (and 14,797 cases with `--generated 5000`), including all 256 `bmAttributes` and `bMaxPower` values, 255 and 256 IADs, multi-endpoint ascending feedback numbers and cross-interface UAC2-style implicit feedback. Both builds also match the three virtual USB devices on the development guest without crediting them toward M12.39. Scaling SuperSpeed `bMaxPower` by 2 mA instead of 8 mA let a 400 mA configuration pass a 150 mA budget and failed both builds with exit 5; replay with `scripts/plant.py usb-power`. M12.39 retains the hundred physical device captures and the hour of generated inputs before driver binding.
+
+### M12.65 HID report descriptor items, state and bounded layout
+
+**After** M1.8
+
+**Files** `src/formats/hid.npk`, `tests/host/hid_test.npk`, `scripts/check-hid.py`
+
+**Read** [Device Class Definition for HID 1.11](https://www.usb.org/document-library/device-class-definition-hid-111) §§5.8 and 6.2.2, and [bytes from outside](../patterns.md#bytes-from-outside).
+
+**Do** Decode HID short and long items from a bounded byte slice with explicit bounds on Global `Push`/`Pop` stack depth, collection nesting, usage ranges, report count, field count, field width and total report bits. Track bit offsets per `(direction, report_id)` independently, forbid mixing unnumbered reports with Report IDs, advance offsets for Constant padding without emitting data fields, and reset Physical limits to Logical when both are zero. Return a checked `Layout` view borrowing caller-owned `Report`, `Field` and `UsageRange` buffers without heap allocation, plus lookup helpers for report byte length, `(direction, report_id)` and field usages.
+
+**Done when** both host builds check short and long items, every truncation of keyboard, mouse, tablet and numbered-report examples, invalid pops and unclosed collections, delimiter rules, 32-bit extended usages, overflow-prone counts and widths including 2³¹-bit fields, exhausted caller buffers and generated inputs. Compiler tests refuse returning a `Layout` backed by local storage or modifying sealed layout fields. Report bit extraction against recorded reports, the 50 real device descriptions in M12.8 and the hour of generated inputs remain ahead in M12.40.
+
+**Must catch** multiplying a large report count by the field width before checking the remaining report bit bound.
+
+**State** done (#127)
+
+**As built** The [HID parser](../../src/formats/hid.npk) decodes HID 1.11 short and long items into caller-owned `Report`, `Field` and `UsageRange` buffers without heap allocation. It bounds Global `Push`/`Pop` depth at 16, collection nesting at 16, usage range width at 4,096, Data element width at 32 bits and each `(direction, report_id)` report at 65,536 bits. It checks both operands against the remaining bit budget before multiplying, forbids mixing unnumbered reports with Report IDs, advances bit offsets for Constant padding without emitting Data fields, resets zero Physical bounds to Logical, and ties the returned [Layout view](../patterns.md#reading-a-hid-report-descriptor) to all three caller slices.
+
+The [host test](../../scripts/check-hid.py) passes 693 default cases and 10,437 cases with `--generated 5000` at both optimization levels, including every truncation of the guest QEMU USB tablet, boot keyboard and sensor descriptors, delimiter sets, 32-bit extended usages and 2³¹-bit fields. A [separate sweep](../../research/2027-01-02-hid.md) checked 118,944 adversarial byte strings at both levels with zero traps and identical accept/reject counts. Multiplying `size *% count` before checking the remaining bit bound accepted a wrapping report count and failed both builds with exit 5; replay with `scripts/plant.py hid-multiply`. M12.40 still needs report value extraction against recorded reports, the 50 physical descriptions in M12.8 and an hour of generated inputs.

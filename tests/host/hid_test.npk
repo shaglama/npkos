@@ -1,0 +1,175 @@
+mod:hid_test;
+
+use "../../src/formats/hid.npk".{
+    Direction, UsageRange, Report, Field, Layout,
+    HID_MAX_STACK, HID_MAX_COLLECTIONS, HID_MAX_REPORT_BITS, HID_MAX_FIELD_BITS,
+    HID_MAX_USAGE_SPAN, hid_parse, hid_report_bytes, hid_report_find, hid_field_usage
+};
+
+func:little = uint32(fixed uint8[]:b, int64:at, int64:size) never fails {
+    uint32:v = 0u32;
+    for (int64:i in 0i64...size) {
+        v = v | ((b[at + i] => uint32) << ((i * 8i64) =>! uint32));
+    }
+    pass v;
+};
+
+func:signed32 = int32(fixed uint8[]:b, int64:at) never fails {
+    uint32:u = raw little(b, at, 4i64);
+    int64:v = u => int64;
+    if (v >= 2147483648i64) { v -= 4294967296i64; }
+    pass v =>! int32;
+};
+
+func:signed8 = int8(uint8:u) never fails {
+    int64:v = u => int64;
+    if (v >= 128i64) { v -= 256i64; }
+    pass v =>! int8;
+};
+
+func:dir_of = Direction(uint8:code) never fails {
+    if (code == 0u8) { pass Direction.Input; }
+    if (code == 1u8) { pass Direction.Output; }
+    pass Direction.Feature;
+};
+
+func:check_reports = int32(Layout->:layout, fixed uint8[]:q, int64:count) never fails {
+    if (layout.reports.len != count) { pass 7i32; }
+    for (int64:i in 0i64...count) {
+        int64:at = i * 10i64;
+        if (q[at] > 2u8) { pass 2i32; }
+        Direction:want_dir = raw dir_of(q[at]);
+        uint8:want_id = q[at + 1i64];
+        uint32:want_bits = raw little(q, at + 2i64, 4i64);
+        int64:want_bytes = raw little(q, at + 6i64, 4i64) => int64;
+        Report:r = layout.reports[i];
+        if (r.direction != want_dir || r.id != want_id || r.bits != want_bits) { pass 8i32; }
+        if (raw hid_report_bytes(layout, r) != want_bytes) { pass 8i32; }
+        Report?:found = raw hid_report_find(layout, want_dir, want_id);
+        if (found == NIL) { pass 8i32; }
+        Report:f = found ??! Unreachable;
+        if (f.direction != r.direction || f.id != r.id || f.bits != r.bits) { pass 8i32; }
+    }
+    pass 0i32;
+};
+
+func:check_fields = int32(Layout->:layout, fixed uint8[]:q, int64:count) never fails {
+    if (layout.fields.len != count) { pass 7i32; }
+    for (int64:i in 0i64...count) {
+        int64:at = i * 43i64;
+        if (q[at] > 2u8) { pass 2i32; }
+        Field:f = layout.fields[i];
+        if (f.direction != raw dir_of(q[at]) || f.report_id != q[at + 1i64]) { pass 9i32; }
+        if (f.bit_offset != raw little(q, at + 2i64, 4i64)
+            || f.bit_size != raw little(q, at + 6i64, 4i64)
+            || f.count != raw little(q, at + 10i64, 4i64)
+            || f.flags != raw little(q, at + 14i64, 4i64)) { pass 9i32; }
+        if (f.logical_min != raw signed32(q, at + 18i64)
+            || f.logical_max != raw signed32(q, at + 22i64)
+            || f.physical_min != raw signed32(q, at + 26i64)
+            || f.physical_max != raw signed32(q, at + 30i64)) { pass 9i32; }
+        if (f.unit_exponent != raw signed8(q[at + 34i64])
+            || f.unit_code != raw little(q, at + 35i64, 4i64)
+            || f.application != raw little(q, at + 39i64, 4i64)) { pass 9i32; }
+    }
+    pass 0i32;
+};
+
+func:check_usages = int32(Layout->:layout, fixed uint8[]:q, int64:count) never fails {
+    if (raw hid_field_usage(layout, -1i64, 0u32) != NIL
+        || raw hid_field_usage(layout, layout.fields.len, 0u32) != NIL) { pass 10i32; }
+    for (int64:i in 0i64...count) {
+        int64:at = i * 10i64;
+        int64:field_idx = q[at] => int64;
+        uint8:want_ok = q[at + 1i64];
+        uint32:usage_idx = raw little(q, at + 2i64, 4i64);
+        uint32:want_usage = raw little(q, at + 6i64, 4i64);
+        uint32?:got = raw hid_field_usage(layout, field_idx, usage_idx);
+        if (want_ok == 0u8) {
+            if (got != NIL) { pass 10i32; }
+        } else {
+            if (got == NIL || (got ?? 0u32) != want_usage) { pass 10i32; }
+        }
+    }
+    pass 0i32;
+};
+
+func:run_case = int32(fixed uint8[]:b, int64:at, int64->:next,
+        Report[]:reports, Field[]:fields, UsageRange[]:usages) never fails {
+    if (b.len - at < 8i64) { pass 2i32; }
+    uint8:expect_ok = b[at];
+    int64:max_r = b[at + 1i64] => int64;
+    int64:max_f = b[at + 2i64] => int64;
+    uint8:want_numbered = b[at + 3i64];
+    int64:max_u = raw little(b, at + 4i64, 2i64) => int64;
+    int64:desc_len = raw little(b, at + 6i64, 2i64) => int64;
+    if (expect_ok > 1u8 || max_r > reports.len || max_f > fields.len || max_u > usages.len) {
+        pass 2i32;
+    }
+    if (expect_ok == 0u8) {
+        int64:desc_at = at + 8i64;
+        if (desc_len > b.len - desc_at) { pass 2i32; }
+        <-next = desc_at + desc_len;
+        if (raw hid_parse(b[desc_at...desc_at + desc_len], reports[0i64...max_r],
+                fields[0i64...max_f], usages[0i64...max_u]) != NIL) { pass 5i32; }
+        pass 0i32;
+    }
+    if (b.len - at < 12i64) { pass 2i32; }
+    int64:n_r = b[at + 8i64] => int64;
+    int64:n_f = b[at + 9i64] => int64;
+    int64:n_uq = raw little(b, at + 10i64, 2i64) => int64;
+    int64:r_at = at + 12i64;
+    int64:f_at = r_at + n_r * 10i64;
+    int64:u_at = f_at + n_f * 43i64;
+    int64:desc_at = u_at + n_uq * 10i64;
+    if (desc_at > b.len || desc_len > b.len - desc_at) { pass 2i32; }
+    <-next = desc_at + desc_len;
+    Layout?:parsed = raw hid_parse(b[desc_at...desc_at + desc_len], reports[0i64...max_r],
+        fields[0i64...max_f], usages[0i64...max_u]);
+    if (parsed == NIL) { pass 6i32; }
+    Layout:layout = parsed ??! Unreachable;
+    if (layout.numbered != (want_numbered != 0u8)) { pass 7i32; }
+    int32:status = raw check_reports(@layout, b[r_at...f_at], n_r);
+    if (status != 0i32) { pass status; }
+    status = raw check_fields(@layout, b[f_at...u_at], n_f);
+    if (status != 0i32) { pass status; }
+    pass raw check_usages(@layout, b[u_at...desc_at], n_uq);
+};
+
+func:inspect = int32(fixed uint8[]:b, Report[]:reports, Field[]:fields,
+        UsageRange[]:usages) never fails {
+    int64:i = 0i64;
+    while (i < b.len) decreases b.len - i {
+        int64:next = i;
+        int32:status = raw run_case(b, i, @next, reports, fields, usages);
+        if (status != 0i32 || next <= i) { pass status; }
+        i = next;
+    }
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    if (HID_MAX_STACK != 16i64 || HID_MAX_COLLECTIONS != 16i64
+        || HID_MAX_REPORT_BITS != 65536u32 || HID_MAX_FIELD_BITS != 32u32
+        || HID_MAX_USAGE_SPAN != 4096u32) { exit 1i32; }
+    Result<string>:input = read_stdin();
+    if (input.is_error) { exit 1i32; }
+    if (input.value.len == 0i64) { exit 1i32; }
+    Report[64]:reports = [];
+    Field[128]:fields = [];
+    UsageRange[256]:usages = [];
+    exit raw inspect(string_bytes(input.value), reports[0i64...64i64],
+        fields[0i64...128i64], usages[0i64...256i64]);
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        // failsafe.py exit 70
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak) { exit 70i32; },
+        // until here
+        (*) { exit 70i32; }
+    }
+    exit 70i32;
+};

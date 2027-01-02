@@ -222,6 +222,8 @@ For [USB binding](roadmap/patterns.md#binding-a-usb-configuration) pass the nego
 
 For [USB strings](roadmap/patterns.md#reading-usb-strings) keep descriptor zero for language IDs. Pass the requested index with each text reply. Use separate input and output slices. Keep the returned count through every consumer because the text can contain zero bytes. Run `scripts/host-test.sh`, `scripts/compile-test.py` and `scripts/plant.py usb-terminator`. Changes to [UTF-16 conversion](src/formats/utf16.npk) need the EFI command checks too.
 
+For [HID report descriptors](roadmap/patterns.md#reading-a-hid-report-descriptor) supply caller-owned `Report`, `Field` and `UsageRange` slices and keep all three live and unchanged while `Layout` exists. Check both `report_size` and `report_count` against the remaining bit budget before multiplying. Run `scripts/host-test.sh`, `scripts/compile-test.py` and `scripts/plant.py hid-multiply`.
+
 ## Tests
 
 - Save each reproducible fault in [tests/faults/](tests/faults/). Match one site, pick a specific diagnostic and run `scripts/plant.py NAME`. For a boot use the full case name from [cases.toml](tests/boot/cases.toml). The runner checks the clean kernel first. See [verification](roadmap/verification.md#the-rule-of-the-planted-fault).
