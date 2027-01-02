@@ -1,0 +1,4 @@
+// only loader_test may import the loader probe
+// check imports
+// file src/kernel/start.npk
+use "../nucleus/loader_probe.npk".{stage_kernel}; // refused

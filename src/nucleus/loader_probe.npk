@@ -1,0 +1,94 @@
+mod:loader_probe;
+
+use "./door.npk".{KernelState, kernel_state, bootstrap_root, image_bounds};
+use "./percpu.npk".{cpu_number, in_interrupt};
+use "./cpu.npk".{Processor};
+use "./boot.npk".{boot_entries, boot_modules, command_bytes};
+use "../formats/handoff.npk".{Snapshot, Module, Origin, MAPPED};
+use "../formats/memory_map.npk".{Span, Boundary, Region, MemoryMap, memory_map};
+use "../formats/reservations.npk".{Summary, Plan, address_ceiling, reserve_loader};
+use "../formats/placement.npk".{Transfer, Placement};
+use "../formats/kernel_image.npk".{kernel_plan};
+
+pub enum:Stage = { Unavailable; Refused; Loaded; };
+
+// The entire file was checked against the RAM map and the identity mapping.
+// Do not retain a view across the copy or publish physical write access.
+func:plan = Placement?(MemoryMap->:m, Span:p, uint64:cap, Transfer[]:steps) never fails {
+    wild uint8[]:file = #wild_slice<uint8>(#wild_ptr<uint8>(p.start =>! int64),
+        p.length =>! int64);
+    pass raw kernel_plan(m, file =>! uint8[], p, cap, steps);
+};
+
+func:clear_range = NIL(uint64:at, uint64:stop) never fails {
+    if (at < stop) {
+        discard(memset(#wild_ptr<int8>(at =>! int64), 0i64, (stop - at) =>! int64));
+    }
+    pass NIL;
+};
+
+// Only a complete, reserved plan reaches here. Each file range is
+// disjoint from the whole destination. Clear gaps and final padding too.
+func:transfer = NIL(fixed Transfer[]:steps, Span:pages) never fails {
+    uint64:at = pages.start;
+    for (Transfer:t in steps) {
+        uint64:start = t.output.start;
+        drop clear_range(at, start);
+        if (t.input.length != 0u64) {
+            discard(mcpy(#wild_ptr<int8>(start =>! int64),
+                #wild_ptr<int8>(t.input.start =>! int64), t.input.length =>! int64));
+        }
+        at = start + t.output.length;
+        drop clear_range(start + t.input.length, at);
+    }
+    drop clear_range(at, pages.start + pages.length);
+    pass NIL;
+};
+
+func:load = Stage(Boundary[]:points, Region[]:regions, Span[]:runs, Span[]:taken,
+    Transfer[]:steps, Summary->:info, uint64:cap, Span->:pages) never fails {
+    KernelState->:s = raw kernel_state();
+    Snapshot->:h = @s.handoff;
+    fixed Module[]:mods = raw boot_modules();
+    if (h.origin != Origin.Pvh || h.setup_count != 0i64 || mods.len != 1i64) {
+        pass Stage.Unavailable;
+    }
+    Span:p = mods[0].payload;
+    uint64:mapped = MAPPED =>! uint64;
+    if (p.start < 901000hexu64 || p.start >= mapped || p.length > mapped - p.start) {
+        pass Stage.Unavailable;
+    }
+    // Model a loader occupying low RAM through 9 MiB plus one page. The actual
+    // kernel includes the active bootstrap tables and all current stacks.
+    MemoryMap:m = raw memory_map(regions, runs);
+    Span:live = raw image_bounds();
+    taken[0] = Span{ start: 1048576u64, length: 801000hexu64 };
+    if (raw reserve_loader(points, @m, raw boot_entries(), h, mods, live, cap,
+        taken, 1i64) != Plan.Ready) { pass Stage.Unavailable; }
+    Placement?:found = raw plan(@m, p, cap, steps);
+    if (found == NIL) { pass Stage.Refused; }
+    Placement:k = found ??! Unreachable;
+    taken[1] = k.footprint;
+    if (raw reserve_loader(points, @m, raw boot_entries(), h, mods, live, cap,
+        taken, 2i64) != Plan.Ready) { pass Stage.Unavailable; }
+    drop transfer(steps, k.footprint);
+    <-pages = k.footprint;
+    <-info = Summary{ ceiling: cap, regions: m.count, runs: m.run_count, totals: m.totals };
+    pass Stage.Loaded;
+};
+
+// Only loader_test can claim the unpublished map. bootstrap_root checks
+// the boot stack, IF and CR3. A refusal leaves allocation closed.
+pub func:stage_kernel = Stage(Processor->:cpu, Span->:pages) never fails {
+    KernelState->:s = raw kernel_state();
+    if (raw cpu_number() != 0i64 || raw in_interrupt() || raw bootstrap_root() == 0u64
+        || s.boot_stage.load() != 2i64 || s.table_stage.load() != 0i64
+        || s.memory_stage.compare_exchange(0i64, 1i64) != 0i64) { pass Stage.Unavailable; }
+    uint64:cap = raw address_ceiling(cpu.physical_bits, raw command_bytes());
+    Transfer[4]:steps = [];
+    Stage:answer = raw load(s.points[0i64...2194i64], s.regions[0i64...2194i64],
+        s.runs[0i64...512i64], s.taken[0i64...73i64], steps[0i64...4i64],
+        @s.memory, cap, pages);
+    if (answer == Stage.Loaded) { s.memory_stage.store(2i64); }
+    pass answer;
+};

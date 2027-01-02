@@ -16,6 +16,7 @@ scripts/roadmap.py
 scripts/layout.py --check
 scripts/abi.py --check
 scripts/test-plant.py
+scripts/test-loader.py
 
 echo "[2/7] Pinned tools"
 for tool in nasm qemu-system-x86_64; do
@@ -75,6 +76,7 @@ for level in O0 O2; do
     images=()
     for root in "${roots[@]}"; do images+=("build/$level/$(basename "$root" .npk).elf"); done
     scripts/check-placement.py "build/host/placement_test.$level" --images "${images[@]}"
+    scripts/check-kernel-image.py "build/host/kernel_image_test.$level" --images "${images[@]}"
 done
 
 echo "[7/7] Boots in QEMU"

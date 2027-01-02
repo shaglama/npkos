@@ -340,6 +340,9 @@ def check_imports(name, module, complain=complain):
         if target == ROOT / NUCLEUS / "kvm_probe.npk":
             if public or name != "tests/kernel/clock_test.npk":
                 complain(name, line, "only clock_test may import the KVM probe")
+        if target == ROOT / NUCLEUS / "loader_probe.npk":
+            if public or name != "tests/kernel/loader_test.npk":
+                complain(name, line, "only loader_test may import the loader probe")
         if target == ROOT / NUCLEUS / "page_probe.npk":
             if public or name != "tests/kernel/page_test.npk":
                 complain(name, line, "only page_test may import the page probes")

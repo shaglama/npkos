@@ -6,7 +6,7 @@ use "../../src/formats/memory_map.npk".{
 use "../../src/formats/handoff.npk".{
     Snapshot, Module, Origin, Descriptors, Framebuffer, entry_limit, module_limit, fits
 };
-use "../../src/formats/reservations.npk".{Plan, reserve, address_ceiling, ram_below};
+use "../../src/formats/reservations.npk".{Plan, reserve, reserve_loader, address_ceiling, ram_below};
 
 fixed uint64:MIB = 1048576u64;
 
@@ -209,6 +209,35 @@ func:full_map = bool(Boundary[]:points, MemoryMap->:m) never fails {
         && m.totals.omitted_runs == 443i64;
 };
 
+// The setup chain and the additional loader page must both survive
+// a second survey. Check the exact scratch bound before any write.
+func:prefix_cases = bool(Boundary[]:work, MemoryMap->:m) never fails {
+    Entry[1]:ram = [];
+    uint64:cap = 5u64 * MIB;
+    ram[0] = Entry{ start: 0u64, length: cap, kind: 1u32 };
+    fixed Entry[]:rows = ram[0i64...1i64];
+    Module[1]:data = [];
+    fixed Module[]:mods = data[0i64...0i64];
+    Snapshot[1]:h = [];
+    h[0].origin = Origin.ZeroPage;
+    h[0].entry_count = 1i64;
+    h[0].setup_count = 1i64;
+    Span:image = raw span(MIB, MIB);
+    Span[11]:storage = [];
+    Span[]:taken = storage[0i64...11i64];
+    taken[0] = raw span(2u64 * MIB, 1u64);
+    if (raw reserve_loader(work, m, rows, @h[0], mods, image, cap, taken, 1i64)
+        != Plan.Ready || m.runs[0].start != 2u64 * MIB + 4096u64) { pass false; }
+    taken[1] = raw span(2u64 * MIB + 4096u64, 4096u64);
+    if (raw reserve_loader(work, m, rows, @h[0], mods, image, cap, taken, 0i64)
+        != Plan.InvalidMap || raw reserve_loader(work, m, rows, @h[0], mods, image, cap,
+        taken[0i64...10i64], 2i64) != Plan.InvalidMap) { pass false; }
+    pass raw reserve_loader(work, m, rows, @h[0], mods, image, cap, taken, 2i64)
+        == Plan.Ready && m.run_count == 1i64 && m.runs[0].start == 2u64 * MIB + 8192u64
+        && m.totals.occupied_bytes == 2u64 * MIB + 4097u64
+        && h[0].setup_count == 1i64 && taken[0].length == 1u64 && taken[1].length == 4096u64;
+};
+
 func:run_cases = int32(Boundary[]:work, Region[]:regions, Span[]:runs) never fails {
     MemoryMap:m = raw memory_map(regions, runs);
     int32:status = raw other_loader(work, @m, 48u64);
@@ -216,6 +245,7 @@ func:run_cases = int32(Boundary[]:work, Region[]:regions, Span[]:runs) never fai
     status = raw other_loader(work, @m, 40u64);
     if (status != 0i32) { pass status; }
     if (!(raw full_map(work, @m))) { pass 11i32; }
+    if (!(raw prefix_cases(work, @m))) { pass 25i32; }
     pass raw cases(work, @m);
 };
 

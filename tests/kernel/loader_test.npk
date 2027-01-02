@@ -1,0 +1,56 @@
+mod:loader_test;
+
+use "./check.npk".{Checks, checks_start, check, checks_finish};
+use "../../src/kernel/panic.npk".{panic};
+use "../../src/kernel/processor.npk".{boot_processor};
+use "../../src/kernel/words.npk".{word_is};
+use "../../src/nucleus/cpu.npk".{Processor};
+use "../../src/nucleus/door.npk".{DoorMismatch};
+use "../../src/nucleus/ports.npk".{PortUnavailable};
+use "../../src/nucleus/loader_probe.npk".{Stage, stage_kernel};
+use "../../src/nucleus/physical.npk".{free_runs, memory_regions};
+use "../../src/formats/memory_map.npk".{Region, Kind, Span};
+
+func:reserved = bool(Span:pages) never fails {
+    if (pages.start != 901000hexu64 || pages.length == 0u64
+        || pages.length % 4096u64 != 0u64) { pass false; }
+    uint64:stop = pages.start + pages.length;
+    for (Span:run in raw free_runs()) {
+        if (run.start < stop && pages.start < run.start + run.length) { pass false; }
+    }
+    for (Region:r in raw memory_regions()) {
+        if (r.start <= pages.start && r.start + r.length >= stop) {
+            pass r.kind == Kind.Occupied;
+        }
+    }
+    pass false;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    Checks:t = raw checks_start();
+    Processor:cpu = raw boot_processor();
+    Span:pages = Span{ start: 0u64, length: 0u64 };
+    Stage:answer = raw stage_kernel(@cpu, @pages);
+    if (raw word_is("copy") || raw word_is("bss")) {
+        drop check(@t, "copy into reserved pages", answer == Stage.Loaded && raw reserved(pages));
+    } else {
+        drop check(@t, "refuse before copying", answer == Stage.Refused
+            && pages.length == 0u64 && (raw memory_regions()).len == 0i64);
+    }
+    drop check(@t, "single loader claim", raw stage_kernel(@cpu, @pages) == Stage.Unavailable);
+    exit raw checks_finish(@t);
+};
+
+func:failsafe = int32(Error:e) {
+    drop panic(e);
+    pick (e) {
+        // failsafe.py exit 1
+        (DecreasesViolated, DivByZero, DivOverflow, HeapBadRequest, HeapOom,
+         IntOverflow, MachineFault, OutOfBounds, ShiftRange, StackExhausted,
+         Unreachable, WildLeak, door.DoorMismatch, errors.EACCES, errors.EINVAL,
+         errors.EIO, errors.ENOEXEC, ports.PortUnavailable) { exit 1i32; },
+        // until here
+        (*) { exit 1i32; }
+    }
+    exit 1i32;
+};

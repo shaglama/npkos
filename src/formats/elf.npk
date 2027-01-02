@@ -75,9 +75,15 @@ func:segment_at = Segment(fixed uint8[]:b, int64:i) never fails {
     };
 };
 
+// The kernel loader shares the record layout. Its high linked addresses
+// are outside the range accepted by the user program mapper.
+pub func:program_header = Segment?(fixed uint8[]:rows, int64:i) never fails {
+    if (i < 0i64 || i >= rows.len / STRIDE) { pass NIL; }
+    pass raw segment_at(rows, i);
+};
+
 pub func:elf_segment = Segment?(Image->:m, int64:i) never fails {
-    if (i < 0i64 || i >= m.table.len / STRIDE) { pass NIL; }
-    pass raw segment_at(m.table, i);
+    pass raw program_header(m.table, i);
 };
 
 // A file-backed segment may extend past EOF. Check arithmetic and

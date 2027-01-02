@@ -65,14 +65,20 @@ func:in_ram = bool(MemoryMap->:m, Span:s) never fails {
 // The caller publishes the map only after the RAM checks succeed.
 pub func:reserve = Plan(Boundary[]:points, MemoryMap->:m, fixed Entry[]:rows, Snapshot->:h,
     fixed Module[]:mods, Span:image, uint64:cap, Span[]:taken) never fails {
+    pass raw reserve_loader(points, m, rows, h, mods, image, cap, taken, h.setup_count);
+};
+
+// A loader may keep additional live storage after the setup chain.
+// The prefix must include every setup span, even on a repeated survey.
+pub func:reserve_loader = Plan(Boundary[]:points, MemoryMap->:m, fixed Entry[]:rows, Snapshot->:h,
+    fixed Module[]:mods, Span:image, uint64:cap, Span[]:taken, int64:prefix) never fails {
     if (cap == 0u64 || mods.len > 32i64 || rows.len == 0i64 || rows.len != h.entry_count
         || mods.len != h.module_count || h.setup_count < 0i64
-        || h.setup_count > taken.len - (9i64 + 2i64 * mods.len)) {
+        || prefix < h.setup_count || prefix > taken.len - (9i64 + 2i64 * mods.len)) {
         pass Plan.InvalidMap;
     }
     if (!(raw within(image, cap))) { pass Plan.ImageLimit; }
-    // The zero page decoder has already reserved the setup chain.
-    int64:n = h.setup_count;
+    int64:n = prefix;
     for (int64:i in 0i64...n) {
         if (taken[i].length == 0u64) { pass Plan.InvalidMap; }
     }

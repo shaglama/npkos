@@ -744,6 +744,55 @@ checks = [
 ]
 
 [[case]]
+name = "kernel copy file bytes and zero fill"
+kernel = "loader_test"
+command = "copy"
+status = 0
+checks = ["copy into reserved pages", "single loader claim"]
+
+[[case]]
+name = "kernel copy an empty data load with zero fill"
+kernel = "loader_test"
+command = "bss"
+status = 0
+checks = ["copy into reserved pages", "single loader claim"]
+
+[[case]]
+name = "kernel copy writable executable data"
+kernel = "loader_test"
+command = "bad-flags"
+status = 0
+checks = ["refuse before copying", "single loader claim"]
+
+[[case]]
+name = "kernel copy a last load too large for RAM"
+kernel = "loader_test"
+command = "no-fit"
+status = 0
+checks = ["refuse before copying", "single loader claim"]
+
+[[case]]
+name = "kernel copy a short program table"
+kernel = "loader_test"
+command = "short"
+status = 0
+checks = ["refuse before copying", "single loader claim"]
+
+[[case]]
+name = "kernel copy a mismatched PVH entry"
+kernel = "loader_test"
+command = "bad-note"
+status = 0
+checks = ["refuse before copying", "single loader claim"]
+
+[[case]]
+name = "kernel copy a foreign ELF class"
+kernel = "loader_test"
+command = "bad-class"
+status = 0
+checks = ["refuse before copying", "single loader claim"]
+
+[[case]]
 name = "memory at 128M without module"
 kernel = "memory_test"
 memory = "128M"

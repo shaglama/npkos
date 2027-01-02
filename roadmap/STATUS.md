@@ -136,7 +136,7 @@ Start [M3.40](steps/03-threads-and-time.md#m340-hand-the-scheduler-tick-to-the-l
 
 [M12.22](steps/12-native-drivers.md#m1222-uefi-memory-descriptors) decodes [OVMF maps](../tests/data/efi/) and checks the free runs on the host. [M12.23](steps/12-native-drivers.md#m1223-one-boot-record-for-every-loader) separates the copied entry counts from the physical spans reserved for the source tables. [M12.24](steps/12-native-drivers.md#m1224-the-x86-zero-page) reads a [zero page](patterns.md#reading-an-x86-zero-page) into the same boot record in host tests.
 
-[M12.25](steps/12-native-drivers.md#m1225-choose-a-physical-home-for-the-kernel) checks [physical placement](patterns.md#placing-the-kernel) against every linked image in host tests. PVH remains the only kernel entry at 1 MiB. Next, [M12.50](steps/12-native-drivers.md#m1250-boot-the-kernel-at-a-different-physical-address) must boot the same kernel at two bases and check both aliases and the frame inventory before EFI and setup use this path.
+[M12.25](steps/12-native-drivers.md#m1225-choose-a-physical-home-for-the-kernel) checks [physical placement](patterns.md#placing-the-kernel) against every linked image. [M12.50](steps/12-native-drivers.md#m1250-copy-the-kernel-into-reserved-ram) [copies a kernel](patterns.md#copying-a-kernel) in a PVH test guest at 9 MiB plus one page. Execution stays in the first image. Next, [M12.51](steps/12-native-drivers.md#m1251-boot-the-kernel-at-a-different-physical-address) must boot the same kernel at two bases and check both aliases, the backtrace and the frame inventory before EFI and setup use this path.
 
 The goal is the first preview, [version 0.0.1](README.md#versions), which runs static programs for Linux. Run `scripts/roadmap.py next` for the full list.
 

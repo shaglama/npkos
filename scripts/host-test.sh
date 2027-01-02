@@ -33,6 +33,8 @@ for root in "${roots[@]}"; do
             scripts/calendar-oracle.py "$test_program"
         elif [[ $root == tests/host/placement_test.npk ]]; then
             scripts/check-placement.py "$test_program"
+        elif [[ $root == tests/host/kernel_image_test.npk ]]; then
+            scripts/check-kernel-image.py "$test_program"
         elif [[ $root == tests/host/boot_params_test.npk ]]; then
             scripts/check-boot-params.py "$test_program"
         elif [[ $root == tests/host/efi_map_test.npk ]]; then

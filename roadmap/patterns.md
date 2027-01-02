@@ -405,6 +405,14 @@ Use `loaded_address(@k, address)` to convert a linked address to its physical ad
 
 The [host checks](../scripts/check-placement.py) use a byte map for generated cases. After a build try `scripts/check-placement.py build/host/placement_test.O2 --images build/O2/{npkos,tables_test}.elf` for a normal image and one with a 2 MiB segment alignment.
 
+## Copying a kernel
+
+Pass [kernel_plan](../src/formats/kernel_image.npk) a complete, stable ELF file and its exact physical span. It reads the program table, checks the Xen note against the entry in the boot load and calls `place`. The kernel uses the same program header layout as a Linux program. Its linked addresses are in the upper half and its four loads have fixed roles. The user program mapper applies different rules.
+
+Use [reserve_loader](../src/formats/reservations.npk) when extra loader storage must stay occupied. Keep the first `h.setup_count` entries of `taken` intact and append any other live claims. Pass the **total** prefix count. The survey uses the remaining slots as scratch. Once placement succeeds, append the footprint to the prefix and repeat the survey before the first destination write. Keep the allocator closed through the last write. A failed survey leaves the scratch outputs unusable.
+
+The [loader probe](../src/nucleus/loader_probe.npk) uses a single PVH module below 1 GiB, with the original boot stack and identity mapping active. Only its test kernel has this path. [The runner](../scripts/loader.py) fills the destination and its neighbours with nonzero bytes before starting QEMU. It reads the module back at the address in the original PVH descriptor. Run `scripts/plant.py kernel-tail` to leave one byte of the last load uncleared.
+
 ## Reading an ACPI table
 
 After `prepare_blocks` on the boot CPU with the kernel root active, pass `raw boot_rsdp()` and caller storage to [read_directory](../src/kernel/firmware.npk). Only `NIL` selects the BIOS search. A supplied but unusable address, including zero, fails. Zero as the returned length means there is no usable copy. Only pass the exact successful prefix to `find_table`, together with a four-byte signature and a separate destination. That call returns the byte count of the first matching table it can copy, or zero. On failure either destination may contain partial data.
